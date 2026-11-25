@@ -34,11 +34,10 @@ from scipy import sparse
 from pyNastran.dev.bdf_vectorized3.solver.loads.build_fb import build_Fb_from_loadid
 from pyNastran.dev.bdf_vectorized3.solver.matrices.mass_matrix import build_mgg_lumped
 from pyNastran.dev.bdf_vectorized3.solver.utils import get_param
-from pyNastran.dev.tools.inrel.inertia_relief2 import (
+from pyNastran.bdf.mesh_utils.inertia_relief import (
     get_mass_blocks,
     inertia_relief_6x6,
-    inertia_relief_grav_rforce,
-)
+    inertia_relief_grav_rforce,)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.dev.bdf_vectorized3.bdf import BDF

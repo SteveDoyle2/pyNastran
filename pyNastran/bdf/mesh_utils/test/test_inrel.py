@@ -1,15 +1,14 @@
 import unittest
 import numpy as np
-from pyNastran.dev.tools.inrel.inertia_loads import inertia_loads
-from pyNastran.dev.tools.inrel.inertia_relief2 import inertia_relief
+from pyNastran.bdf.mesh_utils.inertia_loads import inertia_loads
+from pyNastran.bdf.mesh_utils.inertia_relief import inertia_relief
 
 
 def _moment_residual(
     xyz: np.ndarray,
     force_out: np.ndarray,
     moment_out: np.ndarray,
-    mass: np.ndarray,
-) -> np.ndarray:
+    mass: np.ndarray,) -> np.ndarray:
     """Moment equilibrium residual about the CG.
 
     sum(moment_out) + sum(r_cg × force_out) should be ~0 for a

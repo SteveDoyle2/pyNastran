@@ -174,8 +174,10 @@ from pyNastran.bdf.mesh_utils.loads import rforce_alpha_operator
 
 
 def _mass_properties_total(
-    mass: np.ndarray, xyz: np.ndarray, inertia: np.ndarray, debug: bool = False
-) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+         mass: np.ndarray,
+         xyz: np.ndarray,
+         inertia: np.ndarray,
+         debug: bool = False) -> tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Assembles the total mass, cg, and inertia tensor about the cg, and finds
     the rotation into the principal axis frame.
@@ -252,13 +254,11 @@ def _mass_properties_total(
     ixy = inertia_totali[3] + (mass * (dx * dy)).sum()
     ixz = inertia_totali[4] + (mass * (dx * dz)).sum()
     iyz = inertia_totali[5] + (mass * (dy * dz)).sum()
-    inertia_mat = np.array(
-        [
-            [ixx, -ixy, -ixz],
-            [-ixy, iyy, -iyz],
-            [-ixz, -iyz, izz],
-        ]
-    )
+    inertia_mat = np.array([
+        [ixx, -ixy, -ixz],
+        [-ixy, iyy, -iyz],
+        [-ixz, -iyz, izz],
+    ])
     if debug:  # pragma: no cover
         print(f"inertia_mat:\n{inertia_mat}")
     Mtt_ = inertia_mat
@@ -286,16 +286,14 @@ def _mass_properties_total(
     else:
         S = np.eye(3, dtype=Mtt_.dtype)
         Mtt = Mtt_.copy()
-    inertia_total = np.array(
-        [
-            Mtt[0, 0],
-            Mtt[1, 1],
-            Mtt[2, 2],
-            -Mtt[0, 1],
-            -Mtt[0, 2],
-            -Mtt[1, 2],
-        ]
-    )
+    inertia_total = np.array([
+        Mtt[0, 0],
+        Mtt[1, 1],
+        Mtt[2, 2],
+        -Mtt[0, 1],
+        -Mtt[0, 2],
+        -Mtt[1, 2],
+    ])
     assert Mtt.shape == (3, 3), Mtt.shape
     assert inertia_total.shape == (6,), inertia_total.shape
     return mass_total, cg_total, inertia_total, Mtt, S
@@ -456,17 +454,14 @@ def inertia_relief(
     # and the caller's "balanced" load set is not actually balanced. Warn
     # rather than raise -- the other two axes are still perfectly valid.
     izero = np.setdiff1d(np.arange(3), ipos)
-    if len(izero) and np.abs(mxyzt_total[izero]).max() > 1e-8 * max(
-        np.abs(mxyzt_total).max(), 1e-300
-    ):
+    abs_moment_max = np.abs(mxyzt_total).max()
+    if len(izero) and np.abs(mxyzt_total[izero]).max() > 1e-8 * max(abs_moment_max, 1e-300):
         warnings.warn(
             f"degenerate mass distribution: principal inertia(s) {izero} are "
             f"~0 (inertia={inertia_final}), but the applied moment about them "
             f"is {mxyzt_total[izero]}. No rotational relief is possible about "
             "a zero-inertia axis, so that moment is left unbalanced.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
+            RuntimeWarning, stacklevel=2)
 
     # d'Alembert force from the rigid-body angular acceleration.
     #
@@ -527,8 +522,7 @@ def inertia_relief(
 
 
 def lumped_blocks_to_point_masses(
-    mass_blocks: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    mass_blocks: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Converts per-grid 6x6 rigid mass blocks into equivalent point masses.
 
@@ -601,8 +595,7 @@ def inertia_relief_6x6(
     xyz: np.ndarray,
     force: np.ndarray,
     moment: np.ndarray,
-    debug: bool = False,
-) -> tuple[np.ndarray, np.ndarray]:
+    debug: bool = False,) -> tuple[np.ndarray, np.ndarray]:
     """
     Inertia relief from per-grid 6x6 lumped mass blocks.
 
@@ -737,32 +730,26 @@ def inertia_relief_grav_rforce(
     grav_loads = np.asarray(mbb @ dt).reshape(ngrid, 6, 3)
     grav_f = grav_loads[:, :3, :]  # (ngrid, 3, 3): force per unit g
     grav_m = grav_loads[:, 3:, :]
-    a_grav = np.vstack(
-        [
-            grav_f.sum(axis=0),
-            (grav_m + skew_r @ grav_f).sum(axis=0),
-        ]
-    )
+    a_grav = np.vstack([
+        grav_f.sum(axis=0),
+        (grav_m + skew_r @ grav_f).sum(axis=0),
+    ])
 
     # RFORCE: per-grid load per unit alpha, as Nastran applies it
     mass_blocks, unused_coupling = get_mass_blocks(sparse.csr_matrix(mbb))
     rforce_op = rforce_alpha_operator(mass_blocks, xyz, rforce_method)
     rforce_f = rforce_op[:, :3, :]
     rforce_m = rforce_op[:, 3:, :]
-    a_rforce = np.vstack(
-        [
-            rforce_f.sum(axis=0),
-            (rforce_m + skew_r @ rforce_f).sum(axis=0),
-        ]
-    )
+    a_rforce = np.vstack([
+        rforce_f.sum(axis=0),
+        (rforce_m + skew_r @ rforce_f).sum(axis=0),
+    ])
 
     amat = np.hstack([a_grav, a_rforce])
-    applied = np.hstack(
-        [
+    applied = np.hstack([
             force.sum(axis=0),
             moment.sum(axis=0) + np.cross(xyz, force).sum(axis=0),
-        ]
-    )
+    ])
     solution, *unused = np.linalg.lstsq(amat, -applied, rcond=1e-12)
     residual = applied + amat @ solution
     if np.abs(residual).max() > 1e-8 * max(np.abs(applied).max(), 1e-300):

@@ -385,7 +385,7 @@ def _packed_inertia_dot(vector: np.ndarray) -> np.ndarray:
 
     """
     x, y, z = vector
-    #                Ixx  Iyy  Izz  Ixy  Ixz  Iyz
+    # Ixx  Iyy  Izz  Ixy  Ixz  Iyz
     return np.array([
         [x, 0.0, 0.0, -y, -z, 0.0],
         [0.0, y, 0.0, -x, 0.0, -z],
