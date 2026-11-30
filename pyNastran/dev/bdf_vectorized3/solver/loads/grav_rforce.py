@@ -21,7 +21,7 @@ from pyNastran.f06.errors import FatalError
 from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
     beam_pg_distributed, beam_pg_point,
     consistent_mass, lumped_mass,)
-from pyNastran.bdf.mesh_utils.loads import rforce_alpha_operator
+from pyNastran.femutils.inertia_relief import rforce_alpha_operator
 DOF_MAP = dict[tuple[int, int], int]
 Array = np.ndarray
 

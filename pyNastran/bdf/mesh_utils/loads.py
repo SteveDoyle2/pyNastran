@@ -13,6 +13,7 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.utils import get_xyz_cid0_dict, transform_load
 from pyNastran.bdf.cards.loads.static_loads import update_pload4_vector, PLOAD, PLOAD2, PLOAD4
+from pyNastran.femutils.inertia_relief import rforce_alpha_operator, skew_stack
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import (
@@ -772,7 +773,12 @@ def _get_pload4_area_centroid_normal_nface(
         xyz: dict[int, np.ndarray]) -> tuple[
                 list[int], float,
                 np.ndarray, np.ndarray, int]:
-    """gets the nodes, area, face_centroid, normal, and nface"""
+    """
+    Gets the nodes, area, face_centroid, normal, and nface.
+
+    ``nodes`` are the element's node ids for shells and the loaded face's
+    corner node ids for solids.
+    """
     etype = elem.type
     if etype in ['CTRIA3', 'CTRIA6', 'CTRIAR',]:
         # triangles
@@ -792,21 +798,20 @@ def _get_pload4_area_centroid_normal_nface(
         nface = 4
 
     elif etype == 'CTETRA':
-        nodes = None
         face_acn = elem.get_face_area_centroid_normal(load.g1_ref.nid, load.g34_ref.nid)
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
         nface = 3
 
     elif etype == 'CHEXA':
-        nodes = None
         face_acn = elem.get_face_area_centroid_normal(load.g34_ref.nid, load.g1_ref.nid)
         # TODO: backwards?
         #face_acn = elem.get_face_area_centroid_normal(load.g1_ref.nid, load.g34_ref.nid)
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
         nface = 4
 
     elif etype == 'CPENTA':
-        nodes = None
         g1 = load.g1_ref.nid
         if load.g34 is None:
             face_acn = elem.get_face_area_centroid_normal(g1)
@@ -814,10 +819,10 @@ def _get_pload4_area_centroid_normal_nface(
         else:
             face_acn = elem.get_face_area_centroid_normal(g1, load.g34_ref.nid)
             nface = 4
-        unused_face, area, face_centroid, normal = face_acn
+        face, area, face_centroid, normal = face_acn
+        nodes = [elem.node_ids[i] for i in face]
     elif etype == 'CPYRAM':
         #C:\Program Files\Siemens\NX 12.0\NXNASTRAN\nxn12\nast\demo\sslv09c.dat
-        nodes = None
         g1 = load.g1_ref.nid
         g3 = load.g34_ref.nid
         nids = elem.node_ids[:5]
@@ -842,6 +847,7 @@ def _get_pload4_area_centroid_normal_nface(
             v42 = p4 - p2
             normal = np.cross(v31, v42)
             face_centroid = (p1 + p2 + p3 + p4) / 4.
+            nodes = nids[:4]
             nface = 4
         elif in13 in [(0, 1), (1, 2), (2, 3), (0, 3)]:
             # For CPYRAM element triangle faces, G1 and G3 are adjacent
@@ -858,6 +864,7 @@ def _get_pload4_area_centroid_normal_nface(
             v31 = p3 - p1  # towards the base
             normal = np.cross(v21, v31)
             face_centroid = (p1 + p2 + p3) / 3.
+            nodes = [nids[in13[0]], nids[4], nids[in13[1]]]
             nface = 3
         else:
             msg = (
@@ -1352,77 +1359,6 @@ def _add_pload(Fg: np.ndarray,
             #model.log.warning('PLOAD havent been verified')
 
 
-def _skew_stack(xyz: np.ndarray) -> np.ndarray:
-    """(n,3) -> (n,3,3) skew matrices with ``skew(r) @ v == cross(r, v)``."""
-    skew = np.zeros((len(xyz), 3, 3), dtype='float64')
-    x, y, z = xyz[:, 0], xyz[:, 1], xyz[:, 2]
-    skew[:, 0, 1], skew[:, 0, 2] = -z, y
-    skew[:, 1, 0], skew[:, 1, 2] = z, -x
-    skew[:, 2, 0], skew[:, 2, 1] = -y, x
-    return skew
-
-
-def rforce_alpha_operator(mass_blocks: np.ndarray, xyz: np.ndarray, method: int) -> np.ndarray:
-    """
-    Per-grid RFORCE load per unit angular acceleration (RACC), as Nastran
-    computes it, about the origin of ``xyz``.
-
-    Parameters
-    ----------
-    mass_blocks : (ngrid,6,6) float ndarray
-        per-grid 6x6 mass blocks in the basic frame
-    xyz : (ngrid,3) float ndarray
-        grid locations relative to the rotation point, basic frame
-    method : int
-        the RFORCE METHOD field (1 or 2)
-
-    Returns
-    -------
-    operator : (ngrid,6,3) float ndarray
-        ``load_i = operator[i] @ alpha`` gives [Fx, Fy, Fz, Mx, My, Mz] at
-        grid i for an angular acceleration ``alpha`` (rad/time^2)
-
-    Notes
-    -----
-    - METHOD=2 (QRG RFORCE remark 1): ``F_i = -m_i (alpha x r_i)`` with only
-      the translational mass; no grid moments.
-    - METHOD=1 was measured from NX 2412 OLOAD output (unit alpha along x, y,
-      z; agrees to the float32 OLOAD precision), because the QRG says RACC
-      always uses METHOD=2 (remark 13) while NX rejects METHOD=2 with CONM2
-      offsets (USER FATAL 6584).  NX evaluates the translation at the grid's
-      mass cg ``p_i = r_i + s_i/m_i`` (``s_i`` = first moment of the block)
-      and then applies the full 6x6 block::
-
-          load_i = -[M_i] [alpha x p_i; alpha]
-
-      This counts a CONM2 offset twice (once in ``p_i`` and once in the
-      block's coupling terms), so it is not the exact rigid-body load, but it
-      is what Nastran applies.  Without offsets it is the exact rigid-body
-      load, including CONM2 rotary inertia.
-
-    """
-    ngrid = len(xyz)
-    assert mass_blocks.shape == (ngrid, 6, 6), (mass_blocks.shape, ngrid)
-    operator = np.zeros((ngrid, 6, 3), dtype='float64')
-    if method == 2:
-        m_trans = np.diagonal(mass_blocks[:, :3, :3], axis1=1, axis2=2)
-        operator[:, :3, :] = m_trans[:, :, np.newaxis] * _skew_stack(xyz)
-        return operator
-    assert method == 1, method
-
-    mass = mass_blocks[:, 0, 0]
-    rt = mass_blocks[:, 3:, :3]
-    first_moment = np.column_stack([-rt[:, 1, 2], rt[:, 0, 2], -rt[:, 0, 1]])
-    point = np.array(xyz, dtype='float64')
-    imass = mass != 0.0
-    point[imass] += first_moment[imass] / mass[imass, np.newaxis]
-    # rigid rotation about the origin: translation alpha x p = -skew(p) alpha
-    rotation = np.zeros((ngrid, 6, 3), dtype='float64')
-    rotation[:, :3, :] = -_skew_stack(point)
-    rotation[:, 3:, :] = np.eye(3)
-    return -mass_blocks @ rotation
-
-
 def get_grid_mass_blocks(model: BDF,
                          xyz: dict[int, np.ndarray],
                          eids: Optional[set[int]] = None,
@@ -1502,7 +1438,7 @@ def get_grid_mass_blocks(model: BDF,
         nid = elem.Nid()
         mass = wtmass * elem.Mass()
         offset = elem.Centroid() - xyz[nid]
-        skew = _skew_stack(offset[np.newaxis, :])[0]
+        skew = skew_stack(offset[np.newaxis, :])[0]
         mblock = block(nid)
         mblock[:3, :3] += mass * np.eye(3)
         mblock[:3, 3:] += mass * skew.T
@@ -1528,6 +1464,45 @@ def _mass_load_total(load: GRAV | RFORCE,
     """
     Sums a GRAV or RFORCE load about ``xyz_ref`` using lumped grid mass.
 
+    See ``get_mass_load_grid`` for the per-grid load.
+    """
+    ngrid = len(xyz_grid)
+    if ngrid == 0:
+        return np.zeros(3), np.zeros(3)
+    loads = get_mass_load_grid(load, scale, xyz, xyz_grid, mass_blocks)
+    force = loads[:, :3].sum(axis=0)
+    moment = loads[:, 3:].sum(axis=0) + np.cross(xyz_grid - xyz_ref, loads[:, :3]).sum(axis=0)
+    return force, moment
+
+
+def get_mass_load_grid(load: GRAV | RFORCE,
+                       scale: float,
+                       xyz: dict[int, np.ndarray],
+                       xyz_grid: np.ndarray,
+                       mass_blocks: np.ndarray) -> np.ndarray:
+    """
+    Gets the per-grid GRAV or RFORCE load using lumped grid mass.
+
+    Parameters
+    ----------
+    load : GRAV | RFORCE
+        the cross-referenced load
+    scale : float
+        the LOAD scale factor
+    xyz : dict[nid] = (3,) float ndarray
+        grid locations in the basic frame (for the RFORCE grid G)
+    xyz_grid : (ngrid,3) float ndarray
+        locations of the grids in ``mass_blocks``, basic frame
+    mass_blocks : (ngrid,6,6) float ndarray
+        basic-frame 6x6 mass blocks (see ``get_grid_mass_blocks``)
+
+    Returns
+    -------
+    loads : (ngrid,6) float ndarray
+        [Fx, Fy, Fz, Mx, My, Mz] at each grid, basic frame
+
+    Notes
+    -----
     GRAV (QRG GRAV remark 1): ``P = [M] D a`` with ``a = A * N``; CONM2
     offsets give ``m e x a`` grid moments.
 
@@ -1543,9 +1518,9 @@ def _mass_load_total(load: GRAV | RFORCE,
 
     """
     ngrid = len(xyz_grid)
-    if ngrid == 0:
-        return np.zeros(3), np.zeros(3)
     loads = np.zeros((ngrid, 6), dtype='float64')
+    if ngrid == 0:
+        return loads
     if load.type == 'GRAV':
         accel = load.GravityVector()
         loads = mass_blocks[:, :, :3] @ accel
@@ -1568,7 +1543,4 @@ def _mass_load_total(load: GRAV | RFORCE,
         loads[:, :3] = -m_trans * np.cross(omega[np.newaxis, :],
                                            np.cross(omega[np.newaxis, :], dxyz))
         loads += rforce_alpha_operator(mass_blocks, dxyz, load.method) @ alpha
-    loads = loads * scale
-    force = loads[:, :3].sum(axis=0)
-    moment = loads[:, 3:].sum(axis=0) + np.cross(xyz_grid - xyz_ref, loads[:, :3]).sum(axis=0)
-    return force, moment
+    return loads * scale

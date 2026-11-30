@@ -4,7 +4,7 @@ Inertia relief on a ``pyNastran.dev.bdf_vectorized3`` model.
 This is a thin adapter: it pulls the per-grid lumped 6x6 mass blocks out of
 the basic-frame lumped mass matrix (``build_mgg_lumped``) and hands them to the
 model-agnostic ``inertia_relief2.inertia_relief_6x6``.  All of the physics
-lives in ``inertia_relief2.py``, which has no ``pyNastran.bdf`` imports; a
+lives in ``inertia_relief.py``, which has no ``pyNastran.bdf`` imports; a
 different model type only needs to supply its own ``(ngrid,6,6)`` blocks.
 
 Assumptions
@@ -34,7 +34,7 @@ from scipy import sparse
 from pyNastran.dev.bdf_vectorized3.solver.loads.build_fb import build_Fb_from_loadid
 from pyNastran.dev.bdf_vectorized3.solver.matrices.mass_matrix import build_mgg_lumped
 from pyNastran.dev.bdf_vectorized3.solver.utils import get_param
-from pyNastran.bdf.mesh_utils.inertia_relief import (
+from pyNastran.femutils.inertia_relief import (
     get_mass_blocks,
     inertia_relief_6x6,
     inertia_relief_grav_rforce,)

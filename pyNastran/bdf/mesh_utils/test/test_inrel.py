@@ -1,7 +1,16 @@
+import os
+import tempfile
 import unittest
+
 import numpy as np
+from cpylog import SimpleLogger
+
+from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.mesh_utils.inertia_loads import inertia_loads
-from pyNastran.bdf.mesh_utils.inertia_relief import inertia_relief
+from pyNastran.bdf.mesh_utils.inertia_relief import (
+    add_inertia_relief_cards, get_grid_loads, inertia_relief_from_model)
+from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
+from pyNastran.femutils.inertia_relief import inertia_relief
 
 
 def _moment_residual(
@@ -20,6 +29,63 @@ def _moment_residual(
 
 
 class TestInrel(unittest.TestCase):
+    def test_inertia_relief_from_bdf_model(self):
+        """
+        Inertia relief on a pyNastran.bdf.BDF model and a bdf filename.
+
+        Tests (tolerances):
+        - get_grid_loads resultant about the origin matches sum_forces_moments
+          for FORCE (one in a rotated CID), MOMENT, PLOAD4 and PLOAD2 on a
+          rectangular CQUAD4, GRAV, and a scaled LOAD (rtol=1e-10, atol=1e-10)
+        - the relieved loads are in force and moment equilibrium (atol=1e-9)
+        - a bdf filename gives the same arrays as the model (atol=1e-9; the
+          written deck rounds to 8 characters, so this uses a loose rtol)
+        - add_inertia_relief_cards: the balanced LOAD (GRAV + RFORCE + the
+          expanded LOAD components) sums to zero with sum_forces_moments
+          (atol=1e-8), as do its get_grid_loads per-grid loads (atol=1e-8),
+          and it never references a LOAD
+        """
+        log = SimpleLogger(level='warning')
+        model = _build_inrel_bdf_model(log)
+        xyz = np.array([model.nodes[nid].get_position() for nid in sorted(model.nodes)])
+        p0 = np.zeros(3)
+        for load_id in (1, 2, 3, 200, 100):
+            grid_id, force, moment, dforce, dmoment = inertia_relief_from_model(model, load_id)
+            assert np.array_equal(grid_id, sorted(model.nodes))
+            f_expected, m_expected = sum_forces_moments(
+                model, p0, load_id, include_grav=True)
+            resultant = _resultant(xyz, force, moment)
+            assert np.abs(resultant).max() > 0.0, load_id
+            assert np.allclose(resultant[:3], f_expected, rtol=1e-10, atol=1e-10), (
+                load_id, resultant[:3], f_expected)
+            assert np.allclose(resultant[3:], m_expected, rtol=1e-10, atol=1e-10), (
+                load_id, resultant[3:], m_expected)
+            balanced = _resultant(xyz, force + dforce, moment + dmoment)
+            assert np.allclose(balanced, 0.0, atol=1e-9), (load_id, balanced)
+
+        # filename input
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_inrel.bdf')
+            model.write_bdf(bdf_filename)
+            out_file = inertia_relief_from_model(bdf_filename, 100)
+        out_model = inertia_relief_from_model(model, 100)
+        assert np.array_equal(out_file[0], out_model[0])
+        for array_file, array_model in zip(out_file[1:], out_model[1:]):
+            assert np.allclose(array_file, array_model, rtol=1e-5, atol=1e-9), (
+                array_file - array_model)
+
+        # GRAV + RFORCE cards
+        unused_g, unused_alpha, residual = add_inertia_relief_cards(model, 100, 1000, 1001, 1002)
+        assert np.allclose(residual, 0.0, atol=1e-9), residual
+        load_ids = model.load_combinations[1000][0].get_load_ids()
+        assert not set(load_ids) & set(model.load_combinations), load_ids
+        f_sum, m_sum = sum_forces_moments(model, p0, 1000, include_grav=True, include_rforce=True)
+        assert np.allclose(f_sum, 0.0, atol=1e-8), f_sum
+        assert np.allclose(m_sum, 0.0, atol=1e-8), m_sum
+        unused_grid_id, force, moment = get_grid_loads(model, 1000)
+        balanced = _resultant(xyz, force, moment)
+        assert np.allclose(balanced, 0.0, atol=1e-8), balanced
+
     def test_inrel_bar_force_constant(self):
         nnode = 11
         mass_total = 11.0
@@ -313,6 +379,44 @@ class TestInrel(unittest.TestCase):
         assert np.abs(force_out.sum(axis=0)).max() < 1e-6, force_out.sum(axis=0)
         m_resid = _moment_residual(xyz, force_out, moment_out, mass)
         assert np.abs(m_resid).max() < 1e-6, m_resid
+
+
+def _resultant(xyz: np.ndarray, force: np.ndarray, moment: np.ndarray) -> np.ndarray:
+    """Net [force, moment] about the origin."""
+    return np.hstack([force.sum(axis=0), moment.sum(axis=0) + np.cross(xyz, force).sum(axis=0)])
+
+
+def _build_inrel_bdf_model(log: SimpleLogger) -> BDF:
+    """Free-free model: offset/rotated CONM2s, a CONROD, a CQUAD4, and loads."""
+    model = BDF(log=log)
+    model.add_cord2r(10, [1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [2.0, 3.0, 3.0])
+    model.add_grid(1, [0.0, 0.0, 0.0])
+    model.add_grid(2, [10.0, 1.0, 0.0])
+    model.add_grid(3, [3.0, 8.0, 2.0])
+    model.add_grid(4, [5.0, 3.0, 7.0])
+    model.add_grid(5, [0.0, 0.0, 10.0])
+    model.add_grid(6, [4.0, 0.0, 10.0])
+    model.add_grid(7, [4.0, 2.0, 10.0])
+    model.add_grid(8, [0.0, 2.0, 10.0])
+    model.add_conm2(11, 1, 2.0, X=[0.5, -0.3, 0.2], I=[3.0, 0.4, 2.0, -0.3, 0.2, 1.5])
+    model.add_conm2(12, 2, 1.5, cid=10, X=[0.1, 0.7, -0.4], I=[1.0, 0.3, 2.5, 0.1, -0.2, 0.8])
+    model.add_conm2(13, 3, 3.0)
+    model.add_conm2(14, 4, 0.5, cid=-1, X=[5.2, 2.6, 7.1], I=[0.2, 0.0, 0.3, 0.0, 0.0, 0.4])
+    model.add_conrod(21, 100, [1, 3], A=0.5)
+    model.add_cquad4(31, 300, [5, 6, 7, 8])
+    model.add_pshell(300, mid1=100, t=0.1)
+    model.add_mat1(100, 1.0e7, None, 0.3, rho=0.1)
+
+    model.add_force(1, 2, 100.0, [0.0, 0.0, 1.0])
+    model.add_force(1, 2, 50.0, [1.0, 0.0, 0.0], cid=10)
+    model.add_force(1, 4, 30.0, [0.0, 1.0, 1.0])
+    model.add_moment(2, 3, 20.0, [1.0, 1.0, 0.0])
+    model.add_pload4(3, [31], [5.0, 5.0, 5.0, 5.0])
+    model.add_pload2(3, -2.0, [31])
+    model.add_grav(200, 9.81, [0.0, 0.3, -1.0])
+    model.add_load(100, 2.0, [1.5, 0.5, 1.0, 0.1], [1, 2, 3, 200])
+    model.cross_reference()
+    return model
 
 
 def get_bar(mass_total: float = 11.0, nnode: int = 11):

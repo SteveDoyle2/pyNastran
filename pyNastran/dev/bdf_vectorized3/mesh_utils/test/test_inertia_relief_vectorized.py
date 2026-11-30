@@ -6,6 +6,8 @@ import numpy as np
 from cpylog import SimpleLogger
 
 from pyNastran.bdf.bdf import BDF as BDF_old
+from pyNastran.bdf.mesh_utils.inertia_relief import (
+    inertia_relief_from_model as inertia_relief_from_model_old)
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
 from pyNastran.dev.bdf_vectorized3.bdf import BDF
@@ -16,7 +18,7 @@ from pyNastran.dev.bdf_vectorized3.mesh_utils.inertia_relief_vectorized import (
     inertia_relief_vectorized,
 )
 from pyNastran.dev.bdf_vectorized3.solver.matrices.mass_matrix import build_mgg_lumped
-from pyNastran.bdf.mesh_utils.inertia_relief import (
+from pyNastran.femutils.inertia_relief import (
     get_mass_blocks,
     inertia_relief,
     inertia_relief_6x6,
@@ -203,6 +205,31 @@ class TestInertiaReliefVectorized(unittest.TestCase):
         mass_total = mass_properties(model_old)[0]
         assert np.allclose(force.sum(axis=0), [0.0, 0.0, -9.81 * mass_total], atol=1e-9)
         assert np.allclose(force + dforce, 0.0, atol=1e-9), force + dforce
+
+    def test_inertia_relief_bdf_vs_vectorized(self):
+        """
+        pyNastran.bdf and bdf_vectorized3 inertia_relief_from_model agree.
+
+        Tests (tolerances):
+        - grid ids are identical
+        - applied and relief forces/moments for FORCE (one in a rotated CID),
+          MOMENT, a scaled LOAD, and GRAV match (atol=1e-9); the model has
+          offset/rotated CONM2s and a CONROD, which both lump the same way
+        """
+        log = SimpleLogger(level="warning")
+        model = BDF(log=log)
+        _add_cards(model)
+        model.setup()
+        model_old = BDF_old(log=log)
+        _add_cards(model_old)
+        model_old.cross_reference()
+        for load_id in (1, 2, 100, 200):
+            out = inertia_relief_from_model(model, load_id)
+            out_old = inertia_relief_from_model_old(model_old, load_id)
+            assert np.array_equal(out[0], out_old[0]), (out[0], out_old[0])
+            names = ["force", "moment", "dforce", "dmoment"]
+            for name, array, array_old in zip(names, out[1:], out_old[1:]):
+                assert np.allclose(array, array_old, atol=1e-9), (load_id, name, array - array_old)
 
     def test_add_inertia_relief_cards(self):
         """
