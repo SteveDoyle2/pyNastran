@@ -51,6 +51,11 @@ def convert_density(density: float, density_units_in: str,
     return density * _density_factor(density_units_in, density_units_out)
 
 
+# exact: 1 slug = 1 lbf s^2/ft = 4.4482216152605/0.3048 kg, so
+# 1 slug/ft^3 = 4.4482216152605/0.3048^4 kg/m^3 = 515.3788183931961 (515.378818 was rounded)
+_SLUG_FT3_TO_KG_M3 = 4.4482216152605 / 0.3048**4
+
+
 def _density_factor(density_units_in: str, density_units_out: str) -> float:
     """helper method for convert_density"""
     factor = 1.0
@@ -59,11 +64,11 @@ def _density_factor(density_units_in: str, density_units_out: str) -> float:
     elif density_units_in == 'slinch/in^3':
         factor *= 12**4
     elif density_units_in == 'kg/m^3':
-        factor /= 515.378818
+        factor /= _SLUG_FT3_TO_KG_M3
     elif density_units_in == 'Mg/mm^3':
-        factor /= 5.15378818e-10
+        factor /= (_SLUG_FT3_TO_KG_M3 * 1e-12)
     elif density_units_in == 'g/cm^3':
-        factor *= (1000. / 515.378818)
+        factor *= (1000. / _SLUG_FT3_TO_KG_M3)
     else:
         msg = f'density_units_in={density_units_in!r} is not valid; use ['\
               'kg/m^3, g/cm^3, Mg/mm^3, slinch/in^3, slug/ft^3]'
@@ -75,11 +80,11 @@ def _density_factor(density_units_in: str, density_units_out: str) -> float:
     elif density_units_out == 'slinch/in^3':
         factor /= 12**4
     elif density_units_out == 'kg/m^3':
-        factor *= 515.378818
+        factor *= _SLUG_FT3_TO_KG_M3
     elif density_units_out == 'Mg/mm^3':
-        factor *= 5.15378818e-10
+        factor *= (_SLUG_FT3_TO_KG_M3 * 1e-12)
     elif density_units_out == 'g/cm^3':
-        factor /= (1000. / 515.378818)
+        factor /= (1000. / _SLUG_FT3_TO_KG_M3)
     else:
         msg = f'density_units_out={density_units_out!r} is not valid; use ['\
               'kg/m^3, Mg/mm^3, g/cm^3, Mg/mm^3, slinch/in^3, slug/ft^3]'
@@ -181,6 +186,10 @@ def convert_velocity(velocity: float | np.ndarray,
     return velocity * _velocity_factor(velocity_units_in, velocity_units_out)
 
 
+# 1 knot = 1852 m/hr exactly (1.6878098571 ft/s); 1.68781 was rounded (8e-8)
+_KNOT_TO_FT_S = 1852. / (3600. * 0.3048)
+
+
 def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
     """helper method for convert_velocity"""
     factor = 1.0
@@ -195,7 +204,7 @@ def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
     elif velocity_units_in == 'in/s':
         factor /= 12.
     elif velocity_units_in == 'knots':
-        factor *= 1.68781
+        factor *= _KNOT_TO_FT_S
     else:  # pragma: no cover
         msg = f'velocity_units_in={velocity_units_in!r} is not valid; use [m/s, cm/s, mm/s, in/s, ft/s, knots]'
         raise RuntimeError(msg)
@@ -211,7 +220,7 @@ def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
     elif velocity_units_out == 'in/s':
         factor *= 12.
     elif velocity_units_out == 'knots':
-        factor /= 1.68781
+        factor /= _KNOT_TO_FT_S
     else:  # pragma: no cover
         msg = f'velocity_units_out={velocity_units_out!r} is not valid; use [m/s, cm/s, mm/s, in/s, ft/s, knots]'
         raise RuntimeError(msg)

@@ -371,8 +371,12 @@ class RealEigenvalues(BaseScalarObject):
             Khh = np.diag(Khh)
         return Mhh, Khh
 
-def _write_table_header(table_name: str, op2_file, fascii, date):
-    table_name = '%-8s' % table_name # 'BOUGV1  '
+def _write_table_header(table_name: str | bytes, op2_file, fascii, date):
+    if isinstance(table_name, bytes):
+        # the op2 reader stores the eigenvalue table_name as bytes (b'LAMA');
+        # '%-8s' % b'LAMA' would give "b'LAMA'"
+        table_name = table_name.decode('latin1')
+    table_name = '%-8s' % table_name.strip() # 'BOUGV1  '
     fascii.write('%s._write_table_header\n' % table_name)
     #get_nmarkers- [4, 0, 4]
     #marker = [4, 2, 4]

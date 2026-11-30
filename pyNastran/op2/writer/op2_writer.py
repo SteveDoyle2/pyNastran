@@ -25,7 +25,7 @@ from .dit_writer import write_dit
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
-from ..result_objects.scalar6_table_object import integer_types, float_types
+from pyNastran.utils.numpy_utils import integer_types, float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -456,7 +456,6 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                     log.warning(class_name)
             del subcase_id
 
-    subcases_list = list(subcases_set)
     if not sort_subcases:
         for table_name, results in sorted(res_categories2.items()):
             assert table_name in table_order, table_name
@@ -464,22 +463,33 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     total_case_count = 0
     pretables = ['LAMA', 'BLAMA', ]  # 'CLAMA'
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
+    # The eigenvalue tables (LAMA) have no subcase id when read from an op2
+    # (isubcase is unset/None), so they're attached to the first subcase,
+    # which puts them ahead of the eigenvectors like Nastran does.
+    int_subcases = [subcase for subcase in subcases_set
+                    if isinstance(subcase, integer_types)]
+    default_subcase_id = min(int_subcases) if int_subcases else 1
     if sort_subcases:
         for key in eigenvalues_list:
             if key in skips:
                 continue
             slot_dict = getattr(obj, key)  # obj.eigenvalues
             for unused_title, eigenvalue in slot_dict.items():
-                subcase_id = eigenvalue.isubcase  # TODO: not 100%
+                subcase_id = getattr(eigenvalue, 'isubcase', None)
+                if subcase_id is None:
+                    subcase_id = default_subcase_id
                 subcases_set.add(subcase_id)
-                res_categories2[(subcase_id, eigenvalue.table_name)].append(eigenvalue)
+                table_name = _table_name_str(eigenvalue.table_name)
+                res_categories2[(subcase_id, table_name)].append(eigenvalue)
     else:  # pragma: no cover
         for key in eigenvalues_list:
             if key in skips:
                 continue
             slot_dict = getattr(obj, key)  # obj.eigenvalues
             for unused_title, eigenvalue in slot_dict.items():
-                res_categories2[eigenvalue.table_name].append(eigenvalue)
+                table_name = _table_name_str(eigenvalue.table_name)
+                res_categories2[table_name].append(eigenvalue)
+    subcases_list = list(subcases_set)
         # if 'eigenvalues_structure' not in skips:
         #     for unused_title, eigenvalue in obj.eigenvalues_structure.items():
         #         res_categories2[eigenvalue.table_name].append(eigenvalue)
@@ -488,7 +498,9 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     #  - value:  displacment/stress/etc.
 
     skip_tables = [
-        'LAMA', 'BLAMA',
+        # BucklingEigenvalues has no write_op2
+        # (LAMA was skipped until 2026; RealEigenvalues now round-trips)
+        'BLAMA',
         #'OGPFB1',
         #'OESVM1', 'OESVM1C',
         #'OSTRVM1',
@@ -632,6 +644,13 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
     #assert case_count > 0, case_count
     # print(f'op2_writer: itable={itable}; case_count={case_count}')
     return case_count
+
+def _table_name_str(table_name: str | bytes) -> str:
+    """the op2 reader stores some table names (e.g., LAMA) as bytes"""
+    if isinstance(table_name, bytes):
+        table_name = table_name.decode('latin1')
+    return table_name.strip()
+
 
 def _fix_subcase_id(key: int | tuple[Any], res: Any) -> int:
     """

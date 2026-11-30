@@ -30,6 +30,8 @@ from pyNastran.utils.atmosphere import (
     get_mach_for_alt_cas,
     get_alt_for_cas_mach,
     get_alt_mach_for_eas_cas,
+    pitot_pressure_ratio,
+    mach_from_pitot_pressure_ratio,
     atm_speed_of_sound,
     eas_from_alts_machs,
     constant_mach_line_alt1_alt2,
@@ -1311,6 +1313,43 @@ class TestAtmConsistency(unittest.TestCase):
         cas_m = atm_calibrated_airspeed(9144.0, 0.8, alt_units="m", cas_units="knots")
         assert np.allclose(cas_fts, cas_knots * 1.68781, rtol=1e-5)
         assert np.allclose(cas_knots, cas_m)
+
+    def test_calibrated_airspeed_supersonic(self):
+        """
+        Pitot relation above Mach 1 (Rayleigh normal shock)
+
+        Tests: p_t2/p = 3.413, 5.640, 12.06 at M 1.5, 2, 3 (NACA 1135, rtol 5e-4);
+        continuous at M = 1 (rtol 1e-15); pitot ratio <-> Mach round trip
+        M 0.1-10 (rtol 1e-12); CAS = TAS at sea level M 0.5-4 (rtol 1e-12);
+        CAS <-> Mach round trip at 0-60 kft (rtol 1e-12); get_alt_mach_for_eas_cas
+        round trip above Mach 1 (Mach rtol 1e-9, alt atol 0.01 ft); qc/q above
+        the M -> inf limit raises
+        """
+        ratio = pitot_pressure_ratio(np.array([1.5, 2.0, 3.0]))
+        assert np.allclose(ratio, [3.413, 5.640, 12.06], rtol=5e-4), ratio
+        r_lo = pitot_pressure_ratio(1.0)
+        r_hi = pitot_pressure_ratio(np.nextafter(1.0, 2.0))
+        assert isinstance(r_lo, float)
+        assert np.allclose(r_lo, r_hi, rtol=1e-15)
+        machs = np.linspace(0.1, 10.0, 100)
+        assert np.allclose(mach_from_pitot_pressure_ratio(pitot_pressure_ratio(machs)),
+                           machs, rtol=1e-12)
+
+        machs = np.array([0.5, 1.0, 1.5, 2.0, 4.0])
+        assert np.allclose(atm_calibrated_airspeed(0.0, machs), atm_velocity(0.0, machs), rtol=1e-12)
+        for alt_ft in [0.0, 30000.0, 60000.0]:
+            cas = atm_calibrated_airspeed(alt_ft, machs)
+            mach = get_mach_for_alt_cas(alt_ft, cas)
+            assert np.allclose(mach, machs, rtol=1e-12), (alt_ft, mach)
+
+        for alt_ft, mach in [(20000.0, 1.5), (40000.0, 2.5)]:
+            eas = atm_equivalent_airspeed(alt_ft, mach)
+            cas = atm_calibrated_airspeed(alt_ft, mach)
+            alt, mach2 = get_alt_mach_for_eas_cas(eas, cas)
+            assert np.allclose(mach2, mach, rtol=1e-9), (mach, mach2)
+            assert np.allclose(alt, alt_ft, atol=0.01), (alt_ft, alt)
+        with self.assertRaises(ValueError):
+            get_alt_mach_for_eas_cas(100.0, 1000.0, eas_units="knots", cas_units="knots")
 
     def test_get_alt_for_cas_mach(self):
         """round trip: alt -> CAS -> alt"""

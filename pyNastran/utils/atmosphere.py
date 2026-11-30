@@ -762,6 +762,98 @@ def atm_equivalent_airspeed(
     return eas2
 
 
+def pitot_pressure_ratio(mach: float | np.ndarray) -> float | np.ndarray:
+    """
+    Pitot total pressure over static pressure, p_t2/p, for air (gamma=1.4)
+
+    Parameters
+    ----------
+    mach : float | np.ndarray
+        Mach number
+
+    Returns
+    -------
+    ratio : float | np.ndarray
+        p_t2/p (same shape as mach)
+
+    Notes
+    -----
+    Subsonic (|M| <= 1), isentropic: p_t2/p = (1 + 0.2 M^2)^3.5.
+    Supersonic, the probe sees the total pressure behind a normal shock
+    (Rayleigh pitot formula, NACA Report 1135, eq. 100)::
+
+        p_t2/p = ((g+1)^2 M^2 / (4 g M^2 - 2 (g-1)))^(g/(g-1)) (1 - g + 2 g M^2)/(g+1)
+               = (5.76 M^2 / (5.6 M^2 - 0.8))^3.5 (2.8 M^2 - 0.4) / 2.4
+
+    Both branches give 1.2^3.5 at M = 1.
+
+    """
+    mach_array = np.asarray(mach, dtype="float64")
+    shape = mach_array.shape
+    mach_array = np.atleast_1d(mach_array)
+    m2 = mach_array**2
+    ratio = (1.0 + 0.2 * m2) ** 3.5
+    sup = m2 > 1.0
+    if np.any(sup):
+        ms = m2[sup]
+        ratio[sup] = (5.76 * ms / (5.6 * ms - 0.8)) ** 3.5 * (2.8 * ms - 0.4) / 2.4
+    ratio[np.isinf(mach_array)] = np.inf
+    ratio = ratio.reshape(shape)
+    return float(ratio) if ratio.ndim == 0 else ratio
+
+
+def mach_from_pitot_pressure_ratio(ratio: float | np.ndarray) -> float | np.ndarray:
+    """
+    Mach number from p_t2/p; the inverse of pitot_pressure_ratio
+
+    Parameters
+    ----------
+    ratio : float | np.ndarray
+        pitot total pressure over static pressure (>= 1)
+
+    Returns
+    -------
+    mach : float | np.ndarray
+        Mach number (same shape as ratio)
+
+    Notes
+    -----
+    Subsonic (ratio <= 1.2^3.5) in closed form, M = sqrt(5 (ratio^(1/3.5) - 1)).
+    Supersonic by Newton on ln(p_t2/p), clamped to the bracket
+    sqrt(ratio/c_1) <= M <= sqrt(ratio/c_inf), where c_1 = 1.2^3.5 and
+    c_inf = (5.76/5.6)^3.5 2.8/2.4 bound (p_t2/p)/M^2 for M >= 1; the
+    relation is monotonic, so Newton reaches round-off in a few steps.
+
+    """
+    ratio_array = np.asarray(ratio, dtype="float64")
+    shape = ratio_array.shape
+    ratio_array = np.atleast_1d(ratio_array)
+    with np.errstate(invalid="ignore"):
+        mach = np.sqrt(5.0 * (ratio_array ** (1.0 / 3.5) - 1.0))
+    r_sonic = 1.2**3.5
+    sup = ratio_array > r_sonic
+    if np.any(sup):
+        rs = ratio_array[sup]
+        c_inf = (5.76 / 5.6) ** 3.5 * 2.8 / 2.4
+        lo = np.sqrt(rs / r_sonic)
+        hi = np.sqrt(rs / c_inf)
+        m = 0.5 * (lo + hi)
+        target = np.log(rs)
+        finite = np.isfinite(rs)
+        for _ in range(50):
+            m2 = m**2
+            f = 3.5 * np.log(5.76 * m2 / (5.6 * m2 - 0.8)) + np.log((2.8 * m2 - 0.4) / 2.4) - target
+            dfdm = 3.5 * (2.0 / m - 11.2 * m / (5.6 * m2 - 0.8)) + 5.6 * m / (2.8 * m2 - 0.4)
+            step = np.where(finite, f / dfdm, 0.0)
+            m = np.minimum(np.maximum(m - step, lo), hi)
+            if np.all(np.abs(step) <= 8.0 * np.spacing(m)):
+                break
+        m[~finite] = np.inf
+        mach[sup] = m
+    mach = mach.reshape(shape)
+    return float(mach) if mach.ndim == 0 else mach
+
+
 def atm_calibrated_airspeed(
     alt: float | np.ndarray,
     mach: float | np.ndarray,
@@ -787,6 +879,13 @@ def atm_calibrated_airspeed(
     cas : float | np.ndarray
         Calibrated airspeed in cas_units
 
+    Notes
+    -----
+    qc = p (p_t2/p(M) - 1); CAS = a0 M_pitot(qc/p0 + 1), with the
+    isentropic pitot relation for M <= 1 and the Rayleigh normal-shock
+    pitot formula above (see pitot_pressure_ratio); the inversion uses the
+    same relation, so CAS > a0 is also on the normal-shock branch.
+
     https://aerotoolbox.com/airspeed-conversions/
     """
     z = convert_altitude(alt, alt_units, "ft")
@@ -805,10 +904,8 @@ def atm_calibrated_airspeed(
     # veas_units2 = convert_velocity(veas, 'ft/s', cas_units)
 
     a0 = atm_speed_of_sound(0.0, velocity_units=cas_units)
-    qc = p * ((1 + 0.2 * mach**2) ** 3.5 - 1)  # good?
-    # mach2 = np.sqrt(5 * ((qc/p+1)**(1/3.5) - 1))  # good?
-
-    mach_comp = np.sqrt(5 * ((qc / p0 + 1) ** (1 / 3.5) - 1))
+    qc = p * (pitot_pressure_ratio(mach) - 1)
+    mach_comp = mach_from_pitot_pressure_ratio(qc / p0 + 1)
     vcas = a0 * mach_comp  # cas_units b/c a0
 
     # tas = a * mach
@@ -838,14 +935,12 @@ def get_mach_for_alt_cas(
     alt : float
         Altitude in alt_units
 
-    cas = a0 * mach_comp
-    mach_comp = vcas/a0
+    Notes
+    -----
+    Inverse of atm_calibrated_airspeed (same pitot relation, including the
+    normal shock above Mach 1)::
 
-    mach_comp = np.sqrt(5 * ((qc/p0+1)**(1/3.5) - 1))
-    qc = p0 * ((1 + 0.2*mach_comp**2)**3.5 - 1)
-
-    qc = p * ((1 + 0.2*mach**2)**3.5 - 1)
-    mach = sqrt(5 * ((qc/p+1)**(1/3.5) - 1))
+        qc = p0 (p_t2/p(CAS/a0) - 1) = p (p_t2/p(M) - 1)
     """
     z = convert_altitude(alt, alt_units, "ft")
     p0 = atm_pressure(0.0)  # psf
@@ -853,8 +948,8 @@ def get_mach_for_alt_cas(
     a0 = atm_speed_of_sound(0.0, velocity_units=cas_units)
 
     mach_comp = vcas / a0
-    qc = p0 * ((1 + 0.2 * mach_comp**2) ** 3.5 - 1)
-    mach = np.sqrt(5 * ((qc / p + 1) ** (1 / 3.5) - 1))
+    qc = p0 * (pitot_pressure_ratio(mach_comp) - 1)
+    mach = mach_from_pitot_pressure_ratio(qc / p + 1)
     return mach
 
 
@@ -890,12 +985,14 @@ def get_alt_mach_for_eas_cas(
     mach : float
         the Mach number
 
-    EAS sets the dynamic pressure and CAS sets the impact pressure:
+    EAS sets the dynamic pressure and CAS sets the impact pressure (same
+    pitot relation as atm_calibrated_airspeed, normal shock above Mach 1):
         q  = 1/2 * rho0 * eas^2 = gamma/2 * p * M^2
-        qc = p0 * ((1 + 0.2*(cas/a0)^2)^3.5 - 1) = p * ((1 + 0.2*M^2)^3.5 - 1)
+        qc = p0 * (p_t2/p(cas/a0) - 1) = p * (p_t2/p(M) - 1)
     Their ratio only depends on Mach, so
-        qc/q = ((1 + 0.2*M^2)^3.5 - 1) / (0.7*M^2)
-    is solved for M (it increases monotonically from 1 at M=0), then
+        qc/q = (p_t2/p(M) - 1) / (0.7*M^2)
+    is solved for M (it increases monotonically from 1 at M=0 to
+    (5.76/5.6)^3.5 (2.8/2.4) / 0.7 = 1.8394 as M -> infinity), then
         p = q / (0.7*M^2) -> alt
 
     .. note ::
@@ -914,7 +1011,7 @@ def get_alt_mach_for_eas_cas(
     a0 = atm_speed_of_sound(0.0)  # ft/s
 
     q = 0.7 * p0 * (eas / a0) ** 2
-    qc = p0 * ((1.0 + 0.2 * (cas / a0) ** 2) ** 3.5 - 1.0)
+    qc = p0 * (pitot_pressure_ratio(cas / a0) - 1.0)
     ratio = qc / q
     if ratio < 1.0:
         raise ValueError(
@@ -923,9 +1020,16 @@ def get_alt_mach_for_eas_cas(
             f"must be >= dynamic pressure q={q:g} psf"
         )
 
+    ratio_max = (5.76 / 5.6) ** 3.5 * (2.8 / 2.4) / 0.7  # M -> infinity
+    if ratio >= ratio_max:
+        raise ValueError(
+            f"cas={calibrated_airspeed} {cas_units} is too large for "
+            f"eas={equivalent_airspeed} {eas_units}; qc/q={ratio:g} must be < {ratio_max:.6f}"
+        )
+
     def ratio_func(mach: float) -> float:
         msq = mach**2
-        return ((1.0 + 0.2 * msq) ** 3.5 - 1.0) / (0.7 * msq)
+        return (pitot_pressure_ratio(mach) - 1.0) / (0.7 * msq)
 
     # bracket, then bisect (ratio_func is monotonic)
     mach_low = 0.0
