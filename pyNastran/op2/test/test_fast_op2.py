@@ -181,6 +181,36 @@ class TestFastOP2(unittest.TestCase):
                 np.testing.assert_array_equal(nodes, [7, 8])
                 self.assertAlmostEqual(vals[0, 2], 0.1, places=5)
 
+    def test_64bit_op2_support(self):
+        """Verify support for 64-bit OP2 binary files (PARAM,OP2FMT,64)."""
+        d173_path = PKG_PATH.parent / "models" / "msc" / "64_bit" / "d173.op2"
+        if d173_path.exists():
+            with FastOP2(d173_path) as op2:
+                self.assertEqual(op2.word_size, 8)
+                self.assertIn("OUGV1", op2)
+                self.assertIn("64-bit", repr(op2))
+
+                disps = op2["OUGV1"]
+                self.assertIn(1, disps)
+                self.assertIn(2, disps)
+                nodes, vals = disps[1]
+                self.assertEqual(len(nodes), 172)
+                self.assertEqual(vals.shape, (172, 6))
+
+        sdr11_path = PKG_PATH.parent / "models" / "other" / "sdr11se_s2dclg.op2"
+        if sdr11_path.exists():
+            with FastOP2(sdr11_path) as op2:
+                self.assertEqual(op2.word_size, 8)
+                self.assertIn("BHH", op2)
+                self.assertIn("KHH", op2)
+
+                bhh = op2["BHH"]
+                self.assertEqual(bhh.shape, (13, 13))
+                self.assertEqual(bhh.dtype, np.float64)
+
+                khh = op2["KHH"]
+                self.assertEqual(khh.shape, (13, 13))
+
     def test_errors(self):
         """Verify expected exceptions for missing files and missing blocks."""
         with self.assertRaises(FileNotFoundError):

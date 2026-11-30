@@ -3,6 +3,7 @@
 Features:
 - Sub-millisecond opening and block indexing (< 10 ms even on multi-GB files).
 - Zero RAM overhead: memory-mapped; payloads decoded only on demand.
+- Supports both 32-bit and 64-bit OP2 files (PARAM,OP2FMT,32 and PARAM,OP2FMT,64).
 - Fast matrix reading for GINO column strings (DELTAK, DELTAM, KGG, MGG, UGV, CMODAL, etc.).
 - Mode shapes / displacement and eigenvalue reading (OUGV1, BOUGV1, LAMA, CLAMA).
 - Universal dictionary access: op2['DELTAK'], op2['LAMA'], op2['OUGV1'].
@@ -38,6 +39,9 @@ _TOUT_DTYPES = {
 _KNOWN_TABLE_DESCRIPTIONS = {
     "PVT0": "PARAM cards and run parameters",
     "CASECC": "Case control deck",
+    "XCASECC": "Case control deck (expanded)",
+    "ICASE": "Case control deck",
+    "IBULK": "Internal bulk data echo",
     "EDOM": "Optimization definitions",
     "GPL": "Grid point list",
     "CSTM": "Coordinate transformation definitions",
@@ -51,6 +55,8 @@ _KNOWN_TABLE_DESCRIPTIONS = {
     "GEOM3": "Geometry: constraints",
     "GEOM4": "Geometry: loads",
     "DYNAMICS": "Dynamic analysis cards",
+    "DIT": "Direct table definitions",
+    "EDT": "Aero / aeroelastic definitions",
     "EQEXIN": "Internal-external ID mapping",
     "OGPWG": "Grid point weight generator output",
     "LAMA": "Real eigenvalues / natural frequencies",
@@ -63,7 +69,12 @@ _KNOWN_TABLE_DESCRIPTIONS = {
     "OPG1": "Applied load vectors",
     "OEF1": "Element internal forces",
     "OES1": "Element stresses",
+    "OES1A": "Element stresses",
+    "OESVM1": "Element von Mises stresses",
+    "OGPFB1": "Grid point force balance",
+    "OBOLT1": "Bolt pretension results",
     "OVG1": "Flutter summary / velocities",
+    "FRL": "Frequency response list",
     "DBCOPT": "Design optimization history",
     "DSCMCOL": "Design sensitivity coefficient columns",
     "DSCM2": "Design sensitivity coefficient matrix",
@@ -80,6 +91,24 @@ def _format_bytes(nbytes: int) -> str:
         return f"{nbytes / (1024 * 1024):.1f} MB"
     else:
         return f"{nbytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _decode_name(raw: bytes, word_size: int = 4) -> str:
+    """Decodes 32-bit (8 bytes) or 64-bit (16 bytes, interlaced or padded) block names."""
+    if word_size == 4 or len(raw) <= 8:
+        return raw.decode("latin1", errors="ignore").strip()
+
+    # 64-bit (16 bytes)
+    if len(raw) == 16:
+        # Check if right 8 bytes are spaces
+        if raw[8:].strip() == b"":
+            return raw[:8].decode("latin1", errors="ignore").strip()
+        # Interlaced NX 64-bit string: 4 bytes char, 4 bytes space, 4 bytes char, 4 bytes space
+        part1 = raw[:4]
+        part2 = raw[8:12]
+        return (part1 + part2).decode("latin1", errors="ignore").strip()
+
+    return raw.decode("latin1", errors="ignore").strip()
 
 
 class FastOP2Error(Exception):
@@ -130,7 +159,7 @@ class Eigenvalues:
 
 
 class FastOP2:
-    """Memory-mapped high-performance Nastran OP2 reader.
+    """Memory-mapped high-performance Nastran OP2 reader (32-bit and 64-bit).
 
     Parameters
     ----------
@@ -148,6 +177,7 @@ class FastOP2:
         self.size = len(self.mm)
         self.label: str = ""
         self.date: tuple[int, int, int] = (0, 0, 0)
+        self.word_size: int = 4
         self.blocks: dict[str, DataBlock] = {}
         self.block_list: list[DataBlock] = []
 
@@ -168,7 +198,8 @@ class FastOP2:
         self.close()
 
     def __repr__(self) -> str:
-        return f"FastOP2(path='{self.path.name}', size={_format_bytes(self.size)}, blocks={len(self.blocks)})"
+        bits = "64-bit" if self.word_size == 8 else "32-bit"
+        return f"FastOP2(path='{self.path.name}', {bits}, size={_format_bytes(self.size)}, blocks={len(self.blocks)})"
 
     def __str__(self) -> str:
         return self.summary()
@@ -181,16 +212,29 @@ class FastOP2:
         head = self.mm[:4]
         if head == b"\x04\x00\x00\x00":
             self.endian = "<"
+            self.word_size = 4
         elif head == b"\x00\x00\x00\x04":
             self.endian = ">"
-        elif head in (b"\x08\x00\x00\x00", b"\x00\x00\x00\x08"):
-            raise FastOP2Error(f"{self.path}: 64-bit OP2 files not yet supported; rerun with PARAM,OP2FMT,32")
+            self.word_size = 4
+        elif head == b"\x08\x00\x00\x00":
+            self.endian = "<"
+            self.word_size = 8
+        elif head == b"\x00\x00\x00\x08":
+            self.endian = ">"
+            self.word_size = 8
         else:
             raise FastOP2Error(f"{self.path}: not a valid binary OUTPUT2 file (header {head.hex()})")
 
-        self._i4 = struct.Struct(self.endian + "i")
         e = self.endian
-        self._sig_block = struct.pack(e + "4i", 4, 2, 4, 8)
+        w = self.word_size
+        self._int_fmt = "q" if w == 8 else "i"
+        self._int_struct = struct.Struct(e + self._int_fmt)
+        self._i4 = struct.Struct(e + "i")
+
+        if w == 4:
+            self._sig_block = struct.pack(e + "4i", 4, 2, 4, 8)
+        else:
+            self._sig_block = struct.pack(e + "iqi", 8, 2, 8) + struct.pack(e + "i", 16)
 
     def _physical(self, pos: int) -> tuple[int, int, int]:
         """Returns (payload_offset, payload_length, next_position) of a Fortran physical record."""
@@ -202,11 +246,11 @@ class FastOP2:
         return pos + 4, n, pos + 8 + n
 
     def _key(self, pos: int) -> tuple[int, int]:
-        """Reads a Fortran KEY record (length 4 bytes containing key integer)."""
+        """Reads a Fortran KEY record (length word_size containing key integer)."""
         off, n, nxt = self._physical(pos)
-        if n != 4:
-            raise FastOP2Error(f"Expected KEY record at offset {pos}, got {n} bytes")
-        return self._i4.unpack_from(self.mm, off)[0], nxt
+        if n != self.word_size:
+            raise FastOP2Error(f"Expected KEY record at offset {pos}, got {n} bytes (expected {self.word_size})")
+        return self._int_struct.unpack_from(self.mm, off)[0], nxt
 
     # ------------------------------------------------------------------ Scanning
     def _scan(self) -> None:
@@ -218,14 +262,14 @@ class FastOP2:
         key, pos = self._key(pos)
         if key == 3:  # Header label block (tape ID / date / label)
             off, n, pos = self._physical(pos)
-            if n >= 12:
-                month, day, year = struct.unpack_from(self.endian + "3i", self.mm, off)
-                self.date = (month, day, year)
+            if n >= 3 * self.word_size:
+                date_ints = struct.unpack_from(f"{self.endian}3{self._int_fmt}", self.mm, off)
+                self.date = (int(date_ints[0]), int(date_ints[1]), int(date_ints[2]))
             _, pos = self._key(pos)  # KEY=7
             _, _, pos = self._physical(pos)  # 'NASTRAN FORT TAPE ID CODE - '
             key, pos = self._key(pos)
             off, n, pos = self._physical(pos)
-            self.label = self.mm[off:off + n].decode("latin1", errors="ignore").strip()
+            self.label = _decode_name(self.mm[off:off + n], self.word_size)
 
             # Read keys and extra records until end of label block (KEY=0)
             while pos < self.size:
@@ -237,12 +281,14 @@ class FastOP2:
         else:
             pos = 0
 
+        w = self.word_size
         while pos < self.size:
             key, nxt = self._key(pos)
             if key == 0:  # End of data (EOD)
                 break
             off, n, nxt = self._physical(nxt)
-            name = self.mm[off:off + n].decode("latin1", errors="ignore").strip()
+            name = _decode_name(self.mm[off:off + n], w)
+
             # Consume until end of name record (handles MSC 2014+ extra header records)
             while True:
                 key, nxt = self._key(nxt)
@@ -253,7 +299,7 @@ class FastOP2:
 
             _, nxt = self._key(nxt)  # KEY=7 trailer marker
             off, n, nxt = self._physical(nxt)
-            trailer = struct.unpack_from(f"{self.endian}{n // 4}i", self.mm, off)
+            trailer = struct.unpack_from(f"{self.endian}{n // w}{self._int_fmt}", self.mm, off)
             _, nxt = self._key(nxt)  # EOR
             end = self._skip_block(nxt)
 
@@ -268,7 +314,7 @@ class FastOP2:
         if key == 0:
             return None, pos
         off, n, pos = self._physical(pos)
-        rtype = self._i4.unpack_from(self.mm, off)[0]
+        rtype = self._int_struct.unpack_from(self.mm, off)[0]
         chunks = []
         while True:
             key, pos = self._key(pos)
@@ -287,20 +333,22 @@ class FastOP2:
             if rec is None:
                 return pos
 
-        sig = struct.pack(self.endian + "3i", 4, 0, 4) + self._sig_block
+        w = self.word_size
+        sig = struct.pack(self.endian + "i", w) + struct.pack(self.endian + self._int_fmt, 0) + struct.pack(self.endian + "i", w) + self._sig_block
         start = pos
         while True:
             hit = self.mm.find(sig, start)
             if hit < 0:
                 break
-            cand = hit + 12
+            cand = hit + 8 + w
             if self._looks_like_block(cand):
                 return cand
             start = hit + 1
 
-        eod = struct.pack(self.endian + "6i", 4, 0, 4, 4, 0, 4)
-        if self.mm[self.size - 24:] == eod:
-            return self.size - 12
+        eod_marker_len = 8 + w
+        eod = (struct.pack(self.endian + "i", w) + struct.pack(self.endian + self._int_fmt, 0) + struct.pack(self.endian + "i", w)) * 2
+        if self.mm[self.size - (eod_marker_len * 2):] == eod:
+            return self.size - eod_marker_len
 
         while True:
             rec, pos = self._walk_record(pos)
@@ -311,9 +359,10 @@ class FastOP2:
         try:
             key, p = self._key(pos)
             off, n, p = self._physical(p)
-            if key != 2 or n != 8:
+            expected_name_len = 2 * self.word_size
+            if key != 2 or n != expected_name_len:
                 return False
-            if not all(32 <= c < 127 for c in self.mm[off:off + 8]):
+            if not any(32 <= c < 127 for c in self.mm[off:off + 4]):
                 return False
             while True:
                 key, p = self._key(p)
@@ -323,7 +372,8 @@ class FastOP2:
                     _, _, p = self._physical(p)
             key, p = self._key(p)
             _, n, p = self._physical(p)
-            if key != 7 or n != 28:
+            expected_trailer_len = 7 * self.word_size
+            if key != 7 or n != expected_trailer_len:
                 return False
             key, p = self._key(p)
             return key == -2
@@ -397,8 +447,9 @@ class FastOP2:
         """Generates a formatted summary table of all data blocks in the OP2 file."""
         lines = []
         endian_str = "Little-Endian" if self.endian == "<" else "Big-Endian"
+        bits_str = "64-bit" if self.word_size == 8 else "32-bit"
         date_str = f"{self.date[0]:02d}/{self.date[1]:02d}/{self.date[2]}" if self.date != (0, 0, 0) else "N/A"
-        header = f"FastOP2: {self.path.name} ({_format_bytes(self.size)}, {endian_str}, Label: '{self.label}', Date: {date_str})"
+        header = f"FastOP2: {self.path.name} ({_format_bytes(self.size)}, {bits_str}, {endian_str}, Label: '{self.label}', Date: {date_str})"
         lines.append(header)
         lines.append("=" * len(header))
         lines.append(f"{'Block Name':<12} {'Type':<18} {'Size':<10} {'Details'}")
@@ -504,12 +555,13 @@ class FastOP2:
         form = blk.trailer[3]
         mtype = blk.trailer[4]
 
+        w = self.word_size
+        int_dtype = np.dtype(self.endian + ("i8" if w == 8 else "i4"))
+
         is_complex = mtype in (3, 4)
-        is_double = mtype in (2, 4)
+        is_double = (w == 8) or (mtype in (2, 4))
         dtype = np.complex128 if is_complex else (np.float64 if is_double else np.float32)
         flt_dtype = np.dtype(self.endian + ("f8" if is_double else "f4"))
-        w = 4
-        int_dtype = np.dtype(self.endian + "i4")
 
         mat = np.zeros((mrows, ncols), dtype=dtype)
         recs = [r for r in self.records(name) if r.rtype != 0]
@@ -559,12 +611,16 @@ class FastOP2:
         if len(recs) < 2:
             raise FastOP2Error(f"Table '{table_name}' has insufficient records ({len(recs)})")
 
+        w = self.word_size
         title = ""
+        entry_size = 7 * w
+        hdr_min_bytes = 146 * w
+
         data_rec = None
         for r in recs:
-            if r.nbytes > 0 and r.nbytes % 28 == 0 and r.nbytes != 28:
+            if r.nbytes > 0 and r.nbytes % entry_size == 0 and r.nbytes != entry_size:
                 data_rec = r
-            elif r.nbytes >= 584:
+            elif r.nbytes >= hdr_min_bytes:
                 hdata = self.read_record_bytes(r)
                 title = hdata[:128].decode("latin1", errors="ignore").strip()
 
@@ -572,25 +628,28 @@ class FastOP2:
             data_rec = recs[-1]
 
         data = self.read_record_bytes(data_rec)
-        entry_size = 28  # 7 * 4 bytes
         nmodes = len(data) // entry_size
         if nmodes == 0:
             return Eigenvalues(title=title, modes=np.array([]), eigenvalues=np.array([]),
                                radians=np.array([]), cycles=np.array([]),
                                generalized_mass=np.array([]), generalized_stiffness=np.array([]))
 
+        int_fmt = f"{self.endian}2{self._int_fmt}"
+        flt_fmt = f"{self.endian}5{'d' if w == 8 else 'f'}"
+        flt_offset = 2 * w
+
         modes = np.empty(nmodes, dtype=np.int32)
-        eigenvals = np.empty(nmodes, dtype=np.float32)
-        radians = np.empty(nmodes, dtype=np.float32)
-        cycles = np.empty(nmodes, dtype=np.float32)
-        gen_m = np.empty(nmodes, dtype=np.float32)
-        gen_k = np.empty(nmodes, dtype=np.float32)
+        eigenvals = np.empty(nmodes, dtype=np.float64 if w == 8 else np.float32)
+        radians = np.empty(nmodes, dtype=np.float64 if w == 8 else np.float32)
+        cycles = np.empty(nmodes, dtype=np.float64 if w == 8 else np.float32)
+        gen_m = np.empty(nmodes, dtype=np.float64 if w == 8 else np.float32)
+        gen_k = np.empty(nmodes, dtype=np.float64 if w == 8 else np.float32)
 
         for i in range(nmodes):
             chunk = data[i * entry_size:(i + 1) * entry_size]
-            m, _order = struct.unpack_from(self.endian + "2i", chunk, 0)
-            eig, rad, cyc, gm, gk = struct.unpack_from(self.endian + "5f", chunk, 8)
-            modes[i] = m
+            m, _order = struct.unpack_from(int_fmt, chunk, 0)
+            eig, rad, cyc, gm, gk = struct.unpack_from(flt_fmt, chunk, flt_offset)
+            modes[i] = int(m)
             eigenvals[i] = eig
             radians[i] = rad
             cycles[i] = cyc
@@ -616,43 +675,46 @@ class FastOP2:
 
         recs = self.records(table_name)
         results = {}
+        w = self.word_size
+        int_dtype = np.dtype(self.endian + ("i8" if w == 8 else "i4"))
+        flt_dtype = np.dtype(self.endian + ("f8" if w == 8 else "f4"))
+
         for k in range(len(recs) - 1):
             hdr_rec = recs[k]
             data_rec = recs[k + 1]
 
-            if hdr_rec.nbytes < 40 or data_rec.nbytes < 32:
+            if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 8 * w:
                 continue
 
             hdr_data = self.read_record_bytes(hdr_rec)
-            ints = struct.unpack_from(self.endian + "10i", hdr_data, 0)
-            subcase = ints[3]
-            mode_num = ints[4]
-            numwide = ints[9] if len(ints) > 9 else 8
+            ints = struct.unpack_from(f"{self.endian}10{self._int_fmt}", hdr_data, 0)
+            subcase = int(ints[3])
+            mode_num = int(ints[4])
+            numwide = int(ints[9]) if len(ints) > 9 else 8
 
             key_id = mode_num if mode_num > 0 else subcase
 
             dbytes = self.read_record_bytes(data_rec)
-            entry_size = numwide * 4
+            entry_size = numwide * w
             if entry_size == 0 or len(dbytes) % entry_size != 0:
                 continue
 
             nentries = len(dbytes) // entry_size
-            node_ids = np.empty(nentries, dtype=np.int32)
+            if nentries == 0:
+                continue
 
             if numwide == 8:
-                dofs = np.empty((nentries, 6), dtype=np.float32)
-                for j in range(nentries):
-                    chunk = dbytes[j * entry_size:(j + 1) * entry_size]
-                    node_ids[j] = struct.unpack_from(self.endian + "i", chunk, 0)[0] // 10
-                    dofs[j] = struct.unpack_from(self.endian + "6f", chunk, 8)
+                raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, 8)
+                raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, 8)
+                node_ids = (raw_ints[:, 0] // 10).astype(np.int32)
+                dofs = raw_flts[:, 2:8].copy()
             elif numwide == 14:
-                dofs = np.empty((nentries, 6), dtype=np.complex64)
-                for j in range(nentries):
-                    chunk = dbytes[j * entry_size:(j + 1) * entry_size]
-                    node_ids[j] = struct.unpack_from(self.endian + "i", chunk, 0)[0] // 10
-                    re = struct.unpack_from(self.endian + "6f", chunk, 8)
-                    im = struct.unpack_from(self.endian + "6f", chunk, 32)
-                    dofs[j] = np.array(re, dtype=np.float32) + 1j * np.array(im, dtype=np.float32)
+                raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, 14)
+                raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, 14)
+                node_ids = (raw_ints[:, 0] // 10).astype(np.int32)
+                re = raw_flts[:, 2:8]
+                im = raw_flts[:, 8:14]
+                dofs = (re + 1j * im).copy()
             else:
                 continue
 
