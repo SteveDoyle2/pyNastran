@@ -631,7 +631,7 @@ class Op2Codes:
         return False
 
     def is_sort1_new(self) -> bool: # pragma: no cover
-        #is_sort1_table = self.is_sort1
+        from pyNastran.op2.result_objects.op2_objects import SORT1_TABLES, SORT2_TABLES
         table_name = self.table_name_str
         if table_name in SORT1_TABLES:
             is_sort1_table = True

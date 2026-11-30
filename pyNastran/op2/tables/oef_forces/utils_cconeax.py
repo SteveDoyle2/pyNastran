@@ -1,6 +1,6 @@
 from __future__ import annotations
 from struct import Struct
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.op2_reader import mapfmt

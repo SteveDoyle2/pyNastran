@@ -57,7 +57,7 @@ class AppliedLoadsVectorArray(ScalarObject):
     def add_sort1(self, node_id, eid, source, v1, v2, v3, v4, v5, v6):
         """unvectorized method for adding SORT1 transient data"""
         assert self.sort_method == 1, self
-        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        assert isinstance(eid, integer_types) and eid > 0, 'eid=%s' % eid
         msg = "node_id=%s v1=%s v2=%s v3=%s" % (node_id, v1, v2, v3)
         assert 0 < node_id < 1000000000, msg
         #assert nodeID not in self.forces
@@ -71,7 +71,7 @@ class RealAppliedLoadsVectorArray(AppliedLoadsVectorArray):
         AppliedLoadsVectorArray.__init__(self, data_code, isubcase, dt)
 
     def data_type(self) -> str:
-        raise 'float32'
+        return 'float32'
 
     def write_f06(self, f06_file, header=None, page_stamp='PAGE %s',
                   page_num: int=1, is_mag_phase: bool=False, is_sort1: bool=True):

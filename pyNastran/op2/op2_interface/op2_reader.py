@@ -2228,7 +2228,6 @@ class OP2Reader:
 
     def read_meff(self):
         """reads the MEFF table"""
-        asdf
         op2: OP2 = self.op2
         op2.table_name = self._read_table_name(rewind=False)
         op2.log.debug('table_name = %r' % op2.table_name)

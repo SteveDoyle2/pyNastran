@@ -521,7 +521,7 @@ def cast_string(h5_result_attr, encoding: str) -> Optional[str]:
         #raise NotImplementedError(f'dtype={h5_result_attr.dtype}; out_lst={out_lst!r}')
     else:  # pragma: no cover
         out = np.array(h5_result_attr)
-        raise NotImplementedError(f'dtype={h5_result_attr.dtype}; out_bytes={out_bytes!r}')
+        raise NotImplementedError(f'dtype={h5_result_attr.dtype}; out={out!r}')
 
     if isinstance(out, str):
         return out
