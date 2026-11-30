@@ -1651,7 +1651,8 @@ def read_op2(op2_filename: Optional[PathLike]=None,
              build_dataframe: Optional[bool]=False,
              skip_undefined_matrices: bool=True,
              mode: Optional[str]=None,
-             encoding: Optional[str]=None) -> OP2 | OP2Geom:
+             encoding: Optional[str]=None,
+             fast: bool=False) -> Any:
     """
     Creates the OP2 object without calling the OP2 class.
 
@@ -1705,6 +1706,10 @@ def read_op2(op2_filename: Optional[PathLike]=None,
         check_path(op2_filename, name='op2_filename')
     assert isinstance(load_geometry, bool), load_geometry
     assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
+
+    if fast:
+        from pyNastran.op2.fast_op2 import FastOP2
+        return FastOP2(op2_filename)
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom

@@ -1,0 +1,197 @@
+"""Unit tests for FastOP2 memory-mapped OP2 reader."""
+import unittest
+from pathlib import Path
+import numpy as np
+
+from pyNastran.op2 import FastOP2, read_op2
+from pyNastran.op2.result_objects.matrix import Matrix
+
+PKG_PATH = Path(__file__).resolve().parent.parent.parent
+
+
+class TestFastOP2(unittest.TestCase):
+    """Test suite for FastOP2 mmap reader."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gpsc1_op2 = PKG_PATH / "op2" / "test" / "matrices" / "gpsc1.op2"
+        cls.legacy_model = read_op2(cls.gpsc1_op2, debug=False)
+
+    def test_open_and_scan(self):
+        """Test sub-millisecond block scanning and metadata extraction."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            self.assertIn("DELTAK", op2)
+            self.assertIn("DELTAM", op2)
+            self.assertIn("LAMA", op2)
+            self.assertIn("OUGV1", op2)
+            self.assertNotIn("NONEXISTENT_BLOCK", op2)
+
+            self.assertEqual(op2.label, "NX8.0")
+            self.assertEqual(op2.date, (3, 2, 11))
+            self.assertGreater(len(op2.block_names), 10)
+
+    def test_read_matrices(self):
+        """Verify numerical accuracy of GINO column-string matrix parsing."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            # 1. DELTAK (17x221, float64, rectangular)
+            deltak = op2.read_matrix("DELTAK")
+            self.assertEqual(deltak.shape, (17, 221))
+            self.assertEqual(deltak.dtype, np.float64)
+
+            leg_deltak = self.legacy_model.matrices["DELTAK"].data
+            if hasattr(leg_deltak, "toarray"):
+                leg_deltak = leg_deltak.toarray()
+            np.testing.assert_allclose(deltak, leg_deltak)
+
+            # 2. DELTAM (17x221, float64, rectangular)
+            deltam = op2.read_matrix("DELTAM")
+            self.assertEqual(deltam.shape, (17, 221))
+            leg_deltam = self.legacy_model.matrices["DELTAM"].data
+            if hasattr(leg_deltam, "toarray"):
+                leg_deltam = leg_deltam.toarray()
+            np.testing.assert_allclose(deltam, leg_deltam)
+
+            # 3. DELTAM0 (6x78, float64)
+            deltam0 = op2.read_matrix("DELTAM0")
+            self.assertEqual(deltam0.shape, (6, 78))
+            leg_deltam0 = self.legacy_model.matrices["DELTAM0"].data
+            if hasattr(leg_deltam0, "toarray"):
+                leg_deltam0 = leg_deltam0.toarray()
+            np.testing.assert_allclose(deltam0, leg_deltam0)
+
+            # 4. RBM0 (6x6, float64, symmetric)
+            rbm0 = op2.read_matrix("RBM0")
+            self.assertEqual(rbm0.shape, (6, 6))
+            leg_rbm0 = self.legacy_model.matrices["RBM0"].data
+            if hasattr(leg_rbm0, "toarray"):
+                leg_rbm0 = leg_rbm0.toarray()
+            np.testing.assert_allclose(rbm0, leg_rbm0)
+
+    def test_to_pyNastran_matrix(self):
+        """Verify conversion to pyNastran Matrix object."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            mat = op2.to_pyNastran_matrix("DELTAK")
+            self.assertIsInstance(mat, Matrix)
+            self.assertEqual(mat.name, "DELTAK")
+            self.assertEqual(mat.shape, (17, 221))
+            self.assertEqual(mat.form, 2)
+
+    def test_read_eigenvalues(self):
+        """Verify LAMA real eigenvalue table parsing against pyNastran."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            lama = op2.read_eigenvalues("LAMA")
+            self.assertEqual(len(lama.modes), 17)
+            self.assertEqual(list(lama.modes), list(range(1, 18)))
+
+            leg_eig = list(self.legacy_model.eigenvalues.values())[0]
+            np.testing.assert_array_equal(lama.modes, leg_eig.mode)
+            np.testing.assert_allclose(lama.eigenvalues, leg_eig.eigenvalues, rtol=1e-5)
+            np.testing.assert_allclose(lama.cycles, leg_eig.cycles, rtol=1e-5)
+            np.testing.assert_allclose(lama.radians, leg_eig.radians, rtol=1e-5)
+
+    def test_read_displacements_eigenvectors(self):
+        """Verify mode shape / displacement vector extraction from OUGV1."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            disps = op2.read_displacements("OUGV1")
+            self.assertEqual(len(disps), 17)
+
+            leg_eigs = self.legacy_model.eigenvectors[1]
+            leg_nodes = leg_eigs.node_gridtype[:, 0]
+
+            for mode_id in [1, 5, 10, 17]:
+                nodes, dofs = disps[mode_id]
+                np.testing.assert_array_equal(nodes, leg_nodes)
+                # Mode index is mode_id - 1
+                np.testing.assert_allclose(dofs, leg_eigs.data[mode_id - 1], rtol=1e-5)
+
+    def test_read_op2_fast_kwarg(self):
+        """Verify read_op2(..., fast=True) returns FastOP2 instance."""
+        op2 = read_op2(self.gpsc1_op2, fast=True)
+        self.assertIsInstance(op2, FastOP2)
+        try:
+            self.assertIn("DELTAK", op2)
+            mat = op2.read_matrix("DELTAK")
+            self.assertEqual(mat.shape, (17, 221))
+        finally:
+            op2.close()
+
+    def test_summary_and_block_info(self):
+        """Test summary printing and block metadata extraction."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            summary = op2.summary()
+            self.assertIn("DELTAK", summary)
+            self.assertIn("LAMA", summary)
+            self.assertIn("Total: 25 data blocks", summary)
+            self.assertEqual(str(op2), summary)
+            self.assertIn("FastOP2(path='gpsc1.op2'", repr(op2))
+
+            # Test block info
+            info_deltak = op2.block_info("DELTAK")
+            self.assertEqual(info_deltak["type"], "Matrix")
+            self.assertEqual(info_deltak["shape"], (17, 221))
+            self.assertEqual(info_deltak["dtype"], "float64")
+
+            info_lama = op2.block_info("LAMA")
+            self.assertEqual(info_lama["type"], "Table: Eigenvalues")
+            self.assertEqual(info_lama["modes"], 17)
+
+    def test_dict_interface(self):
+        """Test universal dictionary-style access (op2['DELTAK'], op2['LAMA'], etc.)."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            self.assertEqual(len(op2), 25)
+            self.assertEqual(len(op2.keys()), 25)
+            self.assertIn("DELTAK", list(op2))
+
+            # 1. Matrix access via op2[...]
+            deltak = op2["DELTAK"]
+            self.assertIsInstance(deltak, np.ndarray)
+            self.assertEqual(deltak.shape, (17, 221))
+
+            # 2. Eigenvalues access via op2[...]
+            lama = op2["LAMA"]
+            self.assertEqual(len(lama.modes), 17)
+
+            # 3. Displacements access via op2[...]
+            ougv1 = op2["OUGV1"]
+            self.assertIsInstance(ougv1, dict)
+            self.assertEqual(len(ougv1), 17)
+
+            # 4. Fallback records access
+            geom1_recs = op2["GEOM1"]
+            self.assertIsInstance(geom1_recs, list)
+            self.assertGreater(len(geom1_recs), 0)
+
+            # 5. .get() method
+            self.assertIsNone(op2.get("NONEXISTENT"))
+            self.assertEqual(op2.get("NONEXISTENT", 42), 42)
+
+    def test_msc_2014_header(self):
+        """Verify support for MSC 2014+ extended header label and data blocks."""
+        msc_op2 = PKG_PATH.parent / "models" / "bugs" / "msc_2014" / "sdof_crod_2014.op2"
+        if msc_op2.exists():
+            with FastOP2(msc_op2) as op2:
+                self.assertIn("GEOM1", op2)
+                self.assertIn("OUG1", op2)
+                self.assertGreater(len(op2.block_names), 5)
+                # Verify reading displacements from 2014+ format
+                disps = op2["OUG1"]
+                self.assertIsInstance(disps, dict)
+                self.assertIn(1, disps)
+                nodes, vals = disps[1]
+                np.testing.assert_array_equal(nodes, [7, 8])
+                self.assertAlmostEqual(vals[0, 2], 0.1, places=5)
+
+    def test_errors(self):
+        """Verify expected exceptions for missing files and missing blocks."""
+        with self.assertRaises(FileNotFoundError):
+            FastOP2("/non/existent/path/file.op2")
+
+        with FastOP2(self.gpsc1_op2) as op2:
+            with self.assertRaises(KeyError):
+                op2.read_matrix("NON_EXISTENT_MATRIX")
+            with self.assertRaises(KeyError):
+                op2.read_eigenvalues("NON_EXISTENT_TABLE")
+
+
+if __name__ == "__main__":
+    unittest.main()
