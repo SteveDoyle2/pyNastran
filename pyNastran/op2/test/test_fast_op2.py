@@ -211,6 +211,57 @@ class TestFastOP2(unittest.TestCase):
                 khh = op2["KHH"]
                 self.assertEqual(khh.shape, (13, 13))
 
+    def test_complex_displacements_and_spc(self):
+        """Verify reading complex mode shapes (OUGV1) and SPC forces (OQG1)."""
+        complex_op2 = PKG_PATH.parent / "models" / "elements" / "modes_complex_elements.op2"
+        if complex_op2.exists():
+            with FastOP2(complex_op2) as op2:
+                # 1. Complex mode shapes
+                self.assertIn("OUGV1", op2)
+                disps = op2["OUGV1"]
+                self.assertIn(1, disps)
+                nodes, dofs = disps[1]
+                self.assertEqual(dofs.dtype, np.complex64)
+                self.assertEqual(len(nodes), 43)
+
+                # 2. Complex SPC forces
+                self.assertIn("OQG1", op2)
+                spc = op2["OQG1"]
+                self.assertIn(1, spc)
+                spc_nodes, spc_dofs = spc[1]
+                self.assertEqual(spc_dofs.dtype, np.complex64)
+
+                # Compare against pyNastran legacy reader
+                leg = read_op2(complex_op2, debug=False)
+                np.testing.assert_array_equal(nodes, leg.eigenvectors[1].node_gridtype[:, 0])
+                np.testing.assert_allclose(dofs, leg.eigenvectors[1].data[0], rtol=1e-5)
+                np.testing.assert_array_equal(spc_nodes, leg.spc_forces[1].node_gridtype[:, 0])
+                np.testing.assert_allclose(spc_dofs, leg.spc_forces[1].data[0], rtol=1e-5)
+
+    def test_model_sweep_representative_sample(self):
+        """Verify FastOP2 across a diverse set of solver models (NX, MSC, 32-bit, 64-bit)."""
+        sample_relpaths = [
+            "models/bugs/msc_2014/sdof_crod_2014.op2",
+            "models/elements/static_elements.op2",
+            "models/elements/time_elements.op2",
+            "models/solid_bending/solid_bending.op2",
+            "models/msc/64_bit/d173.op2",
+            "models/other/sdr11se_s2dclg.op2",
+            "models/aero/bah_plane/bah_plane.op2",
+            "models/sol200/model_200.op2",
+        ]
+        for rel in sample_relpaths:
+            path = PKG_PATH.parent / rel
+            if path.exists():
+                with FastOP2(path) as op2:
+                    self.assertGreater(len(op2), 0)
+                    summary = op2.summary()
+                    self.assertIn("FastOP2:", summary)
+                    # Test accessing at least one block via dict
+                    first_block = op2.block_list[0].name
+                    data = op2[first_block]
+                    self.assertIsNotNone(data)
+
     def test_errors(self):
         """Verify expected exceptions for missing files and missing blocks."""
         with self.assertRaises(FileNotFoundError):
