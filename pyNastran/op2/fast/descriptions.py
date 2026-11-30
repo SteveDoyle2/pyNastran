@@ -1,0 +1,149 @@
+"""Metadata descriptions and summary formatting for FastOP2."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from pyNastran.op2.fast.core import FastOP2
+
+# Form code names for Nastran GINO matrices
+FORM_NAMES: dict[int, str] = {
+    1: "square",
+    2: "rectangular",
+    6: "symmetric",
+    9: "pseudo-identity",
+}
+
+# Data type codes from Nastran trailer (tout)
+TOUT_DTYPES: dict[int, tuple[str, type]] = {
+    1: ("float32", np.float32),
+    2: ("float64", np.float64),
+    3: ("complex64", np.complex64),
+    4: ("complex128", np.complex128),
+}
+
+# Informational labels for the summary view (for display only; does not limit readable tables)
+TABLE_DESCRIPTIONS: dict[str, str] = {
+    "PVT0": "PARAM cards and run parameters",
+    "CASECC": "Case control deck",
+    "XCASECC": "Case control deck (expanded)",
+    "ICASE": "Case control deck",
+    "IBULK": "Internal bulk data echo",
+    "EDOM": "Optimization definitions",
+    "GPL": "Grid point list",
+    "CSTM": "Coordinate transformation definitions",
+    "GPDT": "Grid point coordinates",
+    "BGPDT": "Basic grid point coordinates (CID=0)",
+    "EPT": "Element property definitions",
+    "MPT": "Material property definitions",
+    "MPTS": "Material properties (superelement)",
+    "GEOM1": "Geometry: grids and coordinates",
+    "GEOM2": "Geometry: elements",
+    "GEOM3": "Geometry: constraints",
+    "GEOM4": "Geometry: loads",
+    "DYNAMICS": "Dynamic analysis cards",
+    "DIT": "Direct table definitions",
+    "EDT": "Aero / aeroelastic definitions",
+    "EQEXIN": "Internal-external ID mapping",
+    "OGPWG": "Grid point weight generator output",
+    "LAMA": "Real eigenvalues / natural frequencies",
+    "BLAMA": "Buckling eigenvalues",
+    "CLAMA": "Complex eigenvalues",
+    "OUGV1": "Nodal displacements / real mode shapes",
+    "OUGV2": "Nodal displacements (SORT2)",
+    "BOUGV1": "Nodal displacements (basic coordinate system)",
+    "OUG1": "Nodal displacements / static vectors",
+    "OQG1": "Single point constraint (SPC) forces",
+    "OPG1": "Applied load vectors",
+    "OEF1": "Element internal forces",
+    "OES1": "Element stresses",
+    "OES1A": "Element stresses",
+    "OESVM1": "Element von Mises stresses",
+    "OGPFB1": "Grid point force balance",
+    "OBOLT1": "Bolt pretension results",
+    "OVG1": "Flutter summary / velocities",
+    "FRL": "Frequency response list",
+    "DBCOPT": "Design optimization history",
+    "DSCMCOL": "Design sensitivity coefficient columns",
+    "DSCM2": "Design sensitivity coefficient matrix",
+}
+
+
+def format_bytes(nbytes: int) -> str:
+    """Formats byte counts into human-readable strings (e.g. 1.2 MB)."""
+    if nbytes < 1024:
+        return f"{nbytes} B"
+    elif nbytes < 1024 * 1024:
+        return f"{nbytes / 1024:.1f} KB"
+    elif nbytes < 1024 * 1024 * 1024:
+        return f"{nbytes / (1024 * 1024):.1f} MB"
+    else:
+        return f"{nbytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def get_block_info(op2: "FastOP2", name: str) -> dict[str, Any]:
+    """Returns metadata dictionary for a specific data block."""
+    if name not in op2.blocks:
+        raise KeyError(f"Block '{name}' not found. Available: {op2.block_names}")
+
+    blk = op2.blocks[name]
+    tr = blk.trailer
+    info: dict[str, Any] = {
+        "name": name,
+        "size_bytes": blk.size_bytes,
+        "trailer": tr,
+    }
+
+    if op2.is_matrix(name):
+        ncols, mrows, form, tout = tr[1], tr[2], tr[3], tr[4]
+        dtype_str, _ = TOUT_DTYPES.get(tout, ("unknown", np.float32))
+        info.update({
+            "type": "Matrix",
+            "shape": (mrows, ncols),
+            "dtype": dtype_str,
+            "form": FORM_NAMES.get(form, f"form={form}"),
+            "details": f"({mrows}, {ncols}) {dtype_str} {FORM_NAMES.get(form, '')}".strip(),
+        })
+    elif op2.is_eigenvalues(name):
+        nmodes = tr[1] if len(tr) > 1 else 0
+        info.update({
+            "type": "Table: Eigenvalues",
+            "modes": nmodes,
+            "details": f"{TABLE_DESCRIPTIONS.get(name, 'Eigenvalues')} ({nmodes} modes)",
+        })
+    elif op2.is_displacements(name):
+        info.update({
+            "type": "Table: Vectors",
+            "details": TABLE_DESCRIPTIONS.get(name, "Nodal displacements / mode shapes"),
+        })
+    else:
+        desc = TABLE_DESCRIPTIONS.get(name, "Nastran table")
+        info.update({
+            "type": "Table",
+            "details": desc,
+        })
+
+    return info
+
+
+def format_summary(op2: "FastOP2") -> str:
+    """Generates a formatted summary table of all data blocks in the OP2 file."""
+    lines = []
+    endian_str = "Little-Endian" if op2.endian == "<" else "Big-Endian"
+    bits_str = "64-bit" if op2.word_size == 8 else "32-bit"
+    date_str = f"{op2.date[0]:02d}/{op2.date[1]:02d}/{op2.date[2]}" if op2.date != (0, 0, 0) else "N/A"
+    header = f"FastOP2: {op2.path.name} ({format_bytes(op2.size)}, {bits_str}, {endian_str}, Label: '{op2.label}', Date: {date_str})"
+    lines.append(header)
+    lines.append("=" * len(header))
+    lines.append(f"{'Block Name':<12} {'Type':<18} {'Size':<10} {'Details'}")
+    lines.append("-" * 80)
+
+    for blk in op2.block_list:
+        info = get_block_info(op2, blk.name)
+        lines.append(f"{info['name']:<12} {info['type']:<18} {format_bytes(info['size_bytes']):<10} {info['details']}")
+
+    lines.append("-" * 80)
+    lines.append(f"Total: {len(op2.block_list)} data blocks ({format_bytes(op2.size)})")
+    return "\n".join(lines)

@@ -1,0 +1,176 @@
+"""FastOP2 high-level reader class."""
+from __future__ import annotations
+
+import mmap
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO, Iterator, Optional, Union
+
+import numpy as np
+
+from pyNastran.op2.fast.descriptions import format_bytes, format_summary, get_block_info
+from pyNastran.op2.fast.matrix import is_matrix, read_matrix, to_pyNastran_matrix
+from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
+from pyNastran.op2.fast.tables import (
+    TABLE_DISPATCHERS,
+    Eigenvalues,
+    read_displacements,
+    read_eigenvalues,
+)
+
+if TYPE_CHECKING:
+    from pyNastran.op2.result_objects.matrix import Matrix
+
+
+class FastOP2:
+    """Memory-mapped high-performance Nastran OP2 reader (32-bit and 64-bit).
+
+    Parameters
+    ----------
+    path : str or Path
+        Path to the binary OP2 file.
+    """
+
+    def __init__(self, path: Union[str, Path, os.PathLike]):
+        self.path = Path(path)
+        if not self.path.exists():
+            raise FileNotFoundError(f"OP2 file not found: {self.path}")
+
+        self._fh: Optional[BinaryIO] = open(self.path, "rb")
+        self.mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ)
+        self.size = len(self.mm)
+
+        self.mmap_io = MmapIO(self.mm, str(self.path))
+        self.endian = self.mmap_io.endian
+        self.word_size = self.mmap_io.word_size
+
+        self.label, self.date, self.blocks, self.block_list = self.mmap_io.scan_blocks()
+
+    def close(self) -> None:
+        """Closes the memory map and underlying file handle."""
+        if hasattr(self, "mm") and self.mm is not None and not self.mm.closed:
+            self.mm.close()
+        if hasattr(self, "_fh") and self._fh is not None and not self._fh.closed:
+            self._fh.close()
+
+    def __enter__(self) -> "FastOP2":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        bits = "64-bit" if self.word_size == 8 else "32-bit"
+        return f"FastOP2(path='{self.path.name}', {bits}, size={format_bytes(self.size)}, blocks={len(self.blocks)})"
+
+    def __str__(self) -> str:
+        return self.summary()
+
+    # ------------------------------------------------------------------ Container Protocol
+    @property
+    def block_names(self) -> list[str]:
+        """Returns the list of indexed data block names in the file."""
+        return [b.name for b in self.block_list]
+
+    def __contains__(self, name: str) -> bool:
+        return name in self.blocks
+
+    def __len__(self) -> int:
+        return len(self.block_list)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(b.name for b in self.block_list)
+
+    def keys(self) -> list[str]:
+        return [b.name for b in self.block_list]
+
+    def get(self, name: str, default: Any = None) -> Any:
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+    def __getitem__(self, name: str) -> Any:
+        """Universal dispatcher: automatically resolves matrices, registered tables, or raw records."""
+        if name not in self.blocks:
+            raise KeyError(f"Block '{name}' not found in OP2. Available: {self.block_names}")
+
+        # 1. GINO Matrix
+        if self.is_matrix(name):
+            return self.read_matrix(name)
+
+        # 2. Specialized table dispatcher (LAMA, OUGV1, etc.)
+        handler = TABLE_DISPATCHERS.get(name)
+        if handler is not None:
+            return handler(self, name)
+
+        # 3. Fallback: Logical records
+        return self.records(name)
+
+    # ------------------------------------------------------------------ Records Access
+    def records(self, name: str) -> list[LogicalRecord]:
+        """Returns all logical records of a given data block, indexed on demand."""
+        if name not in self.blocks:
+            raise KeyError(f"DataBlock '{name}' not found in OP2. Available: {self.block_names}")
+        blk = self.blocks[name]
+        if blk._records is None:
+            recs, pos = [], blk.start
+            while True:
+                rec, pos = self.mmap_io.walk_record(pos)
+                if rec is None:
+                    break
+                recs.append(rec)
+            blk._records = recs
+        return blk._records
+
+    def read_record_bytes(self, rec: LogicalRecord, start: int = 0, stop: Optional[int] = None) -> bytes:
+        """Returns raw bytes [start, stop) of a logical record stitched across physical chunks."""
+        stop = rec.nbytes if stop is None else min(stop, rec.nbytes)
+        out, base = [], 0
+        for off, n in rec.chunks:
+            lo, hi = max(start, base), min(stop, base + n)
+            if lo < hi:
+                out.append(self.mm[off + lo - base:off + hi - base])
+            base += n
+            if base >= stop:
+                break
+        return b"".join(out)
+
+    # ------------------------------------------------------------------ Block Type Checks
+    def is_matrix(self, name: str) -> bool:
+        """Returns True if block `name` has a GINO column-string matrix trailer."""
+        return is_matrix(self, name)
+
+    def is_eigenvalues(self, name: str) -> bool:
+        """Returns True if block `name` is an eigenvalue table (LAMA, BLAMA, CLAMA)."""
+        return name in ("LAMA", "BLAMA", "CLAMA")
+
+    def is_displacements(self, name: str) -> bool:
+        """Returns True if block `name` is a displacement / mode shape table."""
+        return name in ("OUGV1", "OUGV2", "BOUGV1", "OUG1", "OPG1", "OQG1", "OVG1")
+
+    # ------------------------------------------------------------------ Scientific Data APIs
+    def read_matrix(self, name: str, symmetrize: bool = True) -> np.ndarray:
+        """Reads a Nastran GINO column-string matrix block into a 2D NumPy array."""
+        return read_matrix(self, name, symmetrize=symmetrize)
+
+    def to_pyNastran_matrix(self, name: str) -> "Matrix":
+        """Reads matrix and returns a standard pyNastran Matrix instance."""
+        return to_pyNastran_matrix(self, name)
+
+    def read_eigenvalues(self, table_name: str = "LAMA") -> Eigenvalues:
+        """Reads real eigenvalue summary table (LAMA or BLAMA)."""
+        return read_eigenvalues(self, table_name=table_name)
+
+    def read_displacements(self, table_name: str = "OUGV1") -> dict[int, tuple[np.ndarray, np.ndarray]]:
+        """Reads nodal displacements or real mode shapes from OUGV1 / BOUGV1 / OUG1 tables."""
+        return read_displacements(self, table_name=table_name)
+
+    # ------------------------------------------------------------------ Inspection & Summary
+    def block_info(self, name: str) -> dict[str, Any]:
+        """Returns metadata dictionary for a specific data block."""
+        return get_block_info(self, name)
+
+    def summary(self) -> str:
+        """Generates a formatted summary table of all data blocks in the OP2 file."""
+        return format_summary(self)
