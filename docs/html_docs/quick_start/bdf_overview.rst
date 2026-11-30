@@ -44,11 +44,11 @@ instantiate the model
     >>> model = BDF()
     >>> model.read_bdf(bdf_filename)
 
-For unicode:
+For unicode / non-ASCII characters:
 
-  The standard encoding is utf-8, but most English decks should use latin1 and will fail with utf-8.
+  The default encoding is ``utf-8``. If a deck contains non-UTF-8 characters (common in Windows/Siemens Simcenter exports with special characters or umlauts), ``read_bdf`` now **automatically falls back** to ``latin1``/``cp1252`` and logs a warning.
 
-  If you just have ascii, then you don't need to worry about the encoding.
+  You can still explicitly specify the encoding if desired:
 
 .. code-block:: python
 
