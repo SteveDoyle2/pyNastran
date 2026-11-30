@@ -457,19 +457,26 @@ class BDFInputPy:
             try:
                 lines = bdf_file.readlines()
             except UnicodeDecodeError:
-                encodings = [self.encoding, 'utf8', 'latin1', 'cp1252']
-                found_encodings = []
-                for encoding in encodings:
+                # Automatically fallback to latin1 or cp1252 for non-UTF-8 decks
+                fallback_lines = None
+                fallback_encoding = None
+                for enc in ['latin1', 'cp1252']:
                     try:
-                        with open(bdf_filename, encoding=encoding) as bdf_file_temp:
-                            lines = bdf_file_temp.readlines()
+                        with open(bdf_filename, encoding=enc) as bdf_file_temp:
+                            fallback_lines = bdf_file_temp.readlines()
+                        fallback_encoding = enc
+                        break
                     except UnicodeDecodeError:
                         continue
-                    found_encodings.append(encoding)
-                if len(found_encodings) > 1:
-                    raise RuntimeError(f'encoding={self.encoding} and should be one of {found_encodings}')
-                elif len(found_encodings):
-                    _show_bad_file(self, bdf_filename, encoding=found_encodings[0])
+
+                if fallback_lines is not None and fallback_encoding is not None:
+                    old_enc = self.encoding
+                    self.encoding = fallback_encoding
+                    self.log.warning(
+                        f"File {bdf_filename!r} could not be decoded as {old_enc!r}; "
+                        f"automatically fell back to encoding={fallback_encoding!r}."
+                    )
+                    lines = fallback_lines
                 else:
                     raise RuntimeError(f'Invalid encoding={self.encoding!r}; could not determine encoding from [latin1, cp1252, utf8].')
         return lines
@@ -657,14 +664,31 @@ class BDFInputPy:
                 if self.encoding != encoding2:
                     read_again = True
                 else:
-                    msg = (
-                        'Invalid Encoding: encoding=%r.  Fix it by:\n'
-                        '  1.  try a different encoding (e.g., latin1, cp1252, utf8)\n'
-                        "  2.  call read_bdf(...) with `encoding`'\n"
-                        "  3.  Add '$ pyNastran : encoding=latin1"
-                        ' (or other encoding) to the top of the main/INCLUDE file\n' % (
-                            self.encoding))
-                    raise RuntimeError(msg)
+                    # Automatically fallback to latin1 or cp1252
+                    inc_lines = None
+                    for enc in ['latin1', 'cp1252']:
+                        try:
+                            with open(bdf_filename2, encoding=enc) as inc_temp:
+                                inc_lines = inc_temp.readlines()
+                            encoding2 = enc
+                            read_again = False
+                            self.log.warning(
+                                f"Include file {bdf_filename2!r} could not be decoded as {self.encoding!r}; "
+                                f"automatically fell back to encoding={enc!r}."
+                            )
+                            lines2 = inc_lines
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    if inc_lines is None:
+                        msg = (
+                            'Invalid Encoding: encoding=%r.  Fix it by:\n'
+                            '  1.  try a different encoding (e.g., latin1, cp1252, utf8)\n'
+                            "  2.  call read_bdf(...) with `encoding`'\n"
+                            "  3.  Add '$ pyNastran : encoding=latin1"
+                            ' (or other encoding) to the top of the main/INCLUDE file\n' % (
+                                self.encoding))
+                        raise RuntimeError(msg)
 
         if read_again:
             self.active_filenames.pop()

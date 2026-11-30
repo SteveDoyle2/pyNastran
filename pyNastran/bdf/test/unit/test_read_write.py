@@ -517,6 +517,11 @@ class TestReadWrite(unittest.TestCase):
             model = read_bdf(bdf_filename, xref=False, encoding='latin1', log=log)
             self.assertEqual(list(model.nodes), [1])
 
+            # Auto fallback when encoding is None: should automatically decode without error
+            model_auto = read_bdf(bdf_filename, xref=False, encoding=None, log=log)
+            self.assertEqual(list(model_auto.nodes), [1])
+            self.assertEqual(model_auto._encoding, 'latin1')
+
             bdf_filename.write_bytes(
                 b"$pyNastran: punch=True\n" + comment +
                 b"$pyNastran: dumplines=True\nGRID,1,,1.0,2.0,3.0\n")

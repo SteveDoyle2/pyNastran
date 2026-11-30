@@ -1370,6 +1370,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
     def _set_pybdf_attributes(self, obj: BDFInputPy,
                               save_file_structure: bool=False) -> None:
         """common method for all functions that use BDFInputPy"""
+        self._encoding = obj.encoding
         # these are include line pairs
         #print(obj.include_lines)
         self.active_filenames = []
