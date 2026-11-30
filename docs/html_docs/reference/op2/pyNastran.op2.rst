@@ -20,6 +20,7 @@ Subpackages
 
    pyNastran.op2.op2
    pyNastran.op2.op2_geom
+   pyNastran.op2.fast_op2
    pyNastran.op2.data_in_material_coord
    pyNastran.op2.fortran_format
    pyNastran.op2.op2_helper
