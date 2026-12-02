@@ -41,7 +41,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy import sparse
+try:
+    from scipy import sparse
+except ImportError:
+    sparse = None
 
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.bdf.cards.loads.static_loads import update_pload4_vector
