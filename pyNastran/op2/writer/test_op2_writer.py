@@ -5,7 +5,21 @@ from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
-from cpylog import SimpleLogger, capture_log
+from cpylog import SimpleLogger
+try:
+    from cpylog import capture_log
+except ImportError:
+    def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        msgs: list[str] = []
+        class LogHandler:
+            def write(self, msg: str) -> None:
+                if msg.strip():
+                    msgs.append(msg.strip())
+            def flush(self) -> None:
+                pass
+        log = SimpleLogger(level=level)
+        log._stream = LogHandler()
+        return log, msgs
 
 import pyNastran
 #from pyNastran.bdf.bdf import BDF
