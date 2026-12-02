@@ -11,11 +11,11 @@ coverage:
     project:
       default:
         target: auto
-        threshold: 2%
+        threshold: 1%
     patch:
       default:
-        target: 70%
-        threshold: 5%
+        target: auto
+        threshold: 1%
     changes: no
 
 parsers:
