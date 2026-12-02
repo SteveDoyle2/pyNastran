@@ -667,7 +667,6 @@ def write_cfast(model: OP2Geom,
         #op2_ascii.write('  eid=%s nids=%s\n' % (eid, str(nids)))
         op2_file.write(spack.pack(*data_in))
     itable = _write_end_block(nbytes, itable, op2_file, op2_ascii)
-    asdf
     return itable
 
 

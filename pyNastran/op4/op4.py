@@ -2326,14 +2326,12 @@ def _read_op4_ascii(op4_filename: PathLike,
             form = int(parts[2])
             matrix_type = int(parts[3])
         except ValueError:
-            log.error(str(parts))
             continue
         name = line[32:40].strip()
 
         try:
             is_big_mat, nrows = get_big_mat_nrows(nrows_raw)
         except EmptyMatrixError:
-            log.error(f'nrows_raw={nrows_raw}')
             break
 
         # Parse format spec: e.g. "1P,3E23.16" or "1P,5E16.9"

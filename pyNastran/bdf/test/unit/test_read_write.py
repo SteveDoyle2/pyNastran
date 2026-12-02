@@ -116,14 +116,8 @@ class TestReadWriteFiles(unittest.TestCase):
             out_filenames[fname] = os.path.join(dirname, 'out_' + basename)
             if 'antenna_pressure' not in fname:
                 out_filenames2[fname] = os.path.join(dirname, 'out2_' + basename)
-            #print(bdf_filename2)
-        #print('out_filenames =', out_filenames)
 
         all_lines, ilines = model.include_zip(bdf_filename, encoding=None)
-        #for (ifile, iline), line in zip(ilines, all_lines):
-            #if iline > 100:
-                #continue
-            #print(ifile, iline, line.rstrip())
 
         assert len(model.include_filenames) == 1, len(model.include_filenames)
         assert len(model.include_filenames[0]) == 2, len(model.include_filenames[0])
@@ -133,9 +127,17 @@ class TestReadWriteFiles(unittest.TestCase):
         model.log.debug('saving new model')
         model.write_bdfs(out_filenames2, relative_dirname='')
 
-        bdf_filename = os.path.abspath(bdf_filename)
-        read_bdf(out_filenames[bdf_filename])
-        read_bdf(out_filenames2[bdf_filename])
+        try:
+            bdf_filename = os.path.abspath(bdf_filename)
+            read_bdf(out_filenames[bdf_filename])
+            read_bdf(out_filenames2[bdf_filename])
+        finally:
+            for fname in out_filenames.values():
+                if os.path.exists(fname):
+                    os.remove(fname)
+            for fname in out_filenames2.values():
+                if os.path.exists(fname):
+                    os.remove(fname)
 
 class TestReadWrite(unittest.TestCase):
     """various BDF I/O tests"""
@@ -514,6 +516,11 @@ class TestReadWrite(unittest.TestCase):
                 comment + b"CEND\nBEGIN BULK\nGRID,1,,1.0,2.0,3.0\nENDDATA\n")
             model = read_bdf(bdf_filename, xref=False, encoding='latin1', log=log)
             self.assertEqual(list(model.nodes), [1])
+
+            # Auto fallback when encoding is None: should automatically decode without error
+            model_auto = read_bdf(bdf_filename, xref=False, encoding=None, log=log)
+            self.assertEqual(list(model_auto.nodes), [1])
+            self.assertEqual(model_auto._encoding, 'latin1')
 
             bdf_filename.write_bytes(
                 b"$pyNastran: punch=True\n" + comment +

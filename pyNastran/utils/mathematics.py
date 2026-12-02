@@ -331,7 +331,7 @@ def print_annotated_matrix(A: np.ndarray,
 
 def print_matrix(A: np.ndarray, tol: float=1e-8):
     """prints a 2d matrix in a readable format"""
-    B = array(A)
+    B = np.asarray(A)
     return ''.join([list_print(B[i, :], tol) + '\n' for i in range(B.shape[0])])
 
 

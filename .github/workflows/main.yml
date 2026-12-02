@@ -13,7 +13,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    name: Lint (Ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/ruff-action@v4.1.0
+
   build:
+    needs: lint
     name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}
     runs-on: ubuntu-latest
     strategy:

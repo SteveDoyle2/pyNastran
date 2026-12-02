@@ -8,6 +8,7 @@ from numpy import zeros, allclose
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
+from pyNastran.op2.writer.utils import fdtype_from_data
 from pyNastran.f06.f06_formatting import _eigenvalue_header #, get_key0
 
 

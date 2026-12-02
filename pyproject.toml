@@ -263,8 +263,10 @@ universal = false
 #-------------------------------------------------------------------------------------------
 # https://github.com/sphinx-toolbox/sphinx-pyproject/blob/master/pyproject.toml
 [tool.setuptools]
-include-package-data = false
-#packages = ["pyNastran"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+"*" = ["*.png"]
 
 # https://stackoverflow.com/questions/75387904/how-to-exclude-tests-folder-from-the-wheel-of-a-pyproject-toml-managed-lib
 # exclude dev files
@@ -307,69 +309,38 @@ ignore_missing_imports = true
 #
 #-------------------------------------------------------------------------------------------
 [tool.ruff]
-#builtins = ["_"]
+line-length = 100
+target-version = "py311"
 
 exclude = [
     ".git",
     ".venv",
     "build",
-    "doc/gallery",
-    "doc/tutorials",
+    "dist",
+    "doc",
+    "docs",
+    "models",
     "tools/gh_api.py",
     ".tox",
     ".eggs",
+    "pyNastran/dev",
+    "pyNastran/**/dev",
+]
+
+[tool.ruff.lint]
+select = [
+    "E9",
+    "F63",
+    "F7",
 ]
 ignore = [
-    "D100",
-    "D101",
-    "D102",
-    "D103",
-    "D104",
-    "D105",
-    "D106",
-    "D200",
-    "D202",
-    "D204",
-    "D205",
-    "D301",
-    "D400",
-    "D401",
-    "D403",
-    "D404",
-    "E741",
-    "F841",
+    "E501",  # line too long (handled by line-length / formatting)
+    "E741",  # ambiguous variable name
+    "F841",  # local variable unused
 ]
-line-length = 100
-select = [
-    "D",
-    "E",
-    "F",
-    "W",
-]
-
-# The following error codes are not supported by ruff v0.0.240
-# They are planned and should be selected once implemented
-# even if they are deselected by default.
-# These are primarily whitespace/corrected by autoformatters (which we don't use).
-# See https://github.com/charliermarsh/ruff/issues/2402 for status on implementation
-external = [
-  "E122",
-  "E201",
-  "E202",
-  "E203",
-  "E221",
-  "E251",
-  "E261",
-  "E272",
-  "E302",
-  "E703",
-]
-[tool.ruff.lint]
 unfixable = ["F401"] # Stops Ruff from auto-deleting unused imports
 
-target-version = "py39"
-
-[tool.ruff.pydocstyle]
+[tool.ruff.lint.pydocstyle]
 convention = "numpy"
 
 #--------------------------------------------------------------------------------

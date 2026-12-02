@@ -73,6 +73,15 @@ OP2_TEST = PKG_PATH / 'op2' / 'test'
 
 class TestOP2Unit(Tester):
     """various OP2 tests"""
+    def test_real_applied_loads_vector(self):
+        """tests RealAppliedLoadsVectorArray data_type"""
+        from pyNastran.op2.tables.opg_appliedLoads.opg_objects import RealAppliedLoadsVectorArray
+        data_code = {'table_name': 'OPG1', 'device_code': 1, 'analysis_code': 1, 'table_code': 2,
+                     'sort_code': 0, 'format_code': 1, 's_code': 0, 'num_wide': 8, 'tCode': 2,
+                     'data_names': ['lsdvmn'], 'name': 'subcase', 'nonlinear_factor': None}
+        arr = RealAppliedLoadsVectorArray(data_code, is_sort1=True, isubcase=1, dt=None)
+        self.assertEqual(arr.data_type(), 'float32')
+
     def test_params_flag3_double(self):
         """
         PVT0 flag=3 is 8 bytes: text or a double.  Numeric flag=3 values

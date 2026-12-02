@@ -6,9 +6,13 @@ Selects a matplotlib backend so you can run without a GUI/tkinter.  Supports:
  - Tkinter
 
 """
+import os
+import sys
 from pyNastran.gui import IS_DEV
-if IS_DEV:
-    # there is no interactive backend when testing on TravisCI
+
+is_testing = 'test' in sys.argv[0] or 'pytest' in sys.modules
+if IS_DEV or is_testing or not os.environ.get('DISPLAY') or os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
+    # there is no interactive backend when testing or in headless environments
     matplotlib_backend = 'Agg'
 else:
     # fails if using the terminal and PyQt/PySide & qtpy are installed
