@@ -1,0 +1,76 @@
+$*
+SOL SEMODES
+$
+$INCLUDE 'pchdispa.alt'
+$*
+CEND
+$*
+$*$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+$*
+$*  CASE CONTROL        
+$*
+$*$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+$*
+TITLE    = Simple Beam Example
+SUBTITLE = Modes
+ECHO     = SORT  
+$*
+$* GLOBAL CASE
+$*
+SUBCASE 1
+  SPC = 1
+  OLOAD(PLOT)=ALL
+  ELFOR(PLOT)=ALL
+  STRESS(PLOT)=ALL
+  METHOD = 1
+  DISP(PLOT) = ALL
+  MEFFMASS(PLOT,GRID=0,PARTFAC,MEFFM,SUMMARY) = YES
+$*
+$*$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+$*
+$*  BULK DATA           
+$*
+$*$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+$*
+BEGIN BULK
+$*
+$*  PARAM CARDS
+$*
+PARAM   AUTOSPC YES 
+PARAM   GRDPNT         0
+PARAM   K6ROT   100.0000
+PARAM   OUGCORD GLOBAL
+PARAM   POST          -2
+PARAM   POSTEXT YES 
+$*
+EIGRL          1                      10                            MASS
+$*
+INCLUDE 'cbar_cbeam.blk'
+$*
+$*  RESTRAINT CARDS
+$*
+SPC            1       1  123456     0.0
+$*
+$*  USET, U2 CARDS
+$*
+USET    U2             1     123
+$*
+
+$ PARAM,RSATT,YES specifies that if static loads or U3 USET bulk entries are
+$ present, SOL 103 will compute attachment modes. RSATT is only used by
+$ Simcenter 3D Response Dynamics. The attachment modes are written to the OP2
+$ file when PARAM,RSOPT,1 and PARAM,POST,-2 are defined.
+PARAM,RSATT,YES
+$
+$ PARAM,RSCON,YES specifies that if U2 USET bulk entries are present, SOL 103
+$ will compute constraint modes. RSCON is only used by Simcenter 3D Response
+$ Dynamics. The constraint modes are written to the OP2 file when PARAM,RSOPT,1
+$ and PARAM,POST,-2 are defined.
+PARAM,RSCON,YES
+$
+$ PARAM,RSOPT,1 and PARAM,POST,-2 specifies that extra data blocks associated
+$ with Simcenter 3D Response Dynamics are written to the OP2 file.
+PARAM,RSOPT,1
+$-------------------------------------------------------------------------------
+
+ENDDATA

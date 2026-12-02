@@ -114,6 +114,9 @@ EXTSEOUT = [
 ]
 
 
+PARAM_TABLES = {b'PVT', b'PVT0', b'PVTS'}
+
+
 class OP2Reader:
     """Stores methods that aren't useful to an end user"""
     def __init__(self, op2: OP2):
@@ -197,7 +200,6 @@ class OP2Reader:
             #MSC
             #msc / units_mass_spring_damper
             b'UNITS': (self._read_units, 'units'),
-            #b'CPHSF': self._read_cphsf,
 
             # element matrices
             #b'KELM': self._read_element_matrix,
@@ -2994,7 +2996,7 @@ class OP2Reader:
                         if last_table_name:
                             self.log.error(f'finished table_name = {last_table_name}')
 
-                        msg = ('There was a Nastran FATAL Error.  Check the F06.\n'
+                        msg = (f'There was a Nastran FATAL Error.  Check the F06 for {op2.op2_filename}.\n'
                                f'last table={op2.table_name!r}; post={op2.post} '
                                f'version={self.op2._nastran_format!r}')
                         self.log.error(msg)
@@ -3903,7 +3905,9 @@ class OP2Reader:
         oes_nl = [b'OESNLXD', b'OESNL1X', b'OESNLXR']  # 'OESCP'?
         factor = self.factor
         #print('record_len =', record_len)
-        if record_len == 584 * factor:  # table3 has a length of 584
+        # table3 has a length of 584, but a PARAM (PVT/PVT0/PVTS) data record can
+        # also be 584 bytes long and must go to the table4 parser
+        if record_len == 584 * factor and table_name not in PARAM_TABLES:
             if table_name in oes_nl and hasattr(op2, 'num_wide') and op2.num_wide == 146:
                 data_code_old = deepcopy(op2.data_code)
 
@@ -4756,6 +4760,9 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             assert tcode == 102, tcode
             assert numwide == 8, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()
@@ -4898,6 +4905,9 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             assert tcode == 101, tcode
             assert numwide == 4, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()
@@ -5266,6 +5276,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             assert tcode == 104, tcode
             assert numwide == 8, numwide
 
+            # set analysis_code explicitly; otherwise _get_code uses the stale
+            # value from the previous table, which blocks combine_results
+            op2.analysis_code = acode // 10  # 1=statics
             op2.tCode = tcode  # trim
             op2.sort_code = 0  # SORT1, real, not-random
             subcase_key = op2._get_code()

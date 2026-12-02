@@ -1,7 +1,11 @@
 import unittest
 import os
+import tempfile
+from copy import deepcopy
 from pathlib import Path
-from cpylog import SimpleLogger
+
+import numpy as np
+from cpylog import SimpleLogger, capture_log
 
 import pyNastran
 #from pyNastran.bdf.bdf import BDF
@@ -9,6 +13,7 @@ import pyNastran
 #from pyNastran.op2.op2_interface.op2_common import get_scode_word
 from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
+from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
 #from pyNastran.op2.test.test_op2 import run_op2
 #from pyNastran.op2.writer.op2_writer import OP2Writer
 try:
@@ -359,6 +364,68 @@ class TestOP2Writer(unittest.TestCase):
                              stop_on_failure=True, debug=False)
         os.remove(op2_filename_debug_out)
 
+    def test_write_real_eigenvalues_lama(self):
+        """
+        Tests that the real eigenvalue table (LAMA) survives an op2 round trip.
+
+        Previously, OP2.write_op2 skipped LAMA ('skipping table=LAMA'), so a
+        re-written SOL 103 op2 had no eigenvalues.
+
+        Tests
+        -----
+         - beam_modes_m1.op2 (MSC) and modes_elements.op2 (NX):
+           the eigenvalue object read from the op2 has a bytes
+           table_name (b'LAMA') and no isubcase
+         - a second, synthetic eigenvalue table with a different title
+           and isubcase=2 (multiple LAMA tables)
+         - the 'skipping table=LAMA' warning is not logged
+
+        Tolerances
+        ----------
+         - exact (np.array_equal): mode, extraction_order, eigenvalues,
+           radians, cycles, generalized_mass, generalized_stiffness;
+           everything is float32 on both sides
+        """
+        names = ['mode', 'extraction_order', 'eigenvalues', 'radians',
+                 'cycles', 'generalized_mass', 'generalized_stiffness']
+        op2_filenames = [
+            MODEL_PATH / 'beam_modes' / 'beam_modes_m1.op2',
+            MODEL_PATH / 'elements' / 'modes_elements.op2',  # NX
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for op2_filename in op2_filenames:
+                log, msgs = capture_log(level='warning')
+                op2 = read_op2(op2_filename, log=log,
+                               include_results=['eigenvectors', 'eigenvalues'])
+                assert len(op2.eigenvalues) == 1, op2.eigenvalues
+                title, eig = next(iter(op2.eigenvalues.items()))
+                assert isinstance(eig, RealEigenvalues), eig
+                assert eig.table_name == b'LAMA', eig.table_name
+
+                # a second LAMA table with a set subcase id
+                eig2 = deepcopy(eig)
+                eig2.title = 'SECOND TITLE'
+                eig2.isubcase = 2
+                eig2.eigenvalues *= 2.
+                op2.eigenvalues[eig2.title] = eig2
+
+                op2_filename_out = Path(tmp_dir) / f'tmp_{op2_filename.stem}_lama.op2'
+                op2.write_op2(op2_filename_out)
+                assert not any('skipping table=LAMA' in msg for msg in msgs), msgs
+
+                op2b = read_op2(op2_filename_out, log=log)
+                assert set(op2b.eigenvalues) == {title, eig2.title}, list(op2b.eigenvalues)
+                for key, eig_expected in op2.eigenvalues.items():
+                    eig_actual = op2b.eigenvalues[key]
+                    assert isinstance(eig_actual, RealEigenvalues), eig_actual
+                    for name in names:
+                        expected = getattr(eig_expected, name)
+                        actual = getattr(eig_actual, name)
+                        assert np.array_equal(expected, actual), (
+                            f'{op2_filename.name} {key!r} {name}:\n'
+                            f'expected={expected}\nactual={actual}')
+                assert len(op2b.eigenvectors) == len(op2.eigenvectors)
+
     def test_write_transient(self):
         """tests basic op2 writing"""
         log = SimpleLogger(level='warning', encoding='utf-8')
@@ -433,10 +500,7 @@ class TestOP2Writer(unittest.TestCase):
         op2_filename_out = folder / 'freq_elements_out2.op2'
         op2_filename_debug_out = folder / 'freq_elements_out2.debug.out'
 
-        exclude_results = [
-            'force.ctria6_force', 'force.ctriar_force', 'force.cshear_force',
-            'force.cvisc_force', 'modal_contribution.cshear_stress',
-        ]
+        exclude_results = []
         op2 = read_op2_geom(op2_filename, debug_file=op2_filename_debug,
                             exclude_results=exclude_results, log=log)
         #print(op2.get_op2_stats())

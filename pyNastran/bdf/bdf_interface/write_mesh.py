@@ -1,6 +1,7 @@
 from __future__ import annotations
 import sys
 from typing import TextIO, Optional, Any, cast, TYPE_CHECKING
+import numpy as np
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.write_mesh_utils import (
@@ -32,8 +33,13 @@ class Writer:
     #    # TODO: update self.model...
     #    return self
 
-    def write_h5(self, h5file, nastran_group):
-        pass
+    def write_h5(self, h5file, nastran_group=None):
+        if nastran_group is None:
+            nastran_group = h5file.create_group('/', 'NASTRAN')
+        input_group = h5file.create_group(nastran_group, 'INPUT')
+
+        from pyNastran.bdf.bdf_interface.write_h5 import write_h5_geometry
+        write_h5_geometry(self.model, h5file, nastran_group, input_group)
 
     def get_encoding(self, encoding: Optional[str]=None) -> str:
         if encoding is not None:
@@ -782,6 +788,7 @@ class Writer:
                       model.methods or model.cMethods or model.tsteps or model.tstepnls or
                       model.transfer_functions or model.delays or model.rotors or model.tics or
                       model.nlpcis or model.acmodl is not None or
+                      model.nolins or model.rcrosses or model.mfluids or model.elists or
                       model.acplnw or model.amlreg or model.micpnt)
 
         if not is_dynamic:
@@ -816,6 +823,12 @@ class Writer:
         for (unused_id, tfs) in sorteddict(model.transfer_functions, sort_cards):
             for transfer_function in tfs:
                 bdf_file.write(transfer_function.write_card(size, is_double))
+        for slot in (model.nolins, model.rcrosses, model.mfluids):
+            for (unused_id, cards) in sorteddict(slot, sort_cards):
+                for card in cards:
+                    bdf_file.write(card.write_card(size, is_double))
+        for (unused_id, elist) in sorteddict(model.elists, sort_cards):
+            bdf_file.write(elist.write_card(size, is_double))
         if model.acmodl:
             bdf_file.write(model.acmodl.write_card(size, is_double))
         for key, acplnw in model.acplnw.items():
@@ -947,7 +960,7 @@ class Writer:
         """Writes the SETx cards sorted by ID"""
         model = self.model
         is_sets = (model.sets or model.asets or model.omits or model.bsets
-                   or model.csets or model.qsets or model.usets)
+                   or model.csets or model.qsets or model.usets or model.rvdofs)
         if not is_sets:
             return
         bdf_file.write('$SETS\n')
@@ -956,6 +969,7 @@ class Writer:
         #     bdf_file.write(set_obj.write_card(size, is_double))
         write_list(bdf_file, model.asets, size, is_double, is_csv, is_long_ids)
         write_list(bdf_file, model.omits, size, is_double, is_csv, is_long_ids)
+        write_list(bdf_file, model.rvdofs, size, is_double, is_csv, is_long_ids)
         write_list(bdf_file, model.bsets, size, is_double, is_csv, is_long_ids)
         write_list(bdf_file, model.csets, size, is_double, is_csv, is_long_ids)
         write_list(bdf_file, model.qsets, size, is_double, is_csv, is_long_ids)
@@ -997,44 +1011,20 @@ class Writer:
                       is_long_ids: Optional[bool]=None) -> None:
         """Writes the contact cards sorted by ID"""
         model = self.model
-        is_contact = (model.bcrparas or model.bctadds or model.bctparas
-                      or model.bctsets or model.bsurf or model.bsurfs
-                      or model.bconp or model.blseg or model.bfric
-                      or model.bgadds or model.bgsets or model.bctparms
-                      or model.bcbodys or model.bcparas)
+        contact_dicts = [
+            model.bcrparas, model.bctadds, model.bctparas,
+            model.bctsets, model.bsurf, model.bsurfs,
+            model.bconp, model.blseg, model.bfric,
+            model.bgadds, model.bgsets, model.bctparms,
+            model.bcbodys, model.bcparas, model.bgparm,]
+
+        is_contact = any(len(dicti) for dicti in contact_dicts)
         if not is_contact:
             return
         bdf_file.write('$CONTACT\n')
-        for (unused_id, bcbody) in sorteddict(model.bcbodys, sort_cards):
-            bdf_file.write(bcbody.write_card(size, is_double))
-        for (unused_id, bcpara) in sorteddict(model.bcparas, sort_cards):
-            bdf_file.write(bcpara.write_card(size, is_double))
-
-        for (unused_id, bcrpara) in sorteddict(model.bcrparas, sort_cards):
-            bdf_file.write(bcrpara.write_card(size, is_double))
-        for (unused_id, bctparam) in sorteddict(model.bctparms, sort_cards):
-            bdf_file.write(bctparam.write_card(size, is_double))
-        for (unused_id, bctadds) in sorteddict(model.bctadds, sort_cards):
-            bdf_file.write(bctadds.write_card(size, is_double))
-        for (unused_id, bctpara) in sorteddict(model.bctparas, sort_cards):
-            bdf_file.write(bctpara.write_card(size, is_double))
-
-        for (unused_id, bctset) in sorteddict(model.bctsets, sort_cards):
-            bdf_file.write(bctset.write_card(size, is_double))
-        for (unused_id, bsurfi) in sorteddict(model.bsurf, sort_cards):
-            bdf_file.write(bsurfi.write_card(size, is_double))
-        for (unused_id, bsurfsi) in sorteddict(model.bsurfs, sort_cards):
-            bdf_file.write(bsurfsi.write_card(size, is_double))
-        for (unused_id, bconp) in sorteddict(model.bconp, sort_cards):
-            bdf_file.write(bconp.write_card(size, is_double))
-        for (unused_id, blseg) in sorteddict(model.blseg, sort_cards):
-            bdf_file.write(blseg.write_card(size, is_double))
-        for (unused_id, bfric) in sorteddict(model.bfric, sort_cards):
-            bdf_file.write(bfric.write_card(size, is_double))
-        for (unused_id, bgadd) in sorteddict(model.bgadds, sort_cards):
-            bdf_file.write(bgadd.write_card(size, is_double))
-        for (unused_id, bgset) in sorteddict(model.bgsets, sort_cards):
-            bdf_file.write(bgset.write_card(size, is_double))
+        for contact_dict in contact_dicts:
+            for key, value in sorteddict(contact_dict, sort_cards):
+                bdf_file.write(value.write_card(size, is_double))
 
     def write_superelements(self, bdf_file: TextFile,
                             size: int=8, is_double: bool=False,
@@ -1554,25 +1544,35 @@ class Writer:
                            is_long_ids: Optional[bool]=None) -> None:
         """Writes the contact cards sorted by ID"""
         model = self.model
-        is_contact = (model.bcrparas or model.bctadds or model.bctparas or model.bctparms
-                      or model.bctsets or model.bsurf or model.bsurfs
-                      or model.bconp or model.blseg or model.bfric
-                      or model.bgsets or model.bgadds)
-        if is_contact:
-            return
-        write_bdfs_dict(bdf_files, model.bcrparas, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bctadds, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bctparas, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bctparms, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bctsets, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bsurf, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bsurfs, size, is_double, is_long_ids)
+        contact_dicts = [
+            model.bcrparas, model.bctadds, model.bctparas,
+            model.bctsets, model.bsurf, model.bsurfs,
+            model.bconp, model.blseg, model.bfric,
+            model.bgadds, model.bgsets, model.bctparms,
+            model.bcbodys, model.bcparas, model.bgparm,]
 
-        write_bdfs_dict(bdf_files, model.bconp, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.blseg, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bfric, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bgadds, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.bgsets, size, is_double, is_long_ids)
+        is_contact = any(len(dicti) for dicti in contact_dicts)
+        if not is_contact:
+            return
+        # bdf_file.write('$CONTACT\n')
+
+        sort_cards = False
+        for contact_dict in contact_dicts:
+            write_bdfs_dict(bdf_files, contact_dict, size, is_double, is_long_ids)
+
+        # write_bdfs_dict(bdf_files, model.bcrparas, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bctadds, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bctparas, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bctparms, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bctsets, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bsurf, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bsurfs, size, is_double, is_long_ids)
+        #
+        # write_bdfs_dict(bdf_files, model.bconp, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.blseg, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bfric, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bgadds, size, is_double, is_long_ids)
+        # write_bdfs_dict(bdf_files, model.bgsets, size, is_double, is_long_ids)
 
     def write_coords_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
                           is_long_ids: Optional[bool]=None) -> None:
@@ -1614,7 +1614,8 @@ class Writer:
         is_dynamic = (model.dareas or model.dphases or model.nlparms or model.frequencies or
                       model.methods or model.cMethods or model.tsteps or model.tstepnls or
                       model.transfer_functions or model.delays or model.rotors or model.tics or
-                      model.nlpcis)
+                      model.nlpcis or model.nolins or model.rcrosses or model.mfluids or
+                      model.elists)
         if is_dynamic:
             return
         write_bdfs_dict(bdf_files, model.methods, size, is_double, is_long_ids)
@@ -1633,6 +1634,10 @@ class Writer:
         write_bdfs_dict(bdf_files, model.tics, size, is_double, is_long_ids)
 
         write_bdfs_dict_list(bdf_files, model.transfer_functions, size, is_double, is_long_ids)
+        write_bdfs_dict_list(bdf_files, model.nolins, size, is_double, is_long_ids)
+        write_bdfs_dict_list(bdf_files, model.rcrosses, size, is_double, is_long_ids)
+        write_bdfs_dict_list(bdf_files, model.mfluids, size, is_double, is_long_ids)
+        write_bdfs_dict(bdf_files, model.elists, size, is_double, is_long_ids)
 
     def write_loads_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
                          is_long_ids: Optional[bool]=None) -> None:
@@ -1842,12 +1847,13 @@ class Writer:
         """Writes the SETx cards sorted by ID"""
         model = self.model
         is_sets = (model.sets or model.asets or model.omits or model.bsets or model.csets or
-                   model.qsets or model.usets)
+                   model.qsets or model.usets or model.rvdofs)
         if is_sets:
             return
         write_bdfs_dict(bdf_files, model.sets, size, is_double, is_long_ids)
         write_bdfs_list(bdf_files, model.asets, size, is_double, is_long_ids)
         write_bdfs_list(bdf_files, model.omits, size, is_double, is_long_ids)
+        write_bdfs_list(bdf_files, model.rvdofs, size, is_double, is_long_ids)
         write_bdfs_list(bdf_files, model.bsets, size, is_double, is_long_ids)
         write_bdfs_list(bdf_files, model.csets, size, is_double, is_long_ids)
         write_bdfs_list(bdf_files, model.qsets, size, is_double, is_long_ids)

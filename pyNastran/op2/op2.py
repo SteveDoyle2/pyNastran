@@ -635,6 +635,9 @@ class OP2(OP2_Scalar, OP2Writer):
         #load_as_h5 : default=False
             #loads the op2 as an h5 file to save memory
             #stores the result.element/data attributes in h5 format
+        #load_as_h5_filename : default=None -> <op2 base>.h5
+            #where the load_as_h5 scratch file goes (set as an attribute,
+            #like load_as_h5); the file is overwritten
         build_dataframe : bool; default=False
             builds a pandas DataFrame for op2 objects
             None: True if in iPython, False otherwise
@@ -653,7 +656,10 @@ class OP2(OP2_Scalar, OP2Writer):
                 build_dataframe = True
 
         if encoding is None:
-            encoding = sys.getdefaultencoding()
+            # worked on Python < 3.13
+            # encoding = sys.getdefaultencoding()
+            import locale
+            encoding = locale.getpreferredencoding(False)
         self.encoding = encoding
 
         self.skip_undefined_matrices = skip_undefined_matrices
@@ -966,6 +972,9 @@ class OP2(OP2_Scalar, OP2Writer):
             'bgpdt', 'gpdt', 'eqexin', 'grid_point_weight', 'psds',
             'monitor1', 'monitor3',
             'cstm', 'trmbu', 'trmbd',
+            # keyed by control surface name (key[-1]=cs_name); including it
+            # adds a 2nd key per subcase, which blocks combining everything
+            'trim.hinge_moment_derivatives',
         )
 
         # set subcase_key
@@ -1694,6 +1703,8 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     """
     if op2_filename:
         check_path(op2_filename, name='op2_filename')
+    assert isinstance(load_geometry, bool), load_geometry
+    assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom
@@ -1824,9 +1835,15 @@ def _check_result_slice(result, log: SimpleLogger,
         if obj.nelements != nelements:
             log.warning(f'{class_name} lost/gained elements old={nelements} -> new={obj.nelements}')
     elif hasattr(result, 'slice_by_node_id'):
-        ids = result.node_gridtype[:, 0]
-        obj = result.slice_by_node_id(ids)
-        assert len(result.node_gridtype) == len(ids), result
+        if hasattr(result, 'node_gridtype'):
+            ids = result.node_gridtype[:, 0]
+            obj = result.slice_by_node_id(ids)
+            assert len(result.node_gridtype) == len(ids), result
+        else:
+            # grid point forces; node_element is (ntimes, ntotal, 2) or (ntotal, 2)
+            ids = np.unique(result.node_element[..., 0])
+            obj = result.slice_by_node_id(ids)
+            assert obj.data.shape == result.data.shape, (obj.data.shape, result.data.shape)
     elif any([hasattr(result, word) for word in skip_words]):
         return
     elif class_name in skip_classes:
@@ -1842,15 +1859,22 @@ def _check_result_slice(result, log: SimpleLogger,
 
 def _get_eids(result) -> np.ndarray:
     # TODO: what result has element=None?
-    if hasattr(result, 'element_node'):
+    if getattr(result, 'element_node', None) is not None:
         eids = np.unique(result.element_node[:, 0])
     elif hasattr(result, 'element_layer'):
+        # complex composites have element_node=None
         eids = np.unique(result.element_layer[:, 0])
 
     elif hasattr(result, 'element') and result.element is None:
         # TODO: RealPlateBilinearForceArray
         raise NotImplementedError(result.get_stats())
 
+    elif hasattr(result, '_element_masks'):
+        # real strain/kinetic energy; element is (ntimes, ntotal) and the
+        # ids can vary by time, so use all times (not just itime=0) and
+        # drop the total (eid=100000000) and padding
+        element, is_element, unused_is_total = result._element_masks()
+        eids = np.unique(element[is_element])
     elif hasattr(result, 'element') and result.element is not None:
         eids = result.element
         if eids.ndim == 2:
@@ -1858,9 +1882,11 @@ def _get_eids(result) -> np.ndarray:
             eids0 = eids[0, :]
             #print(f'eids(itime=0) = {eids0}')
             if isinstance(eids0[0], integer_types):
-                itotal = np.where(eids0 == 100000000)[0][0]
-                eids = eids0[:itotal] # drop the last id
-                assert 100000000 not in eids, (itotal, eids0, eids)
+                # real strain energy ends with a total (eid=100000000);
+                # complex strain energy doesn't
+                itotals = np.where(eids0 == 100000000)[0]
+                eids = eids0[:itotals[0]] if len(itotals) else eids0  # drop the total
+                assert 100000000 not in eids, (itotals, eids0, eids)
             else:
                 # string; buggy
                 itotal = np.where(eids0 == '')[0][0]

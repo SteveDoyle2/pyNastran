@@ -28,10 +28,10 @@ from pyNastran.bdf.test.all_tests import *
 from pyNastran.op2.test.all_tests import *
 
 #f06
-from pyNastran.f06.test.all_tests import *
+from pyNastran.f06.test.all_tests_no_gui import *
 
 #op4
-from pyNastran.op4.test.op4_unit_tests import TestOP4, TestOP4Fast
+from pyNastran.op4.test.op4_unit_tests import *
 
 #utils
 from pyNastran.utils.test.all_tests import *
@@ -55,4 +55,5 @@ if IS_TABLES:
 
 if __name__ == "__main__":  # pragma: no cover
     import unittest
-    unittest.main()
+    with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
+        unittest.main()

@@ -25,6 +25,8 @@ from .dit_writer import write_dit
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
+from pyNastran.utils.numpy_utils import integer_types, float_types
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
 
@@ -73,7 +75,7 @@ class OP2Writer(OP2_F06_Common):
         # might change this to the run date vs. the conversion date
         local_now = datetime.datetime.now().astimezone()
         offset_hours = local_now.utcoffset().total_seconds() / 3600
-        local_time_str = local_now.strftime("%a %b %d %H:%M:%S %Y") + ' (UTC%+d)' % offset_hours  #  (UTC-8)
+        local_time = local_now.strftime("%a %b %d %H:%M:%S %Y") + ' (UTC%+d)' % offset_hours  # (UTC-8)
 
         #print(utc_now.strftime("%a %b %d %H:%M:%S %Y (UTC-8)"))
         with File(h5_filename, 'w') as h5file:
@@ -83,10 +85,10 @@ class OP2Writer(OP2_F06_Common):
             h5file.set_node_attr(nastran_group, "IFPSTAR", 'YES')  # yes=strict parser
             h5file.set_node_attr(nastran_group, "INPUT", 'A1') # TODO: what is this???
             h5file.set_node_attr(nastran_group, "SOL", str(sol))
-            h5file.set_node_attr(nastran_group, "TIME", local_time_str)  # Tue Dec 29 13:07:22 2020 (UTC-8)
+            h5file.set_node_attr(nastran_group, "TIME", local_time)  # Tue Dec 29 13:07:22 2020 (UTC-8)
             h5file.set_node_attr(nastran_group, "VERSION", version)
             if include_geometry:
-            #     print(self)
+                # print(self)
                 if hasattr(self, 'writer'):
                     self.writer.write_h5(h5file, nastran_group)
                 else:
@@ -245,6 +247,7 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
                nastran_revision: str='') -> tuple[int, list[str]]:
     """actually writes the op2"""
     date = obj.date
+    size = 4
     #op2_ascii.write('writing [3, 7, 0] header\n')
 
     struct_3i = Struct(endian + b'3i')
@@ -258,32 +261,20 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # <class 'pyNastran.op2.op2.OP2'>
     obj_type = str(type(obj))
 
-    if not obj_type.endswith("OP2'>"):
-        if 'GEOM1' not in skips:  # nodes
-            write_geom1(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'GEOM2' not in skips:  # elements
-            write_geom2(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'GEOM3' not in skips:  # constraints
-            write_geom3(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'GEOM4' not in skips:  # loads
-            write_geom4(op2_file, fop2_ascii, obj, op2_flags,
-            endian=endian, nastran_format=nastran_format)
-        if 'EPT' not in skips:    # properties
-            write_ept(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'MPT' not in skips:    # materials
-            write_mpt(op2_file, fop2_ascii, obj, op2_flags,
-            endian=endian, nastran_format=nastran_format)
-        if 'DYNAMIC' not in skips:    # dynamics
-            write_dynamic(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if hasattr(obj, 'params'):
+        write_params(op2_file, fop2_ascii, obj, obj.params,
+                     endian=endian, size=size)
 
-        if 'EDT' not in skips:  # aero
-            write_edt(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'EDOM' not in skips:  # optimization
-            write_edom(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        if 'DIT' not in skips:  # tables
-            write_dit(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
-        #if 'DYNAMIC' not in skips:
-            #write_dynamic(op2_file, fop2_ascii, obj)
+    if not obj_type.endswith("OP2'>"):
+        if hasattr(obj, 'grid'):
+            from pyNastran.dev.op2_vectorized3.geom_writer.geom1_writer import write_geomv
+            write_geomv(skips, op2_file, fop2_ascii, obj,
+                        endian=endian, nastran_format=nastran_format)
+        else:
+            write_geom(skips, op2_file, fop2_ascii,
+                       op2_flags, obj,
+                       endian=endian, nastran_format=nastran_format)
+
     if 'grid_point_weight' not in skips:
         for key, weight in obj.grid_point_weight.items():
             weight.write_op2(op2_file, fop2_ascii, date, endian=endian)
@@ -297,6 +288,33 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
         obj, op2_file, fop2_ascii, struct_3i, endian, skips)
     return case_count, table_names
 
+def write_geom(skips: set[str],
+               op2_file, fop2_ascii,
+               op2_flags: dict[str, dict[str, bool]],
+               obj: OP2, endian: bytes=b'<', nastran_format: str='nx'):
+    if 'GEOM1' not in skips:  # nodes
+        write_geom1(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'GEOM2' not in skips:  # elements
+        write_geom2(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'GEOM3' not in skips:  # constraints
+        write_geom3(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'GEOM4' not in skips:  # loads
+        write_geom4(op2_file, fop2_ascii, obj, op2_flags,
+        endian=endian, nastran_format=nastran_format)
+    if 'EPT' not in skips:    # properties
+        write_ept(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'MPT' not in skips:    # materials
+        write_mpt(op2_file, fop2_ascii, obj, op2_flags,
+        endian=endian, nastran_format=nastran_format)
+    if 'DYNAMIC' not in skips:    # dynamics
+        write_dynamic(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+
+    if 'EDT' not in skips:  # aero
+        write_edt(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'EDOM' not in skips:  # optimization
+        write_edom(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+    if 'DIT' not in skips:  # tables
+        write_dit(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
 
 def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                          struct_3i,
@@ -356,6 +374,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         # force/heat flux
         'HOEF1',
         'OEF1', 'OEF1X', 'OEF2',
+        'OEF1XMC',
         'OEFATO1', 'OEFCRM1', 'OEFNO1', 'OEFPSD1', 'OEFRMS1',
         'OEFATO2', 'OEFCRM2', 'OEFNO2', 'OEFPSD2', 'OEFRMS2',
 
@@ -363,6 +382,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         # stress
         'OESNLXD', 'OESNLXR', 'OESNL1X',
         'OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESVM1', 'OESVM1C',
+        'OES1XMC',
         'OSTR1EL',
         'OES1A',
         'OES2', 'OESVM2',
@@ -382,6 +402,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'OSTRATO1', 'OSTRCRM1', 'OSTRNO1', 'OSTRPSD1', 'OSTRRMS1',
         'OSTRATO2', 'OSTRCRM2', 'OSTRNO2', 'OSTRPSD2', 'OSTRRMS2',
         'OSTRVM2',
+        'OSTR1XMC',
         # ---------------
         # shock response spectra
         'OUPV1',  # displacment
@@ -435,7 +456,6 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                     log.warning(class_name)
             del subcase_id
 
-    subcases_list = list(subcases_set)
     if not sort_subcases:
         for table_name, results in sorted(res_categories2.items()):
             assert table_name in table_order, table_name
@@ -443,22 +463,33 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     total_case_count = 0
     pretables = ['LAMA', 'BLAMA', ]  # 'CLAMA'
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
+    # The eigenvalue tables (LAMA) have no subcase id when read from an op2
+    # (isubcase is unset/None), so they're attached to the first subcase,
+    # which puts them ahead of the eigenvectors like Nastran does.
+    int_subcases = [subcase for subcase in subcases_set
+                    if isinstance(subcase, integer_types)]
+    default_subcase_id = min(int_subcases) if int_subcases else 1
     if sort_subcases:
         for key in eigenvalues_list:
             if key in skips:
                 continue
             slot_dict = getattr(obj, key)  # obj.eigenvalues
             for unused_title, eigenvalue in slot_dict.items():
-                subcase_id = eigenvalue.isubcase  # TODO: not 100%
+                subcase_id = getattr(eigenvalue, 'isubcase', None)
+                if subcase_id is None:
+                    subcase_id = default_subcase_id
                 subcases_set.add(subcase_id)
-                res_categories2[(subcase_id, eigenvalue.table_name)].append(eigenvalue)
+                table_name = _table_name_str(eigenvalue.table_name)
+                res_categories2[(subcase_id, table_name)].append(eigenvalue)
     else:  # pragma: no cover
         for key in eigenvalues_list:
             if key in skips:
                 continue
             slot_dict = getattr(obj, key)  # obj.eigenvalues
             for unused_title, eigenvalue in slot_dict.items():
-                res_categories2[eigenvalue.table_name].append(eigenvalue)
+                table_name = _table_name_str(eigenvalue.table_name)
+                res_categories2[table_name].append(eigenvalue)
+    subcases_list = list(subcases_set)
         # if 'eigenvalues_structure' not in skips:
         #     for unused_title, eigenvalue in obj.eigenvalues_structure.items():
         #         res_categories2[eigenvalue.table_name].append(eigenvalue)
@@ -467,7 +498,9 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     #  - value:  displacment/stress/etc.
 
     skip_tables = [
-        'LAMA', 'BLAMA',
+        # BucklingEigenvalues has no write_op2
+        # (LAMA was skipped until 2026; RealEigenvalues now round-trips)
+        'BLAMA',
         #'OGPFB1',
         #'OESVM1', 'OESVM1C',
         #'OSTRVM1',
@@ -586,15 +619,15 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
             except Exception:
                 print(f' {result.__class__.__name__} - isubcase={isubcase}{element_name}')
                 raise
-        elif hasattr(result, 'element_name'):
-            if result.element_name in ['CBAR', 'CBEND']:
-                log.warning('skipping:\n%s' % result)
-                continue
-            #log.warning('????:\n%s' % result)
+        elif hasattr(result, 'element_name') and result.element_name in ['CBAR', 'CBEND']:
+            log.warning('skipping:\n%s' % result)
+            continue
         else:
-            raise NotImplementedError(f'  *op2 - {result.__class__.__name__} not written')
-            log.warning(f'  *op2 - {result.__class__.__name__} not written')
-            #continue
+            # Don't fall through: writing the record-4 footer without a
+            # table3/table4 pair produces a corrupt op2 (EmptyRecord on re-read).
+            raise NotImplementedError(
+                f'{result.__class__.__name__}.write_op2 is not implemented '
+                f'(table_name={result.table_name!r}{element_name})')
 
         case_count += 1
         header = [
@@ -611,6 +644,13 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
     #assert case_count > 0, case_count
     # print(f'op2_writer: itable={itable}; case_count={case_count}')
     return case_count
+
+def _table_name_str(table_name: str | bytes) -> str:
+    """the op2 reader stores some table names (e.g., LAMA) as bytes"""
+    if isinstance(table_name, bytes):
+        table_name = table_name.decode('latin1')
+    return table_name.strip()
+
 
 def _fix_subcase_id(key: int | tuple[Any], res: Any) -> int:
     """
@@ -671,3 +711,111 @@ def write_op2_header(model: OP2, op2_file, fop2_ascii,
         _write_markers(op2_file, fop2_ascii, [2, 4])
     else:  # pragma: no cover
         raise RuntimeError(f'post = {post:d}; use -1 or -2')
+
+def write_params(op2_file: BinaryIO,
+                 op2_ascii,
+                 op2: OP2,
+                 params: dict[str, Any],
+                 endian: bytes=b'<',
+                 size: int=4, ):
+    """
+    Writes the PVT0 table (PARAM cards); doesn't handle size=8
+
+    Layout (matches what _read_pvto_4 expects; from an NX op2):
+      [2] 'PVT0    ' [-1] [7] (101, nwords, 0, 0, 0, 0, 0)
+      [-2, 1, 0] [2] 'PVT     '
+      [-3, 1, 0] [nwords] (key(2), flag, value(1 or 2), ...)
+      [-4, 1, 0] [0]
+
+    where each entry is:
+      flag=1 int:     8s i i
+      flag=2 float:   8s i f
+      flag=3 string:  8s i 8s
+      flag=5 2 float: 8s i ff
+    """
+    assert size == 4, size
+    if not params:
+        return
+
+    from pyNastran.bdf.cards.params import FLOAT2_PARAMS
+
+    data_bytes_list = []
+    for param_name, param in params.items():
+        # Nastran pads with spaces (not nulls); the reader only strips spaces
+        assert len(param_name) <= 8, f'PARAM name={param_name!r} is too long'
+        param_name_bytes = b'%-8s' % param_name.encode('ascii')
+        values = param.values
+        nvalue = len(values)
+        if nvalue == 1:
+            value = values[0]
+            if isinstance(value, integer_types):  # flag=1
+                values_list = [param_name_bytes, 1, value]
+                fmt = b'8s 2i'
+            elif isinstance(value, float_types):  # flag=2
+                values_list = [param_name_bytes, 2, value]
+                fmt = b'8s if'
+            elif isinstance(value, str):  # flag=3
+                assert len(value) <= 8, f'PARAM {param_name} value={value!r} is too long'
+                word_bytes = b'%-8s' % value.encode('ascii')
+                values_list = [param_name_bytes, 3, word_bytes]
+                fmt = b'8s i 8s'
+            # elif flag == 7:  # logical/int
+            else:
+                raise NotImplementedError(f'invalid length=1 PARAM\n{str(param)}')
+        elif nvalue == 2:
+            if param_name in FLOAT2_PARAMS or (
+                    param_name[0] == 'G' and param_name[1:].isdigit()):  # flag=5  CMPLXS
+                values_list = [param_name_bytes, 5] + list(values)
+                fmt = b'8s i 2f'
+            else:
+                raise NotImplementedError(f'invalid length=2 PARAM\n{str(param)}')
+        else:
+            raise NotImplementedError(f'invalid PARAM (must be of length = [1,2])\n{str(param)}')
+        data_bytes_list.append(pack(endian + fmt, *values_list))
+
+    data_bytes = b''.join(data_bytes_list)
+    nbytes = len(data_bytes)
+    nwords = nbytes // 4
+
+    # table name + header record: (101, nwords, 0, 0, 0, 0, 0)
+    header = [
+        4, 2, 4,
+        8, b'PVT0    ', 8,
+        4, -1, 4,
+        4, 7, 4,
+        28, 101, nwords, 0, 0, 0, 0, 0, 28,
+    ]
+    op2_file.write(pack(endian + b'4i 8s i 6i 9i', *header))
+    op2_ascii.write(f'PVT0 header = {header}\n')
+
+    # subtable name (no date)
+    subtable = [
+        4, -2, 4,
+        4, 1, 4,
+        4, 0, 4,
+        4, 2, 4,
+        8, b'PVT     ', 8,
+    ]
+    op2_file.write(pack(endian + b'13i 8s i', *subtable))
+    op2_ascii.write(f'PVT0 subtable = {subtable}\n')
+
+    # PARAM record
+    op2_file.write(pack(endian + b'13i', *[
+        4, -3, 4,
+        4, 1, 4,
+        4, 0, 4,
+        4, nwords, 4,
+        nbytes]))
+    op2_file.write(data_bytes)
+    op2_file.write(pack(endian + b'i', nbytes))
+    op2_ascii.write(f'PVT0 params (nwords={nwords}) = {list(params)}\n')
+
+    # close the table
+    close = [
+        4, -4, 4,
+        4, 1, 4,
+        4, 0, 4,
+        4, 0, 4,
+    ]
+    op2_file.write(pack(endian + b'12i', *close))
+    op2_ascii.write(f'PVT0 close = {close}\n')

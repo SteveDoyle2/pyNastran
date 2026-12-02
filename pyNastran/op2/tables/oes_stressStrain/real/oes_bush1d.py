@@ -23,9 +23,10 @@ class RealBush1DStressArray(OES_Object):
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
         obj = self if inplace else copy.deepcopy(self)
-        self.element = obj.element[ieid]
-        self.data = obj.data[:, ieid, :]
-        self.nelements = len(ieid)
+        obj.element = obj.element[ieid]
+        obj.data = obj.data[:, ieid, :]
+        obj.is_failed = obj.is_failed[:, ieid, :]
+        obj.nelements = len(ieid)
         return obj
 
     @property
@@ -96,6 +97,9 @@ class RealBush1DStressArray(OES_Object):
         self.itotal = 0
         #self.ntimes = 0
         #self.nelements = 0
+
+        # 1 row per element; self.nelements was accumulated over all times
+        self.nelements = self.ntotal
 
         #print("***name=%s type=%s nnodes_per_element=%s ntimes=%s nelements=%s ntotal=%s" % (
             #self.element_name, self.element_type, nnodes_per_element, self.ntimes, self.nelements,

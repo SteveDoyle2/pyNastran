@@ -41,9 +41,6 @@ from pyNastran.bdf.bdf_interface.utils import (
     _prep_comment,
 )
 from pyNastran.bdf.bdf_interface.add_card import CARD_MAP
-from pyNastran.bdf.bdf_interface.replication import (
-    to_fields_replication, get_nrepeats, int_replication, float_replication,
-    _field, repeat_cards)
 
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16, print_field_16
@@ -54,8 +51,6 @@ from pyNastran.bdf.cards.utils import wipe_empty_fields, wipe_empty_fields_str
 #from .write_path import write_include
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_string, string)
-from pyNastran.bdf.bdf_interface.model_group import ModelGroup
-from pyNastran.bdf.cards.coordinate_systems import transform_coords_vectorized
 
 #-------------------------------
 #from pyNastran.dev.bdf_vectorized3.cards.base_card import VectorizedBaseCard
@@ -75,8 +70,8 @@ else:  # pragma: no cover
 
 # core parsing
 from pyNastran.bdf.case_control_deck import CaseControlDeck, Subcase
-from pyNastran.bdf.errors import (CrossReferenceError, DuplicateIDsError,
-                                  CardParseSyntaxError, UnsupportedCard, DisabledCardError,
+from pyNastran.bdf.errors import (DuplicateIDsError,
+                                  UnsupportedCard, DisabledCardError,
                                   SuperelementFlagError, ReplicationError)
 from pyNastran.bdf.bdf_interface.internal_bdf import (
     get_file_tag, expand_replication, check_replicated_cards)
@@ -181,12 +176,11 @@ from pyNastran.bdf.cards.bdf_tables import (
     TABRND1, TABRNDG,
     DTABLE,
 )
-from pyNastran.bdf.cards.contact import (
-    BCRPARA, BCPARA, BCTPARA, BCTPARM) # BLSEG, BCBODY
+from pyNastran.bdf.cards.contact.nx_contact import (
+    BCTPARA, BCTPARM) # BLSEG
 #from .cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
 
 # core vectorized
-from pyNastran.dev.bdf_vectorized3.bdf_interface.bdf_attributes import BDFAttributes
 from pyNastran.dev.bdf_vectorized3.bdf_interface.add_card import AddCards
 from pyNastran.dev.bdf_vectorized3.bdf_interface.write_mesh import WriteMesh
 
@@ -596,6 +590,14 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         self.reject_cards: list[str] = []
 
         self.include_filenames: dict[int, list[str]] = defaultdict(list)
+
+        self.system_command_lines: list[str] = []
+        self.executive_control_lines: list[str] = []
+        self.sol: int | str | None = None
+        self.sol_method: str | None = None
+        self.sol_iline: int | None = None
+        self.case_control_deck: CaseControlDeck | None = None
+
         # self.__init_attributes()
 
         cards_to_read = [
@@ -4266,28 +4268,39 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         """
         if isinstance(bdf_filename, (str, PurePath)):
-            try:
-                with open(bdf_filename, 'r') as bdf_file:
-                    lines = bdf_file.readlines()
-            except UnicodeDecodeError:  # pragma: no cover
-                with open(bdf_filename, 'r', errors='replace') as bdf_file:
-                    line = 'temp'
-                    lines = []
-                    while line:
-                        line = bdf_file.readline()
-                        lines.append(line)
-                        try:
-                            # try to force a crash
-                            unused_bytes_line = line.encode('ascii')  # TODO: use the encoding
-                        except UnicodeEncodeError:
-                            break
-                    n = 20
-                    i = 0
-                    i0 = len(lines) - n
-                    for i, line in enumerate(lines[-n:-1]):
-                        self.log.debug(f'Line {i0+i}: {line.strip()!r}')
-                    self.log.error(f'Line {i0+i+1}: {lines[-1].strip()!r}')
-                    raise
+            # worked on Python < 3.13
+            # encoding = sys.getdefaultencoding()
+            #encoding = locale.getpreferredencoding(False)
+            #try:
+            #    with open(bdf_filename, 'r', encoding=encoding) as bdf_file:
+            #        lines = bdf_file.readlines()
+            #except UnicodeDecodeError:  # pragma: no cover
+            #    with open(bdf_filename, 'r', errors='replace', encoding=encoding) as bdf_file:
+            #        line = 'temp'
+            #        lines = []
+            #        while line:
+            #            line = bdf_file.readline()
+            #            lines.append(line)
+            #            try:
+            #                # try to force a crash
+            #                unused_bytes_line = line.encode('ascii')  # TODO: use the encoding
+            #            except UnicodeEncodeError:
+            #                break
+            #        n = 20
+            #        i = 0
+            #        i0 = len(lines) - n
+            #        for i, line in enumerate(lines[-n:-1]):
+            #            self.log.debug(f'Line {i0+i}: {line.strip()!r}')
+            #        self.log.error(f'Line {i0+i+1}: {lines[-1].strip()!r}')
+            #        raise
+
+            # The $pyNastran header lines are ASCII, but the rest of the deck
+            # is in an encoding we don't know yet (the header may declare it).
+            # latin1 maps every byte to a character, so it can't raise and
+            # reads ASCII identically on all Python versions/platforms.
+            # The deck is decoded with the real encoding later in BDFInputPy.
+            with open(bdf_filename, 'r', encoding='latin1') as bdf_file:
+                lines = bdf_file.readlines()
         else:
             # StringIO
             if hasattr(bdf_filename, 'read') and hasattr(bdf_filename, 'write'):
@@ -4826,12 +4839,18 @@ def read_bdf(bdf_filename: Optional[PathLike]=None, validate: bool=True,
     elif read_cards:
         model.enable_cards(read_cards)
 
+    bdf_filename_lower = bdf_filename
     if bdf_filename and not isinstance(bdf_filename, StringIO):
+        bdf_filename_lower = str(bdf_filename).lower()
         check_path(bdf_filename, 'bdf_filename')
-    model.read_bdf(bdf_filename=bdf_filename, validate=validate,
-                   xref=xref, punch=punch, read_includes=True,
-                   save_file_structure=save_file_structure,
-                   encoding=encoding)
+
+    if isinstance(bdf_filename_lower, str) and bdf_filename_lower.endswith('.h5'):
+        model.read_h5(bdf_filename)
+    else:
+        model.read_bdf(bdf_filename=bdf_filename, validate=validate,
+                       xref=xref, punch=punch, read_includes=True,
+                       save_file_structure=save_file_structure,
+                       encoding=encoding)
     return model
 
 

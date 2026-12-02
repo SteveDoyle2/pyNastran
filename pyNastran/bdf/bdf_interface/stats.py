@@ -33,6 +33,7 @@ def get_stats_groups():
         'dmi', 'dmig', 'dmij', 'dmiji', 'dmik', 'dmiax',
         'dequations',
         'transfer_functions',
+        'nolins', 'rcrosses', 'mfluids', 'elists',
         'tics',
 
         # frequencies - dict[list[FREQ]]
@@ -65,9 +66,11 @@ def get_stats_groups():
         'convection_properties',
 
         # contact
-        'bsurf', 'bsurfs', 'blseg', 'bfric',
-        'bconp', 'bcrparas', 'bctadds', 'bctparas', 'bctsets',
-        'bgadds', 'bgsets', 'bctparms',
+        'bsurf', 'bsurfs',
+        'blseg', 'bfric',
+        'bconp', 'bcrparas',
+        'bctadds', 'bctparas', 'bctparms', 'bctsets',
+        'bgadds', 'bgsets', 'bgparm',
         'bcbodys', 'bcparas',
 
         # sets
@@ -105,7 +108,7 @@ def get_stats_groups():
     ]
 
     list_attrs = [
-        'asets', 'bsets', 'csets', 'omits', 'qsets',
+        'asets', 'bsets', 'csets', 'omits', 'qsets', 'rvdofs',
         'aeforce', 'aepress', 'aedw',
         'se_bsets', 'se_csets', 'se_qsets',
         'suport', 'se_suport',

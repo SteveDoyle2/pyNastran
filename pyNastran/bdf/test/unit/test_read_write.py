@@ -1,9 +1,10 @@
 import os
 import unittest
+import tempfile
 from pathlib import Path
 from io import StringIO
 
-from cpylog import SimpleLogger
+from cpylog import SimpleLogger, capture_log
 import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.bdf_interface.pybdf import BDFInputPy
@@ -260,6 +261,37 @@ class TestReadWrite(unittest.TestCase):
         assert 'JUNK           1       2       3' in msg, msg
         assert 'JUNK           a       b       c' in msg, msg
 
+    def test_reject_card_location(self):
+        """
+        Tests that a short rejected card reports its source file and line
+
+        Tests:
+         - a bad 'B' card inside an INCLUDE'd file is still rejected
+         - the error message lists the INCLUDE'd filename (not main.bdf)
+         - the error message lists the 1-based line number (line=3)
+        Tolerances: exact string matching
+        """
+        log = SimpleLogger(level='info', encoding='utf-8')
+        model = BDF(log=log, debug=False)
+        errors: list[str] = []
+        model.log.error = errors.append
+
+        with tempfile.TemporaryDirectory() as dirname:
+            main_filename = os.path.join(dirname, 'main.bdf')
+            include_filename = os.path.join(dirname, 'inc.blk')
+            with open(main_filename, 'w') as bdf_file:
+                bdf_file.write('CEND\nBEGIN BULK\nGRID,1\nINCLUDE inc.blk\nENDDATA\n')
+            with open(include_filename, 'w') as bdf_file:
+                bdf_file.write('$ comment\nGRID,2\nB\n')
+            model.read_bdf(main_filename, validate=False, xref=False)
+
+        assert len(model.reject_lines) == 1, model.reject_lines
+        msgs = [msg for msg in errors if "card_name='B'" in msg]
+        assert len(msgs) == 1, errors
+        msg = msgs[0]
+        assert f'file={include_filename!r}' in msg, msg
+        assert 'line=3' in msg, msg
+
     def test_add_card_fail(self):
         log = SimpleLogger(level='info', encoding='utf-8')
         model = BDF(log=log, debug=False)
@@ -454,6 +486,39 @@ class TestReadWrite(unittest.TestCase):
             lines = bdf_file.readlines()
             compare_lines(self, lines, lines_expected, has_endline=False)
 
+
+    def test_encoding_read_header(self):
+        """read_bdf(encoding='latin1') reads non-utf-8 comment bytes.
+
+        Tested: a comment with 0x91/0x92 (Word quotes) and 0x81 (undefined in
+        cp1252, invalid in utf-8, so the platform default fails on Windows and
+        Linux):
+        - read_bdf(encoding='latin1'): the GRID is read
+        - the header parse with encoding='utf-8' does not raise: the flag
+          before the bad line is parsed (punch=True), the bad line is logged
+          once as a warning, and the header read stops there
+        """
+        log = SimpleLogger(level='warning', encoding='utf-8')
+        comment = b"$ ALTER \x91IF (DDRMM >=-1)\x92 \x81\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            bdf_filename = Path(tmp) / 'latin1.bdf'
+            bdf_filename.write_bytes(
+                comment + b"CEND\nBEGIN BULK\nGRID,1,,1.0,2.0,3.0\nENDDATA\n")
+            model = read_bdf(bdf_filename, xref=False, encoding='latin1', log=log)
+            self.assertEqual(list(model.nodes), [1])
+
+            bdf_filename.write_bytes(
+                b"$pyNastran: punch=True\n" + comment +
+                b"$pyNastran: dumplines=True\nGRID,1,,1.0,2.0,3.0\n")
+            log2, msgs = capture_log(level='warning')
+            model = BDF(log=log2)
+            model._encoding = 'utf-8'
+            model.punch = False
+            model._parse_primary_file_header(bdf_filename)
+        self.assertTrue(model.punch)
+        self.assertFalse(model.dumplines)  # after the bad (non-flag) line
+        self.assertEqual(len(msgs), 1, msgs)
+        self.assertIn('line 2', msgs[0])
 
     def test_include_stop(self):
         log = SimpleLogger(level='info', encoding='utf-8')

@@ -72,6 +72,19 @@ class TestContact(unittest.TestCase):
         bsurf = model.add_bsurf(sid, eids, comment='bsurf')
         bsurf.raw_fields()
 
+        mid = 100
+        pid_pshell = 101
+        model.add_mat1(mid, 3.0e7, None, 0.3)
+        model.add_pshell(pid_pshell, mid, 0.1)
+        for nid in [10, 11, 12, 20, 21, 22, 30, 31, 32]:
+            model.add_grid(nid, [0., 0., 0.5])
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        for eid in eids:
+            model.add_cquad4(eid, pid_pshell, [1, 2, 3, 4])
+
         sid = 43
         g1s = [10, 11, 12]
         g2s = [20, 21, 22]
@@ -171,6 +184,14 @@ class TestContact(unittest.TestCase):
         card = model.add_card(card, 'BGSET', comment='comment', ifile=None, is_list=True, has_none=True)
         save_load_deck(model)
         #bgset = model.add_bgset
+
+        # a blank EXTi (default 0.0) must stay blank: NX rejects EXTi outside SOLs 401/402/601
+        model2 = BDF(log=log, mode='nx')
+        model2.add_card(['BGSET', 2, 16, 1, 0.07], 'BGSET', is_list=True, has_none=True)
+        bgset = model2.bgsets[2]
+        self.assertEqual(bgset.exts, [0.0])
+        self.assertEqual(bgset.repr_fields()[6], None)
+        self.assertNotIn('0.', bgset.write_card().split('\n')[0][40:48])
 
     def test_contact_bcbody(self):
         log = SimpleLogger(level='warning')

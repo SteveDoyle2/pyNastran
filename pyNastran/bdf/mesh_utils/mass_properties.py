@@ -456,6 +456,8 @@ def _mass_properties_elements_init(
 ) -> tuple[list[int], list[int], list[int], list[int]]:
     """helper method
 
+    For both element_ids and mass_ids: None means "all", [] means "none".
+
     Returns element_ids, elements, mass_ids, masses
     """
     # if neither element_id nor mass_ids are specified, use everything
@@ -470,21 +472,22 @@ def _mass_properties_elements_init(
         element_ids = [elem.eid for elem in elements]
         mass_ids = [elem.eid for elem in masses]
 
-    # if either element_id or mass_ids are specified and the other is not, use only the
-    # specified ids
-    #
-    # TODO: If eids are requested, but don't exist, no warning is thrown.
-    #       Decide if this is the desired behavior.
+    # if either element_id or mass_ids are specified and the other is not,
+    # None means "all" for that category, [] means "none"
     else:
         if element_ids is None:
-            element_ids = []
+            elements = list(model.elements.values())
+            element_ids = [elem.eid for elem in elements]
+        elif len(element_ids) == 0:
             elements = []
         else:
             assert len(model.elements) > 0
             elements = [element for eid, element in model.elements.items() if eid in element_ids]
 
         if mass_ids is None:
-            mass_ids = []
+            masses = list(model.masses.values())
+            mass_ids = [mass.eid for mass in masses]
+        elif len(mass_ids) == 0:
             masses = []
         else:
             assert len(model.masses) > 0
@@ -692,13 +695,16 @@ def _mass_properties(
                 continue
             if element.type in mass_inertia:
                 centroid, massi, dinertia = element.centroid_mass_inertia()
+                # dinertia is the CONM2 tensor (QRG CONM2 remark 5: card I21 = int(rho x1 x2 dV),
+                # matrix term = -I21).  The packed [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] uses the
+                # positive integrals (same as the point-mass sum(m*dx*dy) terms), so negate.
                 di_list = [
                     dinertia[0][0],
                     dinertia[1][1],
                     dinertia[2][2],
-                    dinertia[0][1],
-                    dinertia[0][2],
-                    dinertia[1][2],
+                    -dinertia[0][1],
+                    -dinertia[0][2],
+                    -dinertia[1][2],
                 ]
 
                 # this is broken into mr^2 and self-inertia
@@ -1723,13 +1729,16 @@ def _get_mass_nsm(
         for eid in eids2:
             elem = model.masses[eid]
             centroid, massi, dinertia = elem.centroid_mass_inertia()
+            # dinertia is the CONM2 tensor (QRG CONM2 remark 5: card I21 = int(rho x1 x2 dV),
+            # matrix term = -I21).  The packed [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] uses the
+            # positive integrals (same as the point-mass sum(m*dx*dy) terms), so negate.
             di_list = [
                 dinertia[0][0],
                 dinertia[1][1],
                 dinertia[2][2],
-                dinertia[0][1],
-                dinertia[0][2],
-                dinertia[1][2],
+                -dinertia[0][1],
+                -dinertia[0][2],
+                -dinertia[1][2],
             ]
             if eid in mass_ids_set:
                 mass = increment_inertia(

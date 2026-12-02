@@ -2,7 +2,7 @@
 import unittest
 
 import numpy as np
-from pyNastran.dev.tools.inrel.inertia_loads import (
+from pyNastran.bdf.mesh_utils.inertia_loads import (
     inertia_loads, resultant, expected_resultant,
     _skew, _packed_inertia_dot, _inertia_tensor)
 

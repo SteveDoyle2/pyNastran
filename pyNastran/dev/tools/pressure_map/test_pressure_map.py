@@ -1,4 +1,5 @@
 from pathlib import Path
+import tempfile
 import unittest
 import numpy as np
 
@@ -14,12 +15,13 @@ from pyNastran.converters.fluent.nastran_to_fluent import nastran_to_fluent
 from pyNastran.dev.tools.pressure_map.pressure_map import (
     pressure_map, pressure_filename_to_fa2j, pressure_filename_to_wkk_diag,
     map_panel_force_moment_centroid, pressure_map_to_panel_model,
-    pressure_map_to_structure_model)
+    pressure_map_to_structure_model, pressure_map_to_lcp_model,
+    _check_lcp_group_location, _setup_panel_groups)
 from pyNastran.dev.tools.pressure_map.setup_aero import (
     get_aero_model, get_aero_pressure_centroid, log_aero_force_moment)
 
 PKG_PATH = Path(pyNastran.__path__[0])
-MODEL_DIR = PKG_PATH / '..' / 'models'
+MODEL_DIR = (PKG_PATH / '..' / 'models').resolve()
 DIRNAME = Path(__file__).parent
 
 
@@ -50,6 +52,7 @@ class TestPressureMap(unittest.TestCase):
         neids = len(aero_model.elements)
         eids = np.arange(neids)
         cp = np.sin(eids/neids)
+        aero_model.regions = np.ones(neids)
         aero_model.loads['Cp'] = cp
 
         pressure_map(
@@ -174,7 +177,7 @@ class TestPressureMap(unittest.TestCase):
         aero_format = 'fluent'
         # map_type = 'pressure'
         bdf_filename = MODEL_DIR / 'bwb' / 'bwb_saero.bdf'
-        vrt_filename = MODEL_DIR / 'bwb' / 'bwb-saero.vrt'
+        vrt_filename = MODEL_DIR / 'bwb' / 'bwb_saero.vrt'
         caero_bdf_filename = MODEL_DIR / 'bwb' / 'bwb_saero.caero.bdf'
         # if not caero_bdf_filename.exists():  # pragma: no cover
         export_caero_mesh(
@@ -200,7 +203,7 @@ class TestPressureMap(unittest.TestCase):
         #     map_type, variable='Cp',
         #     regions_to_include=None,
         #     regions_to_remove=None)
-        log.info('running 1st prssure map')
+        log.info('running 1st pressure map')
         # log.level = 'debug'
         pressure_map(
             aero_model, #cart3d_filename,
@@ -225,7 +228,7 @@ class TestPressureMap(unittest.TestCase):
             regions_to_remove=None,
             log=log)
 
-        log.info('running 2nd prssure map')
+        log.info('running 2nd pressure map')
         pressure_map(
             aero_model, #cart3d_filename,
             caero_bdf_filename,
@@ -249,7 +252,7 @@ class TestPressureMap(unittest.TestCase):
             regions_to_remove=None,
             log=log)
 
-        log.info('running 3rd prssure map (force -> pressure)')
+        log.info('running 3rd pressure map (force -> pressure)')
         pressure_filename = DIRNAME / 'fluent_force_pressure_fullmodel_3.bdf'
         pressure_model = pressure_map(
             aero_model,
@@ -272,6 +275,63 @@ class TestPressureMap(unittest.TestCase):
         if 'FORCE' in load_types:
             self.assertTrue(pressure_filename.with_suffix('.force.csv').exists())
 
+    def test_fluent_lcp(self):
+        bwb_dirname = MODEL_DIR / 'bwb'
+        aero_format = 'fluent'
+        log = SimpleLogger(level='warning')
+        # log = SimpleLogger(level='debug')
+        #bdf_filename = MODEL_DIR / 'bwb' / 'bwb_saero.bdf'
+
+        bdf_filename = bwb_dirname / 'bwb_saero.bdf'
+        vrt_filename = bwb_dirname / 'bwb_saero.vrt'
+        nastran_to_fluent(bdf_filename, vrt_filename, log=log)
+
+        reference_point = np.array([807, 0, 0], dtype='float64')
+        aero_model, variables = get_aero_model(
+            vrt_filename, aero_format,
+                   aero_xyz_scale=1.0,
+                   xyz_units_in='in',
+                   xyz_units_out='in',
+                   reference_point=reference_point,
+                   stop_on_failure=True, log=log)
+        aero_model.titles = aero_model.titles.tolist()
+
+        #from pyNastran.utils import object_stats
+        #print(object_stats(aero_model))
+        neid = len(aero_model.results)
+        eids = np.arange(neid)
+        cp = np.sin(eids/neid)
+        aero_model.results[:, -1] = cp
+        aero_model.titles[-1] = 'Pressure Coefficient'
+
+        #model = read_bdf(bdf_filename)
+        #nid0 = max(model.nodes) + 1
+        model = BDF(log=log)
+        model.bdf_filename = bwb_dirname / 'bwb_lcp_nodes.bdf'
+        nid0 = 1
+        x = np.linspace(0., 1614., num=21)
+        for inid, xi in enumerate(x):
+            nid = nid0 + inid
+            model.add_grid(nid, [xi, 0., 0.])
+
+        log.info('running LCP / force_moment map')
+        pressure_filename = bwb_dirname / 'fluent_LCP.bdf'
+        pressure_model = pressure_map(
+            aero_model,
+            model,
+            eid_load_id=-1,
+            reference_point=reference_point,
+            aero_format='fluent',
+            map_type='force_moment',
+            method='LCP',
+            xyz_units_in='in',
+            xyz_units_out='in',
+            pressure_units='psi',
+            force_sid=2,
+            moment_sid=3,
+            pressure_filename=pressure_filename,
+            aero_xyz_scale=1.0, qinf=1.0,
+            log=log)
 
 def _empty_quad_arrays():
     """Return empty aero quad arrays (area, Cp, normal, centroid, force/q)."""
@@ -814,6 +874,7 @@ def _two_tri_cart3d(log: SimpleLogger, xyz_scale: float=1.0) -> Cart3D:
         [3.5, 0.5, 1.5],
         [2.5, 1.5, 0.5],
     ])
+    model.regions = np.array([1, 1], dtype='int32')
     model.elements = np.array([[0, 1, 2],
                                [1, 3, 4]], dtype='int32')
     model.loads = {'Cp': np.array([1.0, 2.0])}
@@ -1032,6 +1093,7 @@ def _skin_fin_cart3d(log: SimpleLogger) -> Cart3D:
         [1., 0.5, 0.1], [3., 0.5, 0.1], [1., 1.5, 0.1],
         [10., 0.5, 0.5], [10., 0.5, 1.5], [10., 1.5, 0.5],
     ])
+    model.regions = np.ones(2, dtype='int32')
     model.elements = np.array([[0, 1, 2],
                                [3, 4, 5]], dtype='int32')
     model.loads = {'Cp': np.array([1.0, 2.0])}
@@ -1271,8 +1333,10 @@ class TestFullModelForce(unittest.TestCase):
                 n1 = i * (ny + 1) + j
                 n2 = n1 + (ny + 1)
                 tris.extend([(n1, n2, n2 + 1), (n1, n2 + 1, n1 + 1)])
+        ntri = len(tris)
         aero_model = Cart3D(log=log)
         aero_model.points = points
+        aero_model.regions = np.ones(ntri, dtype='int32')
         aero_model.elements = np.array(tris, dtype='int32')
         aero_model.loads = {'Cp': np.ones(len(tris))}
 
@@ -1334,7 +1398,7 @@ class TestFullModelForce(unittest.TestCase):
         out_model = pressure_map_to_structure_model(
             _two_tri_cart3d(log), _one_quad_structure(log),
             np.array([1], dtype='int32'), None, map_type='pressure',
-            qinf=PANEL_QINF, force_to_pressure_tol=0.05)
+            qinf=PANEL_QINF, force_to_pressure_tol=0.05, cp_sid=0)
         self.assertIn("force_to_pressure_tol=0.05 requires map_type='force'", '\n'.join(msgs))
         self.assertEqual(_pload2_values(out_model), {1: 2.0})
 
@@ -1443,6 +1507,1212 @@ class TestAeroXyzScale(unittest.TestCase):
         self.assertEqual(sorted(values_in), sorted(values_m))
         for sid, value in values_in.items():
             self.assertAlmostEqual(values_m[sid], value, places=8, msg=f'sid={sid}')
+
+
+BALANCE_LCP_GROUP = 'Force/Moment Balance: Aero vs Mapped Structure (LCP; group={})'
+BALANCE_LCP = BALANCE_LCP_GROUP.format('total')
+
+
+def _lcp_structure(log: SimpleLogger,
+                   xyzs: list[tuple[float, float, float]]) -> BDF:
+    """GRIDs only (no elements), nid = 1, 2, ..."""
+    model = BDF(log=log)
+    model.bdf_filename = 'lcp_nodes.bdf'
+    for nid, xyz in enumerate(xyzs, start=1):
+        model.add_grid(nid, list(xyz))
+    model.cross_reference()
+    return model
+
+
+class TestLCP(unittest.TestCase):
+    """
+    method='LCP': each aero tri/quad force qinf*Cp*A*n goes to the nearest
+    load collection point (node).  The node also gets a MOMENT card with the
+    transfer moment sum((c_i - x_node) x F_i), so FORCE + MOMENT reproduce
+    the aero force and moment exactly.
+
+    _two_tri_cart3d (qinf=PANEL_QINF=2):
+      flat tri:   c=(7/6, 5/6, 1/2),  F=(0, 0, 2)
+      tilted tri: c=(17/6, 5/6, 5/6), F=(-2, 0, 2)
+    """
+
+    def _map(self, structure_model, aero_model, qinf=PANEL_QINF,
+             reference_point=None):
+        log, msgs = _capture_log()
+        structure_model.log = log
+        if reference_point is None:
+            reference_point = np.zeros(3)
+        out_model = pressure_map_to_lcp_model(
+            aero_model, structure_model, np.array([], dtype='int32'),
+            reference_point, {}, qinf=qinf, force_sid=2, moment_sid=3)
+        text = '\n'.join(msgs)
+        self.assertEqual(text.count(BALANCE_LCP), 1)
+        return out_model, _parse_balance(msgs, BALANCE_LCP)
+
+    def _map_groups(self, structure_model, aero_model, load_control_nids):
+        """
+        Returns
+        -------
+        out_model : BDF
+        bals : {group_name: balance}
+        text : str
+            the full log (for warnings)
+        """
+        log, msgs = _capture_log()
+        structure_model.log = log
+        out_model = pressure_map_to_lcp_model(
+            aero_model, structure_model, np.array([], dtype='int32'),
+            np.zeros(3), load_control_nids,
+            qinf=PANEL_QINF, force_sid=2, moment_sid=3)
+        text = '\n'.join(msgs)
+        bals = {}
+        for group_name in load_control_nids:
+            title = BALANCE_LCP_GROUP.format(group_name)
+            if title in text:
+                bals[group_name] = _parse_balance(msgs, title)
+        return out_model, bals, text
+
+    def _cards(self, out_model) -> tuple[dict[int, np.ndarray], dict[int, np.ndarray]]:
+        """({nid: force}, {nid: moment}); one FORCE and one MOMENT per node"""
+        self.assertEqual(sorted(out_model.loads), [2, 3])
+        forces = {}
+        moments = {}
+        for load in out_model.loads[2]:
+            self.assertEqual(load.type, 'FORCE')
+            self.assertNotIn(load.node, forces)
+            forces[load.node] = load.scaled_vector
+        for load in out_model.loads[3]:
+            self.assertEqual(load.type, 'MOMENT')
+            self.assertNotIn(load.node, moments)
+            moments[load.node] = load.scaled_vector
+        self.assertEqual(sorted(forces), sorted(moments))
+        return forces, moments
+
+    def _total_about(self, structure_model, forces, moments, point):
+        """total F and M about point from the FORCE/MOMENT cards"""
+        total_f = np.zeros(3)
+        total_m = np.zeros(3)
+        for nid, force in forces.items():
+            xyz = structure_model.nodes[nid].get_position()
+            total_f += force
+            total_m += moments[nid] + np.cross(xyz - point, force)
+        return total_f, total_m
+
+    def test_lcp_nearest_node_force_moment(self):
+        """each panel goes to its own nearest node; the far node gets nothing"""
+        log = SimpleLogger(level='warning')
+        # nid=1 is far away and listed first, so a node/force pairing
+        # mix-up would put a load on it
+        structure_model = _lcp_structure(
+            log, [(100., 100., 100.), (1., 1., 0.), (3., 1., 1.)])
+        out_model, bal = self._map(structure_model, _two_tri_cart3d(log))
+        forces, moments = self._cards(out_model)
+
+        self.assertEqual(sorted(forces), [2, 3])
+        # flat tri -> nid 2 (1,1,0); d=(1/6, -1/6, 1/2); d x (0,0,2)
+        np.testing.assert_allclose(forces[2], [0., 0., 2.], atol=1e-12)
+        np.testing.assert_allclose(moments[2], [-1/3, -1/3, 0.], atol=1e-12)
+        # tilted tri -> nid 3 (3,1,1); d=(-1/6, -1/6, -1/6); d x (-2,0,2)
+        np.testing.assert_allclose(forces[3], [-2., 0., 2.], atol=1e-12)
+        np.testing.assert_allclose(moments[3], [-1/3, 2/3, -1/3], atol=1e-12)
+
+        # aero about the origin: F=(-2,0,4), M=(10/3, -29/3, 5/3)
+        np.testing.assert_allclose(bal['aero_f'], [-2., 0., 4.], **LOG_TOL)
+        np.testing.assert_allclose(bal['aero_m'], [10/3, -29/3, 5/3], **LOG_TOL)
+        np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+        np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+    def test_lcp_all_panels_to_one_node(self):
+        """every panel is summed once (no duplicates) onto a single node"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(10., 0., 0.)])
+        out_model, bal = self._map(structure_model, _two_tri_cart3d(log))
+        forces, moments = self._cards(out_model)
+
+        self.assertEqual(sorted(forces), [1])
+        np.testing.assert_allclose(forces[1], [-2., 0., 4.], atol=1e-12)
+        # M about (10,0,0) = M_origin - (10,0,0) x F
+        #                  = (10/3, -29/3, 5/3) - (0, -40, 0)
+        np.testing.assert_allclose(moments[1], [10/3, 91/3, 5/3], atol=1e-12)
+        np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+        np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+    def test_lcp_quads(self):
+        """quad-only fluent model: F=(-4,0,8) at qinf=2"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(10., 0., 0.)])
+        out_model, bal = self._map(structure_model, _two_quad_fluent(log))
+        forces, moments = self._cards(out_model)
+        np.testing.assert_allclose(forces[1], [-4., 0., 8.], atol=1e-12)
+        np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+        np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+    def test_lcp_tri_and_quad(self):
+        """mixed fluent mesh: tri and quad both mapped, each once"""
+        log = SimpleLogger(level='warning')
+        # quad: c=(1, 0.5, 0), A=2, Cp=1;  tri: c=(1/3, 1/3, 5), A=0.5, Cp=3
+        structure_model = _lcp_structure(log, [(1., 0.5, 0.), (0., 0., 5.)])
+        out_model, bal = self._map(structure_model, _tri_quad_fluent(log))
+        forces, moments = self._cards(out_model)
+        self.assertEqual(sorted(forces), [1, 2])
+        np.testing.assert_allclose(forces[1], [0., 0., PANEL_QINF * 2.0], atol=1e-12)
+        np.testing.assert_allclose(forces[2], [0., 0., PANEL_QINF * 1.5], atol=1e-12)
+        np.testing.assert_allclose(moments[1], [0., 0., 0.], atol=1e-12)
+        np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+        np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+    def test_lcp_qinf_scaling(self):
+        """FORCE/MOMENT cards are linear in qinf"""
+        log = SimpleLogger(level='warning')
+        xyzs = [(1., 1., 0.), (3., 1., 1.)]
+        out1, unused_bal1 = self._map(_lcp_structure(log, xyzs), _two_tri_cart3d(log), qinf=1.0)
+        out5, unused_bal5 = self._map(_lcp_structure(log, xyzs), _two_tri_cart3d(log), qinf=5.0)
+        forces1, moments1 = self._cards(out1)
+        forces5, moments5 = self._cards(out5)
+        self.assertEqual(sorted(forces1), sorted(forces5))
+        for nid in forces1:
+            np.testing.assert_allclose(forces5[nid], 5.0 * forces1[nid], atol=1e-12)
+            np.testing.assert_allclose(moments5[nid], 5.0 * moments1[nid], atol=1e-12)
+
+    def test_lcp_reference_point(self):
+        """the cards don't depend on the reference point; the totals do"""
+        log = SimpleLogger(level='warning')
+        xyzs = [(0., 0., 0.), (2., 1., 0.), (4., 1., 1.)]
+        ref = np.array([1., -2., 3.])
+        structure_model = _lcp_structure(log, xyzs)
+        out0, unused_bal0 = self._map(_lcp_structure(log, xyzs), _two_tri_cart3d(log))
+        out_ref, bal_ref = self._map(structure_model, _two_tri_cart3d(log),
+                                     reference_point=ref)
+        forces0, moments0 = self._cards(out0)
+        forces_ref, moments_ref = self._cards(out_ref)
+        self.assertEqual(sorted(forces0), sorted(forces_ref))
+        for nid in forces0:
+            np.testing.assert_allclose(forces_ref[nid], forces0[nid], atol=1e-12)
+            np.testing.assert_allclose(moments_ref[nid], moments0[nid], atol=1e-12)
+
+        # aero about ref = M_origin - ref x F
+        aero_f = np.array([-2., 0., 4.])
+        aero_m = np.array([10/3, -29/3, 5/3]) - np.cross(ref, aero_f)
+        total_f, total_m = self._total_about(structure_model, forces_ref, moments_ref, ref)
+        np.testing.assert_allclose(total_f, aero_f, atol=1e-12)
+        np.testing.assert_allclose(total_m, aero_m, atol=1e-12)
+        np.testing.assert_allclose(bal_ref['aero_m'], aero_m, **LOG_TOL)
+        np.testing.assert_allclose(bal_ref['struct_m'], aero_m, **LOG_TOL)
+
+    def test_lcp_pressure_map_writes_files(self):
+        """pressure_map(method='LCP') writes the main deck, loads, and csv"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(
+            log, [(100., 100., 100.), (1., 1., 0.), (3., 1., 1.)])
+        with tempfile.TemporaryDirectory() as dirname:
+            dirname = Path(dirname)
+            structure_model.bdf_filename = str(dirname / 'lcp_nodes.bdf')
+            pressure_filename = dirname / 'lcp.bdf'
+            pressure_map(
+                _two_tri_cart3d(log), structure_model,
+                aero_format='cart3d',
+                map_type='force_moment',
+                method='LCP',
+                xyz_units_in='in', xyz_units_out='in', pressure_units='psi',
+                force_sid=2, moment_sid=3,
+                pressure_filename=str(pressure_filename),
+                qinf=PANEL_QINF,
+                log=log)
+            self.assertTrue((dirname / 'main_lcp.bdf').exists())
+            self.assertTrue(pressure_filename.exists())
+            csv_filename = dirname / 'lcp.force_moment.csv'
+            self.assertTrue(csv_filename.exists())
+
+            # Node,Fx,Fy,Fz,Mx,My,Mz (trailing comma, no header)
+            with open(csv_filename, 'r') as csv_file:
+                rows = [line.strip().rstrip(',').split(',')
+                        for line in csv_file if line.strip()]
+            data = np.array(rows, dtype='float64')
+
+            # the loads deck reads back with the same cards
+            loads_model = BDF(log=log)
+            loads_model.read_bdf(str(pressure_filename), xref=False, punch=True)
+            self.assertEqual(sorted(loads_model.loads), [2, 3])
+
+            # total: LOAD 6 = 1.0*FORCE(2) + 1.0*MOMENT(3), and SUBCASE 4 uses it
+            self.assertEqual(sorted(loads_model.load_combinations), [6])
+            load = loads_model.load_combinations[6][0]
+            self.assertEqual(load.scale, 1.0)
+            self.assertEqual(list(load.scale_factors), [1.0, 1.0])
+            self.assertEqual(list(load.load_ids), [2, 3])
+            main_text = (dirname / 'main_lcp.bdf').read_text()
+            self.assertIn('SUBCASE 4\n  SUBTITLE = Total (Force + Moment)\n  LOAD = 6\n', main_text)
+            self.assertLess(main_text.index('SUBCASE 3'), main_text.index('SUBCASE 4'))
+
+        np.testing.assert_array_equal(data[:, 0], [2, 3])
+        np.testing.assert_allclose(data[0, 1:], [0., 0., 2., -1/3, -1/3, 0.],
+                                   rtol=1e-6, atol=1e-9)
+        np.testing.assert_allclose(data[1, 1:], [-2., 0., 2., -1/3, 2/3, -1/3],
+                                   rtol=1e-6, atol=1e-9)
+
+    # ------------------------------------------------------------------
+    # load_control_nids groups (wing/tail/...)
+    # ------------------------------------------------------------------
+    def test_lcp_groups(self):
+        """
+        each group maps only its own panels to only its own nodes
+
+        node 1 (3,1,1) is nearest the tilted tri and node 2 (1,1,0) is
+        nearest the flat tri; the groups force the opposite assignment
+        """
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
+        groups = {
+            'wing': {'regions': [1], 'nodes': [1]},
+            'tail': {'regions': [2], 'nodes': [2]},
+        }
+        out_model, bals, text = self._map_groups(
+            structure_model, _two_region_cart3d(log), groups)
+        self.assertNotIn('missing regions', text)
+        self.assertNotIn('missing nodes', text)
+        self.assertNotIn('LCP aero regions', text)
+        forces, moments = self._cards(out_model)
+        self.assertEqual(sorted(forces), [1, 2])
+
+        # the first FORCE/MOMENT card of each group is labeled with the group
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = Path(dirname) / 'loads.bdf'
+            out_model.write_bdf(bdf_filename)
+            bdf_text = bdf_filename.read_text()
+        for word in ('Force', 'Moment'):
+            for group_name in groups:
+                self.assertEqual(bdf_text.count(f'${word}; group={group_name}; qinf='), 1,
+                                 (word, group_name))
+
+        # flat tri -> node 1; d=(-11/6, -1/6, -1/2); d x (0,0,2)
+        np.testing.assert_allclose(forces[1], [0., 0., 2.], atol=1e-12)
+        np.testing.assert_allclose(moments[1], [-1/3, 11/3, 0.], atol=1e-12)
+        # tilted tri -> node 2; d=(11/6, -1/6, 5/6); d x (-2,0,2)
+        np.testing.assert_allclose(forces[2], [-2., 0., 2.], atol=1e-12)
+        np.testing.assert_allclose(moments[2], [-1/3, -16/3, -1/3], atol=1e-12)
+
+        # one balance per group, against that group's aero panels
+        self.assertEqual(sorted(bals), ['tail', 'wing'])
+        np.testing.assert_allclose(bals['wing']['aero_f'], [0., 0., 2.], **LOG_TOL)
+        np.testing.assert_allclose(bals['wing']['aero_m'], [5/3, -7/3, 0.], **LOG_TOL)
+        np.testing.assert_allclose(bals['tail']['aero_f'], [-2., 0., 2.], **LOG_TOL)
+        np.testing.assert_allclose(bals['tail']['aero_m'], [5/3, -22/3, 5/3], **LOG_TOL)
+        for bal in bals.values():
+            np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+            np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+    def test_lcp_groups_match_separate_calls(self):
+        """grouped == one call per component (aero/structure cut by hand)"""
+        log = SimpleLogger(level='warning')
+        xyz_wing = (3., 1., 1.)
+        xyz_tail = (1., 1., 0.)
+        groups = {
+            'wing': {'regions': [1], 'nodes': [1]},
+            'tail': {'regions': [2], 'nodes': [2]},
+        }
+        out_model, unused_bals, unused_text = self._map_groups(
+            _lcp_structure(log, [xyz_wing, xyz_tail]), _two_region_cart3d(log), groups)
+        forces, moments = self._cards(out_model)
+
+        # separate 'total' calls; the single node is nid=1 in each
+        out_wing, unused_bal = self._map(
+            _lcp_structure(log, [xyz_wing]), _two_region_cart3d(log, keep_region=1))
+        out_tail, unused_bal = self._map(
+            _lcp_structure(log, [xyz_tail]), _two_region_cart3d(log, keep_region=2))
+        forces_wing, moments_wing = self._cards(out_wing)
+        forces_tail, moments_tail = self._cards(out_tail)
+
+        np.testing.assert_allclose(forces[1], forces_wing[1], atol=1e-12)
+        np.testing.assert_allclose(moments[1], moments_wing[1], atol=1e-12)
+        np.testing.assert_allclose(forces[2], forces_tail[1], atol=1e-12)
+        np.testing.assert_allclose(moments[2], moments_tail[1], atol=1e-12)
+
+    def test_lcp_groups_shared_node(self):
+        """a node in two groups gets one FORCE/MOMENT per group; the sum is the total"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(10., 0., 0.)])
+        groups = {
+            'wing': {'regions': [1], 'nodes': [1]},
+            'tail': {'regions': [2], 'nodes': [1]},
+        }
+        out_model, bals, unused_text = self._map_groups(
+            structure_model, _two_region_cart3d(log), groups)
+        force_cards = out_model.loads[2]
+        moment_cards = out_model.loads[3]
+        self.assertEqual([load.node for load in force_cards], [1, 1])
+        self.assertEqual([load.node for load in moment_cards], [1, 1])
+        total_f = sum(load.scaled_vector for load in force_cards)
+        total_m = sum(load.scaled_vector for load in moment_cards)
+        # same as test_lcp_all_panels_to_one_node
+        np.testing.assert_allclose(total_f, [-2., 0., 4.], atol=1e-12)
+        np.testing.assert_allclose(total_m, [10/3, 91/3, 5/3], atol=1e-12)
+        self.assertEqual(sorted(bals), ['tail', 'wing'])
+
+    def test_lcp_groups_missing_ids_dropped(self):
+        """unknown regions/nodes are dropped with a warning; the rest still maps"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
+        groups = {
+            'wing': {'regions': [1, 99], 'nodes': [1, 1000]},
+            'tail': {'regions': [2], 'nodes': [2]},
+        }
+        out_model, bals, text = self._map_groups(
+            structure_model, _two_region_cart3d(log), groups)
+        self.assertIn("LCP group='wing' has 1 missing regions; [99]", text)
+        self.assertIn("LCP group='wing' has 1 missing nodes; [1000]", text)
+        forces, unused_moments = self._cards(out_model)
+        self.assertEqual(sorted(forces), [1, 2])
+        np.testing.assert_allclose(forces[1], [0., 0., 2.], atol=1e-12)
+        self.assertEqual(sorted(bals), ['tail', 'wing'])
+
+    def test_lcp_groups_unassigned_and_overlapping_regions_warn(self):
+        """a region in no group or in two groups is logged"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)])
+
+        # region 2 in no group -> its load is dropped
+        groups = {'wing': {'regions': [1], 'nodes': [1, 2]}}
+        out_model, bals, text = self._map_groups(
+            structure_model, _two_region_cart3d(log), groups)
+        self.assertIn('LCP aero regions=[2] are not in any group', text)
+        forces, unused_moments = self._cards(out_model)
+        np.testing.assert_allclose(sum(forces.values()), [0., 0., 2.], atol=1e-12)
+
+        # region 1 in both groups -> counted twice
+        groups = {
+            'wing': {'regions': [1, 2], 'nodes': [1]},
+            'tail': {'regions': [1], 'nodes': [2]},
+        }
+        unused_out, unused_bals, text = self._map_groups(
+            _lcp_structure(log, [(3., 1., 1.), (1., 1., 0.)]),
+            _two_region_cart3d(log), groups)
+        self.assertIn('LCP aero regions=[1] are in more than one group', text)
+
+    def test_lcp_groups_empty_raises(self):
+        """a group with nothing left after the cleanup can't be mapped"""
+        log = SimpleLogger(level='error')
+
+        # no regions left -> raises
+        bad_regions_groups = [
+            {'wing': {'regions': [], 'nodes': [1]}},
+            {'wing': {'regions': [99], 'nodes': [1]}},
+        ]
+        for groups in bad_regions_groups:
+            with self.assertRaises(ValueError, msg=str(groups)):
+                self._map_groups(_lcp_structure(log, [(1., 1., 0.)]),
+                                 _two_region_cart3d(log), groups)
+
+        # no nodes left -> the group is skipped with a message (no raise);
+        # nothing is mapped, so there are no cards
+        bad_nodes_groups = [
+            {'wing': {'regions': [1], 'nodes': []}},
+            {'wing': {'regions': [1], 'nodes': [1000]}},
+        ]
+        for groups in bad_nodes_groups:
+            out_model, bals, text = self._map_groups(
+                _lcp_structure(log, [(1., 1., 0.)]),
+                _two_region_cart3d(log), groups)
+            self.assertIn('skipping group wing because nodes are empty', text, msg=str(groups))
+            self.assertEqual(out_model.loads, {}, msg=str(groups))
+            self.assertEqual(out_model.load_combinations, {}, msg=str(groups))
+            self.assertEqual(bals, {}, msg=str(groups))
+
+    def test_lcp_total_load_card(self):
+        """the LOAD card combines force_sid and moment_sid; load_sid must be unique"""
+        log = SimpleLogger(level='warning')
+        structure_model = _lcp_structure(log, [(10., 0., 0.)])
+        out_model, unused_bal = self._map(structure_model, _two_tri_cart3d(log))
+        self.assertEqual(sorted(out_model.load_combinations), [6])
+        load = out_model.load_combinations[6][0]
+        self.assertEqual(list(load.load_ids), [2, 3])
+        self.assertEqual(list(load.scale_factors), [1.0, 1.0])
+
+        for load_sid in [2, 3]:
+            with self.assertRaises(ValueError, msg=str(load_sid)):
+                pressure_map_to_lcp_model(
+                    _two_tri_cart3d(log), _lcp_structure(log, [(10., 0., 0.)]),
+                    np.array([], dtype='int32'), np.zeros(3), {},
+                    qinf=PANEL_QINF, force_sid=2, moment_sid=3, load_sid=load_sid)
+
+    # ------------------------------------------------------------------
+    # aero centroid vs average node location
+    # ------------------------------------------------------------------
+    def test_lcp_check_group_location(self):
+        """
+        aero: centroids (0,0,0) A=1 and (4,0,0) A=3
+          -> area-weighted centroid (3,0,0); size = bbox diagonal = 4
+        """
+        aero_centroid = np.array([[0., 0., 0.], [4., 0., 0.]])
+        aero_area = np.array([1., 3.])
+
+        # nodes average to (3,0,0) -> distance 0 -> PASS
+        log, msgs = _capture_log()
+        distance, size = _check_lcp_group_location(
+            log, 'fin', aero_centroid, aero_area,
+            np.array([[3., 1., 0.], [3., -1., 0.]]), 0.25)
+        self.assertEqual(distance, 0.)
+        self.assertEqual(size, 4.)
+        text = '\n'.join(msgs)
+        self.assertIn('PASS', text)
+        self.assertNotIn('FAIL', text)
+
+        # node on the other side of the body: distance 2 -> 0.5 sizes -> FAIL
+        log, msgs = _capture_log()
+        distance, size = _check_lcp_group_location(
+            log, 'fin', aero_centroid, aero_area,
+            np.array([[3., -2., 0.]]), 0.25)
+        self.assertAlmostEqual(distance, 2.)
+        self.assertEqual(size, 4.)
+        text = '\n'.join(msgs)
+        self.assertIn("LCP group='fin' location", text)
+        self.assertIn('FAIL: the nodes are 0.5 group sizes', text)
+
+        # same nodes with a looser tolerance -> PASS
+        log, msgs = _capture_log()
+        _check_lcp_group_location(
+            log, 'fin', aero_centroid, aero_area,
+            np.array([[3., -2., 0.]]), 0.6)
+        self.assertNotIn('FAIL', '\n'.join(msgs))
+
+    def test_lcp_check_group_location_single_panel(self):
+        """one panel has no bbox; the size falls back to sqrt(area)"""
+        log, msgs = _capture_log()
+        distance, size = _check_lcp_group_location(
+            log, 'tab', np.array([[1., 2., 3.]]), np.array([4.]),
+            np.array([[1., 2., 4.]]), 0.25)
+        self.assertAlmostEqual(distance, 1.)
+        self.assertEqual(size, 2.)
+        self.assertIn('FAIL', '\n'.join(msgs))
+
+    def test_lcp_groups_location_warns(self):
+        """
+        pressure_map_to_lcp_model logs the check per group; a group whose
+        nodes are on the far side of the model is flagged, the loads are
+        still mapped
+        """
+        log = SimpleLogger(level='warning')
+        # wing (region 1, flat tri) node is near; tail (region 2) node is far
+        structure_model = _lcp_structure(log, [(7/6, 5/6, 1/2), (17/6, -20., 5/6)])
+        groups = {
+            'wing': {'regions': [1], 'nodes': [1]},
+            'tail': {'regions': [2], 'nodes': [2]},
+        }
+        out_model, bals, text = self._map_groups(
+            structure_model, _two_region_cart3d(log), groups)
+        self.assertIn("LCP group='wing' location", text)
+        self.assertIn("LCP group='tail' location", text)
+        wing_line = text.split("LCP group='wing' location")[1].split('LCP group=')[0]
+        tail_line = text.split("LCP group='tail' location")[1].split('LCP group=')[0]
+        self.assertIn('PASS', wing_line)
+        self.assertIn('FAIL', tail_line)
+        forces, unused_moments = self._cards(out_model)
+        self.assertEqual(sorted(forces), [1, 2])
+        for bal in bals.values():
+            np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], **LOG_TOL)
+            np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], **LOG_TOL)
+
+
+class TestLogAeroRegions(unittest.TestCase):
+    """
+    log_aero_force_moment / get_aero_model with regions_to_include/remove
+    (_two_region_cart3d at qinf=2: region 1 F=(0,0,2); region 2 F=(-2,0,2))
+    """
+    def test_log_aero_force_moment_regions(self):
+        log = SimpleLogger(level='error')
+        model = _two_region_cart3d(log)
+        force, unused_moment = log_aero_force_moment(model, 'cart3d', qinf=PANEL_QINF)
+        np.testing.assert_allclose(force, [-2., 0., 4.], atol=1e-12)
+
+        force, unused_moment = log_aero_force_moment(
+            model, 'cart3d', qinf=PANEL_QINF, regions_to_remove=[2])
+        np.testing.assert_allclose(force, [0., 0., 2.], atol=1e-12)
+
+        force, unused_moment = log_aero_force_moment(
+            model, 'cart3d', qinf=PANEL_QINF, regions_to_include=[2])
+        np.testing.assert_allclose(force, [-2., 0., 2.], atol=1e-12)
+
+        # include and remove the same region -> nothing left
+        log, msgs = _capture_log()
+        model = _two_region_cart3d(log)
+        out = log_aero_force_moment(
+            model, 'cart3d', qinf=PANEL_QINF,
+            regions_to_include=[2], regions_to_remove=[2])
+        self.assertIsNone(out)
+        self.assertIn('no aero elements left', '\n'.join(msgs))
+
+    def test_get_aero_model_logs_filtered_sum(self):
+        """get_aero_model's logged sum skips regions_to_remove; the model isn't filtered"""
+        log, msgs = _capture_log()
+        model = _two_region_cart3d(log)
+        model_out, unused_variables = get_aero_model(
+            model, 'cart3d', qinf=PANEL_QINF, regions_to_remove=[2], log=log)
+        text = '\n'.join(msgs)
+        self.assertIn('aero force/moment sum (1 of 2 aero elements; '
+                      'regions_to_include=None regions_to_remove=[2])', text)
+        self.assertIn('F = [0, 0, 2]', text)
+        self.assertEqual(len(model_out.elements), 2)
+
+
+def _two_region_cart3d(log: SimpleLogger, keep_region: int=0) -> Cart3D:
+    """
+    _two_tri_cart3d with the flat tri in region 1 and the tilted tri in region 2
+
+    keep_region : int
+        0 -> both tris; 1/2 -> only that tri
+    """
+    model = _two_tri_cart3d(log)
+    model.regions = np.array([1, 2], dtype='int32')
+    if keep_region:
+        ikeep = np.where(model.regions == keep_region)[0]
+        model.elements = model.elements[ikeep, :]
+        model.regions = model.regions[ikeep]
+        model.loads = {'Cp': model.loads['Cp'][ikeep]}
+    return model
+
+
+class _CaeroMapping(unittest.TestCase):
+    """Shared helpers for the CAERO-like panel_model tests (no tests here)."""
+
+    def _map_caero(self, caeros: list[dict],
+                   aero_caeros: list[dict] | None = None,
+                   fin: bool = False,
+                   panel_map_method: str = 'nearest_aerobox_refined_3d',
+                   panel_groups: dict[str, dict] | None = None,
+                   reference_point: np.ndarray | None = None,
+                   ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, str]:
+        """Maps a linear Cp field and computes the exact per-panel load.
+
+        aero_caeros : a different (e.g., larger) aero planform; the owner of
+            each aero element is then found by brute force (inside a panel,
+            else the panel with the nearest edge)
+        fin : swap y and z, so the panels are a vertical fin (XZ plane)
+        panel_groups : {name: {'regions': [...], 'x_rotation': deg}}; the
+            group's eids are the boxes owned by those regions' aero elements
+
+        Returns
+        -------
+        eids, actual, expected, rel_err : per panel
+        force_ratio : mapped / aero total normal force
+        text : the log
+        """
+        log, msgs = _capture_log()
+        structure, aero, owner_eid = _caero1_like_models(log, caeros)
+        if aero_caeros is not None:
+            unused_structure, aero, unused_owner = _caero1_like_models(
+                log, aero_caeros, nrefine=7)
+            owner_eid = _brute_force_owner_eids(structure, aero)
+        if fin:
+            for node in structure.nodes.values():
+                node.xyz = node.xyz[[0, 2, 1]]
+            aero.points = aero.points[:, [0, 2, 1]]
+        eids = np.array(sorted(structure.elements), dtype='int32')
+        if panel_groups is not None:
+            panel_groups = {
+                name: dict(group, eids=np.unique(
+                    owner_eid[np.isin(aero.regions, group['regions'])]))
+                for name, group in panel_groups.items()}
+        out = pressure_map_to_panel_model(
+            aero, structure, eids,
+            reference_point=np.zeros(3) if reference_point is None else reference_point,
+            map_type='force_moment', qinf=1.0,
+            panel_map_method=panel_map_method,
+            panel_groups=panel_groups)
+
+        cp = aero.loads['Cp']
+        area = _cart3d_tri_area(aero)
+        panel_force = np.bincount(owner_eid, weights=cp * area)
+        panel_area = np.array([structure.elements[eid].Area() for eid in eids])
+        expected = panel_force[eids] / panel_area
+        p = {load.eids[0]: load.pressure for load in out.loads[1]}
+        actual = np.array([p[eid] for eid in eids])
+        rel_err = np.abs(actual - expected) / np.abs(expected)
+        force_ratio = (actual * panel_area).sum() / (cp * area).sum()
+        return eids, actual, expected, rel_err, force_ratio, '\n'.join(msgs)
+
+    def _check_caero_mapping(self, caeros: list[dict], label: str,
+                             aero_caeros: list[dict] | None = None,
+                             fin: bool = False,
+                             expect_overlap: bool = False) -> str:
+        """Asserts the default mapping is exact (rel 1e-8) and conserves force.
+
+        Returns the log text.
+        """
+        eids, actual, expected, rel_err, force_ratio, text = self._map_caero(
+            caeros, aero_caeros=aero_caeros, fin=fin)
+        imax = rel_err.argmax()
+        self.assertLess(
+            rel_err.max(), 1e-8,
+            msg=f'{label}: eid={eids[imax]} p={actual[imax]:.5f} '
+                f'expected={expected[imax]:.5f}; '
+                f'{np.sum(rel_err > 1e-8)}/{len(eids)} panels wrong')
+        self.assertAlmostEqual(force_ratio, 1.0, delta=1e-10, msg=label)
+        overlap_msg = 'overlap in the projected view'
+        if expect_overlap:
+            self.assertIn(overlap_msg, text, msg=label)
+        else:
+            self.assertNotIn(overlap_msg, text, msg=label)
+        return text
+
+
+class TestPanelModelDensityBug(_CaeroMapping):
+    """Nearest-centroid mapping fails when structural panel sizes differ greatly."""
+
+    def _build_10_to_1_structure(self, log: SimpleLogger) -> BDF:
+        """Two z-panels: small 1x1 at x=[0,1], large 10x1 at x=[1,11]."""
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_grid(5, [11., 0., 0.])
+        model.add_grid(6, [11., 1., 0.])
+        model.add_cquad4(1, 10, [1, 2, 3, 4])   # small: area=1
+        model.add_cquad4(2, 10, [2, 5, 6, 3])   # large: area=10
+        model.add_pshell(10, mid1=100, t=0.1)
+        model.add_mat1(100, 1.0e7, None, 0.3)
+        model.cross_reference()
+        return model
+
+    def _uniform_cp_aero(self, log: SimpleLogger,
+                         xmax: float = 11.,
+                         nx: int = 110,
+                         ny: int = 10) -> Cart3D:
+        """Fine Cart3D mesh with Cp=1 covering [0, xmax] x [0, 1] at z=0.01."""
+        x = np.linspace(0., xmax, nx + 1)
+        y = np.linspace(0., 1., ny + 1)
+        xg, yg = np.meshgrid(x, y, indexing='ij')
+        points = np.column_stack([
+            xg.ravel(), yg.ravel(), np.full(xg.size, 0.01)])
+        tris = []
+        for i in range(nx):
+            for j in range(ny):
+                n1 = i * (ny + 1) + j
+                n2 = n1 + (ny + 1)
+                tris.extend([(n1, n2, n2 + 1), (n1, n2 + 1, n1 + 1)])
+        aero = Cart3D(log=log)
+        aero.points = points
+        aero.regions = np.ones(len(tris), dtype='int32')
+        aero.elements = np.array(tris, dtype='int32')
+        aero.loads = {'Cp': np.ones(len(tris))}
+        return aero
+
+    def test_10_to_1_chordwise_uniform_cp(self):
+        """Uniform Cp=1 must give p=1.0 on both panels regardless of size ratio.
+
+        Correct:  p_small = p_large = 1.0
+        Panel centroids: small at x=0.5, large at x=6.0.
+        Old bug: Voronoi boundary at x=3.25 instead of x=1.0, so the small
+        panel captures aero from x=[0, 3.25] (3.25x its own area).
+        Tolerance: 5% for mesh discretization.
+        """
+        log = SimpleLogger(level='warning')
+        structure = self._build_10_to_1_structure(log)
+        aero = self._uniform_cp_aero(log)
+
+        out = pressure_map_to_panel_model(
+            aero, structure,
+            np.array([1, 2], dtype='int32'),
+            reference_point=np.zeros(3),
+            map_type='force_moment', qinf=1.0)
+
+        p = {load.eids[0]: load.pressure
+             for load in out.loads[1]}
+        self.assertAlmostEqual(p[1], 1.0, delta=0.05,
+            msg=f'small panel p={p[1]:.3f}, expected 1.0')
+        self.assertAlmostEqual(p[2], 1.0, delta=0.05,
+            msg=f'large panel p={p[2]:.3f}, expected 1.0')
+
+    def test_panel_map_methods(self):
+        """Fidelity ordering of panel_map_method on a 60 deg swept, 10:1 chord CAERO1.
+
+        nearest_aerobox_centroid: wrong (ignores size ratio and sweep)
+        nearest_aerobox_refined: better, but approximate for sweep
+        nearest_aerobox_refined_3d: exact (rel 1e-8)
+        All three conserve the total normal force (rel 1e-10).
+        The old names ('centroid', 'subpanel', 'contain') are rejected.
+        """
+        tan60 = np.tan(np.radians(60.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=6., p4=[6. * tan60, 6., 0.], x43=3.,
+                 uchord=np.array([0., 0.05, 0.1, 1.0]),
+                 vspan=np.array([0., 0.1, 0.5, 1.0])),
+        ]
+        centroid = 'nearest_aerobox_centroid'
+        refined = 'nearest_aerobox_refined'
+        refined_3d = 'nearest_aerobox_refined_3d'
+        max_err = {}
+        for method in (centroid, refined, refined_3d):
+            unused_eids, unused_actual, unused_expected, rel_err, force_ratio, text = (
+                self._map_caero(caeros, panel_map_method=method))
+            self.assertIn(f"panel_map_method={method!r}", text)
+            self.assertAlmostEqual(force_ratio, 1.0, delta=1e-10, msg=method)
+            max_err[method] = rel_err.max()
+        self.assertGreater(max_err[centroid], 0.1, msg=max_err)
+        self.assertLess(max_err[refined], max_err[centroid], msg=max_err)
+        self.assertGreater(max_err[refined], 1e-8, msg=max_err)
+        self.assertLess(max_err[refined_3d], 1e-8, msg=max_err)
+
+        for bad_method in ('bad', 'centroid', 'subpanel', 'contain'):
+            with self.assertRaises(AssertionError, msg=bad_method):
+                self._map_caero(caeros, panel_map_method=bad_method)
+
+    def test_overlapping_caero1_t_tail(self):
+        """Horizontal tail 3 above a swept wing, overlapping it in the XY view.
+
+        The wing has 0.5-size boxes, the tail 2x1 boxes; each surface's aero
+        mesh sits 0.01 above its own panels, so the nearest panel in 3D is
+        the right one.  Without overlap handling the tail loads land on the
+        wing (or vice versa).
+        Tolerance: rel 1e-8 per panel; total Fz conserved to 1e-10.
+        """
+        tan30 = np.tan(np.radians(30.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=4., p4=[4. * tan30, 4., 0.], x43=4.,
+                 uchord=np.linspace(0., 1., 9), vspan=np.linspace(0., 1., 9)),
+            dict(p1=[2., 0., 3.], x12=4., p4=[2. + 2. * tan30, 2., 3.], x43=4.,
+                 uchord=np.linspace(0., 1., 3), vspan=np.linspace(0., 1., 3)),
+        ]
+        self._check_caero_mapping(caeros, 'T-tail overlap', expect_overlap=True)
+
+    def test_leading_edge_and_tip_overhang(self):
+        """Aero planform extends 0.5 ahead of the swept LE and 0.5 past the tip.
+
+        Overhanging aero elements go to the panel with the nearest edge
+        (checked by brute force over all panels); the aero mesh is not
+        aligned with the boxes.
+        Tolerance: rel 1e-8 per panel; total Fz conserved to 1e-10.
+        """
+        tan30 = np.tan(np.radians(30.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=4., p4=[4. * tan30, 4., 0.], x43=3.,
+                 uchord=np.linspace(0., 1., 5), vspan=np.linspace(0., 1., 4)),
+            dict(p1=[4. * tan30, 4., 0.], x12=3., p4=[6. * tan30, 6., 0.], x43=2.,
+                 uchord=np.array([0., 0.05, 0.1, 1.]), vspan=np.linspace(0., 1., 3)),
+        ]
+        aero_caeros = [
+            dict(p1=[-0.5, 0., 0.], x12=4.5, p4=[6.5 * tan30 - 0.5, 6.5, 0.], x43=2.25,
+                 uchord=np.linspace(0., 1., 7), vspan=np.linspace(0., 1., 9)),
+        ]
+        text = self._check_caero_mapping(caeros, 'LE/tip overhang', aero_caeros=aero_caeros)
+        self.assertIn("panel_dim='z'", text)
+        self.assertIn('aero elements are outside the structural panels', text)
+        self.assertIn('0 are farther than the largest panel side', text)
+
+    def test_far_aero_elements_logged(self):
+        """An aero element 50 past the only panel is still mapped and is logged as far."""
+        log, msgs = _capture_log()
+        structure = _one_quad_structure(log)
+        aero = _two_tri_cart3d(log)
+        aero.points = aero.points.copy()
+        far_points = aero.points[aero.elements[1]] + [50., 0., 0.]
+        aero.points = np.vstack([aero.points, far_points])
+        nnodes = len(aero.points)
+        aero.elements = np.vstack([aero.elements, [[nnodes - 3, nnodes - 2, nnodes - 1]]])
+        aero.regions = np.ones(len(aero.elements), dtype='int32')
+        aero.loads = {'Cp': np.ones(len(aero.elements))}
+        pressure_map_to_panel_model(
+            aero, structure, np.array([1], dtype='int32'),
+            reference_point=np.zeros(3), map_type='force_moment', qinf=1.0)
+        text = '\n'.join(msgs)
+        self.assertIn('1 are farther than the largest panel side', text)
+
+    def test_swept_fin_y_panels(self):
+        """Vertical fin (XZ plane) with 1:10:1 box sizes and 35 deg sweep.
+
+        y-panels must be mapped in the XZ plane (an XY projection collapses
+        the fin to a line).
+        Tolerance: rel 1e-8 (any misassigned aero element fails).
+        """
+        tan35 = np.tan(np.radians(35.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=6., p4=[2. * tan35, 2., 0.], x43=5.,
+                 uchord=np.linspace(0., 1., 11), vspan=np.linspace(0., 1., 3)),
+            dict(p1=[2. * tan35, 2., 0.], x12=5., p4=[6. * tan35, 6., 0.], x43=3.,
+                 uchord=np.linspace(0., 1., 2), vspan=np.linspace(0., 1., 2)),
+        ]
+        self._check_caero_mapping(caeros, 'swept fin', fin=True)
+
+    def test_swept_two_caero1_density_mismatch(self):
+        """Two adjoining 45 deg swept CAERO1s; inboard 4x2 boxes, outboard 0.4x0.8 boxes.
+
+        Cp = 1 + 0.3*x + 0.2*y; the aero mesh is aligned with every box, so
+        the exact per-panel pressure is the area-weighted Cp of the aero
+        elements inside the box.
+        Tolerance: rel 1e-8 (any misassigned aero element fails).
+        """
+        tan45 = 1.0
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=4., p4=[4. * tan45, 4., 0.], x43=4.,
+                 uchord=np.linspace(0., 1., 2), vspan=np.linspace(0., 1., 3)),
+            dict(p1=[4. * tan45, 4., 0.], x12=4., p4=[8. * tan45, 8., 0.], x43=2.,
+                 uchord=np.linspace(0., 1., 11), vspan=np.linspace(0., 1., 6)),
+        ]
+        self._check_caero_mapping(caeros, 'swept 45, 2 CAERO1')
+
+    def test_swept_60deg_chordwise_10_to_1(self):
+        """60 deg swept, tapered CAERO1 with 10:1 chordwise spacing (LCHORD-like).
+
+        Chord fractions [0, 0.05, 0.1, 1.0] give boxes 0.05c, 0.05c, 0.9c.
+        Tolerance: rel 1e-8 (any misassigned aero element fails).
+        """
+        tan60 = np.tan(np.radians(60.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=6., p4=[6. * tan60, 6., 0.], x43=3.,
+                 uchord=np.array([0., 0.05, 0.1, 1.0]),
+                 vspan=np.array([0., 0.1, 0.5, 1.0])),
+        ]
+        self._check_caero_mapping(caeros, 'swept 60, 10:1 chord')
+
+    def test_swept_three_caero1_with_gap_in_density(self):
+        """Wing root/mid/tip CAERO1s at 35 deg sweep with 1:10:1 box size ratios.
+
+        Tolerance: rel 1e-8 (any misassigned aero element fails).
+        """
+        tan35 = np.tan(np.radians(35.))
+        caeros = [
+            dict(p1=[0., 0., 0.], x12=10., p4=[3. * tan35, 3., 0.], x43=9.,
+                 uchord=np.linspace(0., 1., 11), vspan=np.linspace(0., 1., 4)),
+            dict(p1=[3. * tan35, 3., 0.], x12=9., p4=[9. * tan35, 9., 0.], x43=7.,
+                 uchord=np.linspace(0., 1., 2), vspan=np.linspace(0., 1., 2)),
+            dict(p1=[9. * tan35, 9., 0.], x12=7., p4=[12. * tan35, 12., 0.], x43=6.,
+                 uchord=np.linspace(0., 1., 11), vspan=np.linspace(0., 1., 4)),
+        ]
+        self._check_caero_mapping(caeros, 'swept 35, 3 CAERO1')
+
+
+class TestPanelQuarterChordForceMoment(unittest.TestCase):
+    """force_sid / moment_sid are the box force and pitching moment about its 1/4 chord"""
+
+    def _check_constant_pressure(self, caeros: list[dict], label: str, fin: bool = False,
+                                 panel_groups: dict[str, dict] | None = None) -> None:
+        """Constant Cp=0.7 over every box (aero mesh aligned with the boxes).
+
+        For each box (G1..G4 = CAERO box order):
+          force_sid  = pressure_sid * A
+          moment_sid = -(x_centroid - x_qc) * force   (z-panels: My)
+                       +(x_centroid - x_qc) * force   (y-panels: Mz)
+        where x_qc = x of the leading-edge midpoint + mid-span chord / 4, and
+        x_centroid is the box's area centroid.
+        Tolerance: rel 1e-10.
+        """
+        log = SimpleLogger(level='warning')
+        structure, aero, owner_eid = _caero1_like_models(log, caeros)
+        aero.loads['Cp'] = np.full(len(aero.elements), 0.7)
+        if fin:
+            for node in structure.nodes.values():
+                node.xyz = node.xyz[[0, 2, 1]]
+            aero.points = aero.points[:, [0, 2, 1]]
+        eids = np.array(sorted(structure.elements), dtype='int32')
+        if panel_groups is not None:
+            panel_groups = {
+                name: dict(group, eids=np.unique(
+                    owner_eid[np.isin(aero.regions, group['regions'])]))
+                for name, group in panel_groups.items()}
+        out = pressure_map_to_panel_model(
+            aero, structure, eids, reference_point=np.zeros(3),
+            map_type='force_moment', qinf=1.0, panel_groups=panel_groups)
+        values = {(sid, load.eids[0]): load.pressure
+                  for sid, loads in out.loads.items() for load in loads}
+
+        for eid in eids:
+            elem = structure.elements[eid]
+            xyz = np.array([structure.nodes[nid].xyz for nid in elem.node_ids])
+            pressure = values[(1, eid)]
+            force = values[(2, eid)]
+            moment = values[(3, eid)]
+            self.assertAlmostEqual(abs(pressure), 0.7, delta=1e-10, msg=f'{label} eid={eid}')
+            self.assertAlmostEqual(force / (pressure * elem.Area()), 1.0, delta=1e-10,
+                                   msg=f'{label} eid={eid}')
+
+            p1, p2, p3, p4 = xyz
+            p14 = (p1 + p4) / 2.
+            p23 = (p2 + p3) / 2.
+            x_qc = p14[0] + (p23[0] - p14[0]) / 4.
+            # area centroid of the (planar) box: two triangles, 1-2-3 and 1-3-4
+            area_123 = 0.5 * np.linalg.norm(np.cross(p2 - p1, p3 - p1))
+            area_134 = 0.5 * np.linalg.norm(np.cross(p3 - p1, p4 - p1))
+            x_centroid = ((p1 + p2 + p3)[0] * area_123 + (p1 + p3 + p4)[0] * area_134) / (
+                3. * (area_123 + area_134))
+            sign = 1. if fin else -1.
+            expected = sign * (x_centroid - x_qc) * force
+            self.assertAlmostEqual(moment, expected, delta=1e-10 * abs(force) * 10.,
+                                   msg=f'{label} eid={eid}: moment={moment} expected={expected}')
+
+    def test_constant_pressure_swept_tapered_wing(self):
+        """35 deg swept, tapered wing with 1:10 chordwise boxes."""
+        tan35 = np.tan(np.radians(35.))
+        caeros = [dict(p1=[0., 0., 0.], x12=6., p4=[6. * tan35, 6., 0.], x43=3.,
+                       uchord=np.array([0., 0.1, 1.]), vspan=np.linspace(0., 1., 4))]
+        self._check_constant_pressure(caeros, 'wing')
+
+    def test_constant_pressure_fin(self):
+        """Same boxes as a vertical fin (y-panels; Mz about the 1/4 chord)."""
+        tan35 = np.tan(np.radians(35.))
+        caeros = [dict(p1=[0., 0., 0.], x12=6., p4=[6. * tan35, 6., 0.], x43=3.,
+                       uchord=np.array([0., 0.1, 1.]), vspan=np.linspace(0., 1., 4))]
+        self._check_constant_pressure(caeros, 'fin', fin=True)
+
+    def test_constant_pressure_vtail_group(self):
+        """V-tail boxes mapped in a rotated panel group (moment in the group frame)."""
+        caeros = _wing_vtail_caeros(40.)
+        panel_groups = {
+            'vtail_left': {'regions': [2], 'x_rotation': -40.},
+            'vtail_right': {'regions': [3], 'x_rotation': -140.},
+        }
+        self._check_constant_pressure(caeros, 'vtail', panel_groups=panel_groups)
+
+
+BALANCE_PANEL = 'Force/Moment Balance: Aero vs Mapped Structure (panel_model)'
+BALANCE_PANEL_GROUP = 'Force/Moment Balance: Aero vs Mapped Structure (panel_model; group={})'
+
+
+def _wing_vtail_caeros(tail_rotation: float = 40.) -> list[dict]:
+    """
+    region 1: swept wing at z=0, y=0..6
+    region 2: left V-tail; built in the XY plane, then rotated +tail_rotation
+              about x (up and to +y)
+    region 3: right V-tail; rotated 180-tail_rotation (up and to -y, with
+              the box normals pointing down/outboard)
+    The tails have 1:10 chordwise boxes.
+    """
+    tan30 = np.tan(np.radians(30.))
+    tail = dict(p1=[8., 0.5, 0.], x12=3., p4=[8. + 2.5 * tan30, 3., 0.], x43=2.,
+                uchord=np.array([0., 0.1, 1.]), vspan=np.linspace(0., 1., 4))
+    return [
+        dict(p1=[0., 0., 0.], x12=4., p4=[6. * tan30, 6., 0.], x43=2.,
+             uchord=np.linspace(0., 1., 5), vspan=np.linspace(0., 1., 7), region=1),
+        dict(tail, region=2, x_rotation=tail_rotation),
+        dict(tail, region=3, x_rotation=180. - tail_rotation),
+    ]
+
+
+class TestPanelGroups(_CaeroMapping):
+    """panel_groups: map aero regions onto panels in a frame rotated about x"""
+
+    def test_vtail_panel_groups(self):
+        """Wing + V-tail canted 40 deg from horizontal, each tail as a rotated group.
+
+        Without groups, the tail boxes are z-panels that only get Fz, so their
+        pressure is low by cos(40 deg) = 0.77 (checked: >20% error).
+        With groups (x_rotation=-40 / -140), every box's pressure is the exact
+        normal-force average, and the basic-frame force and moment balance
+        (overall and per group) match the aero totals.
+        Tolerance: rel 1e-8 per box; total normal force 1e-10; balance
+        tables LOG_TOL (6 significant figures).
+        """
+        caeros = _wing_vtail_caeros(40.)
+        reference_point = np.array([5., 1., 2.])
+        unused_eids, unused_actual, unused_expected, rel_err, unused_ratio, unused_text = (
+            self._map_caero(caeros, reference_point=reference_point))
+        self.assertGreater(rel_err.max(), 0.2)
+
+        panel_groups = {
+            'vtail_left': {'regions': [2], 'x_rotation': -40.},
+            'vtail_right': {'regions': [3], 'x_rotation': -140.},
+        }
+        eids, actual, expected, rel_err, force_ratio, text = self._map_caero(
+            caeros, panel_groups=panel_groups, reference_point=reference_point)
+        imax = rel_err.argmax()
+        self.assertLess(rel_err.max(), 1e-8,
+                        msg=f'eid={eids[imax]} p={actual[imax]} expected={expected[imax]}')
+        self.assertAlmostEqual(force_ratio, 1.0, delta=1e-10)
+
+        self.assertIn("panel group 'vtail_left': regions=[2]", text)
+        self.assertIn('max tilt from XY=0.0 deg', text)
+        for title in [BALANCE_PANEL] + [BALANCE_PANEL_GROUP.format(name)
+                                        for name in ('default', 'vtail_left', 'vtail_right')]:
+            bal = _parse_balance([text], title)
+            np.testing.assert_allclose(bal['struct_f'], bal['aero_f'], err_msg=title, **LOG_TOL)
+            np.testing.assert_allclose(bal['struct_m'], bal['aero_m'], err_msg=title, **LOG_TOL)
+        # the tails carry side force in the basic frame
+        bal = _parse_balance([text], BALANCE_PANEL_GROUP.format('vtail_left'))
+        self.assertGreater(abs(bal['struct_f'][1]), 0.5 * abs(bal['struct_f'][2]))
+
+    def test_panel_groups_dihedral_wing(self):
+        """A 10 deg dihedral wing rotated flat by its group is exact (no cos error).
+
+        Tolerance: rel 1e-8 per box.
+        """
+        caeros = _wing_vtail_caeros()[:1]
+        caeros[0]['x_rotation'] = 10.
+        unused_eids, unused_actual, unused_expected, rel_err, unused_ratio, unused_text = (
+            self._map_caero(caeros))
+        self.assertGreater(rel_err.max(), 0.01)  # cos(10 deg) = 0.985
+
+        eids, actual, expected, rel_err, unused_ratio, text = self._map_caero(
+            caeros, panel_groups={'wing': {'regions': [1], 'x_rotation': -10.}})
+        self.assertLess(rel_err.max(), 1e-8)
+        self.assertNotIn("panel group 'default'", text)
+
+    def test_panel_groups_validation(self):
+        """Bad panel_groups raise; missing ids and empty groups warn."""
+        log, msgs = _capture_log()
+        structure_eids = np.array([1, 2, 3, 4])
+        tri_region = np.array([1, 1, 2, 3])
+        quad_region = np.array([], dtype='int32')
+        bad_groups = [
+            ({'default': {'regions': [1], 'eids': [1]}}, 'reserved'),
+            ({'a': {'regions': [1], 'eids': [1], 'angle': 5.}}, 'unknown keys'),
+            ({'a': {'regions': [1], 'eids': [1]}, 'b': {'regions': [1], 'eids': [2]}},
+             'more than one group'),
+            ({'a': {'regions': [1], 'eids': [1]}, 'b': {'regions': [2], 'eids': [1]}},
+             'more than one group'),
+        ]
+        for groups, msg in bad_groups:
+            with self.assertRaisesRegex(ValueError, msg):
+                _setup_panel_groups(groups, structure_eids, tri_region, quad_region, log)
+
+        groups = _setup_panel_groups(
+            {'tail': {'regions': [2, 99], 'eids': [3, 4, 1000], 'x_rotation': 45}},
+            structure_eids, tri_region, quad_region, log)
+        text = '\n'.join(msgs)
+        self.assertIn("panel group 'tail' has missing aero regions; [99]", text)
+        self.assertIn("panel group 'tail' has 1 eids that aren't mapped", text)
+        self.assertEqual(list(groups), ['default', 'tail'])
+        self.assertEqual(groups['default']['regions'], [1, 3])
+        self.assertEqual(groups['default']['ieid'].tolist(), [0, 1])
+        self.assertEqual(groups['tail']['itri'].tolist(), [2])
+        self.assertEqual(groups['tail']['ieid'].tolist(), [2, 3])
+        self.assertEqual(groups['tail']['x_rotation'], 45.)
+
+        # a group with aero but no panels: its load is dropped, with a warning
+        log, msgs = _capture_log()
+        structure = _one_quad_structure(log)
+        aero = _two_region_cart3d(log)
+        pressure_map_to_panel_model(
+            aero, structure, np.array([1], dtype='int32'), reference_point=np.zeros(3),
+            map_type='force_moment', qinf=1.0,
+            panel_groups={'tail': {'regions': [2], 'eids': []}})
+        self.assertIn("panel group 'tail' has 1 aero elements, but no panels", '\n'.join(msgs))
+
+
+def _caero1_like_models(log: SimpleLogger,
+                        caeros: list[dict],
+                        nrefine: int = 4) -> tuple[BDF, Cart3D, np.ndarray]:
+    """
+    Builds CQUAD4 boxes laid out like CAERO1 panels and an aligned Cart3D mesh.
+
+    Each caero dict has p1/x12 (root LE point/chord), p4/x43 (tip LE
+    point/chord), and uchord/vspan (box division fractions, like LCHORD/LSPAN).
+    Optional: region (aero region id; default=1) and x_rotation (degrees,
+    right-handed about +x through the origin, applied to the boxes and their
+    aero mesh after they are built; e.g., to make a V-tail).
+    Every box is split into nrefine x nrefine aero cells (2 tris each), so the
+    owning box of each aero tri is known exactly.
+
+    Returns
+    -------
+    structure : BDF
+    aero : Cart3D
+        Cp = 1 + 0.3*x + 0.2*y at the tri centroids
+    owner_eid : (ntri,) int ndarray
+        the structural eid that geometrically contains each aero tri
+    """
+    structure = BDF(log=log)
+    structure.add_pshell(10, mid1=100, t=0.1)
+    structure.add_mat1(100, 1.0e7, None, 0.3)
+    points = []
+    tris = []
+    owners = []
+    regions = []
+    nid = 1
+    eid = 1
+    npoints = 0
+    for caero in caeros:
+        p1 = np.array(caero['p1'], dtype='float64')
+        p4 = np.array(caero['p4'], dtype='float64')
+        x12 = caero['x12']
+        x43 = caero['x43']
+        uchord = caero['uchord']
+        vspan = caero['vspan']
+        theta = np.radians(caero.get('x_rotation', 0.))
+        rotation = np.array([[1., 0., 0.],
+                             [0., np.cos(theta), -np.sin(theta)],
+                             [0., np.sin(theta), np.cos(theta)]])
+
+        def xyz(u: np.ndarray, v: np.ndarray, dz: float = 0.) -> np.ndarray:
+            chord = x12 + v * (x43 - x12)
+            le = p1[None, :] + v[:, None] * (p4 - p1)[None, :]
+            le[:, 0] += u * chord
+            le[:, 2] += dz
+            return le @ rotation.T
+
+        nchord = len(uchord) - 1
+        nspan = len(vspan) - 1
+        ug, vg = np.meshgrid(uchord, vspan, indexing='ij')
+        nid0 = nid
+        for xyzi in xyz(ug.ravel(), vg.ravel()):
+            structure.add_grid(nid, xyzi)
+            nid += 1
+        eid0 = eid
+        for i in range(nchord):
+            for j in range(nspan):
+                n1 = nid0 + i * (nspan + 1) + j
+                n2 = n1 + (nspan + 1)
+                structure.add_cquad4(eid, 10, [n1, n2, n2 + 1, n1 + 1])
+                eid += 1
+
+        ua = np.hstack([np.linspace(uchord[i], uchord[i + 1], nrefine + 1)[:-1]
+                        for i in range(nchord)] + [uchord[-1:]])
+        va = np.hstack([np.linspace(vspan[j], vspan[j + 1], nrefine + 1)[:-1]
+                        for j in range(nspan)] + [vspan[-1:]])
+        ug, vg = np.meshgrid(ua, va, indexing='ij')
+        xyz_aero = xyz(ug.ravel(), vg.ravel(), dz=0.01)
+        points.append(xyz_aero)
+        na = len(ua) - 1
+        ma = len(va) - 1
+        for i in range(na):
+            for j in range(ma):
+                n1 = npoints + i * (ma + 1) + j
+                n2 = n1 + (ma + 1)
+                tris.extend([(n1, n2, n2 + 1), (n1, n2 + 1, n1 + 1)])
+                owner = eid0 + (i // nrefine) * nspan + (j // nrefine)
+                owners.extend([owner, owner])
+        regions.extend([caero.get('region', 1)] * (2 * na * ma))
+        npoints += len(xyz_aero)
+
+    structure.cross_reference()
+    aero = Cart3D(log=log)
+    aero.points = np.vstack(points)
+    aero.elements = np.array(tris, dtype='int32')
+    aero.regions = np.array(regions, dtype='int32')
+    centroid = aero.points[aero.elements].mean(axis=1)
+    aero.loads = {'Cp': 1.0 + 0.3 * centroid[:, 0] + 0.2 * centroid[:, 1]}
+    return structure, aero, np.array(owners, dtype='int64')
+
+
+def _brute_force_owner_eids(structure: BDF, aero: Cart3D) -> np.ndarray:
+    """
+    Reference owner of each aero tri (XY projection): the panel containing
+    the centroid, else the panel with the closest edge.  Checks every panel.
+    """
+    centroid = aero.points[aero.elements].mean(axis=1)[:, :2]
+    eids = np.array(sorted(structure.elements))
+    distance = np.zeros((len(centroid), len(eids)))
+    for j, eid in enumerate(eids):
+        quad = np.array([structure.nodes[nid].xyz[:2]
+                         for nid in structure.elements[eid].node_ids])
+        signed = []
+        dmin = np.full(len(centroid), np.inf)
+        for i in range(4):
+            a = quad[i]
+            b = quad[(i + 1) % 4]
+            ab = b - a
+            ap = centroid - a
+            signed.append(ab[0] * ap[:, 1] - ab[1] * ap[:, 0])
+            t = np.clip(ap @ ab / (ab @ ab), 0., 1.)
+            dmin = np.minimum(dmin, np.linalg.norm(ap - t[:, None] * ab, axis=1))
+        signed = np.array(signed)
+        is_inside = np.all(signed >= 0., axis=0) | np.all(signed <= 0., axis=0)
+        distance[:, j] = np.where(is_inside, 0., dmin)
+    return eids[distance.argmin(axis=1)]
+
+
+def _cart3d_tri_area(aero: Cart3D) -> np.ndarray:
+    """Tri areas of a Cart3D model."""
+    xyz = aero.points[aero.elements]
+    return 0.5 * np.linalg.norm(
+        np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]), axis=1)
 
 
 if __name__ == '__main__':  # pragma: no cover

@@ -87,6 +87,22 @@ ICON_PATH = Path('')
 PLOTS_DAMPING_NOT_REQUIRED = {'root-locus', 'modal-participation', 'zimmerman'}
 PLOTS_XLIM_NOT_REQUIRED = {'root-locus', 'modal-participation', 'zimmerman'}
 
+def _to_float(value: Optional[float | str], default: float=-1.0) -> float:
+    """
+    Converts a get_float_or_none value to a float.
+    Hidden boxes return their raw text and empty/invalid boxes return None;
+    both map to default when they can't be parsed.
+    """
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    if value is None:
+        return default
+    return float(value)
+
+
 def _set_modes_table(modes_widget: QListWidget,
                      modes: list[int],
                      freqs: list[float]) -> None:
@@ -808,6 +824,13 @@ class PlotLayout(QHBoxLayout):
         if is_passed_tol3 and mag_tol is None:
             mag_tol = -1.0
 
+        if freq_tol is None:
+            freq_tol = -1.0
+        if freq_tol_remove is None:
+            freq_tol_remove = -1.0
+        if mag_tol is None:
+            mag_tol = -1.0
+
         vl, is_passed_vl = get_float_or_none(self.vl_edit)
         vf, is_passed_vf = get_float_or_none(self.vf_edit)
         damping_required, is_passed_damping_required = get_float_or_none(self.damping_required_edit)
@@ -822,9 +845,21 @@ class PlotLayout(QHBoxLayout):
 
         vl = _float_passed_to_default(vl, is_passed_vl)
         vf = _float_passed_to_default(vf, is_passed_vf)
+
         log = self.log
         damping_required = _float_passed_to_default(damping_required, is_passed_damping_required)
         damping = _float_passed_to_default(damping, is_passed_damping)
+
+        # hidden boxes echo back their raw text (e.g., '-1.0' or '') and
+        # empty/invalid boxes give None; the plot code needs floats
+        freq_tol = _to_float(freq_tol)
+        freq_tol_remove = _to_float(freq_tol_remove)
+        mag_tol = _to_float(mag_tol)
+        vl = _to_float(vl)
+        vf = _to_float(vf)
+        damping_required = _to_float(damping_required)
+        damping_required_tol = _to_float(damping_required_tol)
+        damping = _to_float(damping)
 
         # if is_passed_eas_damping_lim1 and eas_damping_lim_min is None:
         #    eas_damping_lim_min = None
@@ -847,6 +882,16 @@ class PlotLayout(QHBoxLayout):
         # if not is_passed:
         # self.log.warning(f'is_passed_flags = {is_passed_flags}')
         # print(f'freq_tol = {freq_tol}')
+
+        assert isinstance(freq_tol, float), freq_tol
+        assert isinstance(freq_tol_remove, float), freq_tol_remove
+        assert isinstance(mag_tol, float), mag_tol
+        assert isinstance(vl, float), vl
+        assert isinstance(vf, float), vf
+        assert isinstance(freq_tol, float), freq_tol
+        assert isinstance(damping_required, float), damping_required
+        assert isinstance(damping_required_tol, float), damping_required_tol
+        assert isinstance(damping, float), damping
         out = (
             index_lim, eas_lim, tas_lim, mach_lim, alt_lim, q_lim, rho_lim,
             damp_lim, freq_lim, kfreq_lim, ikfreq_lim,
@@ -1209,18 +1254,22 @@ class PlotLayout(QHBoxLayout):
         try:
             if plot_type == 'zimmerman':
                 axes = fig.add_subplot(111)
-                response.plot_zimmerman(fig=fig, axes=axes, modes=modes, show=True)
+                response.plot_zimmerman(fig=fig, axes=axes, modes=modes, show=False)
             elif plot_type == 'root-locus':
-                axes = fig.add_subplot(111)
+                # leave room on the right for the legend (like x-damp-freq)
+                gridspeci = gridspec.GridSpec(1, 4)
+                axes = fig.add_subplot(gridspeci[0, :3])
                 # log.info(f'modes={modes}; eigr_lim={self.eigr_lim}; eigi_lim={self.eigi_lim}; freq_tol={freq_tol}')
                 # log.info(f'png_filename={png_filename}')
                 response.plot_root_locus(
                     fig=fig, axes=axes,
                     modes=modes, eigr_lim=parent.eigr_lim, eigi_lim=parent.eigi_lim,
                     freq_tol=freq_tol, freq_tol_remove=freq_tol_remove,
-                    show=True, clear=False, close=False,
+                    show=False, clear=False, close=False,
                     legend=True,
                     png_filename=png_filename,
+                    ncol=parent.flutter_ncolumns,
+                    bbox_to_anchor=(parent.flutter_bbox_to_anchor_x, 1.),
                 )
             elif plot_type == 'modal-participation':
                 axes = fig.add_subplot(111)
@@ -1233,7 +1282,7 @@ class PlotLayout(QHBoxLayout):
                     modes=modes,  # eigr_lim=self.eigr_lim, eigi_lim=self.eigi_lim,
                     freq_tol=freq_tol, freq_tol_remove=freq_tol_remove,
                     mag_tol=mag_tol,
-                    show=True, clear=False, close=False,
+                    show=False, clear=False, close=False,
                     legend=True,
                     png_filename=png_filename,
                 )
@@ -1247,9 +1296,11 @@ class PlotLayout(QHBoxLayout):
                     modes=modes, plot_type=x_plot_type,
                     xlim=xlim, ylim_damping=ylim_damping, ylim_kfreq=xlim_kfreq,
                     freq_tol=freq_tol, freq_tol_remove=freq_tol_remove,
-                    show=True, clear=False, close=False,
+                    show=False, clear=False, close=False,
                     legend=True,
                     png_filename=png_filename,
+                    ncol=parent.flutter_ncolumns,
+                    bbox_to_anchor=(parent.flutter_bbox_to_anchor_x, 1.),
                 )
                 update_ylog_style(fig, log_scale_x, log_scale_y1, log_scale_y2)
             else:
@@ -1269,7 +1320,7 @@ class PlotLayout(QHBoxLayout):
                     xlim=xlim, ylim_damping=ylim_damping, ylim_freq=ylim_freq,
                     eas_range=eas_flutter_range,
                     freq_tol=freq_tol, freq_tol_remove=freq_tol_remove,
-                    show=True, clear=False, close=False,
+                    show=False, clear=False, close=False,
                     legend=True,
                     v_lines=v_lines,
                     damping_limit=damping_limit,
@@ -1281,7 +1332,7 @@ class PlotLayout(QHBoxLayout):
                     show_detailed_mode_info=parent.show_detailed_mode_info,
                     ncol=parent.flutter_ncolumns,
                     divergence_legend_loc=parent.divergence_legend_loc,
-                    flutter_bbox_to_anchor=(parent.flutter_bbox_to_anchor_x, 1.),
+                    bbox_to_anchor=(parent.flutter_bbox_to_anchor_x, 1.),
                 )
                 update_ylog_style(fig, log_scale_x, log_scale_y1, log_scale_y2)
                 fig.canvas.draw()
@@ -1292,6 +1343,12 @@ class PlotLayout(QHBoxLayout):
             # print(traceback.print_tb())
             print(traceback.print_exception(e))
             raise
+
+        # plt.show() would try to start a 2nd Qt event loop inside the
+        # running one ("QCoreApplication::exec: The event loop is already
+        # running"); fig.show() just shows the window
+        fig.canvas.draw_idle()
+        fig.show()
 
         export_flutter_results(
             response, modes, png_filename0,

@@ -3,13 +3,13 @@ from copy import deepcopy
 from pathlib import Path
 from io import StringIO
 import unittest
+from importlib.util import find_spec
 
 import numpy as np
 from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.utils import object_attributes, object_methods, PathLike
-#from pyNastran.bdf.cards.collpase_card import collapse_thru_by
 from pyNastran.bdf.bdf import BDF, read_bdf, CrossReferenceError
 from pyNastran.bdf.write_path import write_include, _split_path
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
@@ -1026,6 +1026,8 @@ class TestBDFUnit(Tester):
             assert fem.card_count['FLUTTER'] == 4, fem.card_count
             assert fem.card_count['DOPTPRM'] == 1, fem.card_count
 
+    @unittest.skipUnless(find_spec('scipy') is not None,
+                         'SPLINE1 verification requires scipy')
     def test_aero_02(self):
         """checks 0012_flutter.bdf"""
         bdf_filename = os.path.join(MODEL_PATH, 'aero', '2_mode_flutter', '0012_flutter.bdf')

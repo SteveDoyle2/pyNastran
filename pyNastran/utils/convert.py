@@ -1,5 +1,8 @@
 import numpy as np
 
+# exact by definition: 1 lbf = 4.4482216152605 N, 1 ft = 0.3048 m
+PSF_TO_PA = 4.4482216152605 / 0.3048**2   # 47.88025898... Pa
+
 
 def convert_altitude(alt: float, alt_units_in: str, alt_units_out: str) -> float:
     """nominal unit is ft"""
@@ -14,22 +17,26 @@ def _altitude_factor(alt_units_in: str, alt_units_out: str) -> float:
     # units to feet
     if alt_units_in == 'm':
         factor /= 0.3048
+    elif alt_units_in == 'km':
+        factor /= 0.0003048
     elif alt_units_in == 'ft':
         pass
     elif alt_units_in == 'kft':
         factor *= 1000.
     else:  # pragma: no cover
-        raise RuntimeError(f'alt_units_in={alt_units_in!r} is not valid; use [m, ft, kft]')
+        raise RuntimeError(f'alt_units_in={alt_units_in!r} is not valid; use [ft, kft, m, km]')
 
     # ft to m
     if alt_units_out == 'm':
         factor *= 0.3048
+    elif alt_units_out == 'km':
+        factor *= 0.0003048
     elif alt_units_out == 'ft':
         pass
     elif alt_units_out == 'kft':
         factor /= 1000.
     else:  # pragma: no cover
-        raise RuntimeError(f'alt_units_out={alt_units_out!r} is not valid; use [1/m, 1/in, 1/ft]')
+        raise RuntimeError(f'alt_units_out={alt_units_out!r} is not valid; use [ft, kft, m, km]')
     return factor
 
 
@@ -44,6 +51,11 @@ def convert_density(density: float, density_units_in: str,
     return density * _density_factor(density_units_in, density_units_out)
 
 
+# exact: 1 slug = 1 lbf s^2/ft = 4.4482216152605/0.3048 kg, so
+# 1 slug/ft^3 = 4.4482216152605/0.3048^4 kg/m^3 = 515.3788183931961 (515.378818 was rounded)
+_SLUG_FT3_TO_KG_M3 = 4.4482216152605 / 0.3048**4
+
+
 def _density_factor(density_units_in: str, density_units_out: str) -> float:
     """helper method for convert_density"""
     factor = 1.0
@@ -52,11 +64,11 @@ def _density_factor(density_units_in: str, density_units_out: str) -> float:
     elif density_units_in == 'slinch/in^3':
         factor *= 12**4
     elif density_units_in == 'kg/m^3':
-        factor /= 515.378818
+        factor /= _SLUG_FT3_TO_KG_M3
     elif density_units_in == 'Mg/mm^3':
-        factor /= 5.15378818e-10
+        factor /= (_SLUG_FT3_TO_KG_M3 * 1e-12)
     elif density_units_in == 'g/cm^3':
-        factor *= (1000. / 515.378818)
+        factor *= (1000. / _SLUG_FT3_TO_KG_M3)
     else:
         msg = f'density_units_in={density_units_in!r} is not valid; use ['\
               'kg/m^3, g/cm^3, Mg/mm^3, slinch/in^3, slug/ft^3]'
@@ -68,11 +80,11 @@ def _density_factor(density_units_in: str, density_units_out: str) -> float:
     elif density_units_out == 'slinch/in^3':
         factor /= 12**4
     elif density_units_out == 'kg/m^3':
-        factor *= 515.378818
+        factor *= _SLUG_FT3_TO_KG_M3
     elif density_units_out == 'Mg/mm^3':
-        factor *= 5.15378818e-10
+        factor *= (_SLUG_FT3_TO_KG_M3 * 1e-12)
     elif density_units_out == 'g/cm^3':
-        factor /= (1000. / 515.378818)
+        factor /= (1000. / _SLUG_FT3_TO_KG_M3)
     else:
         msg = f'density_units_out={density_units_out!r} is not valid; use ['\
               'kg/m^3, Mg/mm^3, g/cm^3, Mg/mm^3, slinch/in^3, slug/ft^3]'
@@ -98,7 +110,7 @@ def _temperature_factor(temperature: float, temperature_units_in: str,
     elif temperature_units_in == 'F':
         temperature2 = (temperature2 - 32) / 1.8
     elif temperature_units_in == 'K':
-        temperature2 -= 273.15
+        temperature2 = temperature2 - 273.15  # not -=; would mutate an input array
     elif temperature_units_in == 'R':
         temperature2 = (temperature2 - 491.67) / 1.8
     else:
@@ -111,7 +123,7 @@ def _temperature_factor(temperature: float, temperature_units_in: str,
     elif temperature_units_out == 'F':
         temperature2 = temperature2 * 1.8 + 32
     elif temperature_units_out == 'K':
-        temperature2 += 273.15
+        temperature2 = temperature2 + 273.15
     elif temperature_units_out == 'R':
         temperature2 = temperature2 * 1.8 + 491.67
     else:
@@ -137,13 +149,13 @@ def _pressure_factor(pressure_units_in: str, pressure_units_out: str) -> float:
     elif pressure_units_in == 'psi':
         factor *= 144
     elif pressure_units_in == 'bar':
-        factor *= 2088.545633
+        factor *= 1.0e5 / PSF_TO_PA
     elif pressure_units_in == 'Pa':
-        factor /= 47.880172
+        factor /= PSF_TO_PA
     elif pressure_units_in == 'kPa':
-        factor *= 20.88543815038
+        factor *= 1.0e3 / PSF_TO_PA
     elif pressure_units_in == 'MPa':
-        factor *= 20885.43815038
+        factor *= 1.0e6 / PSF_TO_PA
     else:
         msg = f'pressure_units_in={pressure_units_in!r} is not valid; use [Pa, kPa, MPa, bar, psf, psi]'
         raise RuntimeError(msg)
@@ -153,13 +165,13 @@ def _pressure_factor(pressure_units_in: str, pressure_units_out: str) -> float:
     elif pressure_units_out == 'psi':
         factor /= 144
     elif pressure_units_out == 'bar':
-        factor /= 2088.545633
+        factor /= 1.0e5 / PSF_TO_PA
     elif pressure_units_out == 'Pa':
-        factor *= 47.880172
+        factor *= PSF_TO_PA
     elif pressure_units_out == 'kPa':
-        factor /= 20.88543815038
+        factor /= 1.0e3 / PSF_TO_PA
     elif pressure_units_out == 'MPa':
-        factor /= 20885.43815038
+        factor /= 1.0e6 / PSF_TO_PA
     else:
         raise RuntimeError(f'pressure_units_out={pressure_units_out} is not valid; use [Pa, kPa, MPa, bar, psf, psi]')
     return factor
@@ -172,6 +184,10 @@ def convert_velocity(velocity: float | np.ndarray,
     if velocity_units_in == velocity_units_out:
         return velocity
     return velocity * _velocity_factor(velocity_units_in, velocity_units_out)
+
+
+# 1 knot = 1852 m/hr exactly (1.6878098571 ft/s); 1.68781 was rounded (8e-8)
+_KNOT_TO_FT_S = 1852. / (3600. * 0.3048)
 
 
 def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
@@ -188,7 +204,7 @@ def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
     elif velocity_units_in == 'in/s':
         factor /= 12.
     elif velocity_units_in == 'knots':
-        factor *= 1.68781
+        factor *= _KNOT_TO_FT_S
     else:  # pragma: no cover
         msg = f'velocity_units_in={velocity_units_in!r} is not valid; use [m/s, cm/s, mm/s, in/s, ft/s, knots]'
         raise RuntimeError(msg)
@@ -204,7 +220,7 @@ def _velocity_factor(velocity_units_in: str, velocity_units_out: str) -> float:
     elif velocity_units_out == 'in/s':
         factor *= 12.
     elif velocity_units_out == 'knots':
-        factor /= 1.68781
+        factor /= _KNOT_TO_FT_S
     else:  # pragma: no cover
         msg = f'velocity_units_out={velocity_units_out!r} is not valid; use [m/s, cm/s, mm/s, in/s, ft/s, knots]'
         raise RuntimeError(msg)
@@ -244,30 +260,38 @@ def _length_factor(length_units_in: str, length_units_out: str) -> float:
     factor = 1.0
     if length_units_in == 'm':
         factor /= 0.3048
+    elif length_units_in == 'km':
+        factor /= 0.0003048
     elif length_units_in == 'cm':
         factor /= 30.48
     elif length_units_in == 'mm':
         factor /= 304.8
     elif length_units_in == 'ft':
         pass
+    elif length_units_in == 'nmi':
+        factor *= 6076.12
     elif length_units_in == 'in':
         factor /= 12.
     else:
-        msg = f'length_units_in={length_units_in!r} is not valid; use [m, cm, mm, in, ft]'
+        msg = f'length_units_in={length_units_in!r} is not valid; use [km, m, cm, mm, in, ft, nmi]'
         raise RuntimeError(msg)
 
     if length_units_out == 'm':
         factor *= 0.3048
+    elif length_units_out == 'km':
+        factor *= 0.0003048
     elif length_units_out == 'cm':
         factor *= 30.48
     elif length_units_out == 'mm':
         factor *= 304.8
     elif length_units_out == 'ft':
         pass
+    elif length_units_out == 'nmi':
+        factor /= 6076.12
     elif length_units_out == 'in':
         factor *= 12.
     else:
-        msg = f'length_units_out={length_units_out!r} is not valid; use [m, cm, mm, in, ft]'
+        msg = f'length_units_out={length_units_out!r} is not valid; use [km, m, cm, mm, in, ft, nmi]'
         raise RuntimeError(msg)
     return factor
 

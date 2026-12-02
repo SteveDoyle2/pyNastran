@@ -41,6 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
         TABLEMs,  # TABLEM1, TABLEM2, TABLEM3, TABLEM4,
         TABDMP1,
         TF, DELAY,  # DPHASE,
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST,
         # axisymmetric
         # RINGAX, AXIF, RINGFL, AXIC,  # removed
         CYJOIN, CYAX,
@@ -83,8 +84,11 @@ if TYPE_CHECKING:  # pragma: no cover
         DCONADD, DCONSTR, DOPTPRM,
         DMNCON, GROUP,
         # contact
-        BCPARA, BCBODY, BCTPARM, BGSET, BCTADD, BSURF, BSURFS, BCONP, BLSEG, BFRIC,
-        BCTSET, BCTPARA, BGADD, BCTPARA, BCRPARA,
+        BCPARA, BCBODY,
+        BSURF, BSURFS, BCONP, BLSEG, BFRIC,
+        BCRPARA,
+        BCTPARM, BCTSET, BCTADD, BCTPARA,
+        BGPARM, BGSET, BGADD,
         # superelements
         SEBULK, SENQSET, SENQSET1, SEBNDRY, RELEASE, SELOC, SEMPLN, SETREE,
         SELABEL, SECONCT, SEEXCLD, SEELT, SELOAD, CSUPER, CSUPEXT,
@@ -114,7 +118,7 @@ if TYPE_CHECKING:  # pragma: no cover
         CMASS1, CMASS2, CMASS3, CMASS4, CONM1, CONM2,
         SET1, SET3,
         ASET, BSET, CSET, QSET, OMIT, USET,
-        ASET1, BSET1, CSET1, QSET1, OMIT1, USET1,
+        ASET1, BSET1, CSET1, QSET1, OMIT1, USET1, RVDOF, RVDOF1,
         SPC, SPC1, SPCAX, SPCADD, SPCOFF, SPCOFF1, MPC, MPCADD,
         # superelements
         SEBSET, SEBSET1, SECSET, SECSET1,
@@ -340,6 +344,10 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'tsteps': ['TSTEP', 'TSTEP1'],
     'tstepnls': ['TSTEPNL'],
     'transfer_functions': ['TF'],
+    'nolins': ['NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'],
+    'rcrosses': ['RCROSS'],
+    'mfluids': ['MFLUID'],
+    'elists': ['ELIST'],
     'delays': ['DELAY'],
     'rotors': ['ROTORG', 'ROTORD'],
 
@@ -378,6 +386,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     # sets
     'asets': ['ASET', 'ASET1'],
     'omits': ['OMIT', 'OMIT1'],
+    'rvdofs': ['RVDOF', 'RVDOF1'],
     'bsets': ['BSET', 'BSET1'],
     'qsets': ['QSET', 'QSET1'],
     'csets': ['CSET', 'CSET1'],
@@ -433,6 +442,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'bctparas': ['BCTPARA'],
     'bcrparas': ['BCRPARA'],
     'bctparms': ['BCTPARM'],
+    'bgparm': ['BGPARM'],
 
     'bctadds': ['BCTADD'],
     'bctsets': ['BCTSET'],
@@ -652,7 +662,8 @@ class BDFAttributes:
         This would be in the init but doing it this way allows for better
         inheritance
 
-        References:
+        References
+        ----------
           1.  https://www.mscsoftware.com/support/library/conf/wuc87/p02387.pdf
         """
         self.xref_obj = CrossReference(self)
@@ -766,6 +777,8 @@ class BDFAttributes:
         self._nparse_errors = 0
         self._stop_on_parsing_error = True
         self._stop_on_duplicate_error = True
+        self._warn_on_equivalent_duplicate = True
+        self._warn_on_reject_cards = True
         self._stored_parse_errors: list[str] = []
 
         self._duplicate: dict[str, list[str]] = {
@@ -778,6 +791,7 @@ class BDFAttributes:
             'masses': [],
             'coords': [],
         }
+        self._duplicate_equivalents: list[tuple[str, int, str, int, int]] = []
         self.values_to_skip: dict[str, list[int]] = {}
 
         # ------------------------ structural defaults -----------------------
@@ -936,6 +950,8 @@ class BDFAttributes:
         self.sets: dict[int, SET1 | SET3] = {}
         self.asets: list[ASET | ASET1] = []
         self.omits: list[OMIT | OMIT1] = []
+        #: residual vector DOFs (RESVEC(RVDOF))
+        self.rvdofs: list[RVDOF | RVDOF1] = []
         self.bsets: list[BSET | BSET1] = []
         self.csets: list[CSET | CSET1] = []
         self.qsets: list[QSET | QSET1] = []
@@ -1016,6 +1032,14 @@ class BDFAttributes:
         self.tstepnls: dict[int, TSTEPNL] = {}
         #: stores TF
         self.transfer_functions: dict[int, list[TF]] = {}
+        #: stores NOLIN1-4 (NONLINEAR=SID)
+        self.nolins: dict[int, list[NOLIN1 | NOLIN2 | NOLIN3 | NOLIN4]] = {}
+        #: stores RCROSS (RCROSS=SID)
+        self.rcrosses: dict[int, list[RCROSS]] = {}
+        #: stores MFLUID (MFLUID=SID)
+        self.mfluids: dict[int, list[MFLUID]] = {}
+        #: stores ELIST (used by MFLUID)
+        self.elists: dict[int, ELIST] = {}
         #: stores DELAY
         self.delays: dict[int, DELAY] = {}
 
@@ -1143,6 +1167,7 @@ class BDFAttributes:
         self.bgadds: dict[int, BGADD] = {}
         self.bgsets: dict[int, BGSET] = {}
         self.bctparms: dict[int, BCTPARM] = {}
+        self.bgparm: dict[int, BGPARM] = {}
 
         #--------------------------superelements------------------------------
         self.setree: dict[int, SETREE] = {}

@@ -27,7 +27,7 @@ from pyNastran.bdf.cards.aero.static_loads import AEROS
 from pyNastran.utils.numpy_utils import integer_types, integer_string_types
 from pyNastran.bdf.cards.params import MDLPRM, PARAM
 from pyNastran.dev.bdf_vectorized3.bdf import DTI_UNITS
-from pyNastran.bdf.cards.contact import BCTPARA, BCTPARM
+from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
 from pyNastran.bdf.cards.bdf_tables import (
     TABLED1, TABLED2, TABLED3, TABLED4,
     TABLEM1, TABLEM2, TABLEM3, TABLEM4,
@@ -5446,7 +5446,7 @@ class AddAcoustic(BDFAttributes):
 
     def add_pacabs(self, pid, cutfr, b, k, m,
                    synth=True, tid_resistance=None, tid_reactance=None,
-                   tid_weight=None, comment: str='') -> PACBAR:
+                   tid_weight=None, comment: str='') -> PACABS:
         """
         Creates a PACABS card
 
@@ -7326,8 +7326,9 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         self._add_methods.add_method_object(method)
         return method
 
-    def add_eigc(self, sid, method, grid, component, epsilon, neigenvalues,
-                 norm='MAX',  # common
+    def add_eigc(self, sid, method, epsilon, neigenvalues,
+                 norm: str='MAX',  # common
+                 grid: int=0, component: int=0,  # norm=POINT only
                  mblkszs=None, iblkszs=None, ksteps=None, NJIs=None,
                  alphaAjs=None, omegaAjs=None,
                  alphaBjs=None, omegaBjs=None,
@@ -7335,7 +7336,9 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
                  shift_r1=None, shift_i1=None, isrr_flag=None,
                  nd1=None, comment: str='') -> EIGC:
         """Creates an EIGC card"""
-        method = EIGC(sid, method, grid, component, epsilon, neigenvalues, norm=norm,
+        method = EIGC(sid, method, epsilon, neigenvalues,
+                      norm=norm,
+                      grid=grid, component=component,
                       mblkszs=mblkszs, iblkszs=iblkszs, ksteps=ksteps, NJIs=NJIs,
 
                       alphaAjs=alphaAjs, omegaAjs=omegaAjs,

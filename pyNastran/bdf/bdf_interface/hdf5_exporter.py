@@ -23,6 +23,7 @@ dict_int_list_obj_attrs: list[str] = [
     'nsms', 'nsmadds',
     'frequencies',
     'bcs', 'transfer_functions',
+    'nolins', 'rcrosses', 'mfluids',
     'dvgrids',
 
     # parametric
@@ -64,7 +65,7 @@ dict_int_obj_attrs: list[str] = [
     # contact
     'bconp', 'bcrparas', 'bctadds',
     'bctparas', 'bctsets', 'blseg', 'bsurf', 'bsurfs',
-    'bgadds', 'bgsets', 'bctparms',
+    'bgadds', 'bgsets', 'bctparms', 'bgparm',
     'bfric', 'bcbodys',
 
     # other
@@ -89,6 +90,7 @@ dict_int_obj_attrs: list[str] = [
     'suport1',
     'tables_d', 'tables_m', 'tables_sdamping', 'tempds',
     'tics',
+    'elists',
     'tstepnls', 'tsteps',
     'view3ds', 'views',
 
@@ -128,7 +130,9 @@ scalar_keys: list[str] = [
     'bdf_filename',
     '_auto_reject', '_encoding', '_iparse_errors', '_is_cards_dict',
     '_is_dynamic_syntax', '_is_long_ids', '_ixref_errors', '_nastran_format', '_nparse_errors',
-    '_nxref_errors', '_sol', '_stop_on_duplicate_error', '_stop_on_parsing_error',
+    '_nxref_errors', '_sol', '_stop_on_duplicate_error',
+    '_stop_on_parsing_error', '_warn_on_equivalent_duplicate',
+    '_warn_on_reject_cards',
     #'_stop_on_xref_error',
     '_xref', 'active_filename',
     'dumplines', 'echo', 'force_echo_off', 'include_dir',
@@ -168,7 +172,7 @@ LIST_KEYS = [
 
 LIST_OBJ_KEYS: list[str] = [  ## TODO: not done
     # TODO: required
-    'asets', 'bsets', 'csets', 'omits', 'qsets',
+    'asets', 'bsets', 'csets', 'omits', 'qsets', 'rvdofs',
     'mkaeros',
     'monitor_points',
     'suport',

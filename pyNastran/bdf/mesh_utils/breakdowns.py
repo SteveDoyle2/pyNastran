@@ -253,7 +253,7 @@ def get_property_mass_breakdown_table(model: BDF):
     pids_to_length = get_length_breakdown(model, property_ids=None, stop_if_no_length=False)
     pids_to_area = get_area_breakdown(model, property_ids=None, sum_bar_area=False, stop_if_no_area=False)
     pids_to_volume = get_volume_breakdown(model, property_ids=None, stop_if_no_volume=False)
-    pids_to_mass, mass_type_to_mass = get_mass_breakdown(model, stop_if_no_mass=False, detailed=False)
+    pids_to_mass, eid_type_to_mass, mass_type_to_mass = get_mass_breakdown(model, stop_if_no_mass=False, detailed=False)
 
     pids = set(list(pids_to_length) +
                list(pids_to_area) +
@@ -491,7 +491,7 @@ def get_thickness_breakdown(model: BDF,
                     print(elem)
                     raise
         else:  # pragma: no cover
-            print(f'prop\n%s' % prop)
+            print('prop\n%s' % prop)
             print(f'eids = {eids}\n')
             eid0 = eids[0]
             elem = model.elements[eid0]
@@ -687,18 +687,24 @@ def get_mass_breakdown(model: BDF,
         Map from property id to mass (structural mass only if detailed is True).
     pids_to_mass_nonstructural : dict {int : float, ...}, optional
         Map from property id to nonstructural mass (only if detailed is True).
+    eid_type_to_mass : dict[str type, float mass]
+        grab bag of what's left
     mass_type_to_mass : dict {str : float, ...}
         Map from mass id to mass for mass elements.
         Used for CONM2s
 
-    TODO: What about CONRODs, CONM2s
-        #'PBCOMP', 'PBMSECT', 'PBEAM3', 'PBEND', 'PCOMPS',
+    TODO: What about PBCOMP, PBMSECT, PBEAM3, PBEND, PCOMPS
 
     ..note:: WTMASS is not considered
     """
+    log = model.log
+    #print(model.elements)
+    #print(model.properties)
+    #print(model.masses)
     pid_eids = model.get_element_ids_dict_with_pids(
         property_ids, stop_if_no_eids=False,
         msg=' which is required by get_mass_breakdown')
+    #print(f'pid_eids = {pid_eids}')
 
     mass_type_to_mass = {}
     pids_to_mass = {}
@@ -725,10 +731,14 @@ def get_mass_breakdown(model: BDF,
     }
     bar_properties = {'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE'}
 
+    used_eids_list = []
+    all_eids_list = list(model.elements)
     nid_to_pos = _build_nid_to_position(model)
     for pid, eids in pid_eids.items():
         prop = model.properties[pid]
-        if prop.type == 'PSHELL':
+        used_eids_list.append(eids)
+        prop_type = prop.type
+        if prop_type == 'PSHELL':
             # TODO: doesn't support PSHELL differential thicknesses
             thickness = prop.t
             nsm = prop.nsm  # per area
@@ -752,7 +762,7 @@ def get_mass_breakdown(model: BDF,
                 else:
                     pids_to_mass[pid] = total_area * (rho * thickness + nsm)
 
-        elif prop.type in {'PCOMP', 'PCOMPG'}:
+        elif prop_type in {'PCOMP', 'PCOMPG'}:
             # PCOMP mass_per_area is constant for all elements under same pid
             mpa = prop.MassPerArea()
             if detailed:
@@ -774,8 +784,10 @@ def get_mass_breakdown(model: BDF,
                     pids_to_mass_nonstructural[pid] = total_area * nsm
                 else:
                     pids_to_mass[pid] = total_area * mpa
+            else:  # pragma: no cover
+                log.error(f'pid={pid} area={total_area}')
 
-        elif prop.type in bar_properties:
+        elif prop_type in bar_properties:
             nsm = prop.Nsm()  # per unit length (scalar)
             rho = prop.Rho()
             area = prop.Area()
@@ -793,11 +805,18 @@ def get_mass_breakdown(model: BDF,
                     pids_to_mass_nonstructural[pid] = total_length * nsm
                 else:
                     pids_to_mass[pid] = total_length * (rho * area + nsm)
+            else:  # pragma: no cover
+                log.error(f'pid={pid} length={total_length}')
 
-        elif prop.type in {'PSOLID', 'PCOMPS', 'PCOMPLS', 'PLSOLID'}:
+        elif prop_type in {'PSOLID', 'PCOMPS', 'PCOMPLS', 'PLSOLID'}:
             rho = prop.Rho()
             type_to_eids = _split_eids_by_type(eids, model)
             total_volume = 0.0
+            axisymmetric_solids = {
+                'CTRAX3', 'CTRAX6',
+                'CTRIAX', 'CTRIAX6',
+                'CQUADX', 'CQUADX4', 'CQUADX8',
+            }
             for etype, typed_eids in type_to_eids.items():
                 if etype == 'CHEXA':
                     total_volume += _vectorized_chexa8_volumes(typed_eids, model, nid_to_pos).sum()
@@ -806,47 +825,98 @@ def get_mass_breakdown(model: BDF,
                 elif etype in ('CPENTA', 'CPYRAM'):
                     for eid in typed_eids:
                         total_volume += model.elements[eid].Volume()
+                elif etype in axisymmetric_solids:
+                    key = (etype, prop.type)
+                    if key not in skipped_eid_pid:
+                        skipped_eid_pid.add(key)
+                        log.debug(f'skipping mass for axisymmetric {key}')
                 else:
                     key = (etype, prop.type)
                     if key not in skipped_eid_pid:
                         skipped_eid_pid.add(key)
-                        model.log.debug('skipping mass %s' % str(key))
-            if total_volume > 0.0:
-                pids_to_mass[pid] = rho * total_volume
+                        log.debug('skipping mass %s' % str(key))
+            pids_to_mass[pid] = rho * total_volume
+            if total_volume < 0.0:
+                log.warning(f'pid={pid} mass=rho*V={rho:g}*{total_volume:g}')
 
-        elif prop.type in properties_to_skip:
-            pass
-        elif prop.type == 'PSHEAR':
+        elif prop_type in properties_to_skip:
+            skipped_eid_pid.add(('*', prop_type))
+            continue
+        elif prop_type == 'PSHEAR':
             thickness = prop.t
             nsm = prop.nsm  # per area
             rho = prop.Rho()
             type_to_eids = _split_eids_by_type(eids, model)
             total_area = 0.0
             for etype, typed_eids in type_to_eids.items():
-                if etype == 'CQUAD4':
+                if etype == 'CSHEAR':
                     total_area += _vectorized_quad4_areas(typed_eids, model, nid_to_pos).sum()
-                else:
-                    for eid in typed_eids:
-                        total_area += model.elements[eid].Area()
+                else:  # pragma: no cover
+                    raise NotImplementedError(f'PSHEAR uses an {etype}')
             if total_area > 0.0:
                 if detailed:
                     pids_to_mass[pid] = total_area * (rho * thickness)
                     pids_to_mass_nonstructural[pid] = total_area * nsm
                 else:
                     pids_to_mass[pid] = total_area * (rho * thickness + nsm)
-        elif prop.type in {'PBRSECT', 'PBMSECT', 'PWELD'}:
-            model.log.warning('skipping:\n%s' % prop)
+        elif prop_type in {'PBRSECT', 'PBMSECT', 'PWELD'}:
+            skipped_eid_pid.add(('*', prop_type))
+            log.warning('skipping:\n%s' % prop)
             continue
+        elif prop_type == 'PGPLSN':
+            pids_to_mass[pid] = 0.
+            pids_to_mass_nonstructural[pid] = 0.
+
+            type_to_eids = _split_eids_by_type(eids, model)
+            model.log.warning(prop.get_stats())
+            for etype, typed_eids in type_to_eids.items():
+                log.warning(etype)
+                log.warning(typed_eids)
         else:  # pragma: no cover
             raise NotImplementedError(prop)
 
-    has_mass = len(mass_type_to_mass) > 0 or len(pids_to_mass) > 0
+    eid_type_to_mass_dict = defaultdict(float)
+    used_eids = np.array([])
+    if len(used_eids_list):
+        used_eids = np.hstack(used_eids_list)
+    leftover_eids = np.setdiff1d(all_eids_list, used_eids)
+
+    if len(leftover_eids):
+        # CONROD
+        elements_to_skip = {
+            'CELAS2', 'CELAS4', 'CDAMP2', 'CDAMP4',
+            'CHBDYE', 'CHBDYG', 'CHBDYP',
+            'CAABSF', 'GENEL',
+        }
+        for eid in leftover_eids:
+            elem = model.elements[eid]
+            elem_type = elem.type
+            if elem_type in elements_to_skip:
+                continue
+            if elem_type == 'CONROD':
+                massi = elem.Mass()
+                eid_type_to_mass_dict[elem_type] += massi
+            else:  # pragma: no cover
+                raise NotImplementedError(elem)
+
+    eid_type_to_mass = dict(eid_type_to_mass_dict)
+    has_mass = (
+        (len(mass_type_to_mass) > 0) or 
+        (len(pids_to_mass) > 0) or
+        (len(leftover_eids) > 0)
+    )
     if not has_mass:
-        msg = 'No elements with mass were found'
-        model.log.warning(msg)
-        if stop_if_no_mass:
-            raise RuntimeError(msg)
+        if skipped_eid_pid:
+            model.log.warning(
+                'No elements with computable mass were found; '
+                f'skipped element types: {skipped_eid_pid}')
+        else:
+            msg = 'No elements with mass were found'
+            #print(model.elements)
+            model.log.warning(msg)
+            if stop_if_no_mass:
+                raise RuntimeError(msg)
 
     if detailed:
-        return pids_to_mass, pids_to_mass_nonstructural, mass_type_to_mass
-    return pids_to_mass, mass_type_to_mass
+        return pids_to_mass, pids_to_mass_nonstructural, eid_type_to_mass, mass_type_to_mass
+    return pids_to_mass, eid_type_to_mass, mass_type_to_mass
