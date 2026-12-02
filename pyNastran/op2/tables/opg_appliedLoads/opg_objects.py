@@ -68,7 +68,7 @@ class AppliedLoadsVectorArray(ScalarObject):
 
 class RealAppliedLoadsVectorArray(AppliedLoadsVectorArray):
     def __init__(self, data_code, is_sort1, isubcase, dt):
-        AppliedLoadsVectorArray.__init__(self, data_code, isubcase, dt)
+        AppliedLoadsVectorArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
     def data_type(self) -> str:
         return 'float32'
