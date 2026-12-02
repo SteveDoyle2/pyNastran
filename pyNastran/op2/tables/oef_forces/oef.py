@@ -1185,6 +1185,7 @@ def get_oef_prefix_postfix(op2: OP2) -> tuple[str, str]:
     else:
         raise NotImplementedError('%r' % op2.table_name)
 
-    op2.sort_bits.is_sort1 = is_sort1 # sort2
+    if hasattr(op2, 'sort_bits'):
+        op2.sort_bits.is_sort1 = is_sort1  # sort2
     op2.sort_method = 1 if is_sort1 else 2
     return prefix, postfix
