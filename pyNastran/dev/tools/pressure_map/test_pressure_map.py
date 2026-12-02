@@ -173,6 +173,84 @@ class TestPressureMap(unittest.TestCase):
             force_sid2=1, moment_sid2=3,
             log=log)
 
+    def test_pressure_map_fld(self):
+        """
+        FLD point cloud -> PLOAD2 (method='full_model', map_type='pressure').
+
+        Tests (exact; rtol=1e-12 on the mapped pressures):
+         - aero_xyz_scale is applied (fld written in units of 0.1 in)
+         - each CQUAD4 gets qinf*p of the nearest fld point, including the
+           negative and zero pressures (STB issue 246 dropped p <= 0)
+         - the CROD is skipped (no PLOAD2)
+         - the PLOAD2 file and main deck are written
+         - map_type='force' and method='panel_model' raise NotImplementedError
+        """
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pshell(10, mid1=1, t=0.1, mid2=1, mid3=1)
+        model.add_prod(20, 1, A=1.0)
+        for i in range(4):
+            model.add_grid(1 + i, [float(i), 0., 0.])
+            model.add_grid(11 + i, [float(i), 1., 0.])
+        for i in range(3):
+            model.add_cquad4(1 + i, 10, [1 + i, 2 + i, 12 + i, 11 + i])
+        model.add_crod(4, 20, [1, 2])
+        model.cross_reference()
+
+        # pressures at the 3 quad centroids, in units of 0.1 in, offset in z
+        pressures = np.array([-3.0, 0.0, 1.5])
+        aero_xyz_scale = 10.0
+        qinf = 2.0
+        with tempfile.TemporaryDirectory() as dirname:
+            dirname = Path(dirname)
+            # the main deck INCLUDEs the structure by model.bdf_filename
+            model.bdf_filename = str(dirname / 'tmp_structure.bdf')
+            model.write_bdf(model.bdf_filename)
+            fld_filename = dirname / 'tmp_pressure.fld'
+            lines = [
+                'FIELD: [loadcase_name] : [TABLE]',
+                'INDEP VAR: [x] : [Length] : [in] : [0]',
+                'INDEP VAR: [y] : [Length] : [in] : [0]',
+                'INDEP VAR: [z] : [Length] : [in] : [0]',
+                'DEP VAR: [pressure] : [Pressure] : [lbf/in^2(psi)] : [0]',
+                'START DATA',
+            ]
+            for i, p in enumerate(pressures):
+                lines.append(f'{(i + 0.5) / aero_xyz_scale}, {0.5 / aero_xyz_scale}, 0.001, {p}')
+            lines.append('END DATA')
+            fld_filename.write_text('\n'.join(lines) + '\n')
+
+            pressure_filename = dirname / 'tmp_fld_pressure.bdf'
+            pressure_model = pressure_map(
+                fld_filename, model,
+                eid_load_id=-1,
+                aero_format='fld',
+                map_type='pressure',
+                method='full_model',
+                aero_xyz_scale=aero_xyz_scale,
+                qinf=qinf,
+                pressure_units='psi',
+                pressure_sid=1,
+                pressure_filename=pressure_filename,
+                log=log)
+            assert pressure_filename.exists()
+            assert (dirname / 'main_tmp_fld_pressure.bdf').exists()
+
+            ploads = pressure_model.loads[1]
+            eids = [pload.eids[0] for pload in ploads]
+            mapped = np.array([pload.pressure for pload in ploads])
+            assert eids == [1, 2, 3], eids
+            np.testing.assert_allclose(mapped, qinf * pressures, rtol=1e-12)
+            assert set(pressure_model.loads) == {1}, list(pressure_model.loads)
+
+            for method, map_type in [('full_model', 'force'), ('panel_model', 'pressure')]:
+                with self.assertRaises(NotImplementedError):
+                    pressure_map(
+                        fld_filename, model, eid_load_id=-1,
+                        aero_format='fld', map_type=map_type, method=method,
+                        pressure_filename=pressure_filename, log=log)
+
     def test_pressure_map_fluent(self):
         aero_format = 'fluent'
         # map_type = 'pressure'

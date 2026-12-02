@@ -378,6 +378,7 @@ from pyNastran.converters.cart3d.cart3d import Cart3D
 # from pyNastran.converters.fluent.fluent import read_fluent
 from pyNastran.converters.fluent.fluent import Fluent
 from pyNastran.converters.tecplot.tecplot import Tecplot
+from pyNastran.converters.fld.fld import FLD
 
 from pyNastran.dev.tools.pressure_map.setup_structure import (
     get_structural_eids_from_csv_load_id,
@@ -603,10 +604,15 @@ def pressure_map(
         path to input aero filename:
           - cart3d: triq
           - fluent: vrt, cel, daten
+          - fld: fld, csv, PRESS txt (point cloud; see ``read_fld``)
     nastran_filename:  str
         path to output nastran filename
     aero_format: str
-        cart3d, fluent
+        cart3d, fluent, tecplot, fld
+        fld: method='full_model', map_type='pressure' only.  The file's
+        pressure column is used in place of Cp, so the written PLOAD2 is
+        qinf*p; use qinf=1.0 to write the file's (dimensional) pressure.
+        See ``pressure_map_fld_to_structure_model``.
     map_type: str
         pressure, force, force_moment (ignored for method='LCP')
     method : str
@@ -713,9 +719,15 @@ def pressure_map(
           "panel_model" section
     """
     # assert pressure_filename != 'pressure.bdf', pressure_filename
-    assert aero_format in {"cart3d", "fluent", "tecplot"}, aero_format
+    assert aero_format in {"cart3d", "fluent", "tecplot", "fld"}, aero_format
     assert map_type in {"pressure", "force", "force_moment"}, aero_format
     assert method in ["full_model", "panel_model", "LCP"], method
+    if aero_format == "fld" and (method != "full_model" or map_type != "pressure"):
+        # a point cloud has no areas/normals, so force/panel/LCP can't be built
+        raise NotImplementedError(
+            f"aero_format='fld' supports method='full_model', map_type='pressure' only; "
+            f"method={method!r} map_type={map_type!r}"
+        )
     assert isinstance(qinf, float), qinf
     assert isinstance(sref, float), sref
     assert isinstance(bref, float), bref
@@ -765,7 +777,19 @@ def pressure_map(
         )
 
     log.info(f"pressure_map; method={method!r}")
-    if method == "panel_model":
+    if aero_format == "fld":
+        pressure_model = pressure_map_fld_to_structure_model(
+            aero_model,
+            structure_model,
+            structure_eids,
+            reference_point,
+            qinf=qinf,
+            pressure_units=pressure_units,
+            pressure_sid=pressure_sid,
+            xyz_units=xyz_units_out,
+            fdtype=fdtype,
+        )
+    elif method == "panel_model":
         pressure_model = pressure_map_to_panel_model(
             aero_model,
             structure_model,
@@ -3690,6 +3714,114 @@ def map_panel_force_moment_centroid(
 #     s = 0.5 * (a + b + c)
 #     area = np.sqrt(s * (s-a) * (s-b) * (s-c))
 #     del area
+
+
+def pressure_map_fld_to_structure_model(
+    fld_model: FLD,
+    structure_model: BDF,
+    structure_eids: np.ndarray,
+    reference_point: np.ndarray | None = None,
+    qinf: float = 1.0,
+    pressure_units: str = "",
+    pressure_sid: int = 1,
+    xyz_units: str = "",
+    fdtype: str = "float64",
+) -> BDF:
+    """
+    Maps an FLD point-cloud pressure onto structural shells as PLOAD2s.
+
+    Each mapped shell element gets PLOAD2 p = qinf * p_fld, where p_fld is
+    the pressure of the aero point nearest the element centroid.  Every
+    value is written, including negative (suction) and zero pressures.
+
+    Parameters
+    ----------
+    fld_model : FLD
+        point cloud; ``fld_model.xyzp`` is (npoints, 4) = [x, y, z, p] in
+        structure length units (already scaled by ``get_aero_model``)
+    structure_model : BDF
+        the structure (cross-referenced)
+    structure_eids : (nelements,) int np.ndarray
+        element ids to load
+    reference_point : (3,) float np.ndarray; default=None -> [0, 0, 0]
+        moment reference point for the logged structure sum
+    qinf : float; default=1.0
+        scale on the FLD pressure.  1.0 writes the file's pressure as-is.
+    pressure_units : str; default=''
+        label for the card comment/log only
+    pressure_sid : int; default=1
+        PLOAD2 load id
+    xyz_units : str; default=''
+        label for the log only
+    fdtype : str; default='float64'
+        float type
+
+    Returns
+    -------
+    bdf_model_out : BDF
+        model holding only the PLOAD2 cards (under pressure_sid)
+
+    Notes
+    -----
+    - An FLD file has no aero elements (no area/normal), so unlike the
+      Cart3D/Fluent full_model path there's no aero-vs-structure force
+      balance; only the structure total sum(p*A*n) is logged.  No Cp
+      PLOAD2s are written, since the FLD value is a pressure, not Cp.
+    - Line/spring elements (CBAR, CBUSH, ...) in structure_eids are
+      skipped (zero area), rather than loaded at the origin.
+    - The pressure acts along the structural element normal; the FLD has
+      no normal to reconcile a flipped shell against.
+    - The nearest-point distance range is logged.  A max distance much
+      larger than the element size usually means aero_xyz_scale is wrong
+      or the point cloud doesn't cover the structure.
+    """
+    log = structure_model.log
+    if reference_point is None:
+        reference_point = np.zeros(3, dtype=fdtype)
+    xyzp = fld_model.xyzp
+    assert xyzp.ndim == 2 and xyzp.shape[1] == 4, xyzp.shape
+    aero_xyz = xyzp[:, :3]
+    aero_pressure = xyzp[:, 3]
+    npoints = len(aero_xyz)
+    if npoints == 0:
+        raise RuntimeError("FLD model has no points")
+    log.info(f"aero fld: npoints={npoints} pressure: min={aero_pressure.min():g} "
+             f"max={aero_pressure.max():g}")
+
+    out = get_mapped_structure(structure_model, structure_eids, fdtype=fdtype)
+    structure_eids, structure_areas, structure_centroids, structure_normals = out
+    ishell = structure_areas > 0.0
+    nskip = int((~ishell).sum())
+    if nskip:
+        log.warning(f"skipping {nskip} non-shell elements (no area)")
+    structure_eids = structure_eids[ishell]
+    structure_areas = structure_areas[ishell]
+    structure_centroids = structure_centroids[ishell, :]
+    structure_normals = structure_normals[ishell, :]
+    if len(structure_eids) == 0:
+        raise RuntimeError("no shell elements to map the fld pressure onto")
+
+    tree = _get_tree(aero_xyz)
+    deq, ieq = tree.query(structure_centroids, k=1)
+    log.info(f"fld nearest-point distance: min={deq.min():g} max={deq.max():g} {xyz_units}")
+    pressure = qinf * aero_pressure[ieq]
+
+    bdf_model_out = BDF(log=log)
+    comment = f"Pressure; qinf={qinf} {pressure_units} (fld nearest point)"
+    for eid, pressurei in zip(structure_eids, pressure):
+        bdf_model_out.add_pload2(pressure_sid, eids=[eid], pressure=pressurei, comment=comment)
+        comment = ""
+
+    structure_force, structure_moment = _sum_pressure_force_moment(
+        pressure, structure_areas, structure_normals, structure_centroids, reference_point
+    )
+    log.info(
+        f"mapped structure sum (sid={pressure_sid}; {len(structure_eids)} elements; "
+        f"reference_point={np.asarray(reference_point).tolist()} {xyz_units}):\n"
+        f"  F = [{structure_force[0]:g}, {structure_force[1]:g}, {structure_force[2]:g}]\n"
+        f"  M = [{structure_moment[0]:g}, {structure_moment[1]:g}, {structure_moment[2]:g}]"
+    )
+    return bdf_model_out
 
 
 def pressure_map_to_structure_model(
