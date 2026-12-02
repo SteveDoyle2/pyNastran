@@ -59,6 +59,22 @@ class TestOP2Writer(unittest.TestCase):
         op2b = read_op2_geom(op2_filename_out, debug_file=op2_filename_debug_out, log=log)
         assert op2 == op2b
 
+        # Test writing to an open binary file handle
+        with open(op2_filename_out, 'wb') as f_out:
+            op2.write_op2(f_out)
+
+    def test_casecc_get_str(self):
+        """tests case_writer _get_str helper"""
+        from pyNastran.bdf.subcase import Subcase
+        from pyNastran.op2.writer.case_writer import _get_str
+        subcase = Subcase()
+        subcase.params['TITLE'] = ('TEST STATIC RUN', None, 'STRING')
+        val = _get_str('TITLE', subcase, nbytes=128)
+        self.assertEqual(len(val), 128)
+        self.assertTrue(val.startswith(b'TEST STATIC RUN'))
+        empty_val = _get_str('NONEXISTENT', subcase, nbytes=8)
+        self.assertEqual(empty_val, b' ' * 8)
+
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_static_solid_shell_bar_h5_op2(self):
         log = SimpleLogger(level='warning')
