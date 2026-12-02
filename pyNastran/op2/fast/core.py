@@ -37,14 +37,18 @@ class FastOP2:
             raise FileNotFoundError(f"OP2 file not found: {self.path}")
 
         self._fh: Optional[BinaryIO] = open(self.path, "rb")
-        self.mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ)
-        self.size = len(self.mm)
+        try:
+            self.mm = mmap.mmap(self._fh.fileno(), 0, access=mmap.ACCESS_READ)
+            self.size = len(self.mm)
 
-        self.mmap_io = MmapIO(self.mm, str(self.path))
-        self.endian = self.mmap_io.endian
-        self.word_size = self.mmap_io.word_size
+            self.mmap_io = MmapIO(self.mm, str(self.path))
+            self.endian = self.mmap_io.endian
+            self.word_size = self.mmap_io.word_size
 
-        self.label, self.date, self.blocks, self.block_list = self.mmap_io.scan_blocks()
+            self.label, self.date, self.blocks, self.block_list = self.mmap_io.scan_blocks()
+        except Exception:
+            self.close()
+            raise
 
     def close(self) -> None:
         """Closes the memory map and underlying file handle."""

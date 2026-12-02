@@ -262,6 +262,41 @@ class TestFastOP2(unittest.TestCase):
                     data = op2[first_block]
                     self.assertIsNotNone(data)
 
+    def test_edge_cases_and_slicing(self):
+        """Test formatting utilities, slicing, and edge cases."""
+        import tempfile
+        from pyNastran.op2.fast import FastOP2Error, Eigenvalues
+        from pyNastran.op2.fast.descriptions import format_bytes
+
+        # format_bytes across scales
+        self.assertEqual(format_bytes(100), "100 B")
+        self.assertEqual(format_bytes(2048), "2.0 KB")
+        self.assertEqual(format_bytes(5 * 1024 * 1024), "5.0 MB")
+        self.assertEqual(format_bytes(3 * 1024 * 1024 * 1024), "3.00 GB")
+
+        # Empty Eigenvalues repr
+        e_empty = Eigenvalues(title="", modes=np.array([]), eigenvalues=np.array([]),
+                              radians=np.array([]), cycles=np.array([]),
+                              generalized_mass=np.array([]), generalized_stiffness=np.array([]))
+        self.assertEqual(repr(e_empty), "Eigenvalues(empty)")
+
+        with FastOP2(self.gpsc1_op2) as op2:
+            # Symmetrize=False
+            mat_raw = op2.read_matrix("RBM0", symmetrize=False)
+            self.assertEqual(mat_raw.shape, (6, 6))
+
+            # Record slicing with start/stop
+            recs = op2.records("DELTAK")
+            slice_bytes = op2.read_record_bytes(recs[0], start=2, stop=6)
+            self.assertEqual(len(slice_bytes), 4)
+
+        # Corrupt file error
+        with tempfile.NamedTemporaryFile(suffix=".op2") as f:
+            f.write(b"CORRUPT_HEADER_BYTES")
+            f.flush()
+            with self.assertRaises(FastOP2Error):
+                FastOP2(f.name)
+
     def test_errors(self):
         """Verify expected exceptions for missing files and missing blocks."""
         with self.assertRaises(FileNotFoundError):
