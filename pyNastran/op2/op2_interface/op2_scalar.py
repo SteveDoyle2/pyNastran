@@ -817,7 +817,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             #OEFIT    OEF Table of composite element failure indices. Output by SDRCOMP.
             #OEFITDS  OEF Table of composite element failure indices for design responses.
             #OEFITDSN OEF Table of composite element failure indices for the perturbed configuration.
-            b'OEFITSTN' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices strain????'],
+            b'OEFITSTN' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices strain'],
             b'OEFIT' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'failure indices'],  # failure indices
             b'OEF1X' : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element force at intermediate stations'],  # element forces at intermediate stations
             b'OEF1'  : [reader_oef._read_oef1_3, reader_oef._read_oef1_4, 'element force/heat flux'],  # element forces or heat flux

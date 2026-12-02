@@ -1178,9 +1178,9 @@ def get_oef_prefix_postfix(op2: OP2) -> tuple[str, str]:
         assert op2.table_code in [25], op2.code_information()
         prefix = 'failure_indices.'
         #raise NotImplementedError(op2.code_information())
-    elif table_name_bytes in [b'OEFITSTN']: # composite failure indicies
+    elif table_name_bytes in [b'OEFITSTN']: # composite failure indices (strain)
         assert op2.table_code in [25], op2.code_information()
-        prefix = 'failure_indices.'
+        prefix = 'failure_indices_strain.'
     else:
         raise NotImplementedError('%r' % op2.table_name)
 
