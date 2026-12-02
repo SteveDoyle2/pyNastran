@@ -282,26 +282,32 @@ class TestMeshUtilsCmdLine(unittest.TestCase):
         assert edges1 == [(1, 2), (2, 3),         (3, 4), (1, 4), (3, 5), (1, 5)], edges1
         assert edges2 == [(1, 2), (2, 3), (1, 3), (3, 4), (1, 4), (3, 5), (1, 5)], edges2
 
-        bdf_filename = TEST_DIR / 'test_free_edges.bdf'
-        model.write_bdf(bdf_filename)
-        args = ['bdf', 'collapse_quads', str(bdf_filename), '--punch', '--size', '16']
+        bdf_filename1 = TEST_DIR / 'test_free_edges.bdf'
+        model.write_bdf(bdf_filename1)
+        bdf_collapsed = TEST_DIR / 'test_free_edges_collapsed.bdf'
+        args = ['bdf', 'collapse_quads', str(bdf_filename1), '--punch', '--size', '16', '-o', str(bdf_collapsed)]
         cmd_line(args, quiet=True)
 
-        bdf_filename = TEST_DIR / 'test_free_edges_quad.bdf'
-        bdf_filename_out = TEST_DIR / 'test_free_edges_quad.bdf'
+        bdf_filename2 = TEST_DIR / 'test_free_edges_quad.bdf'
+        bdf_filename_out = TEST_DIR / 'test_free_edges_quad_out.bdf'
         model.add_grid(100, [0., 0., 0.])
         model.add_cquad4(100, 1, [1, 2, 3, 1])
-        model.write_bdf(bdf_filename)
-        args2 = ['bdf', 'collapse_quads', str(bdf_filename), '--punch',
+        model.write_bdf(bdf_filename2)
+        args2 = ['bdf', 'collapse_quads', str(bdf_filename2), '--punch',
                 '-o', str(bdf_filename_out)]
         cmd_line(args2, quiet=True)
 
         #bdf flip_shell_normals IN_BDF_FILENAME[-o OUT_BDF_FILENAME] [--punch][--zero_zoffset]
-        args3 = ['bdf', 'flip_shell_normals', str(bdf_filename_out), '--punch']
+        bdf_flipped = TEST_DIR / 'flipped_shell_normals.bdf'
+        args3 = ['bdf', 'flip_shell_normals', str(bdf_filename_out), '-o', str(bdf_flipped), '--punch']
         cmd_line(args3, quiet=True)
 
         args4 = ['bdf', 'remove_unused', str(bdf_filename_out), '--punch']
         cmd_line(args4, quiet=True)
+
+        for f in [bdf_filename1, bdf_collapsed, bdf_filename2, bdf_filename_out, bdf_flipped]:
+            if f.exists():
+                f.unlink()
 
     def test_free_faces(self):
         """CTETRA10"""
@@ -576,6 +582,8 @@ class TestMeshUtils(unittest.TestCase):
 
         bdf_filename = DIRNAME / 'test_structured_chexas.bdf'
         model.write_bdf(bdf_filename)
+        if bdf_filename.exists():
+            bdf_filename.unlink()
 
     def test_bdf_split_by_file(self):
         """tests ```bdf split_by_file```"""

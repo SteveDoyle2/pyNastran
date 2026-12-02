@@ -3,6 +3,12 @@
 import os
 import sys
 
+try:
+    import matplotlib
+    matplotlib.use('Agg')
+except Exception:
+    pass
+
 import pyNastran
 
 pkg_path = pyNastran.__path__[0]

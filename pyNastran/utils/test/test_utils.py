@@ -14,7 +14,7 @@ from pyNastran.utils.dev import list_print
 from pyNastran.utils.mathematics import (
     get_abs_max, get_max_index, get_min_index, get_abs_index,
     is_list_ranged, gauss, grms,
-    list_print, print_annotated_matrix,
+    list_print, print_annotated_matrix, print_matrix,
 )
 from pyNastran.utils.dev import get_files_of_type
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
@@ -54,6 +54,8 @@ class TestUtils(unittest.TestCase):
         B = A.astype('float64')
         msg = print_annotated_matrix(A)
         msg = print_annotated_matrix(B)
+        msg = print_matrix(A)
+        msg = print_matrix(B)
         msg = list_print(B.ravel().tolist())
 
     def test_int_version(self):

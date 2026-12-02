@@ -160,9 +160,10 @@ class OP2Writer(OP2_F06_Common):
             #print('op2 out = %r' % op2_outname)
             close = True
         else:
-            assert isinstance(op2_out_filename, file), f'op2_out_filename = {op2_out_filename}'
+            assert hasattr(op2_out_filename, 'write'), f'op2_out_filename = {op2_out_filename}'
             op2_file = op2_out_filename
-            op2_outname = op2_out_filename.name
+            op2_outname = getattr(op2_out_filename, 'name', 'op2_out')
+            fop2_ascii = TrashWriter()
             close = False
             #print('op2_outname =', op2_outname)
 

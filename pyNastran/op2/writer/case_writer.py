@@ -66,7 +66,7 @@ def write_casecc(op2_file, op2_ascii, obj, endian: bytes=b'<',
             #print(subcase)
             write_msc_casecc(subcase_id, subcase, obj)
     else:
-        asdf
+        raise NotImplementedError(f'writing {nastran_format!r} Case Control is not implemented')
     close_geom_table(op2_file, op2_ascii, itable)
 
 def _get_int(key: str, subcase: Subcase) -> int:
@@ -81,10 +81,10 @@ def _get_str(key: str, subcase: Subcase, nbytes: int) -> bytes:
     if key in subcase:
         value_str = subcase[key][0]
         assert isinstance(value_str, str), value_str
-        fmt = '%-%%ss' % nbytes
-        value_str2 =  fmt % value_str
+        fmt = f'%-{nbytes}s'
+        value_str2 = fmt % value_str
         value_bytes = value_str2.encode('ascii')
-        assert len(v)
+        assert len(value_bytes) == nbytes, f'len(value_bytes)={len(value_bytes)} nbytes={nbytes}'
     else:
         value_bytes = b' ' * nbytes
     return value_bytes
@@ -1071,5 +1071,4 @@ def write_msc_casecc(subcase_id: int, subcase: Subcase, model: BDF):
     Words LCC+5 through max repeat until NANQ occurs
     Words LCC+5 through LCC+15 repeat until End of Record
     """
-    asdf
     assert -999999 not in data

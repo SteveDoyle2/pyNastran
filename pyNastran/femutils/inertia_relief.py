@@ -173,7 +173,10 @@ from __future__ import annotations
 import warnings
 
 import numpy as np
-from scipy import sparse
+try:
+    from scipy import sparse
+except ImportError:
+    sparse = None
 
 
 
@@ -827,7 +830,7 @@ def inertia_relief_grav_rforce(
     return solution[:3], solution[3:], residual
 
 
-def get_mass_blocks(mbb: sparse.spmatrix) -> tuple[np.ndarray, float]:
+def get_mass_blocks(mbb: Any) -> tuple[np.ndarray, float]:
     """
     Extracts the diagonal 6x6 block of each grid from a g-set mass matrix.
 
@@ -845,6 +848,8 @@ def get_mass_blocks(mbb: sparse.spmatrix) -> tuple[np.ndarray, float]:
         block-diagonal (lumped) matrix
 
     """
+    if sparse is None:
+        raise RuntimeError("scipy is required for get_mass_blocks")
     ndof = mbb.shape[0]
     assert ndof % 6 == 0, ndof
     ngrid = ndof // 6
