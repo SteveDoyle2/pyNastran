@@ -30,8 +30,9 @@ except ModuleNotFoundError:  # pragma: no cover
 
 try:
     import matplotlib  # pylint: disable=unused-import
+    matplotlib.use('Agg')
     IS_MATPLOTLIB = True
-except ModuleNotFoundError:  # pragma: no cover
+except (ModuleNotFoundError, ImportError):  # pragma: no cover
     IS_MATPLOTLIB = False
 
 import pyNastran
@@ -518,6 +519,7 @@ class TestOP2Unit(Tester):
 
 class TestOP2LoadAsH5(unittest.TestCase):
     """load_as_h5: results kept on disk in an h5 scratch file"""
+    @unittest.skipIf(not IS_H5PY, "No h5py")
     def test_load_as_h5_filename(self):
         """load_as_h5_filename puts the scratch file where asked (not next to the op2)
         and the eigenvectors match the in-memory read exactly
@@ -542,7 +544,8 @@ class TestOP2LoadAsH5(unittest.TestCase):
                 eig = op2.eigenvectors[1]
                 assert np.array_equal(eig.data[...], ref.eigenvectors[1].data)
             finally:
-                op2.h5_file.close()
+                if hasattr(op2, 'h5_file') and op2.h5_file is not None:
+                    op2.h5_file.close()
 
 
 class TestOP2Params(unittest.TestCase):
@@ -1979,6 +1982,8 @@ class TestOP2Main(Tester):
         os.remove(op2_filename_m1_out)
         os.remove(op2_filename_m2_out)
 
+    @unittest.skipIf(not (MODEL_PATH / 'beam_modes' / 'beam_modes_rscon.op2').exists(),
+                     'beam_modes_rscon.op2 not found')
     def test_beam_modes_rscon(self):
         """tests the constraint/attachment mode tables (RA*CONS, RA*EATC)
 

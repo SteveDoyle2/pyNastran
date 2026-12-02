@@ -3,6 +3,13 @@
 
 import os
 import sys
+
+try:
+    import matplotlib
+    matplotlib.use('Agg')
+except Exception:
+    pass
+
 try:
     import tables
     IS_TABLES = True
