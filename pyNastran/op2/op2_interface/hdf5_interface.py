@@ -390,6 +390,13 @@ TABLE_OBJ_MAP = {
     'failure_indices.cquad8_composite_force': (FailureIndicesArray, ),
     'failure_indices.cquadr_composite_force': (FailureIndicesArray, ),
 
+    'failure_indices_strain.ctria3_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.ctria6_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.ctriar_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquad4_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquad8_composite_force': (FailureIndicesArray, ),
+    'failure_indices_strain.cquadr_composite_force': (FailureIndicesArray, ),
+
     'force.celas1_force': (RealSpringForceArray, ComplexSpringForceArray),
     'ato.celas1_force': (RealSpringForceArray, ),
     'crm.celas1_force': (RealSpringForceArray, ),

@@ -141,7 +141,8 @@ class Results:
         self.modal_contribution = ModalContribution()
         self.solution_set = SolutionSet()
         self.strength_ratio = StrengthRatio()
-        self.failure_indices = FailureIndices()
+        self.failure_indices = FailureIndices('failure_indices')
+        self.failure_indices_strain = FailureIndices('failure_indices_strain')
         self.force = Force()
         self.thermal_load = ThermalLoad()
         self.stress = Stress('stress')
@@ -241,7 +242,7 @@ class Results:
             self.stressa,
             self.kinetic_energy, self.strain_energy,
             self.ato, self.psd, self.rms, self.no, self.crm,
-            self.modal_contribution, self.strength_ratio, self.failure_indices,
+            self.modal_contribution, self.strength_ratio, self.failure_indices, self.failure_indices_strain,
             self.solution_set,
             self.nonlinear,
             # self.nonlinear_stress, self.nonlinear_strain, self.nonlinear_force,
@@ -595,7 +596,8 @@ class StrengthRatio:
 
 
 class FailureIndices:
-    def __init__(self):
+    def __init__(self, name: str='failure_indices'):
+        self.name = name
         self.cquad4_composite_force = {}
         self.cquad8_composite_force = {}
         self.cquadr_composite_force = {}
@@ -613,7 +615,7 @@ class FailureIndices:
             'ctriar_composite_force',
         ]
         if include_class:
-            return ['failure_indices.' + table for table in tables]
+            return [f'{self.name}.{table}' for table in tables]
         return tables
 
 

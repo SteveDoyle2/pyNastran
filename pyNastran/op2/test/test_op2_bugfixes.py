@@ -1862,6 +1862,62 @@ class TestLinearCombination(unittest.TestCase):
         assert np.all(data[:, :, 3] == 1)
 
 
+class TestOefitStnFailureIndices(unittest.TestCase):
+    """Tests that OEFIT and OEFITSTN map to distinct failure_indices slots.
+
+    MSC Nastran 2020+ can emit both OEFIT (stress-based composite failure indices)
+    and OEFITSTN (strain-based composite failure indices) for the same subcase.
+    Previously both mapped to 'failure_indices.', triggering OverwriteTableError.
+    """
+
+    def test_oefit_and_oefitstn_prefixes(self):
+        """OEFIT and OEFITSTN return distinct prefixes from get_oef_prefix_postfix."""
+        from pyNastran.op2.op2 import OP2
+        from pyNastran.op2.tables.oef_forces.oef import get_oef_prefix_postfix
+
+        model = OP2(debug=False)
+        model.table_code = 25
+
+        model.table_name = b'OEFIT'
+        prefix_stress, postfix_stress = get_oef_prefix_postfix(model)
+        self.assertEqual(prefix_stress, 'failure_indices.')
+        self.assertEqual(postfix_stress, '')
+
+        model.table_name = b'OEFITSTN'
+        prefix_strain, postfix_strain = get_oef_prefix_postfix(model)
+        self.assertEqual(prefix_strain, 'failure_indices_strain.')
+        self.assertEqual(postfix_strain, '')
+
+    def test_failure_indices_strain_registered_in_op2_and_hdf5(self):
+        """failure_indices_strain tables are registered in Results, ResultSet, and HDF5 map."""
+        from pyNastran.op2.op2 import OP2
+        from pyNastran.op2.op2_interface.hdf5_interface import TABLE_OBJ_MAP
+        from pyNastran.op2.tables.oef_forces.oef_force_objects import FailureIndicesArray
+
+        model = OP2(debug=False)
+        expected_tables = [
+            'failure_indices_strain.cquad4_composite_force',
+            'failure_indices_strain.cquad8_composite_force',
+            'failure_indices_strain.cquadr_composite_force',
+            'failure_indices_strain.ctria3_composite_force',
+            'failure_indices_strain.ctria6_composite_force',
+            'failure_indices_strain.ctriar_composite_force',
+        ]
+        self.assertEqual(
+            model.op2_results.failure_indices_strain.get_table_types(),
+            expected_tables,
+        )
+        all_table_types = set(model.get_table_types())
+        for table_name in expected_tables:
+            self.assertIn(table_name, all_table_types)
+            self.assertIn(table_name, model._results.allowed)
+            self.assertIn(table_name, model._results.saved)
+            self.assertEqual(TABLE_OBJ_MAP[table_name], (FailureIndicesArray, ))
+            self.assertIs(model.get_result(table_name),
+                          getattr(model.op2_results.failure_indices_strain,
+                                  table_name.split('.', 1)[1]))
+
+            
 class TestXmcTables(unittest.TestCase):
     """Tests for OES1XMC/OSTR1XMC/OEF1XMC result table support.
 
