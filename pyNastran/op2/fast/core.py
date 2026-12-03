@@ -13,17 +13,25 @@ from pyNastran.op2.fast.matrix import is_matrix, read_matrix, to_pyNastran_matri
 from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
     TABLE_DISPATCHERS,
+    BoltResultsTable,
+    DesignVariablesTable,
     Eigenvalues,
     ElementTable,
     FailureIndices,
+    GeometryCoordsTable,
     GridPointForcesTable,
+    GridPointStressTable,
     GridPointWeightData,
     StrainEnergyTable,
+    read_bolt_results,
+    read_design_variables,
     read_displacements,
     read_eigenvalues,
     read_element_table,
     read_failure_indices,
+    read_geometry_coords,
     read_grid_point_forces,
+    read_grid_point_stresses,
     read_grid_point_weight,
     read_strain_energy,
 )
@@ -116,7 +124,10 @@ class FastOP2:
         # 2. Specialized table dispatcher (LAMA, OUGV1, etc.)
         handler = TABLE_DISPATCHERS.get(name)
         if handler is not None:
-            return handler(self, name)
+            try:
+                return handler(self, name)
+            except Exception:
+                return self.records(name)
 
         # 3. Fallback: Logical records
         return self.records(name)
@@ -183,6 +194,22 @@ class FastOP2:
         """Returns True if block `name` is a Grid Point Force Balance table."""
         return name in ("OGPFB1", "OGPFB2")
 
+    def is_grid_point_stresses(self, name: str) -> bool:
+        """Returns True if block `name` is a Grid Point Stress table."""
+        return name in ("OGS1", "OGS2")
+
+    def is_bolt_results(self, name: str) -> bool:
+        """Returns True if block `name` is a bolt pretension table."""
+        return name in ("OBOLT1", "OBOLT2")
+
+    def is_geometry_coords(self, name: str) -> bool:
+        """Returns True if block `name` is a grid point coordinates table."""
+        return name in ("BGPDT", "BGPDTS", "GPDT", "GPDTS")
+
+    def is_design_variables(self, name: str) -> bool:
+        """Returns True if block `name` is an optimization design variables history table."""
+        return name in ("DBCOPT", "DESCYC")
+
     # ------------------------------------------------------------------ Scientific Data APIs
     def read_matrix(self, name: str, symmetrize: bool = True) -> np.ndarray:
         """Reads a Nastran GINO column-string matrix block into a 2D NumPy array."""
@@ -227,6 +254,22 @@ class FastOP2:
     def read_grid_point_forces(self, table_name: str = "OGPFB1") -> dict[int, GridPointForcesTable]:
         """Reads Grid Point Force Balance results (OGPFB1 / OGPFB2)."""
         return read_grid_point_forces(self, table_name=table_name)
+
+    def read_grid_point_stresses(self, table_name: str = "OGS1") -> dict[int, GridPointStressTable]:
+        """Reads Grid Point Stress results (OGS1 / OGS2)."""
+        return read_grid_point_stresses(self, table_name=table_name)
+
+    def read_bolt_results(self, table_name: str = "OBOLT1") -> dict[int, BoltResultsTable]:
+        """Reads Bolt pretension results (OBOLT1 / OBOLT2)."""
+        return read_bolt_results(self, table_name=table_name)
+
+    def read_geometry_coords(self, table_name: str = "BGPDT") -> GeometryCoordsTable:
+        """Reads basic grid point coordinates (BGPDT / GPDT)."""
+        return read_geometry_coords(self, table_name=table_name)
+
+    def read_design_variables(self, table_name: str = "DBCOPT") -> DesignVariablesTable:
+        """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
+        return read_design_variables(self, table_name=table_name)
 
     # ------------------------------------------------------------------ Inspection & Summary
     def block_info(self, name: str) -> dict[str, Any]:

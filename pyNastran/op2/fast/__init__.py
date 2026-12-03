@@ -2,10 +2,14 @@
 from pyNastran.op2.fast.core import FastOP2
 from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord
 from pyNastran.op2.fast.tables import (
+    BoltResultsTable,
+    DesignVariablesTable,
     Eigenvalues,
     ElementTable,
     FailureIndices,
+    GeometryCoordsTable,
     GridPointForcesTable,
+    GridPointStressTable,
     GridPointWeightData,
     StrainEnergyTable,
 )
@@ -21,4 +25,8 @@ __all__ = [
     "GridPointWeightData",
     "StrainEnergyTable",
     "GridPointForcesTable",
+    "GridPointStressTable",
+    "BoltResultsTable",
+    "GeometryCoordsTable",
+    "DesignVariablesTable",
 ]

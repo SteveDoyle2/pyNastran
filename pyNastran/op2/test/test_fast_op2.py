@@ -362,6 +362,53 @@ class TestFastOP2(unittest.TestCase):
                 np.testing.assert_array_equal(gpf.element_ids, leg_gpf.node_element[0, :, 1])
                 np.testing.assert_allclose(gpf.data, leg_gpf.data[0], rtol=1e-5)
 
+    def test_grid_point_stresses(self):
+        """Verify grid point stresses (OGS1) parsing."""
+        ogs_path = PKG_PATH.parent / "models" / "ogs" / "ogs.op2"
+        if ogs_path.exists():
+            with FastOP2(ogs_path) as op2:
+                self.assertIn("OGS1", op2)
+                gps_dict = op2.read_grid_point_stresses("OGS1")
+                self.assertIn(1, gps_dict)
+                gps = gps_dict[1]
+                self.assertEqual(len(gps.node_ids), 99)
+                self.assertEqual(gps.data.shape, (99, 10))
+                self.assertIn("GridPointStressTable", repr(gps))
+
+    def test_bolt_results(self):
+        """Verify bolt pretension results (OBOLT1) parsing."""
+        bolt_path = PKG_PATH.parent / "models" / "nx" / "bolt" / "s402bolt304.test_op2.op2"
+        if bolt_path.exists():
+            with FastOP2(bolt_path) as op2:
+                self.assertIn("OBOLT1", op2)
+                bolt_dict = op2.read_bolt_results("OBOLT1")
+                self.assertIn(2, bolt_dict)
+                bolts = bolt_dict[2]
+                self.assertEqual(len(bolts.bolt_ids), 4)
+                self.assertEqual(bolts.data.shape, (4, 5))
+                self.assertIn("BoltResultsTable", repr(bolts))
+
+    def test_geometry_coords_and_desvars(self):
+        """Verify basic geometry coordinates (BGPDT) and design variables (DBCOPT)."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            # 1. Geometry Coordinates
+            self.assertIn("BGPDT", op2)
+            bgpdt = op2.read_geometry_coords("BGPDT")
+            self.assertEqual(len(bgpdt.node_ids), 51)
+            self.assertEqual(bgpdt.xyz.shape, (51, 3))
+            self.assertIn("GeometryCoordsTable", repr(bgpdt))
+
+            # Numerical match against legacy
+            leg = read_op2(self.gpsc1_op2, debug=False)
+            np.testing.assert_allclose(bgpdt.xyz, leg.op2_results.bgpdt.xyz, rtol=1e-5)
+
+            # 2. Design Variables History
+            self.assertIn("DBCOPT", op2)
+            desvars = op2.read_design_variables("DBCOPT")
+            self.assertEqual(len(desvars.desvar_ids), 13)
+            self.assertEqual(len(desvars.values), 13)
+            self.assertIn("DesignVariablesTable", repr(desvars))
+
     def test_edge_cases_and_slicing(self):
         """Test formatting utilities, slicing, and edge cases."""
         import tempfile

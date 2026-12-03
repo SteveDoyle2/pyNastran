@@ -153,6 +153,26 @@ def get_block_info(op2: "FastOP2", name: str) -> dict[str, Any]:
             "type": "Table: GPForce",
             "details": TABLE_DESCRIPTIONS.get(name, "Grid point force balance"),
         })
+    elif op2.is_grid_point_stresses(name):
+        info.update({
+            "type": "Table: GPStress",
+            "details": TABLE_DESCRIPTIONS.get(name, "Grid point stresses"),
+        })
+    elif op2.is_bolt_results(name):
+        info.update({
+            "type": "Table: Bolts",
+            "details": TABLE_DESCRIPTIONS.get(name, "Bolt pretension results"),
+        })
+    elif op2.is_geometry_coords(name):
+        info.update({
+            "type": "Table: Geometry",
+            "details": TABLE_DESCRIPTIONS.get(name, "Grid point coordinates"),
+        })
+    elif op2.is_design_variables(name):
+        info.update({
+            "type": "Table: Desvars",
+            "details": TABLE_DESCRIPTIONS.get(name, "Optimization design variables"),
+        })
     else:
         desc = TABLE_DESCRIPTIONS.get(name, "Nastran table")
         info.update({
