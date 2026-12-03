@@ -771,6 +771,8 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "OPG1": read_displacements,
     "OQG1": read_displacements,
     "OVG1": read_displacements,
+    "RADCONS": read_displacements,
+    "RADEATC": read_displacements,
 
     # Failure Indices & Strength Ratios
     "OEFIT": read_failure_indices,
@@ -782,15 +784,25 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "OES1C": read_element_table,
     "OES1X": read_element_table,
     "OES1X1": read_element_table,
+    "OESVM1": read_element_table,
+    "OESVM1C": read_element_table,
+    "RASCONS": read_element_table,
+    "RASEATC": read_element_table,
 
     # Element Strains
     "OSTR1": read_element_table,
     "OSTR1C": read_element_table,
     "OSTR1X": read_element_table,
+    "OSTR1ELC": read_element_table,
+    "OSTR1PLC": read_element_table,
+    "OSTR1THC": read_element_table,
+    "RAECONS": read_element_table,
 
     # Element Forces
     "OEF1": read_element_table,
     "OEF1X": read_element_table,
+    "RAFCONS": read_element_table,
+    "RAFEATC": read_element_table,
 
     # Grid Point Weight Generator (Mass & CG)
     "OGPWG": read_grid_point_weight,
@@ -798,10 +810,13 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Strain Energy
     "ONRGY1": read_strain_energy,
     "ONRGY2": read_strain_energy,
+    "RANCONS": read_strain_energy,
 
     # Grid Point Force Balance
     "OGPFB1": read_grid_point_forces,
     "OGPFB2": read_grid_point_forces,
+    "RAGCONS": read_grid_point_forces,
+    "RAGEATC": read_grid_point_forces,
 
     # Grid Point Stresses
     "OGS1": read_grid_point_stresses,

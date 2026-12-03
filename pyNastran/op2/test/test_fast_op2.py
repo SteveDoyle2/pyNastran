@@ -375,6 +375,53 @@ class TestFastOP2(unittest.TestCase):
                 self.assertEqual(gps.data.shape, (99, 10))
                 self.assertIn("GridPointStressTable", repr(gps))
 
+    def test_oesvm1_ostr1elc_rascons(self):
+        """Verify specialized tables OESVM1 (von Mises), OSTR1ELC (ply strains), and RASCONS (constraint modes)."""
+        # 1. OESVM1 (NX von Mises stress)
+        freq2_path = PKG_PATH.parent / "models" / "elements" / "freq_elements2.op2"
+        if freq2_path.exists():
+            with FastOP2(freq2_path) as op2:
+                self.assertIn("OESVM1", op2)
+                stresses = op2["OESVM1"]
+                self.assertIn(1, stresses)
+                self.assertIn("CBAR", stresses[1])
+                cbar = stresses[1]["CBAR"]
+                self.assertEqual(len(cbar.element_ids), 1)
+                self.assertEqual(cbar.data.shape, (1, 18))
+
+        # 2. OSTR1ELC (NX composite shell ply elastic strains)
+        lam_path = PKG_PATH.parent / "models" / "nx" / "laminate" / "laminate_elstrn_fiber_center.op2"
+        if lam_path.exists():
+            with FastOP2(lam_path) as op2:
+                self.assertIn("OSTR1ELC", op2)
+                strains = op2["OSTR1ELC"]
+                self.assertIn(1, strains)
+                self.assertIn("CQUAD4_COMPOSITE", strains[1])
+                cq4 = strains[1]["CQUAD4_COMPOSITE"]
+                self.assertEqual(len(cq4.element_ids), 40)
+                self.assertEqual(cq4.data.shape, (40, 10))
+
+        # 3. RASCONS (Constraint mode element stresses)
+        rscon_path = PKG_PATH.parent / "models" / "beam_modes" / "beam_modes_rscon.op2"
+        if rscon_path.exists():
+            with FastOP2(rscon_path) as op2:
+                self.assertIn("RASCONS", op2)
+                self.assertIn("RADCONS", op2)
+                self.assertIn("RAFCONS", op2)
+
+                # Stresses
+                rascons = op2["RASCONS"]
+                self.assertIn(1, rascons)
+                self.assertIn("CBAR", rascons[1])
+                cbar_rs = rascons[1]["CBAR"]
+                self.assertEqual(len(cbar_rs.element_ids), 9)
+
+                # Displacements
+                radcons = op2["RADCONS"]
+                self.assertIn(1, radcons)
+                nodes, dofs = radcons[1]
+                self.assertEqual(dofs.shape[1], 6)
+
     def test_bolt_results(self):
         """Verify bolt pretension results (OBOLT1) parsing."""
         bolt_path = PKG_PATH.parent / "models" / "nx" / "bolt" / "s402bolt304.test_op2.op2"
