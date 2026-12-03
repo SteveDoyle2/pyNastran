@@ -4,6 +4,7 @@ Re-exports the core components from pyNastran.op2.fast for backward compatibilit
 """
 from pyNastran.op2.fast import (
     BoltResultsTable,
+    ComplexEigenvalues,
     DataBlock,
     DesignVariablesTable,
     Eigenvalues,
@@ -17,6 +18,8 @@ from pyNastran.op2.fast import (
     GridPointWeightData,
     LogicalRecord,
     StrainEnergyTable,
+    VectorDict,
+    VectorTable,
 )
 
 __all__ = [
@@ -25,6 +28,9 @@ __all__ = [
     "DataBlock",
     "LogicalRecord",
     "Eigenvalues",
+    "ComplexEigenvalues",
+    "VectorTable",
+    "VectorDict",
     "FailureIndices",
     "ElementTable",
     "GridPointWeightData",
