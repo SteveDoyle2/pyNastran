@@ -94,6 +94,48 @@ class ElementTable:
         return f"ElementTable({self.element_name}, elements={len(self.element_ids)}, cols={self.data.shape[1]})"
 
 
+@dataclass
+class GridPointWeightData:
+    """Container for Grid Point Weight Generator (OGPWG) results."""
+    reference_point: int
+    MO: np.ndarray                # (6, 6) rigid body mass matrix in basic coordinate system
+    S: np.ndarray                 # (3, 3) scalar mass partition transformation matrix
+    mass: np.ndarray              # (3,) mass in X, Y, Z
+    cg: np.ndarray                # (3, 3) CG in X, Y, Z
+    IS: np.ndarray                # (3, 3) inertia matrix at CG in principal mass axes
+    IQ: np.ndarray                # (3,) principal inertias
+    Q: np.ndarray                 # (3, 3) transformation matrix to principal inertia axes
+
+    def __repr__(self) -> str:
+        return f"GridPointWeightData(ref_point={self.reference_point}, mass={self.mass[0]:.2e})"
+
+
+@dataclass
+class StrainEnergyTable:
+    """Container for element strain energy results (ONRGY1 / ONRGY2)."""
+    subcase: int
+    element_name: str
+    element_ids: np.ndarray       # (N,) element IDs
+    energy: np.ndarray            # (N,) strain energy
+    percent: np.ndarray           # (N,) percent of total strain energy
+    density: np.ndarray           # (N,) energy density
+
+    def __repr__(self) -> str:
+        return f"StrainEnergyTable({self.element_name}, elements={len(self.element_ids)})"
+
+
+@dataclass
+class GridPointForcesTable:
+    """Container for Grid Point Force Balance results (OGPFB1 / OGPFB2)."""
+    subcase: int
+    node_ids: np.ndarray          # (N,) node IDs
+    element_ids: np.ndarray       # (N,) element IDs (or 0 for total/app-load/spc)
+    data: np.ndarray              # (N, 6) [Fx, Fy, Fz, Mx, My, Mz]
+
+    def __repr__(self) -> str:
+        return f"GridPointForcesTable(subcase={self.subcase}, entries={len(self.node_ids)})"
+
+
 def read_eigenvalues(op2: "FastOP2", table_name: str = "LAMA") -> Eigenvalues:
     """Reads real eigenvalue summary table (LAMA or BLAMA)."""
     if table_name not in op2.blocks:
@@ -171,7 +213,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> dict[int, t
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
-    for k in range(len(recs) - 1):
+    for k in range(1, len(recs) - 1, 2):
         hdr_rec = recs[k]
         data_rec = recs[k + 1]
 
@@ -381,6 +423,148 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
     return results
 
 
+def read_grid_point_weight(op2: "FastOP2", table_name: str = "OGPWG") -> GridPointWeightData:
+    """Reads Grid Point Weight Generator (OGPWG) mass and CG properties."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    w = op2.word_size
+    ref_point = 0
+    if len(recs) > 1:
+        hdr_data = op2.read_record_bytes(recs[1])
+        if len(hdr_data) >= 12 * w:
+            ints = struct.unpack_from(f"{op2.endian}12{op2.mmap_io.int_fmt}", hdr_data, 0)
+            ref_point = int(ints[2])
+
+    data = op2.read_record_bytes(recs[-1])
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+    floats = np.frombuffer(data, dtype=flt_dtype)
+
+    MO = floats[:36].reshape(6, 6).copy()
+    S = floats[36:45].reshape(3, 3).copy()
+    mxyz = floats[45:57].reshape(3, 4)
+    mass = mxyz[:, 0].copy()
+    cg = mxyz[:, 1:].copy()
+    IS = floats[57:66].reshape(3, 3).copy()
+    IQ = floats[66:69].copy()
+    Q = floats[69:78].reshape(3, 3).copy()
+
+    return GridPointWeightData(
+        reference_point=ref_point,
+        MO=MO, S=S, mass=mass, cg=cg, IS=IS, IQ=IQ, Q=Q,
+    )
+
+
+def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, dict[str, StrainEnergyTable]]:
+    """Reads element strain energy results (ONRGY1 / ONRGY2)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results: dict[int, dict[str, StrainEnergyTable]] = {}
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 4 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+
+        # Element name in ONRGY header: words 5..6 (8 bytes in 32-bit, 16 in 64-bit)
+        from pyNastran.op2.fast.mmap_io import decode_name
+        ename = decode_name(hdr_data[5 * w: 7 * w], w)
+        if not ename:
+            ename = ELEMENT_TYPE_TO_NAME.get(int(ints[2]), f"TYPE_{ints[2]}")
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = 4 * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, 4)
+        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, 4)
+
+        raw_eids = raw_ints[:, 0]
+        eids = (raw_eids // 10).copy() if (np.all(raw_eids >= 10) and not np.all(raw_eids % 10 == 0)) else raw_eids.copy()
+        energy = raw_flts[:, 1].copy()
+        percent = raw_flts[:, 2].copy()
+        density = raw_flts[:, 3].copy()
+
+        if subcase not in results:
+            results[subcase] = {}
+
+        results[subcase][ename] = StrainEnergyTable(
+            subcase=subcase,
+            element_name=ename,
+            element_ids=eids,
+            energy=energy,
+            percent=percent,
+            density=density,
+        )
+
+    return results
+
+
+def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[int, GridPointForcesTable]:
+    """Reads Grid Point Force Balance results (OGPFB1 / OGPFB2)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results: dict[int, GridPointForcesTable] = {}
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 10 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = 10 * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, 10)
+        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, 10)
+
+        nids = (raw_ints[:, 0] // 10).copy()
+        eids = raw_ints[:, 1].copy()
+        fm = raw_flts[:, 4:10].copy()
+
+        results[subcase] = GridPointForcesTable(
+            subcase=subcase,
+            node_ids=nids,
+            element_ids=eids,
+            data=fm,
+        )
+
+    return results
+
+
 # Dispatcher map connecting table names to their specialized reader functions
 TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Eigenvalues
@@ -416,4 +600,15 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Element Forces
     "OEF1": read_element_table,
     "OEF1X": read_element_table,
+
+    # Grid Point Weight Generator (Mass & CG)
+    "OGPWG": read_grid_point_weight,
+
+    # Strain Energy
+    "ONRGY1": read_strain_energy,
+    "ONRGY2": read_strain_energy,
+
+    # Grid Point Force Balance
+    "OGPFB1": read_grid_point_forces,
+    "OGPFB2": read_grid_point_forces,
 }
