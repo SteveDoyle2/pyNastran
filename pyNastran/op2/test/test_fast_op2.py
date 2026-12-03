@@ -422,6 +422,14 @@ class TestFastOP2(unittest.TestCase):
                 nodes, dofs = radcons[1]
                 self.assertEqual(dofs.shape[1], 6)
 
+    def test_modal_flutter_vectors_fphh1_interface(self):
+        """Verify modal flutter eigenvector matrix reading interface."""
+        # Use existing in-repo gpsc1 matrix to verify candidate resolution logic
+        with FastOP2(self.gpsc1_op2) as op2:
+            # Fallback error when no flutter matrix exists
+            with self.assertRaises(KeyError):
+                op2.read_modal_flutter_vectors()
+
     def test_bolt_results(self):
         """Verify bolt pretension results (OBOLT1) parsing."""
         bolt_path = PKG_PATH.parent / "models" / "nx" / "bolt" / "s402bolt304.test_op2.op2"
