@@ -104,6 +104,7 @@ class VectorTable:
     node_ids: np.ndarray          # (N_nodes,) node IDs
     grid_type: np.ndarray         # (N_nodes,) grid point type (1=GRID, 2=SPOINT, 7=EPOINT)
     data: np.ndarray              # (N_steps, N_nodes, 6) [T1, T2, T3, R1, R2, R3] (float or complex)
+    superelement: str = ""
 
     @property
     def dofs(self) -> np.ndarray:
@@ -124,7 +125,8 @@ class VectorTable:
 
     def __repr__(self) -> str:
         kind = "complex" if np.iscomplexobj(self.data) else "real"
-        return (f"VectorTable({self.table_name}, subcase={self.subcase}, "
+        se_str = f", se={self.superelement!r}" if self.superelement else ""
+        return (f"VectorTable({self.table_name}, subcase={self.subcase}{se_str}, "
                 f"steps={len(self.steps)}, nodes={len(self.node_ids)}, {kind})")
 
 
@@ -134,7 +136,7 @@ class VectorDict(dict):
         super().__init__(*args, **kwargs)
         self._mode_map: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
-    def get_table(self, key: Union[int, tuple[int, int]]) -> VectorTable:
+    def get_table(self, key: Union[int, tuple]) -> VectorTable:
         """Returns the underlying VectorTable for a subcase or (subcase, table_code)."""
         if isinstance(key, tuple) and key in self:
             return super().__getitem__(key)
@@ -144,16 +146,21 @@ class VectorDict(dict):
         raise KeyError(key)
 
     def __getitem__(self, key: Any) -> Any:
-        try:
-            return super().__getitem__(key)
-        except KeyError:
-            pass
-
         if isinstance(key, int):
             if key in self._mode_map:
                 return self._mode_map[key]
             for k, vtab in self.items():
                 if isinstance(k, tuple) and k[0] == key:
+                    return vtab
+
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            pass
+
+        if isinstance(key, tuple):
+            for k, vtab in self.items():
+                if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
                     return vtab
         raise KeyError(key)
 
@@ -165,6 +172,10 @@ class VectorDict(dict):
                 return True
             for k in self.keys():
                 if isinstance(k, tuple) and k[0] == key:
+                    return True
+        elif isinstance(key, tuple):
+            for k in self.keys():
+                if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
                     return True
         return False
 
@@ -181,12 +192,14 @@ class FailureIndices:
     element_ids: np.ndarray       # (N,) element IDs
     ply_ids: np.ndarray           # (N,) layer / ply IDs
     theories: list[str]           # (N,) failure theories (e.g. 'TSAI-WU', 'HILL')
-    direct_index: np.ndarray      # (N,) direct stress/strain failure index (FP)
-    shear_index: np.ndarray       # (N,) interlaminar shear failure index (FB)
-    max_index: np.ndarray         # (N,) maximum failure index (FMAX)
+    direct_index: np.ndarray      # (N_steps, N) or (N,)
+    shear_index: np.ndarray       # (N_steps, N) or (N,)
+    max_index: np.ndarray         # (N_steps, N) or (N,)
+    steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
 
     def __repr__(self) -> str:
-        return (f"FailureIndices(subcase={self.subcase}, entries={len(self.element_ids)}, "
+        s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
+        return (f"FailureIndices(subcase={self.subcase}{s_str}, entries={len(self.element_ids)}, "
                 f"elements={len(np.unique(self.element_ids))})")
 
 
@@ -221,9 +234,21 @@ class GridPointWeightData:
     IS: np.ndarray                # (3, 3) inertia matrix at CG in principal mass axes
     IQ: np.ndarray                # (3,) principal inertias
     Q: np.ndarray                 # (3, 3) transformation matrix to principal inertia axes
+    superelement: str = ""
 
     def __repr__(self) -> str:
-        return f"GridPointWeightData(ref_point={self.reference_point}, mass={self.mass[0]:.2e})"
+        se_str = f", se={self.superelement!r}" if self.superelement else ""
+        return f"GridPointWeightData(ref_point={self.reference_point}, mass={self.mass[0]:.2e}{se_str})"
+
+
+class GridPointWeightDict(dict):
+    """Dictionary of GridPointWeightData objects by superelement/reference point with attribute forwarding."""
+    def __getattr__(self, name: str) -> Any:
+        if self:
+            first = next(iter(self.values()))
+            if hasattr(first, name):
+                return getattr(first, name)
+        raise AttributeError(f"'GridPointWeightDict' object has no attribute '{name}'")
 
 
 @dataclass
@@ -232,12 +257,14 @@ class StrainEnergyTable:
     subcase: int
     element_name: str
     element_ids: np.ndarray       # (N,) element IDs
-    energy: np.ndarray            # (N,) strain energy
-    percent: np.ndarray           # (N,) percent of total strain energy
-    density: np.ndarray           # (N,) energy density
+    energy: np.ndarray            # (N_steps, N) or (N,) strain energy
+    percent: np.ndarray           # (N_steps, N) or (N,) percent of total strain energy
+    density: np.ndarray           # (N_steps, N) or (N,) energy density
+    steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
 
     def __repr__(self) -> str:
-        return f"StrainEnergyTable({self.element_name}, elements={len(self.element_ids)})"
+        s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
+        return f"StrainEnergyTable({self.element_name}, subcase={self.subcase}{s_str}, elements={len(self.element_ids)})"
 
 
 @dataclass
@@ -246,10 +273,12 @@ class GridPointForcesTable:
     subcase: int
     node_ids: np.ndarray          # (N,) node IDs
     element_ids: np.ndarray       # (N,) element IDs (or 0 for total/app-load/spc)
-    data: np.ndarray              # (N, 6) [Fx, Fy, Fz, Mx, My, Mz]
+    data: np.ndarray              # (N_steps, N, 6) or (N, 6) [Fx, Fy, Fz, Mx, My, Mz]
+    steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
 
     def __repr__(self) -> str:
-        return f"GridPointForcesTable(subcase={self.subcase}, entries={len(self.node_ids)})"
+        s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
+        return f"GridPointForcesTable(subcase={self.subcase}{s_str}, entries={len(self.node_ids)})"
 
 
 @dataclass
@@ -258,10 +287,12 @@ class GridPointStressTable:
     subcase: int
     numwide: int
     node_ids: np.ndarray          # (N,) node IDs
-    data: np.ndarray              # (N, numwide - 1) stress values
+    data: np.ndarray              # (N_steps, N, cols) or (N, cols) stress values
+    steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
 
     def __repr__(self) -> str:
-        return f"GridPointStressTable(subcase={self.subcase}, nodes={len(self.node_ids)})"
+        s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
+        return f"GridPointStressTable(subcase={self.subcase}{s_str}, nodes={len(self.node_ids)})"
 
 
 @dataclass
@@ -427,7 +458,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
     -------
     results : VectorDict
         Map of {(subcase, table_code): VectorTable, subcase: VectorTable},
-        with backward-compatible support for indexing by mode number.
+        with backward-compatible support for indexing by mode number and superelement.
     """
     if table_name not in op2.blocks:
         raise KeyError(f"Vector table '{table_name}' not found. Available: {op2.block_names}")
@@ -437,7 +468,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
-    tables: dict[tuple[int, int], dict[str, Any]] = {}
+    tables: dict[tuple, dict[str, Any]] = {}
 
     for blk in blocks:
         recs = op2.records(blk)
@@ -460,17 +491,23 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             is_sort1 = (sort_method == 1)
             is_sort2 = (sort_method == 2)
             subcase = int(ints[3])
-            mode_num = int(ints[4])
             format_code = int(ints[8])
             numwide = int(ints[9]) if len(ints) > 9 else 8
+            device_code = approach_code % 10
+            analysis_code = (approach_code - device_code) // 10
+            mode_num = int(ints[4]) if analysis_code in (2, 9) else 0
 
             is_thermal = False
             if len(hdr_data) >= 23 * w:
                 thermal_int = struct.unpack_from(f"{op2.endian}{op2.mmap_io.int_fmt}", hdr_data, 22 * w)[0]
                 is_thermal = (thermal_int == 1)
 
-            device_code = approach_code % 10
-            analysis_code = (approach_code - device_code) // 10
+            superelement = ""
+            if len(hdr_data) >= 89 * w:
+                sub_bytes = hdr_data[57 * w: 89 * w]
+                pos = sub_bytes.find(b"SUPERELEMENT")
+                if pos != -1:
+                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
 
             if analysis_code == 1:
                 step_val = float(ints[4])
@@ -495,8 +532,8 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
             raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
 
-            node_ids = (raw_ints[:, 0] // 10).astype(np.int32)
-            grid_type = raw_ints[:, 1].astype(np.int32).copy()
+            node_ids = (raw_ints[:, 0] // 10).copy()
+            grid_type = raw_ints[:, 1].copy()
 
             if numwide == 8:
                 dofs = raw_flts[:, 2:8].copy()
@@ -510,7 +547,13 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             else:
                 continue
 
-            grp_key = (subcase, table_code)
+            if superelement:
+                grp_key = (subcase, table_code, superelement)
+            else:
+                grp_key = (subcase, table_code)
+                if grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids) or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
+                    grp_key = (subcase, table_code, len(tables))
+
             if grp_key not in tables:
                 tables[grp_key] = {
                     "subcase": subcase,
@@ -526,6 +569,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                     "node_ids": node_ids,
                     "grid_type": grid_type,
                     "dofs_list": [],
+                    "superelement": superelement,
                 }
 
             tables[grp_key]["steps"].append(step_val)
@@ -535,7 +579,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
     results = VectorDict()
     for grp_key, grp in tables.items():
         steps_arr = np.array(grp["steps"])
-        modes_arr = np.array(grp["modes"], dtype=np.int32)
+        modes_arr = np.array(grp["modes"], dtype=int_dtype)
         dofs_stack = np.stack(grp["dofs_list"], axis=0)
 
         vtab = VectorTable(
@@ -552,6 +596,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             node_ids=grp["node_ids"],
             grid_type=grp["grid_type"],
             data=dofs_stack,
+            superelement=grp["superelement"],
         )
         results[grp_key] = vtab
         if grp["subcase"] not in results:
@@ -575,92 +620,139 @@ def read_failure_indices(op2: "FastOP2", table_name: str = "OEFIT") -> dict[int,
     if table_name not in op2.blocks:
         raise KeyError(f"Failure index table '{table_name}' not found. Available: {op2.block_names}")
 
-    recs = op2.records(table_name)
-    results = {}
+    blocks = op2.get_blocks(table_name)
     w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
-    for k in range(1, len(recs) - 1, 2):
-        hdr_rec = recs[k]
-        data_rec = recs[k + 1]
+    grouped: dict[int, dict[str, Any]] = {}
 
-        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 9 * w:
-            continue
+    for blk in blocks:
+        recs = op2.records(blk)
+        for k in range(1, len(recs) - 1, 2):
+            hdr_rec = recs[k]
+            data_rec = recs[k + 1]
 
-        hdr_data = op2.read_record_bytes(hdr_rec)
-        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
-        subcase = int(ints[3])
-        numwide = int(ints[9]) if len(ints) > 9 else 9
+            if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 9 * w:
+                continue
 
-        dbytes = op2.read_record_bytes(data_rec)
-        entry_size = numwide * w
-        if entry_size == 0 or len(dbytes) % entry_size != 0:
-            continue
+            hdr_data = op2.read_record_bytes(hdr_rec)
+            ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+            flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
+            subcase = int(ints[3])
+            mode_num = int(ints[4])
+            step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
+            numwide = int(ints[9]) if len(ints) > 9 else 9
 
-        nentries = len(dbytes) // entry_size
-        if nentries == 0:
-            continue
+            dbytes = op2.read_record_bytes(data_rec)
+            entry_size = numwide * w
+            if entry_size == 0 or len(dbytes) % entry_size != 0:
+                continue
 
-        if w == 4:
-            fmt = f"{op2.endian}i8sif4sff4s"
-            eids = np.empty(nentries, dtype=np.int32)
-            pids = np.empty(nentries, dtype=np.int32)
-            theories: list[str] = []
-            direct_fi = np.empty(nentries, dtype=np.float32)
-            shear_fi = np.empty(nentries, dtype=np.float32)
-            max_fi = np.empty(nentries, dtype=np.float32)
+            nentries = len(dbytes) // entry_size
+            if nentries == 0:
+                continue
 
-            curr_eid = 0
-            curr_th = ""
-            for j in range(nentries):
-                chunk = dbytes[j * 36:(j + 1) * 36]
-                out = struct.unpack_from(fmt, chunk, 0)
-                eid_raw = out[0]
-                th_raw = out[1].decode("latin1", errors="ignore").strip()
-                if eid_raw > 0:
-                    curr_eid = eid_raw
-                    if th_raw:
-                        curr_th = th_raw
-                eids[j] = curr_eid
-                theories.append(curr_th)
-                pids[j] = out[2]
-                direct_fi[j] = out[3]
-                shear_fi[j] = out[5]
-                max_fi[j] = out[6]
+            if w == 4:
+                fmt = f"{op2.endian}i8sif4sff4s"
+                eids = np.empty(nentries, dtype=int_dtype)
+                pids = np.empty(nentries, dtype=int_dtype)
+                theories: list[str] = []
+                direct_fi = np.empty(nentries, dtype=flt_dtype)
+                shear_fi = np.empty(nentries, dtype=flt_dtype)
+                max_fi = np.empty(nentries, dtype=flt_dtype)
+
+                curr_eid = 0
+                curr_th = ""
+                for j in range(nentries):
+                    chunk = dbytes[j * 36:(j + 1) * 36]
+                    out = struct.unpack_from(fmt, chunk, 0)
+                    eid_raw = out[0]
+                    th_raw = out[1].decode("latin1", errors="ignore").strip()
+                    if eid_raw > 0:
+                        curr_eid = eid_raw
+                        if th_raw:
+                            curr_th = th_raw
+                    eids[j] = curr_eid
+                    theories.append(curr_th)
+                    pids[j] = out[2]
+                    direct_fi[j] = out[3]
+                    shear_fi[j] = out[5]
+                    max_fi[j] = out[6]
+            else:
+                fmt = f"{op2.endian}q16sqd8sdd8s"
+                eids = np.empty(nentries, dtype=int_dtype)
+                pids = np.empty(nentries, dtype=int_dtype)
+                theories = []
+                direct_fi = np.empty(nentries, dtype=flt_dtype)
+                shear_fi = np.empty(nentries, dtype=flt_dtype)
+                max_fi = np.empty(nentries, dtype=flt_dtype)
+
+                curr_eid = 0
+                curr_th = ""
+                for j in range(nentries):
+                    chunk = dbytes[j * 72:(j + 1) * 72]
+                    out = struct.unpack_from(fmt, chunk, 0)
+                    eid_raw = out[0]
+                    th_raw = out[1].decode("latin1", errors="ignore").strip()
+                    if eid_raw > 0:
+                        curr_eid = eid_raw
+                        if th_raw:
+                            curr_th = th_raw
+                    eids[j] = curr_eid
+                    theories.append(curr_th)
+                    pids[j] = out[2]
+                    direct_fi[j] = out[3]
+                    shear_fi[j] = out[5]
+                    max_fi[j] = out[6]
+
+            if subcase not in grouped:
+                grouped[subcase] = {
+                    "subcase": subcase,
+                    "element_ids": eids,
+                    "ply_ids": pids,
+                    "theories": theories,
+                    "steps": [],
+                    "direct_list": [],
+                    "shear_list": [],
+                    "max_list": [],
+                }
+
+            grouped[subcase]["steps"].append(step_val)
+            grouped[subcase]["direct_list"].append(direct_fi)
+            grouped[subcase]["shear_list"].append(shear_fi)
+            grouped[subcase]["max_list"].append(max_fi)
+
+    results: dict[int, FailureIndices] = {}
+    for subcase, grp in grouped.items():
+        steps_arr = np.array(grp["steps"])
+        d_list = grp["direct_list"]
+        s_list = grp["shear_list"]
+        m_list = grp["max_list"]
+
+        if len(d_list) == 1:
+            direct_arr = d_list[0]
+            shear_arr = s_list[0]
+            max_arr = m_list[0]
         else:
-            fmt = f"{op2.endian}q16sqd8sdd8s"
-            eids = np.empty(nentries, dtype=np.int64)
-            pids = np.empty(nentries, dtype=np.int64)
-            theories = []
-            direct_fi = np.empty(nentries, dtype=np.float64)
-            shear_fi = np.empty(nentries, dtype=np.float64)
-            max_fi = np.empty(nentries, dtype=np.float64)
-
-            curr_eid = 0
-            curr_th = ""
-            for j in range(nentries):
-                chunk = dbytes[j * 72:(j + 1) * 72]
-                out = struct.unpack_from(fmt, chunk, 0)
-                eid_raw = out[0]
-                th_raw = out[1].decode("latin1", errors="ignore").strip()
-                if eid_raw > 0:
-                    curr_eid = eid_raw
-                    if th_raw:
-                        curr_th = th_raw
-                eids[j] = curr_eid
-                theories.append(curr_th)
-                pids[j] = out[2]
-                direct_fi[j] = out[3]
-                shear_fi[j] = out[5]
-                max_fi[j] = out[6]
+            try:
+                direct_arr = np.stack(d_list, axis=0)
+                shear_arr = np.stack(s_list, axis=0)
+                max_arr = np.stack(m_list, axis=0)
+            except ValueError:
+                direct_arr = np.array(d_list, dtype=object)
+                shear_arr = np.array(s_list, dtype=object)
+                max_arr = np.array(m_list, dtype=object)
 
         results[subcase] = FailureIndices(
             subcase=subcase,
-            element_ids=eids,
-            ply_ids=pids,
-            theories=theories,
-            direct_index=direct_fi,
-            shear_index=shear_fi,
-            max_index=max_fi,
+            element_ids=grp["element_ids"],
+            ply_ids=grp["ply_ids"],
+            theories=grp["theories"],
+            direct_index=direct_arr,
+            shear_index=shear_arr,
+            max_index=max_arr,
+            steps=steps_arr,
         )
 
     return results
@@ -738,14 +830,6 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             eids = (raw_eids // 10).copy() if is_sort1 else raw_eids.copy()
             data_cols = raw_flts[:, 1:].copy()
 
-            if format_code == 3:
-                ncols = data_cols.shape[1]
-                if ncols % 2 == 0:
-                    half = ncols // 2
-                    mag = data_cols[:, :half]
-                    phase = data_cols[:, half:]
-                    data_cols = polar_to_cartesian(mag, phase)
-
             key = (subcase, ename)
             if key not in grouped:
                 grouped[key] = {
@@ -796,37 +880,54 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
     return results
 
 
-def read_grid_point_weight(op2: "FastOP2", table_name: str = "OGPWG") -> GridPointWeightData:
-    """Reads Grid Point Weight Generator (OGPWG) mass and CG properties."""
+def read_grid_point_weight(op2: "FastOP2", table_name: str = "OGPWG") -> Union[GridPointWeightData, GridPointWeightDict]:
+    """Reads Grid Point Weight Generator (OGPWG) mass and CG properties across all blocks."""
     if table_name not in op2.blocks:
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
 
-    recs = op2.records(table_name)
+    blocks = op2.get_blocks(table_name)
     w = op2.word_size
-    ref_point = 0
-    if len(recs) > 1:
-        hdr_data = op2.read_record_bytes(recs[1])
-        if len(hdr_data) >= 12 * w:
-            ints = struct.unpack_from(f"{op2.endian}12{op2.mmap_io.int_fmt}", hdr_data, 0)
-            ref_point = int(ints[2])
-
-    data = op2.read_record_bytes(recs[-1])
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
-    floats = np.frombuffer(data, dtype=flt_dtype)
+    results = GridPointWeightDict()
 
-    MO = floats[:36].reshape(6, 6).copy()
-    S = floats[36:45].reshape(3, 3).copy()
-    mxyz = floats[45:57].reshape(3, 4)
-    mass = mxyz[:, 0].copy()
-    cg = mxyz[:, 1:].copy()
-    IS = floats[57:66].reshape(3, 3).copy()
-    IQ = floats[66:69].copy()
-    Q = floats[69:78].reshape(3, 3).copy()
+    for idx, blk in enumerate(blocks):
+        recs = op2.records(blk)
+        ref_point = 0
+        superelement = ""
+        if len(recs) > 1:
+            hdr_data = op2.read_record_bytes(recs[1])
+            if len(hdr_data) >= 12 * w:
+                ints = struct.unpack_from(f"{op2.endian}12{op2.mmap_io.int_fmt}", hdr_data, 0)
+                ref_point = int(ints[2])
+            pos = hdr_data.find(b"SUPERELEMENT")
+            if pos != -1:
+                superelement = hdr_data[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
 
-    return GridPointWeightData(
-        reference_point=ref_point,
-        MO=MO, S=S, mass=mass, cg=cg, IS=IS, IQ=IQ, Q=Q,
-    )
+        data = op2.read_record_bytes(recs[-1])
+        if len(data) < 78 * w:
+            continue
+        floats = np.frombuffer(data, dtype=flt_dtype)
+
+        MO = floats[:36].reshape(6, 6).copy()
+        S = floats[36:45].reshape(3, 3).copy()
+        mxyz = floats[45:57].reshape(3, 4)
+        mass = mxyz[:, 0].copy()
+        cg = mxyz[:, 1:].copy()
+        IS = floats[57:66].reshape(3, 3).copy()
+        IQ = floats[66:69].copy()
+        Q = floats[69:78].reshape(3, 3).copy()
+
+        gpw = GridPointWeightData(
+            reference_point=ref_point,
+            MO=MO, S=S, mass=mass, cg=cg, IS=IS, IQ=IQ, Q=Q,
+            superelement=superelement,
+        )
+        key = superelement if superelement else (ref_point if ref_point not in results else idx)
+        results[key] = gpw
+
+    if len(results) == 1 and not next(iter(results.values())).superelement:
+        return next(iter(results.values()))
+    return results
 
 
 def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, dict[str, StrainEnergyTable]]:
@@ -835,10 +936,12 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
 
     blocks = op2.get_blocks(table_name)
-    results: dict[int, dict[str, StrainEnergyTable]] = {}
     w = op2.word_size
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    # Group by (subcase, ename)
+    grouped: dict[tuple[int, str], dict[str, Any]] = {}
 
     for blk in blocks:
         recs = op2.records(blk)
@@ -851,7 +954,10 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
 
             hdr_data = op2.read_record_bytes(hdr_rec)
             ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+            flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
             subcase = int(ints[3])
+            mode_num = int(ints[4])
+            step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
 
             from pyNastran.op2.fast.mmap_io import decode_name
             ename = decode_name(hdr_data[5 * w: 7 * w], w)
@@ -876,17 +982,57 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             percent = raw_flts[:, 2].copy()
             density = raw_flts[:, 3].copy()
 
-            if subcase not in results:
-                results[subcase] = {}
+            key = (subcase, ename)
+            if key not in grouped:
+                grouped[key] = {
+                    "subcase": subcase,
+                    "element_name": ename,
+                    "element_ids": eids,
+                    "steps": [],
+                    "energy_list": [],
+                    "percent_list": [],
+                    "density_list": [],
+                }
 
-            results[subcase][ename] = StrainEnergyTable(
-                subcase=subcase,
-                element_name=ename,
-                element_ids=eids,
-                energy=energy,
-                percent=percent,
-                density=density,
-            )
+            grouped[key]["steps"].append(step_val)
+            grouped[key]["energy_list"].append(energy)
+            grouped[key]["percent_list"].append(percent)
+            grouped[key]["density_list"].append(density)
+
+    results: dict[int, dict[str, StrainEnergyTable]] = {}
+    for (subcase, ename), grp in grouped.items():
+        steps_arr = np.array(grp["steps"])
+        e_list = grp["energy_list"]
+        p_list = grp["percent_list"]
+        d_list = grp["density_list"]
+
+        if len(e_list) == 1:
+            e_arr = e_list[0]
+            p_arr = p_list[0]
+            d_arr = d_list[0]
+        else:
+            try:
+                e_arr = np.stack(e_list, axis=0)
+                p_arr = np.stack(p_list, axis=0)
+                d_arr = np.stack(d_list, axis=0)
+            except ValueError:
+                e_arr = np.array(e_list, dtype=object)
+                p_arr = np.array(p_list, dtype=object)
+                d_arr = np.array(d_list, dtype=object)
+
+        table = StrainEnergyTable(
+            subcase=subcase,
+            element_name=ename,
+            element_ids=grp["element_ids"],
+            energy=e_arr,
+            percent=p_arr,
+            density=d_arr,
+            steps=steps_arr,
+        )
+
+        if subcase not in results:
+            results[subcase] = {}
+        results[subcase][ename] = table
 
     return results
 
@@ -897,10 +1043,11 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
 
     blocks = op2.get_blocks(table_name)
-    results: dict[int, GridPointForcesTable] = {}
     w = op2.word_size
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    grouped: dict[int, dict[str, Any]] = {}
 
     for blk in blocks:
         recs = op2.records(blk)
@@ -913,7 +1060,10 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
 
             hdr_data = op2.read_record_bytes(hdr_rec)
             ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+            flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
             subcase = int(ints[3])
+            mode_num = int(ints[4])
+            step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
             format_code = int(ints[8])
             numwide = int(ints[9]) if len(ints) > 9 else 10
 
@@ -944,12 +1094,37 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
             else:
                 continue
 
-            results[subcase] = GridPointForcesTable(
-                subcase=subcase,
-                node_ids=nids,
-                element_ids=eids,
-                data=fm,
-            )
+            if subcase not in grouped:
+                grouped[subcase] = {
+                    "subcase": subcase,
+                    "node_ids": nids,
+                    "element_ids": eids,
+                    "steps": [],
+                    "data_list": [],
+                }
+
+            grouped[subcase]["steps"].append(step_val)
+            grouped[subcase]["data_list"].append(fm)
+
+    results: dict[int, GridPointForcesTable] = {}
+    for subcase, grp in grouped.items():
+        steps_arr = np.array(grp["steps"])
+        d_list = grp["data_list"]
+        if len(d_list) == 1:
+            data_arr = d_list[0]
+        else:
+            try:
+                data_arr = np.stack(d_list, axis=0)
+            except ValueError:
+                data_arr = np.array(d_list, dtype=object)
+
+        results[subcase] = GridPointForcesTable(
+            subcase=subcase,
+            node_ids=grp["node_ids"],
+            element_ids=grp["element_ids"],
+            data=data_arr,
+            steps=steps_arr,
+        )
 
     return results
 
@@ -959,44 +1134,75 @@ def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[i
     if table_name not in op2.blocks:
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
 
-    recs = op2.records(table_name)
-    results: dict[int, GridPointStressTable] = {}
+    blocks = op2.get_blocks(table_name)
     w = op2.word_size
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
-    for k in range(1, len(recs) - 1, 2):
-        hdr_rec = recs[k]
-        data_rec = recs[k + 1]
+    grouped: dict[int, dict[str, Any]] = {}
 
-        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 2 * w:
-            continue
+    for blk in blocks:
+        recs = op2.records(blk)
+        for k in range(1, len(recs) - 1, 2):
+            hdr_rec = recs[k]
+            data_rec = recs[k + 1]
 
-        hdr_data = op2.read_record_bytes(hdr_rec)
-        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
-        subcase = int(ints[3])
-        numwide = int(ints[9]) if len(ints) > 9 else 11
+            if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 2 * w:
+                continue
 
-        dbytes = op2.read_record_bytes(data_rec)
-        entry_size = numwide * w
-        if entry_size == 0 or len(dbytes) % entry_size != 0:
-            continue
+            hdr_data = op2.read_record_bytes(hdr_rec)
+            ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+            flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
+            subcase = int(ints[3])
+            mode_num = int(ints[4])
+            step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
+            numwide = int(ints[9]) if len(ints) > 9 else 11
 
-        nentries = len(dbytes) // entry_size
-        if nentries == 0:
-            continue
+            dbytes = op2.read_record_bytes(data_rec)
+            entry_size = numwide * w
+            if entry_size == 0 or len(dbytes) % entry_size != 0:
+                continue
 
-        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
-        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
+            nentries = len(dbytes) // entry_size
+            if nentries == 0:
+                continue
 
-        nids = (raw_ints[:, 0] // 10).copy() if np.all(raw_ints[:, 0] >= 10) else raw_ints[:, 0].copy()
-        stress_vals = raw_flts[:, 1:].copy()
+            raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
+            raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
+
+            nids = (raw_ints[:, 0] // 10).copy() if np.all(raw_ints[:, 0] >= 10) else raw_ints[:, 0].copy()
+            stress_vals = raw_flts[:, 1:].copy()
+
+            if subcase not in grouped:
+                grouped[subcase] = {
+                    "subcase": subcase,
+                    "numwide": numwide,
+                    "node_ids": nids,
+                    "steps": [],
+                    "data_list": [],
+                }
+
+            grouped[subcase]["steps"].append(step_val)
+            grouped[subcase]["data_list"].append(stress_vals)
+
+    results: dict[int, GridPointStressTable] = {}
+    for subcase, grp in grouped.items():
+        steps_arr = np.array(grp["steps"])
+        d_list = grp["data_list"]
+        if len(d_list) == 1:
+            data_arr = d_list[0]
+        else:
+            try:
+                data_arr = np.stack(d_list, axis=0)
+            except ValueError:
+                data_arr = np.array(d_list, dtype=object)
 
         results[subcase] = GridPointStressTable(
             subcase=subcase,
-            numwide=numwide,
-            node_ids=nids,
-            data=stress_vals,
+            numwide=grp["numwide"],
+            node_ids=grp["node_ids"],
+            data=data_arr,
+            steps=steps_arr,
         )
 
     return results
@@ -1062,34 +1268,46 @@ def read_geometry_coords(op2: "FastOP2", table_name: str = "BGPDT") -> GeometryC
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
 
     is_gpdt = table_name.startswith("GPDT")
-    # GPDT has 7 words per node: [node_id, cp, cd, ps, x, y, z]
-    # BGPDT has 4 words per node: [cid, x, y, z]
-    numwide = 7 if is_gpdt else 4
-    entry_size = numwide * w
-
-    data_rec = None
-    for r in recs:
-        if r.nbytes > 0 and r.nbytes % entry_size == 0 and r.nbytes != entry_size:
-            data_rec = r
-            break
-
-    if data_rec is None:
-        data_rec = recs[-1]
-
+    data_rec = recs[-1]
     data = op2.read_record_bytes(data_rec)
-    if len(data) == 0 or len(data) % entry_size != 0:
-        raise FastOP2Error(f"Table '{table_name}' payload size {len(data)} is not a multiple of entry size {entry_size}")
 
-    nentries = len(data) // entry_size
-    if is_gpdt:
-        raw_ints = np.frombuffer(data, dtype=int_dtype).reshape(nentries, 7)
-        raw_flts = np.frombuffer(data, dtype=flt_dtype).reshape(nentries, 7)
-        node_ids = raw_ints[:, 0].astype(np.int32).copy()
-        xyz = raw_flts[:, 4:7].copy()
-    else:
+    if not is_gpdt:
+        # BGPDT: 4 words per node: [cid, x, y, z]
+        entry_size = 4 * w
+        if len(data) == 0 or len(data) % entry_size != 0:
+            raise FastOP2Error(f"Table '{table_name}' payload size {len(data)} is not a multiple of entry size {entry_size}")
+        nentries = len(data) // entry_size
         raw_flts = np.frombuffer(data, dtype=flt_dtype).reshape(nentries, 4)
-        node_ids = np.arange(1, nentries + 1, dtype=np.int32)
+        node_ids = np.arange(1, nentries + 1, dtype=int_dtype)
         xyz = raw_flts[:, 1:4].copy()
+    else:
+        # GPDT: 10-word (double precision, 40 bytes) or 7-word (single precision, 28 bytes) in 32-bit,
+        # or 14-word in 64-bit (112 bytes)
+        if w == 8:
+            entry_size = 14 * 8
+            if len(data) == 0 or len(data) % entry_size != 0:
+                raise FastOP2Error(f"Table '{table_name}' payload size {len(data)} is not a multiple of entry size {entry_size}")
+            nentries = len(data) // entry_size
+            raw_ints = np.frombuffer(data, dtype=int_dtype).reshape(nentries, 14)
+            raw_flts = np.frombuffer(data, dtype=flt_dtype).reshape(nentries, 14)
+            node_ids = raw_ints[:, 0].copy()
+            xyz = raw_flts[:, 2:5].copy()
+        elif len(data) % 40 == 0:
+            entry_size = 40
+            nentries = len(data) // 40
+            raw_ints = np.frombuffer(data, dtype=int_dtype).reshape(nentries, 10)
+            raw_doubles = np.frombuffer(data, dtype=np.dtype(op2.endian + "f8")).reshape(nentries, 5)
+            node_ids = raw_ints[:, 0].copy()
+            xyz = raw_doubles[:, 1:4].copy()
+        elif len(data) % 28 == 0:
+            entry_size = 28
+            nentries = len(data) // 28
+            raw_ints = np.frombuffer(data, dtype=int_dtype).reshape(nentries, 7)
+            raw_flts = np.frombuffer(data, dtype=flt_dtype).reshape(nentries, 7)
+            node_ids = raw_ints[:, 0].copy()
+            xyz = raw_flts[:, 2:5].copy()
+        else:
+            raise FastOP2Error(f"Table '{table_name}' payload size {len(data)} is not a multiple of entry size 28 or 40")
 
     return GeometryCoordsTable(
         name=table_name,

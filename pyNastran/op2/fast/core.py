@@ -23,6 +23,7 @@ from pyNastran.op2.fast.tables import (
     GridPointForcesTable,
     GridPointStressTable,
     GridPointWeightData,
+    GridPointWeightDict,
     StrainEnergyTable,
     VectorDict,
     VectorTable,
