@@ -388,7 +388,7 @@ class TestFastOP2(unittest.TestCase):
                 cbar = stresses[1]["CBAR"]
                 self.assertEqual(len(cbar.element_ids), 1)
                 self.assertEqual(len(cbar.steps), 5)
-                self.assertEqual(cbar.data.shape, (5, 1, 9))
+                self.assertEqual(cbar.data.shape, (5, 1, 18))
 
         # 2. OSTR1ELC (NX composite shell ply elastic strains)
         lam_path = PKG_PATH.parent / "models" / "nx" / "laminate" / "laminate_elstrn_fiber_center.op2"
@@ -605,8 +605,73 @@ class TestFastOP2(unittest.TestCase):
                 ogpf = op2["OGPFB1"]
                 self.assertIn(1, ogpf)
                 tbl = ogpf[1]
-                self.assertTrue(np.iscomplexobj(tbl.data))
-                self.assertEqual(tbl.data.shape, (167, 6))
+                self.assertEqual(len(tbl.steps), 5)
+                self.assertTrue(np.iscomplexobj(tbl.data[0]))
+                self.assertEqual(tbl.data[0].shape, (161, 6))
+
+    def test_gpdt_double_precision_10words(self):
+        """Verify 10-word double precision GPDT table decoding."""
+        test_path = PKG_PATH.parent / "models" / "nx" / "composite_solids" / "test.op2"
+        if test_path.exists():
+            with FastOP2(test_path) as op2:
+                self.assertIn("GPDT", op2)
+                gpdt = op2["GPDT"]
+                self.assertEqual(len(gpdt.node_ids), 36)
+                self.assertEqual(gpdt.xyz.shape, (36, 3))
+                self.assertEqual(gpdt.node_ids[0], 1)
+
+    def test_64bit_node_ids_sdr11se(self):
+        """Verify 64-bit node IDs are preserved without 32-bit integer overflow."""
+        sdr_path = PKG_PATH.parent / "models" / "other" / "sdr11se_s2dclg.op2"
+        if sdr_path.exists():
+            with FastOP2(sdr_path) as op2:
+                self.assertIn("BOUGV1", op2)
+                bougv = op2["BOUGV1"]
+                tab = bougv.get_table(list(bougv.keys())[0])
+                self.assertIn(80000000001, tab.node_ids)
+                self.assertTrue(np.all(tab.node_ids > 0))
+
+    def test_superelement_displacements_see101(self):
+        """Verify superelements with differing node counts in BOUGV1 do not crash np.stack."""
+        see_path = PKG_PATH.parent / "models" / "other" / "see101nd.op2"
+        if see_path.exists():
+            with FastOP2(see_path) as op2:
+                self.assertIn("BOUGV1", op2)
+                bougv = op2["BOUGV1"]
+                self.assertGreater(len(bougv), 1)
+
+    def test_multistep_ogpfb1_transient(self):
+        """Verify OGPFB1 captures all time steps in transient analysis."""
+        trans_path = PKG_PATH.parent / "models" / "sol_101_elements" / "transient_solid_shell_bar.op2"
+        if trans_path.exists():
+            with FastOP2(trans_path) as op2:
+                self.assertIn("OGPFB1", op2)
+                ogpf = op2["OGPFB1"]
+                self.assertIn(1, ogpf)
+                tbl = ogpf[1]
+                self.assertEqual(len(tbl.steps), 21)
+                self.assertEqual(tbl.data.shape, (21, 130, 6))
+
+    def test_multiblock_ogpwg_sdr11se(self):
+        """Verify OGPWG parses multiple superelement blocks and supports attribute forwarding."""
+        sdr_path = PKG_PATH.parent / "models" / "other" / "sdr11se_s2dclg.op2"
+        if sdr_path.exists():
+            with FastOP2(sdr_path) as op2:
+                self.assertIn("OGPWG", op2)
+                gpw = op2["OGPWG"]
+                self.assertEqual(len(gpw), 7)
+                self.assertEqual(len(gpw.mass), 3)
+
+    def test_element_table_raw_floats_not_corrupted_by_polar(self):
+        """Verify CBEAM stations and element table columns are not corrupted into complex."""
+        api3_path = PKG_PATH.parent / "models" / "other" / "api3.op2"
+        if api3_path.exists():
+            with FastOP2(api3_path) as op2:
+                self.assertIn("OES1X", op2)
+                oes = op2["OES1X"]
+                for sc, elems in oes.items():
+                    for ename, etable in elems.items():
+                        self.assertFalse(np.iscomplexobj(etable.data))
 
 
 if __name__ == "__main__":
