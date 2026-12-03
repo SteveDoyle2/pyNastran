@@ -136,6 +136,51 @@ class GridPointForcesTable:
         return f"GridPointForcesTable(subcase={self.subcase}, entries={len(self.node_ids)})"
 
 
+@dataclass
+class GridPointStressTable:
+    """Container for Grid Point Stress results (OGS1 / OGS2)."""
+    subcase: int
+    numwide: int
+    node_ids: np.ndarray          # (N,) node IDs
+    data: np.ndarray              # (N, numwide - 1) stress values
+
+    def __repr__(self) -> str:
+        return f"GridPointStressTable(subcase={self.subcase}, nodes={len(self.node_ids)})"
+
+
+@dataclass
+class BoltResultsTable:
+    """Container for Bolt pretension results (OBOLT1 / OBOLT2)."""
+    subcase: int
+    bolt_ids: np.ndarray          # (N,) bolt IDs
+    element_ids: np.ndarray       # (N,) element IDs
+    data: np.ndarray              # (N, 5) [axial_force, shear_1, shear_2, bending_1, bending_2]
+
+    def __repr__(self) -> str:
+        return f"BoltResultsTable(subcase={self.subcase}, bolts={len(self.bolt_ids)})"
+
+
+@dataclass
+class GeometryCoordsTable:
+    """Container for grid point coordinates (BGPDT / GPDT)."""
+    name: str
+    node_ids: np.ndarray          # (N,) node IDs
+    xyz: np.ndarray               # (N, 3) coordinates
+
+    def __repr__(self) -> str:
+        return f"GeometryCoordsTable({self.name}, nodes={len(self.node_ids)})"
+
+
+@dataclass
+class DesignVariablesTable:
+    """Container for SOL 200 optimization design variables (DBCOPT / DESCYC)."""
+    desvar_ids: np.ndarray        # (N,) DESVAR IDs
+    values: np.ndarray            # (N,) current values
+
+    def __repr__(self) -> str:
+        return f"DesignVariablesTable(desvars={len(self.desvar_ids)})"
+
+
 def read_eigenvalues(op2: "FastOP2", table_name: str = "LAMA") -> Eigenvalues:
     """Reads real eigenvalue summary table (LAMA or BLAMA)."""
     if table_name not in op2.blocks:
@@ -565,6 +610,152 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
     return results
 
 
+def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[int, GridPointStressTable]:
+    """Reads Grid Point Stress results (OGS1 / OGS2)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results: dict[int, GridPointStressTable] = {}
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 2 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+        numwide = int(ints[9]) if len(ints) > 9 else 11
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = numwide * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
+        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
+
+        nids = (raw_ints[:, 0] // 10).copy() if np.all(raw_ints[:, 0] >= 10) else raw_ints[:, 0].copy()
+        stress_vals = raw_flts[:, 1:].copy()
+
+        results[subcase] = GridPointStressTable(
+            subcase=subcase,
+            numwide=numwide,
+            node_ids=nids,
+            data=stress_vals,
+        )
+
+    return results
+
+
+def read_bolt_results(op2: "FastOP2", table_name: str = "OBOLT1") -> dict[int, BoltResultsTable]:
+    """Reads Bolt pretension results (OBOLT1 / OBOLT2)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results: dict[int, BoltResultsTable] = {}
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 7 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+        numwide = int(ints[9]) if len(ints) > 9 else 7
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = numwide * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
+        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
+
+        bolt_ids = (raw_ints[:, 0] // 10).copy() if np.all(raw_ints[:, 0] >= 10) else raw_ints[:, 0].copy()
+        element_ids = raw_ints[:, 1].copy()
+        data_vals = raw_flts[:, 2:].copy()
+
+        results[subcase] = BoltResultsTable(
+            subcase=subcase,
+            bolt_ids=bolt_ids,
+            element_ids=element_ids,
+            data=data_vals,
+        )
+
+    return results
+
+
+def read_geometry_coords(op2: "FastOP2", table_name: str = "BGPDT") -> GeometryCoordsTable:
+    """Reads basic grid point coordinates (BGPDT / GPDT)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    data = op2.read_record_bytes(recs[-1])
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    entry_size = 4 * w
+    if len(data) == 0 or len(data) % entry_size != 0:
+        raise FastOP2Error(f"Table '{table_name}' payload size {len(data)} is not a multiple of entry size {entry_size}")
+
+    nentries = len(data) // entry_size
+    raw_flts = np.frombuffer(data, dtype=flt_dtype).reshape(nentries, 4)
+
+    node_ids = np.arange(1, nentries + 1, dtype=np.int32)
+    xyz = raw_flts[:, 1:4].copy()
+
+    return GeometryCoordsTable(
+        name=table_name,
+        node_ids=node_ids,
+        xyz=xyz,
+    )
+
+
+def read_design_variables(op2: "FastOP2", table_name: str = "DBCOPT") -> DesignVariablesTable:
+    """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    if len(recs) >= 2:
+        id_data = op2.read_record_bytes(recs[-2])
+        val_data = op2.read_record_bytes(recs[-1])
+        if len(id_data) > 0 and len(id_data) == len(val_data):
+            desvar_ids = np.frombuffer(id_data, dtype=int_dtype).copy()
+            values = np.frombuffer(val_data, dtype=flt_dtype).copy()
+            return DesignVariablesTable(desvar_ids=desvar_ids, values=values)
+
+    return DesignVariablesTable(desvar_ids=np.array([], dtype=np.int32), values=np.array([], dtype=np.float32))
+
+
 # Dispatcher map connecting table names to their specialized reader functions
 TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Eigenvalues
@@ -611,4 +802,29 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Grid Point Force Balance
     "OGPFB1": read_grid_point_forces,
     "OGPFB2": read_grid_point_forces,
+
+    # Grid Point Stresses
+    "OGS1": read_grid_point_stresses,
+    "OGS2": read_grid_point_stresses,
+
+    # Bolt results
+    "OBOLT1": read_bolt_results,
+    "OBOLT2": read_bolt_results,
+
+    # Geometry coordinates
+    "BGPDT": read_geometry_coords,
+    "BGPDTS": read_geometry_coords,
+    "GPDT": read_geometry_coords,
+    "GPDTS": read_geometry_coords,
+
+    # Design history
+    "DBCOPT": read_design_variables,
+    "DESCYC": read_design_variables,
+
+    # Random element responses
+    "OES1XRM": read_element_table,
+    "OSTR1XRM": read_element_table,
+    "OEF1XRM": read_element_table,
+    "CRMS": read_element_table,
+    "PSDF": read_element_table,
 }

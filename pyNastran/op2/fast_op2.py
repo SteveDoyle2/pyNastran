@@ -3,13 +3,17 @@
 Re-exports the core components from pyNastran.op2.fast for backward compatibility.
 """
 from pyNastran.op2.fast import (
+    BoltResultsTable,
     DataBlock,
+    DesignVariablesTable,
     Eigenvalues,
     ElementTable,
     FailureIndices,
     FastOP2,
     FastOP2Error,
+    GeometryCoordsTable,
     GridPointForcesTable,
+    GridPointStressTable,
     GridPointWeightData,
     LogicalRecord,
     StrainEnergyTable,
@@ -26,4 +30,8 @@ __all__ = [
     "GridPointWeightData",
     "StrainEnergyTable",
     "GridPointForcesTable",
+    "GridPointStressTable",
+    "BoltResultsTable",
+    "GeometryCoordsTable",
+    "DesignVariablesTable",
 ]
