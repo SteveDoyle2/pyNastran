@@ -271,6 +271,24 @@ class FastOP2:
         """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
         return read_design_variables(self, table_name=table_name)
 
+    def read_modal_flutter_vectors(self, name: str = "FPHH1") -> np.ndarray:
+        """Reads complex modal flutter eigenvectors (FPHH1, FPHH, FPHL).
+
+        Parameters
+        ----------
+        name : str, default='FPHH1'
+            Name of the modal flutter eigenvector matrix block.
+
+        Returns
+        -------
+        fph : np.ndarray
+            Complex 2D array of shape (nmodes, nroots).
+        """
+        for cand in (name, "FPHH1", "FPHH", "FPHL"):
+            if cand in self.blocks:
+                return self.read_matrix(cand)
+        raise KeyError(f"Modal flutter vector matrix '{name}' not found. Available: {self.block_names}")
+
     # ------------------------------------------------------------------ Inspection & Summary
     def block_info(self, name: str) -> dict[str, Any]:
         """Returns metadata dictionary for a specific data block."""

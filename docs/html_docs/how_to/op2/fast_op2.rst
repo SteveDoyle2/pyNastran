@@ -131,6 +131,19 @@ Extract nodal displacement or eigenvector vectors:
             print(f"Subcase/Mode {subcase_or_mode}: {len(node_ids)} nodes")
             # dofs has shape (nnodes, 6) corresponding to [T1, T2, T3, R1, R2, R3]
 
+Reading Modal Flutter Eigenvectors (FPHH1 / FPHH)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract complex modal flutter eigenvectors per airspeed/root from SOL 145 flutter runs:
+
+.. code-block:: python
+
+    with FastOP2("flutter_model.op2") as op2:
+        # Returns 2D complex NumPy array of shape (nmodes, nroots):
+        fph = op2.read_modal_flutter_vectors()  # or op2["FPHH1"]
+        print(f"Modal flutter vectors shape: {fph.shape}, dtype: {fph.dtype}")
+        # Each column corresponds to a flutter root across all airspeeds:
+        root_0_modal_participation = fph[:, 0]
+
 Reading Composite Failure Indices & Strength Ratios
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Extract composite failure indices (OEFIT / OEFITSTN) or strength ratios (OESRT):
