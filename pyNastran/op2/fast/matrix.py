@@ -13,6 +13,9 @@ def is_matrix(op2: "FastOP2", name: str) -> bool:
     """Returns True if block `name` has a GINO column-string matrix trailer."""
     if name not in op2.blocks:
         return False
+    from pyNastran.op2.fast.tables import TABLE_DISPATCHERS
+    if name in TABLE_DISPATCHERS:
+        return False
     tr = op2.blocks[name].trailer
     if len(tr) < 5:
         return False

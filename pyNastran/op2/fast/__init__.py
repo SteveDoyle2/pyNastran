@@ -3,6 +3,7 @@ from pyNastran.op2.fast.core import FastOP2
 from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord
 from pyNastran.op2.fast.tables import (
     BoltResultsTable,
+    ComplexEigenvalues,
     DesignVariablesTable,
     Eigenvalues,
     ElementTable,
@@ -12,6 +13,8 @@ from pyNastran.op2.fast.tables import (
     GridPointStressTable,
     GridPointWeightData,
     StrainEnergyTable,
+    VectorDict,
+    VectorTable,
 )
 
 __all__ = [
@@ -20,6 +23,9 @@ __all__ = [
     "DataBlock",
     "LogicalRecord",
     "Eigenvalues",
+    "ComplexEigenvalues",
+    "VectorTable",
+    "VectorDict",
     "FailureIndices",
     "ElementTable",
     "GridPointWeightData",

@@ -14,6 +14,7 @@ from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
     TABLE_DISPATCHERS,
     BoltResultsTable,
+    ComplexEigenvalues,
     DesignVariablesTable,
     Eigenvalues,
     ElementTable,
@@ -23,7 +24,10 @@ from pyNastran.op2.fast.tables import (
     GridPointStressTable,
     GridPointWeightData,
     StrainEnergyTable,
+    VectorDict,
+    VectorTable,
     read_bolt_results,
+    read_complex_eigenvalues,
     read_design_variables,
     read_displacements,
     read_eigenvalues,
@@ -112,32 +116,36 @@ class FastOP2:
         except KeyError:
             return default
 
+    def get_blocks(self, name: str) -> list[DataBlock]:
+        """Returns all DataBlocks matching `name` in file appearance order."""
+        return [b for b in self.block_list if b.name == name]
+
     def __getitem__(self, name: str) -> Any:
-        """Universal dispatcher: automatically resolves matrices, registered tables, or raw records."""
+        """Universal dispatcher: automatically resolves registered tables, matrices, or raw records."""
         if name not in self.blocks:
             raise KeyError(f"Block '{name}' not found in OP2. Available: {self.block_names}")
 
-        # 1. GINO Matrix
-        if self.is_matrix(name):
-            return self.read_matrix(name)
-
-        # 2. Specialized table dispatcher (LAMA, OUGV1, etc.)
+        # 1. Specialized table dispatcher (LAMA, CLAMA, OUGV1, etc.)
         handler = TABLE_DISPATCHERS.get(name)
         if handler is not None:
-            try:
-                return handler(self, name)
-            except Exception:
-                return self.records(name)
+            return handler(self, name)
+
+        # 2. GINO Matrix
+        if self.is_matrix(name):
+            return self.read_matrix(name)
 
         # 3. Fallback: Logical records
         return self.records(name)
 
     # ------------------------------------------------------------------ Records Access
-    def records(self, name: str) -> list[LogicalRecord]:
+    def records(self, block: Union[str, DataBlock]) -> list[LogicalRecord]:
         """Returns all logical records of a given data block, indexed on demand."""
-        if name not in self.blocks:
-            raise KeyError(f"DataBlock '{name}' not found in OP2. Available: {self.block_names}")
-        blk = self.blocks[name]
+        if isinstance(block, DataBlock):
+            blk = block
+        else:
+            if block not in self.blocks:
+                raise KeyError(f"DataBlock '{block}' not found in OP2. Available: {self.block_names}")
+            blk = self.blocks[block]
         if blk._records is None:
             recs, pos = [], blk.start
             while True:
@@ -171,8 +179,8 @@ class FastOP2:
         return name in ("LAMA", "BLAMA", "CLAMA")
 
     def is_displacements(self, name: str) -> bool:
-        """Returns True if block `name` is a displacement / mode shape table."""
-        return name in ("OUGV1", "OUGV2", "BOUGV1", "OUG1", "OPG1", "OQG1", "OVG1")
+        """Returns True if block `name` is a displacement / mode shape / force vector table."""
+        return name in ("OUGV1", "OUGV2", "BOUGV1", "OUG1", "OPG1", "OQG1", "OVG1", "OPHIG", "BOPHIG", "OQGV1", "OQMG1")
 
     def is_failure_indices(self, name: str) -> bool:
         """Returns True if block `name` is a failure index or strength ratio table."""

@@ -387,7 +387,8 @@ class TestFastOP2(unittest.TestCase):
                 self.assertIn("CBAR", stresses[1])
                 cbar = stresses[1]["CBAR"]
                 self.assertEqual(len(cbar.element_ids), 1)
-                self.assertEqual(cbar.data.shape, (1, 18))
+                self.assertEqual(len(cbar.steps), 5)
+                self.assertEqual(cbar.data.shape, (5, 1, 9))
 
         # 2. OSTR1ELC (NX composite shell ply elastic strains)
         lam_path = PKG_PATH.parent / "models" / "nx" / "laminate" / "laminate_elstrn_fiber_center.op2"
@@ -509,6 +510,103 @@ class TestFastOP2(unittest.TestCase):
                 op2.read_matrix("NON_EXISTENT_MATRIX")
             with self.assertRaises(KeyError):
                 op2.read_eigenvalues("NON_EXISTENT_TABLE")
+
+    def test_multistep_element_table_ac10901a(self):
+        """Verify element tables accumulate all time steps without overwriting (ac10901a)."""
+        ac_path = PKG_PATH.parent / "models" / "other" / "ac10901a.op2"
+        if ac_path.exists():
+            with FastOP2(ac_path) as op2:
+                self.assertIn("OEF1X", op2)
+                forces = op2["OEF1X"]
+                self.assertIn(1, forces)
+                self.assertIn("CELAS2", forces[1])
+                celas2 = forces[1]["CELAS2"]
+                self.assertEqual(len(celas2.steps), 401)
+                self.assertEqual(celas2.data.shape, (401, 1, 1))
+
+    def test_multi_tablecode_steps_fmondsp(self):
+        """Verify multiple table codes and steps do not collide (fmondsp)."""
+        fm_path = PKG_PATH.parent / "models" / "aero" / "fmondsp.op2"
+        if fm_path.exists():
+            with FastOP2(fm_path) as op2:
+                self.assertIn("OUGV1", op2)
+                ougv = op2["OUGV1"]
+                disp = ougv[(20, 1)]
+                acc = ougv[(20, 11)]
+                self.assertEqual(disp.data.shape, (151, 7, 6))
+                self.assertEqual(acc.data.shape, (151, 1, 6))
+                self.assertTrue(disp.is_sort1)
+                self.assertFalse(disp.is_thermal)
+                self.assertEqual(len(disp.grid_type), 7)
+
+    def test_duplicate_block_names_rotor049(self):
+        """Verify duplicate block names are all parsed (rotor049)."""
+        rot_path = PKG_PATH.parent / "models" / "nx" / "rotor" / "rotor049.op2"
+        if rot_path.exists():
+            with FastOP2(rot_path) as op2:
+                ougv_blocks = op2.get_blocks("OUGV1")
+                self.assertEqual(len(ougv_blocks), 119)
+                ougv = op2["OUGV1"]
+                self.assertIn(1, ougv)
+                vtab = ougv.get_table(1)
+                self.assertEqual(vtab.data.shape, (476, 1, 6))
+                self.assertEqual(len(vtab.modes), 476)
+
+    def test_complex_polar_format3_conversion(self):
+        """Verify polar magnitude/phase format_code 3 conversion (freq_elements2)."""
+        freq_path = PKG_PATH.parent / "models" / "elements" / "freq_elements2.op2"
+        if freq_path.exists():
+            with FastOP2(freq_path) as op2:
+                ougv = op2["OUGV1"]
+                vtab = ougv[1]
+                self.assertTrue(np.iscomplexobj(vtab.data))
+                self.assertTrue(np.isclose(np.max(np.abs(vtab.data)), 0.08893777, rtol=1e-5))
+
+    def test_complex_clama_eigenvalues(self):
+        """Verify complex eigenvalue extraction (CLAMA) layout."""
+        clama_path = PKG_PATH.parent / "models" / "other" / "rot063akd2s_107.op2"
+        if clama_path.exists():
+            with FastOP2(clama_path) as op2:
+                self.assertIn("CLAMA", op2)
+                clama = op2["CLAMA"]
+                self.assertEqual(len(clama.modes), 12)
+                self.assertEqual(len(clama.extraction_order), 12)
+                self.assertTrue(np.iscomplexobj(clama.eigenvalues))
+
+    def test_gpdt_and_bgpdt_coordinates(self):
+        """Verify 7-word GPDT and 4-word BGPDT coordinate table decoding."""
+        flut_path = PKG_PATH.parent / "models" / "aero" / "2_mode_flutter" / "0012_flutter.op2"
+        if flut_path.exists():
+            with FastOP2(flut_path) as op2:
+                self.assertIn("BGPDT", op2)
+                self.assertIn("GPDT", op2)
+                bgpdt = op2["BGPDT"]
+                gpdt = op2["GPDT"]
+                self.assertEqual(bgpdt.xyz.shape, (243, 3))
+                self.assertEqual(gpdt.xyz.shape, (243, 3))
+                self.assertEqual(len(gpdt.node_ids), 243)
+
+    def test_eid_device_heuristic_removal_dbxdra7(self):
+        """Verify element IDs ending in 0 are divided by 10 in SORT1 (dbxdra7)."""
+        dbx_path = PKG_PATH.parent / "models" / "other" / "dbxdra7.op2"
+        if dbx_path.exists():
+            with FastOP2(dbx_path) as op2:
+                self.assertIn("ONRGY1", op2)
+                onrgy = op2["ONRGY1"]
+                ename = list(onrgy[1].keys())[0]
+                self.assertEqual(onrgy[1][ename].element_ids[0], 100000000)
+
+    def test_complex_grid_point_forces(self):
+        """Verify complex grid point force balance parsing (OGPFB1)."""
+        freq_path = PKG_PATH.parent / "models" / "elements" / "freq_elements2.op2"
+        if freq_path.exists():
+            with FastOP2(freq_path) as op2:
+                self.assertIn("OGPFB1", op2)
+                ogpf = op2["OGPFB1"]
+                self.assertIn(1, ogpf)
+                tbl = ogpf[1]
+                self.assertTrue(np.iscomplexobj(tbl.data))
+                self.assertEqual(tbl.data.shape, (167, 6))
 
 
 if __name__ == "__main__":
