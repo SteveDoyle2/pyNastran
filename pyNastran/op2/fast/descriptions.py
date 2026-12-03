@@ -58,9 +58,19 @@ TABLE_DESCRIPTIONS: dict[str, str] = {
     "OQG1": "Single point constraint (SPC) forces",
     "OPG1": "Applied load vectors",
     "OEF1": "Element internal forces",
+    "OEF1X": "Element forces",
+    "OEFIT": "Composite failure indices (stress)",
+    "OEFITSTN": "Composite failure indices (strain)",
+    "OESRT": "Composite strength ratios",
     "OES1": "Element stresses",
     "OES1A": "Element stresses",
+    "OES1C": "Composite element stresses",
+    "OES1X": "Element stresses",
+    "OES1X1": "Element stresses",
     "OESVM1": "Element von Mises stresses",
+    "OSTR1": "Element strains",
+    "OSTR1C": "Composite element strains",
+    "OSTR1X": "Element strains",
     "OGPFB1": "Grid point force balance",
     "OBOLT1": "Bolt pretension results",
     "OVG1": "Flutter summary / velocities",
@@ -117,6 +127,16 @@ def get_block_info(op2: "FastOP2", name: str) -> dict[str, Any]:
         info.update({
             "type": "Table: Vectors",
             "details": TABLE_DESCRIPTIONS.get(name, "Nodal displacements / mode shapes"),
+        })
+    elif op2.is_failure_indices(name):
+        info.update({
+            "type": "Table: Failure",
+            "details": TABLE_DESCRIPTIONS.get(name, "Composite failure indices"),
+        })
+    elif op2.is_element_table(name):
+        info.update({
+            "type": "Table: Elements",
+            "details": TABLE_DESCRIPTIONS.get(name, "Element stresses / forces"),
         })
     else:
         desc = TABLE_DESCRIPTIONS.get(name, "Nastran table")

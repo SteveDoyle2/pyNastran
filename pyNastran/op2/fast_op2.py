@@ -5,6 +5,8 @@ Re-exports the core components from pyNastran.op2.fast for backward compatibilit
 from pyNastran.op2.fast import (
     DataBlock,
     Eigenvalues,
+    ElementTable,
+    FailureIndices,
     FastOP2,
     FastOP2Error,
     LogicalRecord,
@@ -16,4 +18,6 @@ __all__ = [
     "DataBlock",
     "LogicalRecord",
     "Eigenvalues",
+    "FailureIndices",
+    "ElementTable",
 ]
