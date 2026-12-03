@@ -7,6 +7,7 @@ from pyNastran.utils import PathLike, print_bad_path
 from pyNastran.converters.cart3d.cart3d import read_cart3d, Cart3D
 from pyNastran.converters.fluent.fluent import read_fluent, Fluent, filter_by_region
 from pyNastran.converters.tecplot.tecplot import read_tecplot, Tecplot
+from pyNastran.converters.fld.fld import read_fld, FLD
 from .utils import log_range
 
 def get_aero_model(aero_filename: PathLike, aero_format: str,
@@ -26,10 +27,13 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
 
     Parameters
     ----------
-    aero_filename : PathLike | Cart3D | Fluent
+    aero_filename : PathLike | Cart3D | Fluent | FLD
         a file path, or an already-loaded model.  Tecplot must be a path.
     aero_format : str
-        'cart3d', 'fluent', 'tecplot'
+        'cart3d', 'fluent', 'tecplot', 'fld'
+        fld: point cloud of [x, y, z, pressure] (.fld, .csv, or PRESS
+        .txt; see ``read_fld``).  It has no elements, so the aero
+        force/moment sum is skipped.
     aero_xyz_scale : float; default=1.0
         xyz_structure = aero_xyz_scale * xyz_aero, applied IN PLACE.
           39.3701    aero m  -> structure in
@@ -132,6 +136,17 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
         log_range(log.debug, model.xyz, xyz_units_in)
         model.xyz *= aero_xyz_scale
         xyz = model.xyz
+    elif aero_format == 'fld':
+        if isinstance(aero_filename, FLD):
+            model = aero_filename
+        else:
+            model: FLD = read_fld(aero_filename, log=log)
+        log = model.log
+        variables = ['pressure']
+        xyz = model.xyzp[:, :3]  # view, so the in-place scale reaches xyzp
+        log.info(f'aero xyz range:')
+        log_range(log.debug, xyz, xyz_units_in)
+        xyz *= aero_xyz_scale
     else:  # pragma: no cover
         raise NotImplementedError(aero_format)
 
@@ -182,6 +197,9 @@ def log_aero_force_moment(model: Cart3D | Tecplot | Fluent,
     elif aero_format == 'fluent':
         cp_name = 'Pressure Coefficient'
         has_cp = cp_name in list(model.titles[1:])
+    elif aero_format == 'fld':
+        log.info('aero force/moment sum: skipped for aero_format=fld (point cloud; no areas/normals)')
+        return None
     else:
         log.warning(f'aero force/moment sum: not supported for aero_format={aero_format!r}; skipping')
         return None
