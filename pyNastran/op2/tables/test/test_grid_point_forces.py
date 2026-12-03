@@ -509,6 +509,52 @@ class TestGridPointForces(unittest.TestCase):
             log=op2.log)
         #print(gpforce)
 
+    def test_gpforce_make_rows_common(self):
+        """
+        Times with different rows (F-OF-SPC only at time 0, APP-LOAD only
+        at time 1) are aligned to one row list by make_rows_common: every
+        (node, element, name) keeps its data, missing rows are 0 (exact).
+        slice_by_node_id updates _ntotals to the kept rows per time.
+        """
+        data_code = {
+            'nonlinear_factor': 1, 'sort_bits': [0, 0, 0], 'is_msc': True,
+            'format_code': 1, 'sort_code': 0, 'table_code': 19, 'data_names': ['mode'],
+            'device_code': 1, 'size': 4, 'analysis_code': 2, 'table_name': 'OGPFB1',
+            'approach_code': 21, 'tCode': 19, 'thermal': 0,
+        }
+        gpforce = RealGridPointForcesArray(data_code, True, 1, 1)
+        gpforce.ntimes = 2
+        gpforce.ntotal = 5
+        gpforce._ntotals = [5, 5]
+        gpforce.build()
+        gpforce.node_element[0] = [[1, 1], [1, 0], [1, 0], [2, 1], [2, 0]]
+        gpforce.node_element[1] = [[1, 1], [1, 0], [2, 1], [2, 0], [2, 0]]
+        gpforce.element_names[0] = ['BAR', 'F-OF-SPC', '*TOTALS*', 'BAR', '*TOTALS*']
+        gpforce.element_names[1] = ['BAR', '*TOTALS*', 'BAR', 'APP-LOAD', '*TOTALS*']
+        gpforce.data[0, :, 0] = [1., 2., 3., 4., 5.]
+        gpforce.data[1, :, 0] = [6., 7., 8., 9., 10.]
+        expected = {
+            (1, 1, 'BAR'): [1., 6.],
+            (1, 0, 'F-OF-SPC'): [2., 0.],
+            (1, 0, '*TOTALS*'): [3., 7.],
+            (2, 1, 'BAR'): [4., 8.],
+            (2, 0, 'APP-LOAD'): [0., 9.],
+            (2, 0, '*TOTALS*'): [5., 10.],
+        }
+
+        sliced = gpforce.slice_by_node_id(np.array([2]))
+        assert sliced._ntotals == [2, 3], sliced._ntotals
+
+        gpforce.make_rows_common()
+        assert gpforce.data.shape == (2, 6, 6), gpforce.data.shape
+        assert gpforce._ntotals == [6, 6], gpforce._ntotals
+        assert np.array_equal(gpforce.node_element[0], gpforce.node_element[1])
+        assert np.array_equal(gpforce.element_names[0], gpforce.element_names[1])
+        for irow, (nid, eid) in enumerate(gpforce.node_element[0]):
+            key = (int(nid), int(eid), gpforce.element_names[0, irow].strip())
+            assert np.array_equal(gpforce.data[:, irow, 0], expected.pop(key)), key
+        assert not expected, expected
+
     def test_gpforce_02(self):
         IS_MATPLOTLIB = False
         log = SimpleLogger(level='warning')

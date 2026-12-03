@@ -411,20 +411,30 @@ class NRL(RandomObjects):
 
 
 class RAECONS:
-    """storage class for the RAECONS objects"""
+    """storage class for the RAECONS objects (constraint mode strain)"""
     def __init__(self):
+        self.cbar_strain = {}
         self.cbeam_strain = {}
-        self.ctria3_strain = {}
-        self.cquad4_strain = {}
+
+        self.ctetra_strain = {}
+        self.cpenta_strain = {}
         self.chexa_strain = {}
+
+        self.ctria3_strain = {}
+        self.ctria6_strain = {}
+        self.cquad4_strain = {}
+        self.cquad8_strain = {}
+        self.cquadr_strain = {}
+        self.ctriar_strain = {}
 
     def get_table_types(self):
         tables = [
-            'cbeam_strain',
-            'chexa_strain',
-            'ctria3_strain', 'cquad4_strain',
+            'cbar_strain', 'cbeam_strain',
+            'ctetra_strain', 'cpenta_strain', 'chexa_strain',
+            'ctria3_strain', 'ctria6_strain', 'cquad4_strain', 'cquad8_strain', 'cquadr_strain', 'ctriar_strain',
         ]
         return ['RAECONS.' + table for table in tables]
+
 
 class RASCONS:
     """storage class for the RASCONS objects"""
@@ -602,21 +612,58 @@ class RAGEATC:
 
 
 class RANCONS:
-    """storage class for the RANCONS objects"""
+    """storage class for the RANCONS objects (constraint mode strain energy)"""
     def __init__(self):
-        self.cbar_strain_energy = {}
         self.cbush_strain_energy = {}
-        self.chexa_strain_energy = {}
+        self.cbar_strain_energy = {}
+        self.cbeam_strain_energy = {}
         self.ctria3_strain_energy = {}
+        self.ctria6_strain_energy = {}
+        self.ctriar_strain_energy = {}
         self.cquad4_strain_energy = {}
+        self.cquad8_strain_energy = {}
+        self.cquadr_strain_energy = {}
+        self.cshear_strain_energy = {}
+        self.cquadx_strain_energy = {}
+        self.ctetra_strain_energy = {}
+        self.cpenta_strain_energy = {}
+        self.chexa_strain_energy = {}
+        self.cdum8_strain_energy = {}
+        self.ctriax_strain_energy = {}
+        self.ctriax6_strain_energy = {}
+        self.cgap_strain_energy = {}
+        self.cbend_strain_energy = {}
+        self.genel_strain_energy = {}
+        self.dmig_strain_energy = {}
+        self.conm2_strain_energy = {}
 
     def get_table_types(self):
         tables = [
-            'cbar_strain_energy', 'cbush_strain_energy',
+            'cbush_strain_energy',
+            'cbar_strain_energy',
+            'cbeam_strain_energy',
+            'ctria3_strain_energy',
+            'ctria6_strain_energy',
+            'ctriar_strain_energy',
+            'cquad4_strain_energy',
+            'cquad8_strain_energy',
+            'cquadr_strain_energy',
+            'cshear_strain_energy',
+            'cquadx_strain_energy',
+            'ctetra_strain_energy',
+            'cpenta_strain_energy',
             'chexa_strain_energy',
-            'ctria3_strain_energy', 'cquad4_strain_energy',
+            'cdum8_strain_energy',
+            'ctriax_strain_energy',
+            'ctriax6_strain_energy',
+            'cgap_strain_energy',
+            'cbend_strain_energy',
+            'genel_strain_energy',
+            'dmig_strain_energy',
+            'conm2_strain_energy',
         ]
         return ['RANCONS.' + table for table in tables]
+
 
 class RADEFFM:
     """storage class for the RADEFFM objects"""
@@ -653,19 +700,55 @@ class RADEATC:
 
 
 class RANEATC:
-    """storage class for the RANEATC objects"""
+    """storage class for the RANEATC objects (attachment mode strain energy)"""
     def __init__(self):
-        self.cbar_strain_energy = {}
         self.cbush_strain_energy = {}
-        self.chexa_strain_energy = {}
+        self.cbar_strain_energy = {}
+        self.cbeam_strain_energy = {}
         self.ctria3_strain_energy = {}
+        self.ctria6_strain_energy = {}
+        self.ctriar_strain_energy = {}
         self.cquad4_strain_energy = {}
+        self.cquad8_strain_energy = {}
+        self.cquadr_strain_energy = {}
+        self.cshear_strain_energy = {}
+        self.cquadx_strain_energy = {}
+        self.ctetra_strain_energy = {}
+        self.cpenta_strain_energy = {}
+        self.chexa_strain_energy = {}
+        self.cdum8_strain_energy = {}
+        self.ctriax_strain_energy = {}
+        self.ctriax6_strain_energy = {}
+        self.cgap_strain_energy = {}
+        self.cbend_strain_energy = {}
+        self.genel_strain_energy = {}
+        self.dmig_strain_energy = {}
+        self.conm2_strain_energy = {}
 
     def get_table_types(self):
         tables = [
-            'cbar_strain_energy', 'cbush_strain_energy',
+            'cbush_strain_energy',
+            'cbar_strain_energy',
+            'cbeam_strain_energy',
+            'ctria3_strain_energy',
+            'ctria6_strain_energy',
+            'ctriar_strain_energy',
+            'cquad4_strain_energy',
+            'cquad8_strain_energy',
+            'cquadr_strain_energy',
+            'cshear_strain_energy',
+            'cquadx_strain_energy',
+            'ctetra_strain_energy',
+            'cpenta_strain_energy',
             'chexa_strain_energy',
-            'ctria3_strain_energy', 'cquad4_strain_energy',
+            'cdum8_strain_energy',
+            'ctriax_strain_energy',
+            'ctriax6_strain_energy',
+            'cgap_strain_energy',
+            'cbend_strain_energy',
+            'genel_strain_energy',
+            'dmig_strain_energy',
+            'conm2_strain_energy',
         ]
         return ['RANEATC.' + table for table in tables]
 
@@ -744,33 +827,71 @@ class RAFEATC:
 
 
 class RASEATC:
-    """storage class for the RASEATC objects"""
+    """storage class for the RASEATC objects (attachment mode stress)"""
     def __init__(self):
         self.cbar_stress = {}
         self.cbeam_stress = {}
+
+        self.ctetra_stress = {}
+        self.cpenta_stress = {}
         self.chexa_stress = {}
+
+        self.ctria3_stress = {}
+        self.ctria6_stress = {}
         self.cquad4_stress = {}
+        self.cquad8_stress = {}
+        self.cquadr_stress = {}
+        self.ctriar_stress = {}
+
+        self.cbar_strain = {}
+        self.cbeam_strain = {}
+
+        self.ctetra_strain = {}
+        self.cpenta_strain = {}
+        self.chexa_strain = {}
+
+        self.ctria3_strain = {}
+        self.ctria6_strain = {}
+        self.cquad4_strain = {}
+        self.cquad8_strain = {}
+        self.cquadr_strain = {}
+        self.ctriar_strain = {}
 
     def get_table_types(self):
         tables = [
             'cbar_stress', 'cbeam_stress',
-            'cquad4_stress',
-            'chexa_stress',
+            'ctetra_stress', 'cpenta_stress', 'chexa_stress',
+            'ctria3_stress', 'ctria6_stress', 'cquad4_stress', 'cquad8_stress', 'cquadr_stress', 'ctriar_stress',
+            'cbar_strain', 'cbeam_strain',
+            'ctetra_strain', 'cpenta_strain', 'chexa_strain',
+            'ctria3_strain', 'ctria6_strain', 'cquad4_strain', 'cquad8_strain', 'cquadr_strain', 'ctriar_strain',
         ]
         return ['RASEATC.' + table for table in tables]
 
+
 class RAEEATC:
-    """storage class for the RAEEATC objects"""
+    """storage class for the RAEEATC objects (attachment mode strain)"""
     def __init__(self):
+        self.cbar_strain = {}
         self.cbeam_strain = {}
+
+        self.ctetra_strain = {}
+        self.cpenta_strain = {}
         self.chexa_strain = {}
+
         self.ctria3_strain = {}
+        self.ctria6_strain = {}
         self.cquad4_strain = {}
+        self.cquad8_strain = {}
+        self.cquadr_strain = {}
+        self.ctriar_strain = {}
 
     def get_table_types(self):
         tables = [
-            'cbeam_strain',
-            'chexa_strain',
-            'ctria3_strain', 'cquad4_strain',
+            'cbar_strain', 'cbeam_strain',
+            'ctetra_strain', 'cpenta_strain', 'chexa_strain',
+            'ctria3_strain', 'ctria6_strain', 'cquad4_strain', 'cquad8_strain', 'cquadr_strain', 'ctriar_strain',
         ]
         return ['RAEEATC.' + table for table in tables]
+
+
