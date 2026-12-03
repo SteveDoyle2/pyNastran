@@ -1,7 +1,14 @@
 """pyNastran fast OP2 memory-mapped reader package."""
 from pyNastran.op2.fast.core import FastOP2
 from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord
-from pyNastran.op2.fast.tables import Eigenvalues, ElementTable, FailureIndices
+from pyNastran.op2.fast.tables import (
+    Eigenvalues,
+    ElementTable,
+    FailureIndices,
+    GridPointForcesTable,
+    GridPointWeightData,
+    StrainEnergyTable,
+)
 
 __all__ = [
     "FastOP2",
@@ -11,4 +18,7 @@ __all__ = [
     "Eigenvalues",
     "FailureIndices",
     "ElementTable",
+    "GridPointWeightData",
+    "StrainEnergyTable",
+    "GridPointForcesTable",
 ]

@@ -16,10 +16,16 @@ from pyNastran.op2.fast.tables import (
     Eigenvalues,
     ElementTable,
     FailureIndices,
+    GridPointForcesTable,
+    GridPointWeightData,
+    StrainEnergyTable,
     read_displacements,
     read_eigenvalues,
     read_element_table,
     read_failure_indices,
+    read_grid_point_forces,
+    read_grid_point_weight,
+    read_strain_energy,
 )
 
 if TYPE_CHECKING:
@@ -165,6 +171,18 @@ class FastOP2:
         """Returns True if block `name` is an element stress, strain, or force table."""
         return name in ("OES1", "OES1C", "OES1X", "OES1X1", "OSTR1", "OSTR1C", "OSTR1X", "OEF1", "OEF1X")
 
+    def is_grid_point_weight(self, name: str) -> bool:
+        """Returns True if block `name` is a Grid Point Weight Generator table."""
+        return name in ("OGPWG", "OGPWG1")
+
+    def is_strain_energy(self, name: str) -> bool:
+        """Returns True if block `name` is an element strain energy table."""
+        return name in ("ONRGY1", "ONRGY2")
+
+    def is_grid_point_forces(self, name: str) -> bool:
+        """Returns True if block `name` is a Grid Point Force Balance table."""
+        return name in ("OGPFB1", "OGPFB2")
+
     # ------------------------------------------------------------------ Scientific Data APIs
     def read_matrix(self, name: str, symmetrize: bool = True) -> np.ndarray:
         """Reads a Nastran GINO column-string matrix block into a 2D NumPy array."""
@@ -197,6 +215,18 @@ class FastOP2:
     def read_forces(self, table_name: str = "OEF1") -> dict[int, dict[str, ElementTable]]:
         """Reads element forces (OEF1, OEF1X)."""
         return read_element_table(self, table_name=table_name)
+
+    def read_grid_point_weight(self, table_name: str = "OGPWG") -> GridPointWeightData:
+        """Reads Grid Point Weight Generator (OGPWG) mass and CG properties."""
+        return read_grid_point_weight(self, table_name=table_name)
+
+    def read_strain_energy(self, table_name: str = "ONRGY1") -> dict[int, dict[str, StrainEnergyTable]]:
+        """Reads element strain energy results (ONRGY1 / ONRGY2)."""
+        return read_strain_energy(self, table_name=table_name)
+
+    def read_grid_point_forces(self, table_name: str = "OGPFB1") -> dict[int, GridPointForcesTable]:
+        """Reads Grid Point Force Balance results (OGPFB1 / OGPFB2)."""
+        return read_grid_point_forces(self, table_name=table_name)
 
     # ------------------------------------------------------------------ Inspection & Summary
     def block_info(self, name: str) -> dict[str, Any]:

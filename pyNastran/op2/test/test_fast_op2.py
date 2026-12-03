@@ -311,6 +311,57 @@ class TestFastOP2(unittest.TestCase):
                 np.testing.assert_array_equal(tria_f.element_ids, leg_tria_f.element)
                 np.testing.assert_allclose(tria_f.data, leg_tria_f.data[0], rtol=1e-5)
 
+    def test_grid_point_weight(self):
+        """Verify Grid Point Weight Generator (OGPWG) parsing against pyNastran."""
+        with FastOP2(self.gpsc1_op2) as op2:
+            self.assertIn("OGPWG", op2)
+            gpw = op2.read_grid_point_weight("OGPWG")
+            self.assertIn("GridPointWeightData", repr(gpw))
+            self.assertEqual(gpw.MO.shape, (6, 6))
+            self.assertEqual(gpw.S.shape, (3, 3))
+            self.assertEqual(gpw.mass.shape, (3,))
+            self.assertEqual(gpw.cg.shape, (3, 3))
+
+            # Numerical match against legacy
+            leg_w = list(self.legacy_model.grid_point_weight.values())[0]
+            np.testing.assert_allclose(gpw.MO, leg_w.MO, rtol=1e-5)
+            np.testing.assert_allclose(gpw.S, leg_w.S, rtol=1e-5)
+            np.testing.assert_allclose(gpw.mass, leg_w.mass, rtol=1e-5)
+            np.testing.assert_allclose(gpw.cg, leg_w.cg, rtol=1e-5)
+            np.testing.assert_allclose(gpw.IS, leg_w.IS, rtol=1e-5)
+            np.testing.assert_allclose(gpw.IQ, leg_w.IQ, rtol=1e-5)
+            np.testing.assert_allclose(gpw.Q, leg_w.Q, rtol=1e-5)
+
+    def test_strain_energy_and_grid_point_forces(self):
+        """Verify strain energy (ONRGY1) and grid point forces (OGPFB1)."""
+        elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
+        if elem_path.exists():
+            with FastOP2(elem_path) as op2:
+                # 1. Strain energy
+                self.assertIn("ONRGY1", op2)
+                se_dict = op2.read_strain_energy("ONRGY1")
+                self.assertIn(1, se_dict)
+                self.assertIn("BAR", se_dict[1])
+                bar_se = se_dict[1]["BAR"]
+                self.assertEqual(len(bar_se.element_ids), 1)
+                self.assertIn("StrainEnergyTable", repr(bar_se))
+
+                # 2. Grid Point Force Balance
+                self.assertIn("OGPFB1", op2)
+                gpf_dict = op2.read_grid_point_forces("OGPFB1")
+                self.assertIn(1, gpf_dict)
+                gpf = gpf_dict[1]
+                self.assertEqual(len(gpf.node_ids), 173)
+                self.assertEqual(gpf.data.shape, (173, 6))
+                self.assertIn("GridPointForcesTable", repr(gpf))
+
+                # Compare against legacy pyNastran
+                leg = read_op2(elem_path, debug=False)
+                leg_gpf = leg.grid_point_forces[1]
+                np.testing.assert_array_equal(gpf.node_ids, leg_gpf.node_element[0, :, 0])
+                np.testing.assert_array_equal(gpf.element_ids, leg_gpf.node_element[0, :, 1])
+                np.testing.assert_allclose(gpf.data, leg_gpf.data[0], rtol=1e-5)
+
     def test_edge_cases_and_slicing(self):
         """Test formatting utilities, slicing, and edge cases."""
         import tempfile

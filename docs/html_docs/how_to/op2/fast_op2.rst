@@ -162,6 +162,44 @@ Extract element results (OES1, OSTR1, OEF1) grouped by element type:
         tria_force = forces[1]["CTRIA3"]
         print(f"CTRIA3 forces: {tria_force.data.shape}")
 
+Reading Mass & Center of Gravity (OGPWG)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract rigid body mass properties, center of gravity, and principal inertias from the Grid Point Weight Generator:
+
+.. code-block:: python
+
+    with FastOP2("model.op2") as op2:
+        gpw = op2.read_grid_point_weight("OGPWG")
+        print("Model Mass:", gpw.mass)
+        print("Center of Gravity (CG):", gpw.cg)
+        print("Principal Inertias:", gpw.IQ)
+
+Reading Element Strain Energy (ONRGY1 / ONRGY2)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract modal or static element strain energy distributions:
+
+.. code-block:: python
+
+    with FastOP2("model.op2") as op2:
+        se_dict = op2.read_strain_energy("ONRGY1")
+        bar_se = se_dict[1]["BAR"]
+        print("BAR element IDs:", bar_se.element_ids)
+        print("Energy per element:", bar_se.energy)
+        print("Percent of total energy:", bar_se.percent)
+
+Reading Grid Point Force Balance (OGPFB1 / OGPFB2)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract internal element forces and moments transferred through grid points for section-cut freebody diagrams:
+
+.. code-block:: python
+
+    with FastOP2("model.op2") as op2:
+        gpf_dict = op2.read_grid_point_forces("OGPFB1")
+        gpf = gpf_dict[1]
+        print(f"Extracted {len(gpf.node_ids)} grid point force entries")
+        # gpf.data has columns [Fx, Fy, Fz, Mx, My, Mz]
+        print("Forces and moments shape:", gpf.data.shape)
+
 Low-Level Record Walking
 ~~~~~~~~~~~~~~~~~~~~~~~~
 For unspecialized tables, logical records can be extracted and sliced on demand:

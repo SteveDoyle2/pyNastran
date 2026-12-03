@@ -138,6 +138,21 @@ def get_block_info(op2: "FastOP2", name: str) -> dict[str, Any]:
             "type": "Table: Elements",
             "details": TABLE_DESCRIPTIONS.get(name, "Element stresses / forces"),
         })
+    elif op2.is_grid_point_weight(name):
+        info.update({
+            "type": "Table: Weight",
+            "details": TABLE_DESCRIPTIONS.get(name, "Grid point weight generator (Mass/CG)"),
+        })
+    elif op2.is_strain_energy(name):
+        info.update({
+            "type": "Table: Energy",
+            "details": TABLE_DESCRIPTIONS.get(name, "Element strain energy"),
+        })
+    elif op2.is_grid_point_forces(name):
+        info.update({
+            "type": "Table: GPForce",
+            "details": TABLE_DESCRIPTIONS.get(name, "Grid point force balance"),
+        })
     else:
         desc = TABLE_DESCRIPTIONS.get(name, "Nastran table")
         info.update({

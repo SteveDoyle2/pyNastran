@@ -9,7 +9,10 @@ from pyNastran.op2.fast import (
     FailureIndices,
     FastOP2,
     FastOP2Error,
+    GridPointForcesTable,
+    GridPointWeightData,
     LogicalRecord,
+    StrainEnergyTable,
 )
 
 __all__ = [
@@ -20,4 +23,7 @@ __all__ = [
     "Eigenvalues",
     "FailureIndices",
     "ElementTable",
+    "GridPointWeightData",
+    "StrainEnergyTable",
+    "GridPointForcesTable",
 ]
