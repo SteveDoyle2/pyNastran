@@ -131,6 +131,37 @@ Extract nodal displacement or eigenvector vectors:
             print(f"Subcase/Mode {subcase_or_mode}: {len(node_ids)} nodes")
             # dofs has shape (nnodes, 6) corresponding to [T1, T2, T3, R1, R2, R3]
 
+Reading Composite Failure Indices & Strength Ratios
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract composite failure indices (OEFIT / OEFITSTN) or strength ratios (OESRT):
+
+.. code-block:: python
+
+    with FastOP2("model.op2") as op2:
+        fi_dict = op2.read_failure_indices("OEFIT")
+        fi = fi_dict[1]  # Subcase 1
+        print(f"Read {len(fi.element_ids)} lamina entries across {len(set(fi.element_ids))} elements")
+        # Direct failure index (FP), interlaminar shear (FB), and maximum index:
+        print("Max failure index:", fi.max_index.max())
+
+Reading Element Stresses, Strains & Forces
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Extract element results (OES1, OSTR1, OEF1) grouped by element type:
+
+.. code-block:: python
+
+    with FastOP2("model.op2") as op2:
+        # Stresses (e.g. CQUAD4, CTRIA3, CBAR, CTETRA)
+        stresses = op2.read_stresses("OES1")
+        cbar_stress = stresses[1]["CBAR"]
+        print(f"CBAR element IDs: {cbar_stress.element_ids}")
+        print(f"CBAR stress data shape: {cbar_stress.data.shape}")
+
+        # Forces (e.g. CBAR, CBEAM, CTRIA3)
+        forces = op2.read_forces("OEF1")
+        tria_force = forces[1]["CTRIA3"]
+        print(f"CTRIA3 forces: {tria_force.data.shape}")
+
 Low-Level Record Walking
 ~~~~~~~~~~~~~~~~~~~~~~~~
 For unspecialized tables, logical records can be extracted and sliced on demand:

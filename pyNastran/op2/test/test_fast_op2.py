@@ -262,6 +262,55 @@ class TestFastOP2(unittest.TestCase):
                     data = op2[first_block]
                     self.assertIsNotNone(data)
 
+    def test_failure_indices(self):
+        """Verify composite failure index reading (OEFIT, OESRT)."""
+        fi_path = PKG_PATH.parent / "models" / "msc" / "failure_indices_strength_ratio" / "TestStressTemp.op2"
+        if fi_path.exists():
+            with FastOP2(fi_path) as op2:
+                self.assertIn("OEFIT", op2)
+                fi_dict = op2.read_failure_indices("OEFIT")
+                self.assertIn(1, fi_dict)
+                fi = fi_dict[1]
+                self.assertEqual(len(fi.element_ids), 140)
+                self.assertIn("FailureIndices", repr(fi))
+
+                # Verify numerical match against legacy pyNastran
+                leg = read_op2(fi_path, debug=False)
+                leg_fi = leg.op2_results.failure_indices.cquad4_composite_force[1]
+                np.testing.assert_array_equal(fi.element_ids, leg_fi.element_layer[:, 0])
+                np.testing.assert_array_equal(fi.ply_ids, leg_fi.element_layer[:, 1])
+                np.testing.assert_allclose(fi.direct_index, leg_fi.data[0, :, 0], rtol=1e-5)
+                np.testing.assert_allclose(fi.shear_index, leg_fi.data[0, :, 1], rtol=1e-5)
+
+    def test_element_stresses_and_forces(self):
+        """Verify element stresses (OES1) and element forces (OEF1) reading."""
+        elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
+        if elem_path.exists():
+            with FastOP2(elem_path) as op2:
+                # 1. Stresses
+                self.assertIn("OES1X1", op2)
+                stresses = op2.read_stresses("OES1X1")
+                self.assertIn(1, stresses)
+                self.assertIn("CBAR", stresses[1])
+                self.assertIn("CTRIA3", stresses[1])
+                cbar_s = stresses[1]["CBAR"]
+                self.assertEqual(len(cbar_s.element_ids), 1)
+                self.assertIn("ElementTable", repr(cbar_s))
+
+                # 2. Forces
+                self.assertIn("OEF1X", op2)
+                forces = op2.read_forces("OEF1X")
+                self.assertIn(1, forces)
+                self.assertIn("CTRIA3", forces[1])
+                tria_f = forces[1]["CTRIA3"]
+                self.assertEqual(len(tria_f.element_ids), 8)
+
+                # Compare against legacy pyNastran
+                leg = read_op2(elem_path, debug=False)
+                leg_tria_f = leg.op2_results.force.ctria3_force[1]
+                np.testing.assert_array_equal(tria_f.element_ids, leg_tria_f.element)
+                np.testing.assert_allclose(tria_f.data, leg_tria_f.data[0], rtol=1e-5)
+
     def test_edge_cases_and_slicing(self):
         """Test formatting utilities, slicing, and edge cases."""
         import tempfile

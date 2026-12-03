@@ -14,8 +14,12 @@ from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
     TABLE_DISPATCHERS,
     Eigenvalues,
+    ElementTable,
+    FailureIndices,
     read_displacements,
     read_eigenvalues,
+    read_element_table,
+    read_failure_indices,
 )
 
 if TYPE_CHECKING:
@@ -153,6 +157,14 @@ class FastOP2:
         """Returns True if block `name` is a displacement / mode shape table."""
         return name in ("OUGV1", "OUGV2", "BOUGV1", "OUG1", "OPG1", "OQG1", "OVG1")
 
+    def is_failure_indices(self, name: str) -> bool:
+        """Returns True if block `name` is a failure index or strength ratio table."""
+        return name in ("OEFIT", "OEFITSTN", "OESRT")
+
+    def is_element_table(self, name: str) -> bool:
+        """Returns True if block `name` is an element stress, strain, or force table."""
+        return name in ("OES1", "OES1C", "OES1X", "OES1X1", "OSTR1", "OSTR1C", "OSTR1X", "OEF1", "OEF1X")
+
     # ------------------------------------------------------------------ Scientific Data APIs
     def read_matrix(self, name: str, symmetrize: bool = True) -> np.ndarray:
         """Reads a Nastran GINO column-string matrix block into a 2D NumPy array."""
@@ -169,6 +181,22 @@ class FastOP2:
     def read_displacements(self, table_name: str = "OUGV1") -> dict[int, tuple[np.ndarray, np.ndarray]]:
         """Reads nodal displacements or real mode shapes from OUGV1 / BOUGV1 / OUG1 tables."""
         return read_displacements(self, table_name=table_name)
+
+    def read_failure_indices(self, table_name: str = "OEFIT") -> dict[int, FailureIndices]:
+        """Reads composite failure indices or strength ratios (OEFIT, OEFITSTN, OESRT)."""
+        return read_failure_indices(self, table_name=table_name)
+
+    def read_stresses(self, table_name: str = "OES1") -> dict[int, dict[str, ElementTable]]:
+        """Reads element stresses (OES1, OES1C, OES1X, OES1X1)."""
+        return read_element_table(self, table_name=table_name)
+
+    def read_strains(self, table_name: str = "OSTR1") -> dict[int, dict[str, ElementTable]]:
+        """Reads element strains (OSTR1, OSTR1C, OSTR1X)."""
+        return read_element_table(self, table_name=table_name)
+
+    def read_forces(self, table_name: str = "OEF1") -> dict[int, dict[str, ElementTable]]:
+        """Reads element forces (OEF1, OEF1X)."""
+        return read_element_table(self, table_name=table_name)
 
     # ------------------------------------------------------------------ Inspection & Summary
     def block_info(self, name: str) -> dict[str, Any]:

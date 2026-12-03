@@ -3,13 +3,48 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 import numpy as np
 
 from pyNastran.op2.fast.mmap_io import FastOP2Error
 
 if TYPE_CHECKING:
     from pyNastran.op2.fast.core import FastOP2
+
+ELEMENT_TYPE_TO_NAME: dict[int, str] = {
+    1: "CROD",
+    2: "CBEAM",
+    3: "CTUBE",
+    4: "CSHEAR",
+    10: "CONROD",
+    11: "CELAS1",
+    12: "CELAS2",
+    13: "CELAS3",
+    14: "CELAS4",
+    20: "CDAMP1",
+    21: "CDAMP2",
+    22: "CDAMP3",
+    23: "CDAMP4",
+    24: "CVISC",
+    33: "CQUAD4",
+    34: "CBAR",
+    39: "CTETRA",
+    64: "CQUAD8",
+    67: "CHEXA",
+    68: "CPENTA",
+    70: "CTRIAR",
+    74: "CTRIA3",
+    75: "CTRIA6",
+    82: "CQUADR",
+    95: "CQUAD4_COMPOSITE",
+    96: "CQUAD8_COMPOSITE",
+    97: "CTRIA3_COMPOSITE",
+    98: "CTRIA6_COMPOSITE",
+    102: "CBUSH",
+    144: "CQUAD4",
+    232: "CQUADR_COMPOSITE",
+    233: "CTRIAR_COMPOSITE",
+}
 
 
 @dataclass
@@ -27,6 +62,36 @@ class Eigenvalues:
         return (f"Eigenvalues(modes={len(self.modes)}, "
                 f"freq_range=[{self.cycles[0]:.2f}..{self.cycles[-1]:.2f}] Hz)"
                 if len(self.cycles) > 0 else "Eigenvalues(empty)")
+
+
+@dataclass
+class FailureIndices:
+    """Container for composite failure index or strength ratio results."""
+    subcase: int
+    element_ids: np.ndarray       # (N,) element IDs
+    ply_ids: np.ndarray           # (N,) layer / ply IDs
+    theories: list[str]           # (N,) failure theories (e.g. 'TSAI-WU', 'HILL')
+    direct_index: np.ndarray      # (N,) direct stress/strain failure index (FP)
+    shear_index: np.ndarray       # (N,) interlaminar shear failure index (FB)
+    max_index: np.ndarray         # (N,) maximum failure index (FMAX)
+
+    def __repr__(self) -> str:
+        return (f"FailureIndices(subcase={self.subcase}, entries={len(self.element_ids)}, "
+                f"elements={len(np.unique(self.element_ids))})")
+
+
+@dataclass
+class ElementTable:
+    """Container for element stresses, strains, or forces for a specific element type."""
+    subcase: int
+    element_type: int
+    element_name: str
+    numwide: int
+    element_ids: np.ndarray       # (N,) element IDs
+    data: np.ndarray              # (N, numwide - 1) result values
+
+    def __repr__(self) -> str:
+        return f"ElementTable({self.element_name}, elements={len(self.element_ids)}, cols={self.data.shape[1]})"
 
 
 def read_eigenvalues(op2: "FastOP2", table_name: str = "LAMA") -> Eigenvalues:
@@ -150,6 +215,172 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> dict[int, t
     return results
 
 
+def read_failure_indices(op2: "FastOP2", table_name: str = "OEFIT") -> dict[int, FailureIndices]:
+    """Reads composite failure index or strength ratio tables (OEFIT, OEFITSTN, OESRT).
+
+    Returns
+    -------
+    results : dict[int, FailureIndices]
+        Map of {subcase_id: FailureIndices}.
+    """
+    if table_name not in op2.blocks:
+        raise KeyError(f"Failure index table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results = {}
+    w = op2.word_size
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 9 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+        numwide = int(ints[9]) if len(ints) > 9 else 9
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = numwide * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        if w == 4:
+            fmt = f"{op2.endian}i8sif4sff4s"
+            eids = np.empty(nentries, dtype=np.int32)
+            pids = np.empty(nentries, dtype=np.int32)
+            theories: list[str] = []
+            direct_fi = np.empty(nentries, dtype=np.float32)
+            shear_fi = np.empty(nentries, dtype=np.float32)
+            max_fi = np.empty(nentries, dtype=np.float32)
+
+            curr_eid = 0
+            curr_th = ""
+            for j in range(nentries):
+                chunk = dbytes[j * 36:(j + 1) * 36]
+                out = struct.unpack_from(fmt, chunk, 0)
+                eid_raw = out[0]
+                th_raw = out[1].decode("latin1", errors="ignore").strip()
+                if eid_raw > 0:
+                    curr_eid = eid_raw
+                    if th_raw:
+                        curr_th = th_raw
+                eids[j] = curr_eid
+                theories.append(curr_th)
+                pids[j] = out[2]
+                direct_fi[j] = out[3]
+                shear_fi[j] = out[5]
+                max_fi[j] = out[6]
+        else:
+            fmt = f"{op2.endian}q16sqd8sdd8s"
+            eids = np.empty(nentries, dtype=np.int64)
+            pids = np.empty(nentries, dtype=np.int64)
+            theories = []
+            direct_fi = np.empty(nentries, dtype=np.float64)
+            shear_fi = np.empty(nentries, dtype=np.float64)
+            max_fi = np.empty(nentries, dtype=np.float64)
+
+            curr_eid = 0
+            curr_th = ""
+            for j in range(nentries):
+                chunk = dbytes[j * 72:(j + 1) * 72]
+                out = struct.unpack_from(fmt, chunk, 0)
+                eid_raw = out[0]
+                th_raw = out[1].decode("latin1", errors="ignore").strip()
+                if eid_raw > 0:
+                    curr_eid = eid_raw
+                    if th_raw:
+                        curr_th = th_raw
+                eids[j] = curr_eid
+                theories.append(curr_th)
+                pids[j] = out[2]
+                direct_fi[j] = out[3]
+                shear_fi[j] = out[5]
+                max_fi[j] = out[6]
+
+        results[subcase] = FailureIndices(
+            subcase=subcase,
+            element_ids=eids,
+            ply_ids=pids,
+            theories=theories,
+            direct_index=direct_fi,
+            shear_index=shear_fi,
+            max_index=max_fi,
+        )
+
+    return results
+
+
+def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, ElementTable]]:
+    """Reads element stresses, strains, or forces tables (OES1, OSTR1, OEF1).
+
+    Returns
+    -------
+    results : dict[int, dict[str, ElementTable]]
+        Map of {subcase_id: {element_name: ElementTable}}.
+    """
+    if table_name not in op2.blocks:
+        raise KeyError(f"Element table '{table_name}' not found. Available: {op2.block_names}")
+
+    recs = op2.records(table_name)
+    results: dict[int, dict[str, ElementTable]] = {}
+    w = op2.word_size
+    int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
+    flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
+
+    for k in range(1, len(recs) - 1, 2):
+        hdr_rec = recs[k]
+        data_rec = recs[k + 1]
+
+        if hdr_rec.nbytes < 10 * w or data_rec.nbytes < 2 * w:
+            continue
+
+        hdr_data = op2.read_record_bytes(hdr_rec)
+        ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
+        subcase = int(ints[3])
+        etype = int(ints[2])
+        numwide = int(ints[9])
+
+        dbytes = op2.read_record_bytes(data_rec)
+        entry_size = numwide * w
+        if entry_size == 0 or len(dbytes) % entry_size != 0:
+            continue
+
+        nentries = len(dbytes) // entry_size
+        if nentries == 0:
+            continue
+
+        ename = ELEMENT_TYPE_TO_NAME.get(etype, f"TYPE_{etype}")
+
+        raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
+        raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
+
+        raw_eids = raw_ints[:, 0]
+        # Nastran element headers encode element_id as eid*10 + device_code
+        eids = (raw_eids // 10).copy() if (np.all(raw_eids >= 10) and not np.all(raw_eids % 10 == 0)) else raw_eids.copy()
+        data_cols = raw_flts[:, 1:].copy()
+
+        if subcase not in results:
+            results[subcase] = {}
+
+        results[subcase][ename] = ElementTable(
+            subcase=subcase,
+            element_type=etype,
+            element_name=ename,
+            numwide=numwide,
+            element_ids=eids,
+            data=data_cols,
+        )
+
+    return results
+
+
 # Dispatcher map connecting table names to their specialized reader functions
 TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Eigenvalues
@@ -165,4 +396,24 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "OPG1": read_displacements,
     "OQG1": read_displacements,
     "OVG1": read_displacements,
+
+    # Failure Indices & Strength Ratios
+    "OEFIT": read_failure_indices,
+    "OEFITSTN": read_failure_indices,
+    "OESRT": read_failure_indices,
+
+    # Element Stresses
+    "OES1": read_element_table,
+    "OES1C": read_element_table,
+    "OES1X": read_element_table,
+    "OES1X1": read_element_table,
+
+    # Element Strains
+    "OSTR1": read_element_table,
+    "OSTR1C": read_element_table,
+    "OSTR1X": read_element_table,
+
+    # Element Forces
+    "OEF1": read_element_table,
+    "OEF1X": read_element_table,
 }
