@@ -57,12 +57,27 @@ def polar_to_cartesian(mag: np.ndarray, phase_deg: np.ndarray) -> np.ndarray:
         return (m * np.cos(ph_rad) + 1j * (m * np.sin(ph_rad))).astype(out_dtype)
 
 
-def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int) -> np.ndarray:
-    """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs."""
+def _polar_inplace(res: np.ndarray, raw: np.ndarray, mag_cols: slice, phase_cols: slice) -> None:
+    c = polar_to_cartesian(raw[:, mag_cols], raw[:, phase_cols])
+    res[:, mag_cols] = c.real
+    res[:, phase_cols] = c.imag
+
+
+def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int,
+                                   table_name: str = "") -> np.ndarray:
+    """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs.
+
+    The word layout depends on the table: kind F = element forces (OEF*), V = von Mises stress/strain (OESVM*, OSTRVM*),
+    S = everything else (stress/strain)."""
+    kind = "F" if table_name.startswith("OEF") else "V" if ("VM" in table_name) else "S"
     if format_code != 3:
         return raw_flts
     res = raw_flts.copy()
-    if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 102) or (etype == 34 and numwide == 17):
+    if etype == 4 and numwide == 5 and kind == "V":  # CSHEAR von Mises: [max_shear mag, phase, avg_shear mag, phase] -> halves [re, re, im, im]
+        c = polar_to_cartesian(raw_flts[:, 1:5:2], raw_flts[:, 2:5:2])
+        res[:, 1:3] = c.real
+        res[:, 3:5] = c.imag
+    elif etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 102) or (etype == 34 and numwide == 17):
         ncols = raw_flts.shape[1] - 1
         half = ncols // 2
         mag = raw_flts[:, 1:1 + half]
@@ -83,6 +98,37 @@ def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarra
             cm = polar_to_cartesian(raw_flts[:, base + 2:base + 6], raw_flts[:, base + 6:base + 10])
             res[:, base + 2:base + 6] = cm.real
             res[:, base + 6:base + 10] = cm.imag
+    elif etype in (33, 74) and numwide == 17 and kind == "F":  # CQUAD4/CTRIA3 element forces: 8 magnitudes, 8 phases
+        _polar_inplace(res, raw_flts, slice(1, 9), slice(9, 17))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and kind == "F":  # nodal shell forces: [grid, 8 mag, 8 phase] per node
+        for base in range(2, numwide, 17):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 9), slice(base + 9, base + 17))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and kind == "V":  # nodal shell von Mises: per layer [fd, 3 x (mag, phase), vm]
+        for base in range(2, numwide, 17):
+            for lay in (base + 1, base + 9):
+                _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype == 74 and numwide == 17 and kind == "V":  # CTRIA3 von Mises: two layers [fd, 3 x (mag, phase), vm] without grid word
+        for lay in (1, 9):
+            _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (62, 77) and kind == "S":  # nodal shell stresses: per layer [fd, 3 x (mag, phase)]
+        for base in range(2, numwide, 15):
+            for lay in (base + 1, base + 8):
+                _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype in (39, 67, 68) and numwide in (69, 95, 121) and kind == "S":  # solid stresses: [grid, 6 mag, 6 phase] per node
+        for base in range(4, numwide, 13):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype in (39, 67, 68) and numwide in (74, 102, 130) and kind == "V":  # solid von Mises: [grid, 6 mag, 6 phase, vm] per node
+        for base in range(4, numwide, 14):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype == 2 and numwide == 177 and kind == "F":  # CBEAM forces: 11 stations [grid, sd, 7 mag, 7 phase]
+        for base in range(1, numwide, 16):
+            _polar_inplace(res, raw_flts, slice(base + 2, base + 9), slice(base + 9, base + 16))
+    elif etype == 69 and numwide == 27 and kind == "F":  # CBEND forces: 2 ends [grid, 6 mag, 6 phase]
+        for base in range(1, numwide, 13):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype == 69 and numwide == 21 and kind == "S":  # CBEND stresses: 2 ends [grid, angle, 4 mag, 4 phase]
+        for base in range(1, numwide, 10):
+            _polar_inplace(res, raw_flts, slice(base + 2, base + 6), slice(base + 6, base + 10))
     elif etype in (33, 74) and numwide == 15:
         c1 = polar_to_cartesian(raw_flts[:, [2, 4, 6]], raw_flts[:, [3, 5, 7]])
         c2 = polar_to_cartesian(raw_flts[:, [9, 11, 13]], raw_flts[:, [10, 12, 14]])
@@ -934,7 +980,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             # Nastran SORT1 element headers encode element_id as eid*10 + device_code
             eids = (raw_eids // 10).copy() if is_sort1 else raw_eids.copy()
 
-            conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code)
+            conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code, table_name)
             data_cols = conv_flts[:, 1:].copy()
             if format_code in (2, 3):
                 if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 34, 102):

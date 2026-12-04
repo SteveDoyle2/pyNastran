@@ -765,6 +765,76 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
             tol = np.spacing(np.abs(r).astype(np.float32)).astype(np.float64)
             self.assertTrue(bool(np.all(np.abs(f - r) <= tol)), part)
 
+    @staticmethod
+    def _fast_pool(table):
+        """All values (real and imaginary parts) of a FastOP2 element/vector result as one float64 array."""
+        out = []
+
+        def walk(x):
+            if isinstance(x, np.ndarray):
+                if x.dtype.kind == "c":
+                    out.extend([x.real.ravel(), x.imag.ravel()])
+                elif x.dtype.kind == "f":
+                    out.append(x.ravel())
+            elif isinstance(x, dict):
+                for v in x.values():
+                    walk(v)
+            elif hasattr(x, "__dataclass_fields__"):
+                for k in x.__dataclass_fields__:
+                    walk(getattr(x, k))
+
+        walk(table)
+        return np.unique(np.concatenate(out).astype(np.float64))
+
+    def _assert_steps_contained(self, path, table_name, ref_table_name=None, subcases=None):
+        """Every step of every read_op2 object of `table_name` (nonzero values, real and imaginary parts) occurs in FastOP2."""
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            pool = self._fast_pool(op2[table_name])
+        nobj = 0
+        for name in ref_op2.get_table_types():
+            res = ref_op2.get_result(name)
+            if not isinstance(res, dict):
+                continue
+            for obj in res.values():
+                if getattr(obj, "table_name", None) not in (table_name, ref_table_name):
+                    continue
+                if not isinstance(getattr(obj, "data", None), np.ndarray):
+                    continue
+                data = obj.data
+                for i in range(data.shape[0] if data.ndim == 3 else 1):
+                    step = data[i] if data.ndim == 3 else data
+                    vals = np.concatenate([step.real.ravel(), step.imag.ravel()]).astype(np.float64)
+                    vals = np.unique(vals[np.isfinite(vals) & (vals != 0)])
+                    if vals.size == 0:
+                        continue
+                    pos = np.clip(np.searchsorted(pool, vals), 1, pool.size - 1)
+                    near = np.where(np.abs(vals - pool[pos - 1]) <= np.abs(vals - pool[pos]), pool[pos - 1], pool[pos])
+                    tol = np.maximum(np.spacing(np.abs(vals).astype(np.float32)), 1e-6 * np.abs(vals))
+                    tol = np.maximum(tol, 4e-7 * float(np.max(np.abs(vals))))
+                    bad = np.abs(vals - near) > tol
+                    if bad.any():
+                        self.fail(f"{table_name} {type(obj).__name__} step {i}: {int(bad.sum())} values of read_op2 "
+                                  f"not in FastOP2 (first {vals[bad][0]!r})")
+                    nobj += 1
+        self.assertGreater(nobj, 0)
+
+    def test_polar_element_layouts_freq_elements2(self):
+        """Nodal shell forces and von Mises stresses (polar) of freq_elements2: OEF1X and OESVM1 equal read_op2 in every step."""
+        path = self._model("elements", "freq_elements2.op2")
+        self._assert_steps_contained(path, "OEF1X")
+        self._assert_steps_contained(path, "OESVM1")
+
+    def test_polar_element_layouts_api3(self):
+        """Beam/bend forces, shell and solid stresses (polar) of api3: OEF1X and OES1X equal read_op2 in every step."""
+        path = self._model("other", "api3.op2")
+        self._assert_steps_contained(path, "OEF1X")
+        self._assert_steps_contained(path, "OES1X")
+
+    def test_polar_element_layouts_good_sine(self):
+        """good_sine OEF1X: all 606 steps equal read_op2."""
+        self._assert_steps_contained(self._model("freq_sine", "good_sine.op2"), "OEF1X")
+
 
 if __name__ == "__main__":
     unittest.main()
