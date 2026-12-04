@@ -607,7 +607,7 @@ class TestFastOP2(unittest.TestCase):
                 tbl = ogpf[1]
                 self.assertEqual(len(tbl.steps), 5)
                 self.assertTrue(np.iscomplexobj(tbl.data[0]))
-                self.assertEqual(tbl.data[0].shape, (161, 6))
+                self.assertEqual(tbl.data[0].shape, (167, 6))
 
     def test_gpdt_double_precision_10words(self):
         """Verify 10-word double precision GPDT table decoding."""
