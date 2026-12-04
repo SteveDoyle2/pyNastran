@@ -968,6 +968,29 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         tabs = self._vector_tables(self._model("sol_101_elements", "buckling_solid_shell_bar.op2"))["OUGV1"]
         self.assertEqual(sorted(t.analysis_code for t in tabs), [1, 8])  # statics and buckling are separate tables
 
+    def test_composite_von_mises_polar_freq_elements2(self):
+        """OESVM1C (95/97/232/233, 13 words, magnitude/phase): every element, ply and step equals read_op2 (rtol 1e-6)."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        names = {"cquad4_composite_stress": "CQUAD4_COMPOSITE", "cquadr_composite_stress": "CQUADR_COMPOSITE",
+                 "ctria3_composite_stress": "CTRIA3_COMPOSITE", "ctriar_composite_stress": "CTRIAR_COMPOSITE"}
+        nsteps = 0
+        with FastOP2(path) as op2:
+            for rname, fname in names.items():
+                ref = ref_op2.get_result("modal_contribution." + rname)[1]
+                fast = op2["OESVM1C"][1][fname]
+                self.assertEqual(fast.data.shape[:2], ref.data.shape[:2], fname)
+                np.testing.assert_array_equal(fast.element_ids, ref.element_layer[:, 0])
+                for step in range(ref.data.shape[0]):
+                    f = fast.data[step]
+                    np.testing.assert_array_equal(f[:, 0].view(np.int32), ref.element_layer[:, 1])
+                    got = np.concatenate([f[:, 1:6] + 1j * f[:, 6:11], f[:, 11:12] + 0j], axis=1)
+                    want = ref.data[step]
+                    tol = 1e-6 * np.abs(want) + np.spacing(np.abs(want).astype(np.float32))
+                    self.assertTrue(bool(np.all(np.abs(got - want) <= tol)), f"{fname} step {step}")
+                    nsteps += 1
+        self.assertEqual(nsteps, 20)
+
 
 if __name__ == "__main__":
     unittest.main()

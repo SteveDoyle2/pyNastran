@@ -195,6 +195,8 @@ def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarra
     elif etype == 69 and numwide == 21 and kind == "S":  # CBEND stresses: 2 ends [grid, angle, 4 mag, 4 phase]
         for base in range(1, numwide, 10):
             _polar_inplace(res, raw_flts, slice(base + 2, base + 6), slice(base + 6, base + 10))
+    elif etype in (95, 97, 232, 233) and numwide == 13 and kind == "V":  # composite shell von Mises (OESVM1C): [eid, layer, 5 mag, 5 phase, vm]
+        _polar_inplace(res, raw_flts, slice(2, 7), slice(7, 12))
     elif etype in (33, 74) and numwide == 15:
         c1 = polar_to_cartesian(raw_flts[:, [2, 4, 6]], raw_flts[:, [3, 5, 7]])
         c2 = polar_to_cartesian(raw_flts[:, [9, 11, 13]], raw_flts[:, [10, 12, 14]])
