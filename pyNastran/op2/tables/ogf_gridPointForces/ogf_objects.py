@@ -111,6 +111,8 @@ class GridPointForces(BaseElement):
         obj.element_names = element_names2
         obj.data = data2
         obj.ntotal = ntotal
+        # rows after _ntotals[itime] are padding (write_f06/op2, linear combinations)
+        obj._ntotals = nkept.tolist()
         return obj
 
     def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime):
@@ -437,36 +439,41 @@ class RealGridPointForcesArray(GridPointForces):
         have the row) and _ntotals is the same for every time.
         """
         assert len(tables) == len(factors), f'ntables={len(tables)} nfactors={len(factors)}'
-        assert len(tables) > 0
-        ntimes = tables[0].data.shape[0]
-        for table in tables:
-            assert table.data.shape[0] == ntimes, f'ntimes={table.data.shape[0]}; expected {ntimes}'
-
-        # one entry per (table, time); rows after _ntotals[itime] are padding
-        node_element_list = []
-        element_names_list = []
-        data_list = []
-        for table in tables:
-            for itime, nrow in enumerate(table._ntotals):
-                node_element_list.append(table.node_element[itime, :nrow, :])
-                element_names_list.append(table.element_names[itime, :nrow])
-                data_list.append(table.data[itime:itime+1, :nrow, :])
-        _is_square_ntotal, _is_unique, node_element, element_names, data = stack_grid_point_force(
-            node_element_list, element_names_list, data_list, diff_method='same')
-
-        # data is (ntables*ntimes, ntotal, 6) with common rows
-        ntotal = data.shape[1]
-        data = data.reshape(len(tables), ntimes, ntotal, 6)
+        node_element, element_names, data = align_grid_point_force_tables(tables)
+        ntimes, ntotal = data.shape[1:3]
         self.data = np.zeros((ntimes, ntotal, 6), dtype=self.data.dtype)
         for factor, data_table in zip(factors, data):
             self.data += factor * data_table
-        self.node_element = np.repeat(node_element[:1, :, :], ntimes, axis=0)
-        self.element_names = np.repeat(element_names[:1, :], ntimes, axis=0)
+        self._set_common_rows(node_element, element_names)
+        if update:
+            self.update_data_components()
+
+    def make_rows_common(self) -> None:
+        """
+        Aligns every time step (mode/frequency/load step) to the same rows
+        (node, element) in place, so node_element[itime] is identical for
+        every itime.
+
+        APP-LOAD, F-OF-SPC, and F-OF-MPC rows only exist where they are
+        nonzero, so a row index can mean a different (node, element) at
+        different times.  After this, data[:, irow, :] is one (node, element)
+        row for every time (0 where the time didn't have the row), so a
+        result that is linear in the rows (e.g., an interface load) uses the
+        same rows for every time.  Same alignment as
+        ``linear_combination_from_tables``.
+        """
+        node_element, element_names, data = align_grid_point_force_tables([self])
+        self.data = data[0].astype(self.data.dtype, copy=False)
+        self._set_common_rows(node_element, element_names)
+
+    def _set_common_rows(self, node_element: np.ndarray, element_names: np.ndarray) -> None:
+        """sets the (ntotal, 2) node_element / (ntotal,) element_names for every time"""
+        ntimes, ntotal = self.data.shape[:2]
+        self.node_element = np.repeat(node_element[None, :, :], ntimes, axis=0)
+        self.element_names = np.repeat(element_names[None, :], ntimes, axis=0)
         self._ntotals = [ntotal] * ntimes
         self.ntotal = ntotal
         self.is_unique = True
-        if update:
-            self.update_data_components()
 
     def update_data_components(self):
         return
@@ -2666,6 +2673,56 @@ def _check_element_names(element_names: np.ndarray) -> None:
     missing_names = np.setdiff1d(element_names, allowed_names)
     if len(missing_names):
         raise ValueError(f'unallowed GridPointForce names={str(missing_names)}; allowed=[{str(allowed_names_stripped.tolist())}]')
+
+
+def align_grid_point_force_tables(tables: list[RealGridPointForcesArray],
+                                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Aligns every time step of every table to common (node, element) rows.
+
+    Parameters
+    ----------
+    tables : list[RealGridPointForcesArray]
+        tables with the same number of times
+
+    Returns
+    -------
+    node_element : (ntotal, 2) int ndarray
+        the rows in any table/time
+    element_names : (ntotal, ) str ndarray
+        the element name of each row
+    data : (ntables, ntimes, ntotal, 6) float ndarray
+        0 where a table/time doesn't have the row
+
+    Notes
+    -----
+    APP-LOAD, F-OF-SPC, and F-OF-MPC rows only exist where they are
+    nonzero, so tables (and the times of one table) can have a different
+    number of rows, or the same number of rows on different nodes.  Rows
+    after ``_ntotals[itime]`` are padding and are skipped.  Uses
+    stack_grid_point_force(diff_method='same').
+    """
+    assert len(tables) > 0
+    ntimes = tables[0].data.shape[0]
+    for table in tables:
+        assert table.data.shape[0] == ntimes, f'ntimes={table.data.shape[0]}; expected {ntimes}'
+
+    # one entry per (table, time)
+    node_element_list = []
+    element_names_list = []
+    data_list = []
+    for table in tables:
+        for itime, nrow in enumerate(table._ntotals):
+            node_element_list.append(table.node_element[itime, :nrow, :])
+            element_names_list.append(table.element_names[itime, :nrow])
+            data_list.append(table.data[itime:itime+1, :nrow, :])
+    _is_square_ntotal, _is_unique, node_element, element_names, data = stack_grid_point_force(
+        node_element_list, element_names_list, data_list, diff_method='same')
+
+    # data is (ntables*ntimes, ntotal, 6) with common rows
+    ntotal = data.shape[1]
+    data = data.reshape(len(tables), ntimes, ntotal, 6)
+    return node_element[0], element_names[0], data
 
 
 def stack_grid_point_force(node_element_list: list[np.ndarray],
