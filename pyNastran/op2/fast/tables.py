@@ -63,6 +63,67 @@ def _polar_inplace(res: np.ndarray, raw: np.ndarray, mag_cols: slice, phase_cols
     res[:, phase_cols] = c.imag
 
 
+def _text_field(raw: bytes, w: int) -> str:
+    """Decodes a 128-character header text field (stored with 8-byte words in 64-bit files)."""
+    if w == 8:
+        raw = b"".join(raw[i:i + 4] for i in range(0, len(raw), 8))
+    return raw.decode("latin1", errors="ignore")
+
+
+def read_block_identity(hdr_data: bytes, w: int) -> dict[str, Any]:
+    """Title, subtitle, label and the superelement of an identification record (the 584-byte, or 1168 in 64 bit, header).
+
+    The superelement text is the tail (characters 99..) of the subtitle field, e.g. ``SUPERELEMENT 2       ,   1``.
+    Returns superelement ('SUPERELEMENT 2,1' or '' when absent), se_id (the first number, 0 when absent), title,
+    subtitle (first 67 characters) and label.
+    """
+    n = 32 * w  # bytes of one text field (128 characters)
+    first = 50 * w
+    out = {"superelement": "", "se_id": 0, "title": "", "subtitle": "", "label": ""}
+    if len(hdr_data) < first + 3 * n:
+        return out
+    title = _text_field(hdr_data[first:first + n], w)
+    subtitle = _text_field(hdr_data[first + n:first + 2 * n], w)
+    label = _text_field(hdr_data[first + 2 * n:first + 3 * n], w)
+    out["title"] = title.strip()
+    out["subtitle"] = subtitle[:67].strip()
+    out["label"] = label.strip()
+    tail = subtitle[99:].strip()
+    if tail.startswith("SUPERELEMENT"):
+        parts = tail.replace(",", " ").split()
+        if len(parts) > 1 and parts[1].isdigit():
+            out["se_id"] = int(parts[1])
+            out["superelement"] = "SUPERELEMENT " + ",".join(parts[1:3])
+    return out
+
+
+def design_cycles_by_block(op2: "FastOP2") -> dict[int, tuple[int, int]]:
+    """Optimisation position of every block: {block index: (design cycle, ordinal)}.
+
+    design cycle is the number in the last DESCYC block in front of the block (0 without DESCYC); ordinal counts the
+    DESCYC and R1TABRG blocks in front of it (each design cycle writes one of each). read_op2 keeps results of
+    different ordinals apart, results of equal ordinals are merged.
+    """
+    cached = op2.__dict__.get("_design_cycles")
+    if cached is not None:
+        return cached
+    w = op2.word_size
+    cur = 0
+    count = 0
+    out: dict[int, tuple[int, int]] = {}
+    for blk in op2.block_list:
+        if blk.name == "DESCYC":
+            count += 1
+            recs = op2.records(blk)
+            if len(recs) > 1 and recs[1].nbytes >= w:
+                cur = int(struct.unpack_from(op2.endian + op2.mmap_io.int_fmt, op2.read_record_bytes(recs[1], 0, w), 0)[0])
+        elif blk.name == "R1TABRG":
+            count += 1
+        out[blk.index] = (cur, count)
+    op2.__dict__["_design_cycles"] = out
+    return out
+
+
 def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int,
                                    table_name: str = "") -> np.ndarray:
     """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs.
@@ -190,9 +251,17 @@ class VectorTable:
     grid_type: np.ndarray         # (N_nodes,) grid point type (1=GRID, 2=SPOINT, 7=EPOINT)
     data: np.ndarray              # (N_steps, N_nodes, 6) [T1, T2, T3, R1, R2, R3] (float or complex)
     superelement: str = ""
-    block_index: int = 0
-    design_cycle: int = 0
-    se_id: int = 0
+    block_index: int = 0          # index of the OP2 data block in the file (FastOP2.block_list)
+    design_cycle: int = 0         # design cycle number of the block (DESCYC), 0 without optimisation
+    se_id: int = 0                # superelement id of the block (0 = residual structure)
+    title: str = ""
+    subtitle: str = ""
+    label: str = ""
+    # identity of every step (one entry per step): the table merges the blocks of one subcase, optimisation
+    # position and superelement that read_op2 merges, the blocks it keeps apart become separate tables
+    analysis_code: int = 0        # OP2 approach code // 10: 1 statics, 2 modes, 5 frequency, 6 transient, 8 buckling, 10 nonlinear static ...
+    step_block_index: Optional[np.ndarray] = None      # (N_steps,)
+    step_design_cycle: Optional[np.ndarray] = None     # (N_steps,)
 
     @property
     def dofs(self) -> np.ndarray:
@@ -597,6 +666,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
     tables: dict[tuple, dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -631,19 +701,10 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                 thermal_int = struct.unpack_from(f"{op2.endian}{op2.mmap_io.int_fmt}", hdr_data, 22 * w)[0]
                 is_thermal = (thermal_int == 1)
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle, opt_count = dcycles.get(b_idx, (0, 0))
 
             if analysis_code in (2, 9):
                 step_val = float(ints[4])
@@ -683,18 +744,19 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             else:
                 continue
 
-            if superelement:
-                grp_key = (subcase, table_code, superelement)
-            else:
-                grp_key = (subcase, table_code)
-                if grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids) or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
-                    grp_key = (subcase, table_code, len(tables))
+            # Blocks of one subcase/table code are merged (steps stacked) unless they differ in optimisation position
+            # or superelement, as in read_op2; other node sets within that start a further table.
+            grp_key = (subcase, table_code, analysis_code, sort_method, opt_count, superelement, 0)
+            while grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids)
+                                         or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
+                grp_key = grp_key[:-1] + (grp_key[-1] + 1,)
 
             if grp_key not in tables:
                 tables[grp_key] = {
                     "subcase": subcase,
                     "table_name": table_name,
                     "table_code": table_code,
+                    "analysis_code": analysis_code,
                     "sort_code": sort_code,
                     "is_sort1": is_sort1,
                     "is_sort2": is_sort2,
@@ -709,14 +771,21 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                     "block_index": b_idx,
                     "design_cycle": design_cycle,
                     "se_id": se_id,
+                    "title": ident["title"],
+                    "subtitle": ident["subtitle"],
+                    "label": ident["label"],
+                    "step_block": [],
+                    "step_cycle": [],
                 }
 
+            tables[grp_key]["step_block"].append(b_idx)
+            tables[grp_key]["step_cycle"].append(design_cycle)
             tables[grp_key]["steps"].append(step_val)
             tables[grp_key]["modes"].append(mode_num)
             tables[grp_key]["dofs_list"].append(dofs)
 
     results = VectorDict()
-    for grp_key, grp in tables.items():
+    for ordinal, (grp_key, grp) in enumerate(tables.items()):
         steps_arr = np.array(grp["steps"])
         modes_arr = np.array(grp["modes"], dtype=int_dtype)
         dofs_stack = np.stack(grp["dofs_list"], axis=0)
@@ -730,6 +799,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             is_sort2=grp["is_sort2"],
             is_thermal=grp["is_thermal"],
             format_code=grp["format_code"],
+            analysis_code=grp["analysis_code"],
             steps=steps_arr,
             modes=modes_arr,
             node_ids=grp["node_ids"],
@@ -739,8 +809,19 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             block_index=grp["block_index"],
             design_cycle=grp["design_cycle"],
             se_id=grp["se_id"],
+            title=grp["title"],
+            subtitle=grp["subtitle"],
+            label=grp["label"],
+            step_block_index=np.array(grp["step_block"], dtype=np.int64),
+            step_design_cycle=np.array(grp["step_cycle"], dtype=np.int64),
         )
-        results[grp_key] = vtab
+        short = (grp["subcase"], grp["table_code"])
+        key = short
+        if key in results:
+            key = short + (grp["superelement"],) if grp["superelement"] else short + (ordinal,)
+            if key in results:
+                key = short + (grp["superelement"], ordinal)
+        results[key] = vtab
         if grp["subcase"] not in results:
             results[grp["subcase"]] = vtab
 
@@ -918,6 +999,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
     # Map: (subcase, ename) -> metadata + step data
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -947,19 +1029,10 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
             ename = ELEMENT_TYPE_TO_NAME.get(etype, f"TYPE_{etype}")
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle = dcycles.get(b_idx, (0, 0))[0]
 
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
@@ -1117,6 +1190,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
 
     # Group by (subcase, ename)
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -1137,19 +1211,10 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle = dcycles.get(b_idx, (0, 0))[0]
 
             if analysis_code in (2, 9):
                 step_val = float(mode_num)

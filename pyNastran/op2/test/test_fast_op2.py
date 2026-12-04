@@ -909,6 +909,65 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         with FastOP2(path) as op2:
             self.assertIn("MATK", op2["ONRGY1"][1]["DMIG"].element_ids)
 
+    BLOCK_IDENTITY_MODELS = (
+        "aero/aerobeam.op2", "aero/cpmopt.op2", "nx/normalized_mass_density/s200tpgdsobj2e.op2",
+        "nx/normalized_mass_density/s200tpgext1.op2", "other/cc508a.op2", "other/dofm12.op2", "other/see101nd.op2",
+        "other/see101ta.op2", "sol200/model_200.op2", "sol_101_elements/transient_solid_shell_bar.op2",
+        "sol_101_elements/buckling_solid_shell_bar.op2")
+
+    def _vector_tables(self, path, names=("OUGV1", "BOUGV1", "OPG1", "OQG1")):
+        with FastOP2(path) as op2:
+            out = {}
+            for name in names:
+                if name in op2:
+                    seen = {}
+                    for tbl in dict.values(op2[name]):
+                        seen[id(tbl)] = tbl
+                    out[name] = list(seen.values())
+        return out
+
+    def test_block_identity_vector_tables_equal_read_op2(self):
+        """Every read_op2 vector object of the several-blocks models has exactly one FastOP2 table with the same subcase,
+        nodes and values (the blocks that read_op2 keeps apart are separate tables)."""
+        for rel in self.BLOCK_IDENTITY_MODELS:
+            path = self._model(*rel.split("/"))
+            tables = self._vector_tables(path)
+            ref_op2 = read_op2(path, debug=False)
+            nref = 0
+            for name in ref_op2.get_table_types():
+                res = ref_op2.get_result(name)
+                if not isinstance(res, dict):
+                    continue
+                for obj in res.values():
+                    tn = getattr(obj, "table_name", None)
+                    tn = tn.decode() if isinstance(tn, bytes) else tn
+                    if tn not in tables or getattr(getattr(obj, "data", None), "ndim", 0) != 3:
+                        continue
+                    nref += 1
+                    nodes = np.asarray(obj.node_gridtype)[:, 0]
+                    scale = max(float(np.max(np.abs(obj.data))), 1e-30)
+                    cands = [t for t in tables[tn]
+                             if t.subcase == obj.isubcase and t.data.shape[0] == obj.data.shape[0]
+                             and np.array_equal(t.node_ids, nodes)
+                             and float(np.max(np.abs(t.data[:, :, :obj.data.shape[2]] - obj.data))) <= 2e-5 * scale]
+                    self.assertEqual(len(cands), 1, f"{rel} {tn} subcase {obj.isubcase}: {len(cands)} matching FastOP2 tables")
+            self.assertGreater(nref, 0, rel)
+
+    def test_block_identity_design_cycle_and_superelement(self):
+        """The design cycle is the DESCYC number of the block, the superelement id the one of the block title."""
+        tabs = self._vector_tables(self._model("sol200", "model_200.op2"))["OUGV1"]
+        self.assertEqual(sorted(t.design_cycle for t in tabs), [0, 53])
+        tabs = self._vector_tables(self._model("aero", "aerobeam.op2"))["OUGV1"]
+        self.assertEqual(sorted({t.design_cycle for t in tabs}), [0, 4])
+        self.assertEqual(len({t.block_index for t in tabs}), 2)
+        tabs = self._vector_tables(self._model("other", "see101nd.op2"))["BOUGV1"]
+        self.assertEqual(sorted(t.se_id for t in tabs), list(range(8)))
+        for t in tabs:
+            self.assertEqual(t.superelement, f"SUPERELEMENT {t.se_id},1")
+            self.assertTrue(t.title.startswith("LOOP STRUCTURE WITH SELOC"), t.title)
+        tabs = self._vector_tables(self._model("sol_101_elements", "buckling_solid_shell_bar.op2"))["OUGV1"]
+        self.assertEqual(sorted(t.analysis_code for t in tabs), [1, 8])  # statics and buckling are separate tables
+
 
 if __name__ == "__main__":
     unittest.main()
