@@ -730,5 +730,41 @@ class TestFastOP2(unittest.TestCase):
                 self.assertIn((1, 28), ogs)
 
 
+class TestFastOP2AgainstReadOp2(unittest.TestCase):
+    """FastOP2 results against the classic reader (read_op2) on the pyNastran test models."""
+
+    @staticmethod
+    def _model(*parts):
+        path = PKG_PATH.parent / "models" / Path(*parts)
+        if not path.exists():
+            raise unittest.SkipTest(f"model {path} is not available")
+        return path
+
+    @staticmethod
+    def _assert_close(test, fast, ref, what=""):
+        """rtol=1e-6 of the step maximum (the real and imaginary parts of polar data cancel)."""
+        fast = np.asarray(fast)
+        ref = np.asarray(ref)
+        test.assertEqual(fast.shape, ref.shape, what)
+        scale = max(float(np.max(np.abs(ref))) if ref.size else 0.0, 1e-30)
+        np.testing.assert_allclose(fast, ref, rtol=1e-6, atol=1e-6 * scale, err_msg=what)
+
+    def test_polar_conversion_in_double_precision_ogpfb1(self):
+        """OGPFB1 of freq_elements2 (polar, format code 3): every step equals read_op2, also the last one."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref = read_op2(path, debug=False).grid_point_forces[1]
+        with FastOP2(path) as op2:
+            tbl = op2["OGPFB1"][1]
+        self.assertEqual(tbl.data.shape, ref.data.shape)
+        for i in range(ref.data.shape[0]):
+            self._assert_close(self, tbl.data[i], ref.data[i], f"step {i}")
+        # 1 ulp of float32 per value (the polar conversion is done in float64, then rounded once)
+        for part in ("real", "imag"):
+            f = getattr(tbl.data, part).astype(np.float64)
+            r = getattr(ref.data, part).astype(np.float64)
+            tol = np.spacing(np.abs(r).astype(np.float32)).astype(np.float64)
+            self.assertTrue(bool(np.all(np.abs(f - r) <= tol)), part)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -49,9 +49,12 @@ ELEMENT_TYPE_TO_NAME: dict[int, str] = {
 
 def polar_to_cartesian(mag: np.ndarray, phase_deg: np.ndarray) -> np.ndarray:
     """Converts Nastran polar (magnitude, phase in degrees) to complex rectangular (real + 1j*imag)."""
+    mag = np.asarray(mag)
+    out_dtype = np.complex64 if mag.dtype == np.float32 else np.complex128
     with np.errstate(all="ignore"):
-        ph_rad = np.radians(phase_deg)
-        return mag * np.cos(ph_rad) + 1j * mag * np.sin(ph_rad)
+        ph_rad = np.radians(np.asarray(phase_deg, dtype=np.float64))
+        m = mag.astype(np.float64)
+        return (m * np.cos(ph_rad) + 1j * (m * np.sin(ph_rad))).astype(out_dtype)
 
 
 def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int) -> np.ndarray:
