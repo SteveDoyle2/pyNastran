@@ -847,6 +847,68 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
             np.testing.assert_array_equal(tbl.element_ids_by_step[i, :n], ref.node_element[i, :n, 1])
             self._assert_close(self, tbl.data[i, :n], ref.data[i, :n], f"step {i}")
 
+    @staticmethod
+    def _strain_energy_objects(ref_op2):
+        return [obj for name in ref_op2.get_table_types() if name.startswith("strain_energy.")
+                for obj in ref_op2.get_result(name).values()]
+
+    def _assert_strain_energy_equal(self, path, tables):
+        """Every step of every read_op2 strain energy object is found by element id in one of the FastOP2 tables."""
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            fast = [op2[t] for t in tables if t in op2]
+        objs = self._strain_energy_objects(ref_op2)
+        self.assertGreater(len(objs), 0)
+        for obj in objs:
+            ids2d = np.asarray(obj.element)
+            if ids2d.ndim == 1:
+                ids2d = np.tile(ids2d, (obj.data.shape[0], 1))
+            for i in range(obj.data.shape[0]):
+                ids = ids2d[i]
+                keep = ids != 0
+                ok = False
+                for res in fast:
+                    tbl = res.get(obj.isubcase, {}).get(obj.element_name)
+                    if tbl is None:
+                        continue
+                    pos = {e: j for j, e in enumerate(tbl.element_ids.tolist())}
+                    if not all(e in pos for e in ids[keep].tolist()):
+                        continue
+                    cols = [pos[e] for e in ids[keep].tolist()]
+                    for j in range(tbl.energy.shape[0] if tbl.energy.ndim == 2 else 1):
+                        en = tbl.energy[j] if tbl.energy.ndim == 2 else tbl.energy
+                        pe = tbl.percent[j] if tbl.percent.ndim == 2 else tbl.percent
+                        de = tbl.density[j] if tbl.density.ndim == 2 else tbl.density
+                        got = np.stack([en[cols], pe[cols], de[cols]], axis=-1)
+                        if np.allclose(got, obj.data[i][keep][:, :3], rtol=1e-6, atol=0, equal_nan=True):
+                            ok = True
+                            break
+                    if ok:
+                        break
+                self.assertTrue(ok, f"{obj.element_name} subcase {obj.isubcase} step {i} not found in {tables}")
+
+    def test_strain_energy_modes_elements(self):
+        """ONRGY1 and ONRGY2 of modes_elements (read_op2 files the ONRGY2 results under the same table name): all 105 steps."""
+        self._assert_strain_energy_equal(self._model("elements", "modes_elements.op2"), ("ONRGY1", "ONRGY2"))
+
+    def test_strain_energy_random_aux_value_rms_tri(self):
+        """The 5-word random record: the fourth value (read_op2 data column 3) is returned as `aux`."""
+        path = self._model("random", "rms_tri_oesrmx1.op2")
+        self._assert_strain_energy_equal(path, ("ONRGY1",))
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            quad = op2["ONRGY1"][1]["QUAD4"]
+        ref = ref_op2.op2_results.strain_energy.cquad4_strain_energy
+        ref = next(iter(ref.values()))
+        np.testing.assert_allclose(quad.aux.reshape(ref.data[:, :, 3].shape), ref.data[:, :, 3], rtol=1e-6)
+
+    def test_strain_energy_dmig_text_id_ab4(self):
+        """ab4: the DMIG entry keeps the text id MATK and equals read_op2."""
+        path = self._model("other", "ab4.op2")
+        self._assert_strain_energy_equal(path, ("ONRGY1",))
+        with FastOP2(path) as op2:
+            self.assertIn("MATK", op2["ONRGY1"][1]["DMIG"].element_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

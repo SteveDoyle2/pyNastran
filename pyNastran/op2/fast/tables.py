@@ -357,6 +357,8 @@ class StrainEnergyTable:
     block_index: int = 0
     design_cycle: int = 0
     se_id: int = 0
+    # Fourth value of the 5-word (random analysis) record, same shape as `energy`; read_op2 keeps it as the fourth data column.
+    aux: Optional[np.ndarray] = None
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -1186,6 +1188,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                 energy = raw_flts[:, 1].copy()
                 percent = raw_flts[:, 2].copy()
                 density = raw_flts[:, 3].copy()
+            aux = raw_flts[:, 4].copy() if (numwide >= 5 and ename != "DMIG") else None
 
             key = (subcase, ename)
             if key not in grouped:
@@ -1198,6 +1201,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                     "energy_list": [],
                     "percent_list": [],
                     "density_list": [],
+                    "aux_list": [],
                     "superelement": superelement,
                     "block_index": b_idx,
                     "design_cycle": design_cycle,
@@ -1213,6 +1217,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             grouped[key]["energy_list"].append(energy)
             grouped[key]["percent_list"].append(percent)
             grouped[key]["density_list"].append(density)
+            grouped[key]["aux_list"].append(aux)
 
     results: dict[int, dict[str, StrainEnergyTable]] = {}
     for (subcase, ename), grp in grouped.items():
@@ -1244,6 +1249,18 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             p_arr = np.stack(aligned_p, axis=0)
             d_arr = np.stack(aligned_d, axis=0)
 
+        aux_arr = None
+        a_list = grp["aux_list"]
+        if a_list and all(a is not None for a in a_list):
+            if all_same:
+                aux_arr = a_list[0] if len(a_list) == 1 else np.stack(a_list, axis=0)
+            else:
+                aligned_a = []
+                for s_eids, s_a in zip(grp["eid_list"], a_list):
+                    a_map = dict(zip(s_eids, s_a))
+                    aligned_a.append(np.array([a_map.get(eid, 0.0) for eid in full_eids], dtype=s_a.dtype))
+                aux_arr = np.stack(aligned_a, axis=0)
+
         table = StrainEnergyTable(
             subcase=subcase,
             element_name=ename,
@@ -1256,6 +1273,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             block_index=grp["block_index"],
             design_cycle=grp["design_cycle"],
             se_id=grp["se_id"],
+            aux=aux_arr,
         )
 
         if subcase not in results:
