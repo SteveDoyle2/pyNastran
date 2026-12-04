@@ -835,6 +835,18 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         """good_sine OEF1X: all 606 steps equal read_op2."""
         self._assert_steps_contained(self._model("freq_sine", "good_sine.op2"), "OEF1X")
 
+    def test_ogpfb1_ids_per_step_freq_elements2(self):
+        """OGPFB1 of freq_elements2: steps of 161 and 167 rows keep their own node and element ids (as in read_op2)."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref = read_op2(path, debug=False).grid_point_forces[1]
+        with FastOP2(path) as op2:
+            tbl = op2["OGPFB1"][1]
+        self.assertEqual(tbl.n_rows.tolist(), [161, 161, 161, 161, 167])
+        for i, n in enumerate(tbl.n_rows):
+            np.testing.assert_array_equal(tbl.node_ids_by_step[i, :n], ref.node_element[i, :n, 0])
+            np.testing.assert_array_equal(tbl.element_ids_by_step[i, :n], ref.node_element[i, :n, 1])
+            self._assert_close(self, tbl.data[i, :n], ref.data[i, :n], f"step {i}")
+
 
 if __name__ == "__main__":
     unittest.main()

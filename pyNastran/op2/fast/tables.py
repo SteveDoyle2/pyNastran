@@ -371,6 +371,12 @@ class GridPointForcesTable:
     element_ids: np.ndarray       # (N,) element IDs (or 0 for total/app-load/spc)
     data: np.ndarray              # (N_steps, N, 6) or (N, 6) [Fx, Fy, Fz, Mx, My, Mz]
     steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
+    # Per step ids and row counts: the steps of one subcase may hold different rows (e.g. a load that is only
+    # present in some frequencies). `data` is padded with zeros to the longest step; step i holds n_rows[i] rows
+    # whose ids are node_ids_by_step[i] / element_ids_by_step[i] (also zero padded). None for a single step.
+    node_ids_by_step: Optional[np.ndarray] = None      # (N_steps, N)
+    element_ids_by_step: Optional[np.ndarray] = None   # (N_steps, N)
+    n_rows: Optional[np.ndarray] = None                # (N_steps,)
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -1334,6 +1340,7 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
     for subcase, grp in grouped.items():
         steps_arr = np.array(grp["steps"])
         d_list = grp["data_list"]
+        by_step = None
         n_list = grp["node_ids_list"]
         e_list = grp["element_ids_list"]
 
@@ -1347,11 +1354,16 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
             node_ids = n_list[longest_idx]
             element_ids = e_list[longest_idx]
             aligned = []
-            for x in d_list:
+            nid_by_step = np.zeros((len(d_list), max_n), dtype=node_ids.dtype)
+            eid_by_step = np.zeros((len(d_list), max_n), dtype=element_ids.dtype)
+            for i, x in enumerate(d_list):
                 arr = np.zeros((max_n, 6), dtype=x.dtype)
                 arr[:len(x)] = x
                 aligned.append(arr)
+                nid_by_step[i, :len(x)] = n_list[i]
+                eid_by_step[i, :len(x)] = e_list[i]
             data_arr = np.stack(aligned, axis=0)
+            by_step = (nid_by_step, eid_by_step, np.array([len(x) for x in d_list]))
 
         results[subcase] = GridPointForcesTable(
             subcase=subcase,
@@ -1359,6 +1371,9 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
             element_ids=element_ids,
             data=data_arr,
             steps=steps_arr,
+            node_ids_by_step=by_step[0] if by_step else None,
+            element_ids_by_step=by_step[1] if by_step else None,
+            n_rows=by_step[2] if by_step else None,
         )
 
     return results
