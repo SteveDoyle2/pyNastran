@@ -733,6 +733,13 @@ class TestFastOP2(unittest.TestCase):
 class TestFastOP2AgainstReadOp2(unittest.TestCase):
     """FastOP2 results against the classic reader (read_op2) on the pyNastran test models."""
 
+    def setUp(self):
+        # other test modules call np.seterr(all='raise') at import; the comparisons here meet
+        # values near 1e-36, where rtol * |y| underflows harmlessly
+        errstate = np.errstate(under="ignore")
+        errstate.__enter__()
+        self.addCleanup(errstate.__exit__, None, None, None)
+
     @staticmethod
     def _model(*parts):
         path = PKG_PATH.parent / "models" / Path(*parts)
