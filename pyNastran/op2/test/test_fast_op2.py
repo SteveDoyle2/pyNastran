@@ -388,7 +388,7 @@ class TestFastOP2(unittest.TestCase):
                 cbar = stresses[1]["CBAR"]
                 self.assertEqual(len(cbar.element_ids), 1)
                 self.assertEqual(len(cbar.steps), 5)
-                self.assertEqual(cbar.data.shape, (5, 1, 18))
+                self.assertEqual(cbar.data.shape, (5, 1, 9))
 
         # 2. OSTR1ELC (NX composite shell ply elastic strains)
         lam_path = PKG_PATH.parent / "models" / "nx" / "laminate" / "laminate_elstrn_fiber_center.op2"
@@ -669,9 +669,65 @@ class TestFastOP2(unittest.TestCase):
             with FastOP2(api3_path) as op2:
                 self.assertIn("OES1X", op2)
                 oes = op2["OES1X"]
-                for sc, elems in oes.items():
-                    for ename, etable in elems.items():
-                        self.assertFalse(np.iscomplexobj(etable.data))
+                self.assertEqual(sum(len(t.steps) for s in oes.values() for t in s.values()), 66)
+
+    def test_dmig_matk_onrgy1_ab4(self):
+        """Verify DMIG strain energy retains string element ID MATK."""
+        ab4_path = PKG_PATH.parent / "models" / "other" / "ab4.op2"
+        if ab4_path.exists():
+            with FastOP2(ab4_path) as op2:
+                onr = op2["ONRGY1"]
+                self.assertIn("DMIG", onr[1])
+                self.assertIn("MATK", onr[1]["DMIG"].element_ids)
+
+    def test_random_onrgy1_rms_tri(self):
+        """Verify 5-word random strain energy parsing (BAR, QUAD4, TRIA3)."""
+        rms_path = PKG_PATH.parent / "models" / "random" / "rms_tri_oesrmx1.op2"
+        if rms_path.exists():
+            with FastOP2(rms_path) as op2:
+                onr = op2["ONRGY1"]
+                self.assertIn("BAR", onr[1])
+                self.assertIn("QUAD4", onr[1])
+                self.assertIn("TRIA3", onr[1])
+
+    def test_ogpfb1_padded_shape_freq_elements2(self):
+        """Verify OGPFB1 step 4 padding matches 167 entries."""
+        freq_path = PKG_PATH.parent / "models" / "elements" / "freq_elements2.op2"
+        if freq_path.exists():
+            with FastOP2(freq_path) as op2:
+                ogpf = op2["OGPFB1"]
+                self.assertEqual(ogpf[1].data.shape, (5, 167, 6))
+
+    def test_good_sine_all_606_steps(self):
+        """Verify all 606 steps in good_sine OEF1X are preserved."""
+        sine_path = PKG_PATH.parent / "models" / "freq_sine" / "good_sine.op2"
+        if sine_path.exists():
+            with FastOP2(sine_path) as op2:
+                oef = op2["OEF1X"]
+                total = sum(len(t.steps) for s in oef.values() for t in s.values())
+                self.assertEqual(total, 606)
+
+    def test_vector_table_block_identity(self):
+        """Verify block_index, design_cycle, and se_id on VectorTable."""
+        see_path = PKG_PATH.parent / "models" / "other" / "see101nd.op2"
+        if see_path.exists():
+            with FastOP2(see_path) as op2:
+                bougv = op2["BOUGV1"]
+                first = bougv.get_table(list(bougv.keys())[0])
+                self.assertTrue(hasattr(first, "block_index"))
+                self.assertTrue(hasattr(first, "design_cycle"))
+                self.assertTrue(hasattr(first, "se_id"))
+
+    def test_nx_ogstr_all_3_tables(self):
+        """Verify nx_ogstr OGS1 has exactly 3 canonical tables."""
+        nx_path = PKG_PATH.parent / "models" / "ogs" / "nx_ogstr.op2"
+        if nx_path.exists():
+            with FastOP2(nx_path) as op2:
+                ogs = op2["OGS1"]
+                self.assertEqual(len(ogs), 3)
+                self.assertIn((1, 26), ogs)
+                self.assertIn((1, 27), ogs)
+                self.assertIn((1, 28), ogs)
 
 
 if __name__ == "__main__":

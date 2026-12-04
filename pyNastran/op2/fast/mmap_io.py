@@ -33,6 +33,7 @@ class DataBlock:
     start: int  # Offset of first logical record
     end: int    # Offset just past closing KEY=0
     _records: Optional[list[LogicalRecord]] = field(default=None, repr=False)
+    index: int = 0
 
     @property
     def size_bytes(self) -> int:
@@ -245,7 +246,7 @@ class MmapIO:
             _, nxt = self.key(nxt)  # EOR
             end = self.skip_block(nxt)
 
-            blk = DataBlock(name, trailer, nxt, end)
+            blk = DataBlock(name, trailer, nxt, end, index=len(block_list))
             blocks[name] = blk
             block_list.append(blk)
             pos = end
