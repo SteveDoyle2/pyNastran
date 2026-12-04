@@ -41,7 +41,7 @@ ELEMENT_TYPE_TO_NAME: dict[int, str] = {
     97: "CTRIA3_COMPOSITE",
     98: "CTRIA6_COMPOSITE",
     102: "CBUSH",
-    144: "CQUAD4_BILINEAR",
+    144: "CQUAD4",
     232: "CQUADR_COMPOSITE",
     233: "CTRIAR_COMPOSITE",
 }
@@ -52,6 +52,42 @@ def polar_to_cartesian(mag: np.ndarray, phase_deg: np.ndarray) -> np.ndarray:
     with np.errstate(all="ignore"):
         ph_rad = np.radians(phase_deg)
         return mag * np.cos(ph_rad) + 1j * mag * np.sin(ph_rad)
+
+
+def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int) -> np.ndarray:
+    """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs."""
+    if format_code != 3:
+        return raw_flts
+    res = raw_flts.copy()
+    if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 102) or (etype == 34 and numwide == 17):
+        ncols = raw_flts.shape[1] - 1
+        half = ncols // 2
+        mag = raw_flts[:, 1:1 + half]
+        phase = raw_flts[:, 1 + half:1 + 2 * half]
+        c = polar_to_cartesian(mag, phase)
+        res[:, 1:1 + half] = c.real
+        res[:, 1 + half:1 + 2 * half] = c.imag
+    elif etype == 34 and numwide == 19:
+        ca = polar_to_cartesian(raw_flts[:, 1:6], raw_flts[:, 6:11])
+        cb = polar_to_cartesian(raw_flts[:, 11:15], raw_flts[:, 15:19])
+        res[:, 1:6] = ca.real
+        res[:, 6:11] = ca.imag
+        res[:, 11:15] = cb.real
+        res[:, 15:19] = cb.imag
+    elif etype == 2 and numwide == 111:
+        for s in range(10):
+            base = 1 + s * 11
+            cm = polar_to_cartesian(raw_flts[:, base + 2:base + 6], raw_flts[:, base + 6:base + 10])
+            res[:, base + 2:base + 6] = cm.real
+            res[:, base + 6:base + 10] = cm.imag
+    elif etype in (33, 74) and numwide == 15:
+        c1 = polar_to_cartesian(raw_flts[:, [2, 4, 6]], raw_flts[:, [3, 5, 7]])
+        c2 = polar_to_cartesian(raw_flts[:, [9, 11, 13]], raw_flts[:, [10, 12, 14]])
+        res[:, [2, 4, 6]] = c1.real
+        res[:, [3, 5, 7]] = c1.imag
+        res[:, [9, 11, 13]] = c2.real
+        res[:, [10, 12, 14]] = c2.imag
+    return res
 
 
 @dataclass
@@ -105,6 +141,9 @@ class VectorTable:
     grid_type: np.ndarray         # (N_nodes,) grid point type (1=GRID, 2=SPOINT, 7=EPOINT)
     data: np.ndarray              # (N_steps, N_nodes, 6) [T1, T2, T3, R1, R2, R3] (float or complex)
     superelement: str = ""
+    block_index: int = 0
+    design_cycle: int = 0
+    se_id: int = 0
 
     @property
     def dofs(self) -> np.ndarray:
@@ -216,6 +255,10 @@ class ElementTable:
     is_sort1: bool = True
     table_code: int = 1
     format_code: int = 1
+    superelement: str = ""
+    block_index: int = 0
+    design_cycle: int = 0
+    se_id: int = 0
 
     def __repr__(self) -> str:
         cols = self.data.shape[-1] if self.data.ndim > 1 else 1
@@ -256,11 +299,15 @@ class StrainEnergyTable:
     """Container for element strain energy results (ONRGY1 / ONRGY2)."""
     subcase: int
     element_name: str
-    element_ids: np.ndarray       # (N,) element IDs
+    element_ids: np.ndarray       # (N,) element IDs (int or str for DMIG)
     energy: np.ndarray            # (N_steps, N) or (N,) strain energy
     percent: np.ndarray           # (N_steps, N) or (N,) percent of total strain energy
     density: np.ndarray           # (N_steps, N) or (N,) energy density
     steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
+    superelement: str = ""
+    block_index: int = 0
+    design_cycle: int = 0
+    se_id: int = 0
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -294,6 +341,29 @@ class GridPointStressTable:
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
         return f"GridPointStressTable(subcase={self.subcase}{s_str}, nodes={len(self.node_ids)})"
+
+
+class GridPointStressDict(dict):
+    """Dictionary holding GridPointStressTable results by (subcase, table_code) with fallback lookup."""
+    def __getitem__(self, key: Any) -> Any:
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            pass
+        if isinstance(key, int):
+            for k, v in self.items():
+                if isinstance(k, tuple) and k[0] == key:
+                    return v
+        raise KeyError(key)
+
+    def __contains__(self, key: Any) -> bool:
+        if super().__contains__(key):
+            return True
+        if isinstance(key, int):
+            for k in self.keys():
+                if isinstance(k, tuple) and k[0] == key:
+                    return True
+        return False
 
 
 @dataclass
@@ -471,8 +541,9 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
 
     tables: dict[tuple, dict[str, Any]] = {}
 
-    for blk in blocks:
+    for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
+        b_idx = getattr(blk, "index", blk_idx)
         for k in range(1, len(recs) - 1, 2):
             hdr_rec = recs[k]
             data_rec = recs[k + 1]
@@ -510,13 +581,20 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                 if pos != -1:
                     superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
 
-            if analysis_code == 1:
+            se_id = 0
+            if superelement:
+                parts = superelement.replace(",", " ").split()
+                if len(parts) > 1 and parts[1].isdigit():
+                    se_id = int(parts[1])
+            design_cycle = blk_idx
+
+            if analysis_code in (2, 9):
                 step_val = float(ints[4])
-            elif analysis_code == 2:
-                step_val = float(mode_num if mode_num > 0 else ints[4])
+            elif analysis_code == 1:
+                step_val = float(ints[4])
             elif analysis_code in (5, 6, 10):
                 step_val = float(flts[4])
-            elif analysis_code in (8, 9):
+            elif analysis_code in (8,):
                 step_val = float(flts[5] if len(flts) > 5 else flts[4])
             else:
                 step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(tables)))
@@ -571,6 +649,9 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                     "grid_type": grid_type,
                     "dofs_list": [],
                     "superelement": superelement,
+                    "block_index": b_idx,
+                    "design_cycle": design_cycle,
+                    "se_id": se_id,
                 }
 
             tables[grp_key]["steps"].append(step_val)
@@ -598,6 +679,9 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             grid_type=grp["grid_type"],
             data=dofs_stack,
             superelement=grp["superelement"],
+            block_index=grp["block_index"],
+            design_cycle=grp["design_cycle"],
+            se_id=grp["se_id"],
         )
         results[grp_key] = vtab
         if grp["subcase"] not in results:
@@ -778,8 +862,9 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
     # Map: (subcase, ename) -> metadata + step data
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
 
-    for blk in blocks:
+    for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
+        b_idx = getattr(blk, "index", blk_idx)
         for k in range(1, len(recs) - 1, 2):
             hdr_rec = recs[k]
             data_rec = recs[k + 1]
@@ -805,9 +890,25 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
             ename = ELEMENT_TYPE_TO_NAME.get(etype, f"TYPE_{etype}")
 
+            superelement = ""
+            if len(hdr_data) >= 89 * w:
+                sub_bytes = hdr_data[57 * w: 89 * w]
+                pos = sub_bytes.find(b"SUPERELEMENT")
+                if pos != -1:
+                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
+
+            se_id = 0
+            if superelement:
+                parts = superelement.replace(",", " ").split()
+                if len(parts) > 1 and parts[1].isdigit():
+                    se_id = int(parts[1])
+            design_cycle = blk_idx
+
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
-            if analysis_code == 1:
+            if analysis_code in (2, 9):
+                step_val = float(ints[4])
+            elif analysis_code == 1:
                 step_val = float(ints[4])
             elif analysis_code in (5, 6, 10):
                 step_val = float(flts[4])
@@ -829,7 +930,15 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             raw_eids = raw_ints[:, 0]
             # Nastran SORT1 element headers encode element_id as eid*10 + device_code
             eids = (raw_eids // 10).copy() if is_sort1 else raw_eids.copy()
-            data_cols = raw_flts[:, 1:].copy()
+
+            conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code)
+            data_cols = conv_flts[:, 1:].copy()
+            if format_code in (2, 3):
+                if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 34, 102):
+                    ncols = data_cols.shape[1]
+                    if ncols % 2 == 0:
+                        half = ncols // 2
+                        data_cols = (data_cols[:, :half] + 1j * data_cols[:, half:]).copy()
 
             key = (subcase, ename)
             if key not in grouped:
@@ -844,6 +953,10 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                     "is_sort1": is_sort1,
                     "table_code": table_code,
                     "format_code": format_code,
+                    "superelement": superelement,
+                    "block_index": b_idx,
+                    "design_cycle": design_cycle,
+                    "se_id": se_id,
                 }
 
             grouped[key]["steps"].append(step_val)
@@ -872,6 +985,10 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             is_sort1=grp["is_sort1"],
             table_code=grp["table_code"],
             format_code=grp["format_code"],
+            superelement=grp["superelement"],
+            block_index=grp["block_index"],
+            design_cycle=grp["design_cycle"],
+            se_id=grp["se_id"],
         )
 
         if subcase not in results:
@@ -944,8 +1061,9 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
     # Group by (subcase, ename)
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
 
-    for blk in blocks:
+    for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
+        b_idx = getattr(blk, "index", blk_idx)
         for k in range(1, len(recs) - 1, 2):
             hdr_rec = recs[k]
             data_rec = recs[k + 1]
@@ -961,6 +1079,20 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             mode_num = int(ints[4])
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
+
+            superelement = ""
+            if len(hdr_data) >= 89 * w:
+                sub_bytes = hdr_data[57 * w: 89 * w]
+                pos = sub_bytes.find(b"SUPERELEMENT")
+                if pos != -1:
+                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
+
+            se_id = 0
+            if superelement:
+                parts = superelement.replace(",", " ").split()
+                if len(parts) > 1 and parts[1].isdigit():
+                    se_id = int(parts[1])
+            design_cycle = blk_idx
 
             if analysis_code in (2, 9):
                 step_val = float(mode_num)
@@ -988,11 +1120,17 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             raw_ints = np.frombuffer(dbytes, dtype=int_dtype).reshape(nentries, numwide)
             raw_flts = np.frombuffer(dbytes, dtype=flt_dtype).reshape(nentries, numwide)
 
-            raw_eids = raw_ints[:, 0]
-            eids = (raw_eids // 10).copy()
-            energy = raw_flts[:, 1].copy()
-            percent = raw_flts[:, 2].copy()
-            density = raw_flts[:, 3].copy()
+            if ename == "DMIG":
+                eids = np.array([dbytes[i * entry_size: i * entry_size + 2 * w].decode("latin1", errors="ignore").strip() for i in range(nentries)], dtype=object)
+                energy = raw_flts[:, 2].copy()
+                percent = raw_flts[:, 3].copy()
+                density = raw_flts[:, 4].copy() if numwide > 4 else np.zeros(nentries, dtype=raw_flts.dtype)
+            else:
+                raw_eids = raw_ints[:, 0]
+                eids = (raw_eids // 10).copy()
+                energy = raw_flts[:, 1].copy()
+                percent = raw_flts[:, 2].copy()
+                density = raw_flts[:, 3].copy()
 
             key = (subcase, ename)
             if key not in grouped:
@@ -1005,6 +1143,10 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                     "energy_list": [],
                     "percent_list": [],
                     "density_list": [],
+                    "superelement": superelement,
+                    "block_index": b_idx,
+                    "design_cycle": design_cycle,
+                    "se_id": se_id,
                 }
 
             for eid in eids:
@@ -1023,7 +1165,8 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
         e_list = grp["energy_list"]
         p_list = grp["percent_list"]
         d_list = grp["density_list"]
-        full_eids = np.array(grp["all_eids"], dtype=int_dtype)
+        is_dmig = (ename == "DMIG")
+        full_eids = np.array(grp["all_eids"], dtype=object if is_dmig else int_dtype)
 
         all_same = all(len(s_eids) == len(full_eids) and np.array_equal(s_eids, full_eids) for s_eids in grp["eid_list"])
         if all_same:
@@ -1054,6 +1197,10 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             percent=p_arr,
             density=d_arr,
             steps=steps_arr,
+            superelement=grp["superelement"],
+            block_index=grp["block_index"],
+            design_cycle=grp["design_cycle"],
+            se_id=grp["se_id"],
         )
 
         if subcase not in results:
@@ -1168,7 +1315,7 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
     return results
 
 
-def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[Union[int, tuple[int, int]], GridPointStressTable]:
+def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> GridPointStressDict:
     """Reads Grid Point Stress results (OGS1 / OGS2)."""
     if table_name not in op2.blocks:
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
@@ -1192,11 +1339,21 @@ def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[U
             hdr_data = op2.read_record_bytes(hdr_rec)
             ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
             flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
+            approach_code = int(ints[0])
+            device_code = approach_code % 10
+            analysis_code = (approach_code - device_code) // 10
             tCode = int(ints[1])
             table_code = tCode % 1000
             subcase = int(ints[3])
             mode_num = int(ints[4])
-            step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
+            if analysis_code in (2, 9):
+                step_val = float(mode_num)
+            elif analysis_code == 1:
+                step_val = float(ints[4])
+            elif analysis_code in (5, 6, 10):
+                step_val = float(flts[4])
+            else:
+                step_val = float(flts[4] if flts[4] != 0.0 else (mode_num if mode_num > 0 else len(grouped)))
             numwide = int(ints[9]) if len(ints) > 9 else 11
 
             dbytes = op2.read_record_bytes(data_rec)
@@ -1228,7 +1385,7 @@ def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[U
             grouped[key]["steps"].append(step_val)
             grouped[key]["data_list"].append(stress_vals)
 
-    results: dict[Union[int, tuple[int, int]], GridPointStressTable] = {}
+    results = GridPointStressDict()
     for (subcase, table_code), grp in grouped.items():
         steps_arr = np.array(grp["steps"])
         d_list = grp["data_list"]
@@ -1251,8 +1408,6 @@ def read_grid_point_stresses(op2: "FastOP2", table_name: str = "OGS1") -> dict[U
             table_code=table_code,
         )
         results[(subcase, table_code)] = tbl
-        if subcase not in results:
-            results[subcase] = tbl
 
     return results
 
@@ -1472,9 +1627,11 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "RAGCONS": read_grid_point_forces,
     "RAGEATC": read_grid_point_forces,
 
-    # Grid Point Stresses
+    # Grid Point Stresses & Strains
     "OGS1": read_grid_point_stresses,
     "OGS2": read_grid_point_stresses,
+    "OGSTR1": read_grid_point_stresses,
+    "OGSTR2": read_grid_point_stresses,
 
     # Bolt results
     "OBOLT1": read_bolt_results,

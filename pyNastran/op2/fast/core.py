@@ -21,6 +21,7 @@ from pyNastran.op2.fast.tables import (
     FailureIndices,
     GeometryCoordsTable,
     GridPointForcesTable,
+    GridPointStressDict,
     GridPointStressTable,
     GridPointWeightData,
     GridPointWeightDict,
@@ -204,8 +205,8 @@ class FastOP2:
         return name in ("OGPFB1", "OGPFB2")
 
     def is_grid_point_stresses(self, name: str) -> bool:
-        """Returns True if block `name` is a Grid Point Stress table."""
-        return name in ("OGS1", "OGS2")
+        """Returns True if block `name` is a Grid Point Stress or Strain table."""
+        return name in ("OGS1", "OGS2", "OGSTR1", "OGSTR2")
 
     def is_bolt_results(self, name: str) -> bool:
         """Returns True if block `name` is a bolt pretension table."""
