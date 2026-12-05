@@ -111,6 +111,9 @@ class LoadActions(BaseGui):
                 return
 
             # clear out old data
+            if name == 'main':
+                # the Fluent/Cart3D loaders refill this
+                gui.cfd_regions_obj.clear()
             if gui.model_type is not None:
                 clear_name = 'clear_' + gui.model_type
                 try:

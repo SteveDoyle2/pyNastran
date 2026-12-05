@@ -160,7 +160,12 @@ NASTRAN_OPTIONAL_ARRAY_KEYS = [
     'nastran_real_modes_to_include',
     'nastran_complex_modes_to_include']
 
+# what Fluent's 'Pressure' column holds (the header doesn't say):
+#  - pressure: a dimensional (gauge) pressure in units_model_in[-1]
+#  - cp: a pressure coefficient (nondimensional; no unit conversion)
+FLUENT_PRESSURE_TYPES = ('pressure', 'cp')
 OTHER_STRING_KEYS = [
+    'fluent_pressure_type',
     'units_length', 'units_force', 'units_moment',
     'units_stress', 'units_pressure',
     'units_displacement',
@@ -183,6 +188,7 @@ class OtherSettings:
     def reset_settings(self) -> None:
         self.cart3d_fluent_include: tuple[int, ...] = ()
         self.cart3d_fluent_remove: tuple[int, ...] = ()
+        self.fluent_pressure_type = 'pressure'
         self.sref = 1.0
         self.cref = 1.0
         self.bref = 1.0
@@ -203,6 +209,7 @@ class OtherSettings:
         """from preferences"""
         self.cart3d_fluent_include = out_data['cart3d_fluent_include']
         self.cart3d_fluent_remove = out_data['cart3d_fluent_remove']
+        self.fluent_pressure_type = out_data['fluent_pressure_type']
 
         self.sref = out_data['sref']
         self.cref = out_data['cref']
@@ -244,6 +251,8 @@ class OtherSettings:
                 self, settings, setting_keys, [key],
                 default=default, save=False, auto_type=str)
             setattr(self, key, value)
+        if self.fluent_pressure_type not in FLUENT_PRESSURE_TYPES:
+            self.fluent_pressure_type = 'pressure'
 
         for key in OTHER_LIST_INT_KEYS:
             default = getattr(self, key)

@@ -12,7 +12,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 from pyNastran.converters.cart3d.cart3d import (
     read_cart3d, Cart3D, get_area_centroid_normals)
-from pyNastran.converters.fluent.fluent_io import compute_cp_force_moment_coefficients
+from pyNastran.converters.fluent.fluent import compute_cp_force_moment_coefficients
 from pyNastran.converters.cart3d.cart3d_result import Cart3dGeometry
 
 from pyNastran.converters.cart3d.input_c3d_reader import read_input_c3d
@@ -145,6 +145,9 @@ class Cart3dIO:
             self.force_moment_coefficients = _cart3d_cp_force_moment(
                 gui, model, loads['Cp'])
 
+        if model_name == 'main':
+            _set_cfd_regions(gui, nodes, elements, regions, loads)
+
         if 'Mach' in loads:
             avg_mach = np.mean(loads['Mach'])
             note = ':  avg(Mach)=%g' % avg_mach
@@ -175,6 +178,8 @@ class Cart3dIO:
         gui.element_ids = element_ids
         build_map_centroidal_result(model)
         gui._finish_results_io2(model_name, form, cases)
+        if model_name == 'main':
+            gui.cfd_regions_obj.apply_settings()
 
     def _create_box(self, cart3d_filename, ID, form, cases,
                     icase: int, regions, model_name):
@@ -542,6 +547,43 @@ def _cart3d_cp_force_moment(gui, model: Cart3D, cp_nodal: np.ndarray):
         units_length_out=other_settings.units_length,
         log_info=gui.log_info)
     return out
+
+
+def _set_cfd_regions(gui, nodes: np.ndarray, elements: np.ndarray,
+                     regions: np.ndarray, loads: dict[str, np.ndarray]) -> None:
+    """
+    Stores the per-element data for the CFD Regions menu
+    (live show/hide and multi-region load summation)
+
+    Parameters
+    ----------
+    nodes : (nnodes, 3) float ndarray
+        the nodes in the GUI length units (already scaled)
+    elements : (nelements, 3) int ndarray
+        0-based node indices
+    regions : (nelements,) int ndarray
+        the region of every element
+    loads : dict[str, (nnodes,) float ndarray]
+        the nodal results; Cp/Pressure are averaged to the centroid
+
+    Notes
+    -----
+    Must be called before _fill_cart3d_results, which nan's out the
+    rho=0 nodes in-place.  Cart3D triangles are normally ordered so the
+    normals point out of the body; f = +p*A*n is then the force on the
+    fluid, so use Scale=-q in the menu for the force on the body.
+    """
+    area, centroid, normal = get_area_centroid_normals(nodes, elements)
+    pressures = {}
+    for name in ('Cp', 'Pressure'):
+        if name in loads:
+            pressures[name] = np.asarray(loads[name])[elements].mean(axis=1)
+    # Cart3D Pressure is p/(rho_inf*a_inf^2), so it's scaled by a
+    # reference pressure (rho_inf*a_inf^2 = gamma*p_inf)
+    pressure_kinds = {'Cp': 'cp', 'Pressure': 'nondimensional'}
+    gui.cfd_regions_obj.set_model(
+        regions, area, centroid, normal, pressures, model_name='main',
+        pressure_kinds={name: pressure_kinds[name] for name in pressures})
 
 
 def _node_inverse_counter(model, nnodes):
