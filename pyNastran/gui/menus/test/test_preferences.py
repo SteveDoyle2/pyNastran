@@ -1,0 +1,252 @@
+"""tests the Preferences menu (requires qtpy)"""
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from qtpy import QtGui
+
+from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
+from pyNastran.gui.main_window import MainWindow
+from pyNastran.gui.menus.preferences import preferences as preferences_module
+from pyNastran.gui.menus.preferences.preferences import (
+    PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
+from pyNastran.gui.gui_objects.settings import (
+    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS)
+
+
+def _make_gui(tmp_dir: str) -> MainWindow:
+    """a gui with default settings that doesn't write ~/pyNastranGUI.json"""
+    inputs = {
+        'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+        'geomscript': None, 'postscript': None, 'format': None,
+        'user_points': None, 'user_geom': None,
+        'user_formats_filename': os.path.join(tmp_dir, 'missing.json'),
+    }
+    gui = MainWindow(inputs)
+    gui.is_gui = False
+    gui._save_settings = mock.Mock()
+    # ignore the user's ~/pyNastranGUI.json
+    gui.settings.reset_settings(resize=False, reset_dim_max=False)
+    return gui
+
+
+def _make_window(gui: MainWindow) -> PreferencesWindow:
+    """builds the window with the same data as the Preferences menu"""
+    data = gui.preferences_obj.get_preferences_data()
+    return PreferencesWindow(data, win_parent=gui)
+
+
+class TestPreferences(UsesQApplication):
+    def setUp(self) -> None:
+        super().setUp()
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.gui = _make_gui(self.tmp_dir.name)
+
+    def tearDown(self) -> None:
+        self.tmp_dir.cleanup()
+        super().tearDown()
+
+    def test_nastran_tab(self) -> None:
+        """
+        Tests the Nastran tab (exact checks):
+         - the saved version is selected (not renamed)
+         - the saved real/complex modes are shown and round trip through Apply
+         - every checkbox toggles its own nastran_settings flag
+         - bad mode syntax fails validation
+        """
+        gui = self.gui
+        nastran_settings = gui.settings.nastran_settings
+        nastran_settings.version = 'nx'
+        nastran_settings.real_modes_to_include = [1, 2, 3, 5]
+        window = _make_window(gui)
+
+        self.assertEqual(window.nastran_version_pulldown.currentText(), 'NX')
+        items = [window.nastran_version_pulldown.itemText(i)
+                 for i in range(window.nastran_version_pulldown.count())]
+        self.assertEqual(items, NASTRAN_VERSIONS)
+        self.assertEqual(check_tuple_ints(window.nastran_real_modes_to_include_edit),
+                         ((1, 2, 3, 5), True))
+        self.assertEqual(window.nastran_complex_modes_to_include_edit.text(), '1:#')
+
+        for key in NASTRAN_CHECKBOXES:
+            attr = key.split('_', 1)[1]
+            checkbox = getattr(window, f'{key}_checkbox')
+            self.assertTrue(checkbox.isChecked(), key)
+            checkbox.click()
+            self.assertIs(getattr(nastran_settings, attr), False, key)
+            checkbox.click()
+            self.assertIs(getattr(nastran_settings, attr), True, key)
+
+        window.nastran_version_pulldown.setCurrentIndex(NASTRAN_VERSIONS.index('MSC'))
+        self.assertEqual(nastran_settings.version, 'msc')
+
+        window.nastran_complex_modes_to_include_edit.setText('2:4')
+        self.assertTrue(window.on_apply())
+        self.assertEqual(tuple(nastran_settings.complex_modes_to_include), (2, 3, 4))
+        self.assertEqual(tuple(nastran_settings.real_modes_to_include), (1, 2, 3, 5))
+
+        window.nastran_complex_modes_to_include_edit.setText('cat')
+        self.assertFalse(window.on_apply())
+
+    def test_general_tab(self) -> None:
+        """
+        Tests the General tab widgets update the settings (exact checks):
+         - the current corner text size is shown (not the default)
+         - spin boxes: font, annotation, corner text, coord scales, magnify,
+           highlight opacity/point size, picker size
+         - checkboxes: parallel projection, trackball, gradient background
+         - colors (QColorDialog is mocked to return red)
+         - coordinate tooltips are on the coordinate widgets (not the picker)
+        """
+        gui = self.gui
+        settings = gui.settings
+        settings.corner_text_size = 20
+        window = _make_window(gui)
+        self.assertEqual(window.corner_text_size_edit.value(), 20)
+
+        window.font_size_edit.setValue(FONT_SIZE + 2)
+        window.annotation_size_edit.setValue(17)
+        window.corner_text_size_edit.setValue(15)
+        window.coord_scale_edit.setValue(20.)
+        window.coord_text_scale_edit.setValue(30.)
+        window.magnify_edit.setValue(3)
+        window.highlight_opacity_edit.setValue(0.25)
+        window.highlight_point_size_edit.setValue(7.)
+        window.picker_size_edit.setValue(2.)
+        self.assertTrue(window.on_apply())
+        self.assertEqual(settings.font_size, FONT_SIZE + 2)
+        self.assertEqual(settings.annotation_size, 17)
+        self.assertEqual(settings.corner_text_size, 15)
+        self.assertAlmostEqual(settings.coord_scale, 0.20)
+        self.assertAlmostEqual(settings.coord_text_scale, 0.30)
+        self.assertEqual(settings.magnify, 3)
+        self.assertEqual(settings.highlight_opacity, 0.25)
+        self.assertEqual(settings.highlight_point_size, 7.)
+        self.assertAlmostEqual(gui.element_picker_size, 0.02)
+
+        for checkbox, attr in [(window.parallel_projection_checkbox, 'use_parallel_projection'),
+                               (window.trackball_camera_checkbox, 'is_trackball_camera'),
+                               (window.gradient_scale_checkbox, 'use_gradient_background')]:
+            is_checked = checkbox.isChecked()
+            checkbox.click()
+            self.assertEqual(getattr(settings, attr), not is_checked, attr)
+        self.assertEqual(window.background_color2_edit.isEnabled(),
+                         window.gradient_scale_checkbox.isChecked())
+
+        red = QtGui.QColor(255, 0, 0)
+        with mock.patch.object(preferences_module.QColorDialog, 'getColor', return_value=red):
+            window.on_background_color()
+            window.on_highlight_color()
+            window.on_corner_text_color()
+            window.on_caero_color()
+        self.assertEqual(tuple(settings.background_color), (1., 0., 0.))
+        self.assertEqual(tuple(settings.highlight_color), (1., 0., 0.))
+        self.assertEqual(tuple(settings.corner_text_color), (1., 0., 0.))
+        self.assertEqual(tuple(settings.nastran_settings.caero_color), (1., 0., 0.))
+
+        self.assertIn('coordinate system size', window.coord_scale_edit.toolTip())
+        self.assertIn('text size', window.coord_text_scale_edit.toolTip())
+        self.assertEqual(window.picker_size_edit.toolTip(), 'Sets the picker tolerance')
+
+    def test_other_tab_validation(self) -> None:
+        """
+        Tests the Other tab (exact checks):
+         - sref/cref/bref/xyz_ref apply
+         - sref <= 0 or a blank xref fails validation without raising
+         - the length units pulldown updates the labels and settings
+        """
+        gui = self.gui
+        other_settings = gui.settings.other_settings
+        window = _make_window(gui)
+
+        window.sref_edit.setText('2.5')
+        window.xref_edit.setText('1.5')
+        self.assertTrue(window.on_apply())
+        self.assertEqual(other_settings.sref, 2.5)
+        self.assertEqual(list(other_settings.xyz_ref), [1.5, 0., 0.])
+
+        window.sref_edit.setText('0.0')
+        self.assertFalse(window.on_apply())
+        window.sref_edit.setText('2.5')
+        window.xref_edit.setText('')
+        self.assertFalse(window.on_apply())
+        window.xref_edit.setText('0.')
+        self.assertTrue(window.on_apply())
+
+        window.length_pulldown.setCurrentIndex(window.length_pulldown.findText('mm'))
+        self.assertEqual(other_settings.units_length, 'mm')
+        self.assertIn('(mm)', window.cref_label.text())
+
+    def test_reset_defaults(self) -> None:
+        """
+        Tests Reset Defaults (exact checks):
+         - font, magnify, highlight opacity, nastran flags/version/modes/colors reset
+         - edge visibility/color and min/max visibility (not on the menu) are kept
+        """
+        gui = self.gui
+        settings = gui.settings
+        window = _make_window(gui)
+
+        window.font_size_edit.setValue(FONT_SIZE + 3)
+        window.magnify_edit.setValue(MAGNIFY + 1)
+        window.highlight_opacity_edit.setValue(0.1)
+        window.nastran_displacement_checkbox.click()
+        window.nastran_version_pulldown.setCurrentIndex(2)
+        window.nastran_real_modes_to_include_edit.setText('1:4')
+        settings.nastran_settings.caero_color = (1., 0., 0.)
+        self.assertTrue(window.on_apply())
+
+        gui.on_set_edge_visibility(False, render=False)
+        gui.on_set_edge_color(False, render=False)
+        settings.is_min_visible = False
+        settings.is_max_visible = False
+
+        window.on_reset_defaults()
+        settings = gui.settings
+        nastran_settings = settings.nastran_settings
+        self.assertEqual(settings.font_size, FONT_SIZE)
+        self.assertEqual(window.font_size_edit.value(), FONT_SIZE)
+        self.assertEqual(settings.magnify, MAGNIFY)
+        self.assertEqual(window.highlight_opacity_edit.value(), HIGHLIGHT_OPACITY)
+        self.assertTrue(nastran_settings.displacement)
+        self.assertEqual(nastran_settings.version, 'Guess')
+        self.assertEqual(window.nastran_version_pulldown.currentText(), 'Guess')
+        self.assertIsNone(nastran_settings.real_modes_to_include)
+        self.assertEqual(tuple(nastran_settings.caero_color), tuple(CAERO_COLOR))
+
+        self.assertFalse(settings.is_edges_visible)
+        self.assertFalse(settings.is_edges_black)
+        self.assertFalse(settings.is_min_visible)
+        self.assertFalse(settings.is_max_visible)
+
+    def test_preferences_object(self) -> None:
+        """
+        Tests PreferencesObject.set_preferences_menu (exec_ is mocked):
+         - the window is created once and reused
+         - Cancel closes it
+        """
+        gui = self.gui
+        prefs = gui.preferences_obj
+        with mock.patch.object(PreferencesWindow, 'exec_'):
+            prefs.set_preferences_menu()
+            window = prefs._preferences_window
+            self.assertTrue(prefs._preferences_window_shown)
+            prefs.set_preferences_menu()
+            self.assertIs(prefs._preferences_window, window)
+        window.on_cancel()
+        self.assertTrue(window.out_data['close'])
+
+    def test_modes_to_str(self) -> None:
+        """Tests modes_to_str round trips through check_tuple_ints (exact)"""
+        self.assertEqual(modes_to_str(None), '1:#')
+        self.assertEqual(modes_to_str(()), '1:#')
+        window = _make_window(self.gui)
+        edit = window.nastran_real_modes_to_include_edit
+        for modes in [(1,), (1, 2, 3, 5), (2, 4, 6, 7, 8, 9, 10, 20)]:
+            edit.setText(modes_to_str(modes))
+            self.assertEqual(check_tuple_ints(edit), (modes, True), edit.text())
+
+
+if __name__ == '__main__':  # pragma: no cover
+    unittest.main()
