@@ -5,7 +5,7 @@ import unittest
 
 import pyNastran
 from pyNastran.git_version import (
-    next_version, format_version, get_git_version, is_git_checkout)
+    next_version, format_version, get_git_version, is_git_checkout, FALLBACK_VERSION)
 
 PKG_DIR = os.path.dirname(os.path.abspath(pyNastran.__file__))
 
@@ -16,8 +16,10 @@ class TestGitVersion(unittest.TestCase):
         Tests the version rule (exact string matches; no tolerances):
          - next_version bumps the last number of a release or pre-release tag
          - format_version: on the tag -> the tag; past it -> next.dev<date>+g<hash>
+         - dirty: '+dirty' on the tag, '.dirty' appended to the local part past it
          - versions sort per PEP 440 (dev < pre-release < release)
          - bad tags raise ValueError
+         - FALLBACK_VERSION is N.N.N.dev0 with N >= 1 (never 0.x)
          - in a git checkout, pyNastran.__version__ is the git version
         """
         cases = [
@@ -38,12 +40,20 @@ class TestGitVersion(unittest.TestCase):
                          '1.5.0a2.dev20261203+g090967c2d')
         self.assertEqual(format_version('v1.4.1', 1698, '090967c2d', '2026-12-03'),
                          '1.4.2.dev20261203+g090967c2d')
+        self.assertEqual(format_version('v1.5.0a1', 0, '090967c2d', '2026-12-03', dirty=True),
+                         '1.5.0a1+dirty')
+        self.assertEqual(format_version('v1.5.0a1', 3, '090967c2d', '2026-12-03', dirty=True),
+                         '1.5.0a2.dev20261203+g090967c2d.dirty')
 
         for bad_tag in ['v.1.2.0', 'release', 'v1.5.0.post1', 'v1.5.0a']:
             with self.assertRaises(ValueError, msg=bad_tag):
                 next_version(bad_tag)
             with self.assertRaises(ValueError, msg=bad_tag):
                 format_version(bad_tag, 0, '090967c2d', '2026-12-03')
+
+        # the fallback (no tag / not installed) is a real-looking dev version,
+        # never 0.x, and parses in the GUI's version check
+        self.assertRegex(FALLBACK_VERSION, r'^[1-9]\d*\.\d+\.\d+\.dev0$')
 
         # PEP 440 ordering without the packaging module:
         # 1.5.0a1 < 1.5.0a2.dev < 1.5.0a2 < 1.5.0
@@ -56,7 +66,8 @@ class TestGitVersion(unittest.TestCase):
                 self.assertEqual(pyNastran.__version__, version)
                 self.assertRegex(date, r'^\d{4}-\d{2}-\d{2}$')
                 self.assertTrue(
-                    re.fullmatch(r'\d+(\.\d+)*((a|b|rc)\d+)?(\.dev\d{8}\+g[0-9a-f]+)?', version),
+                    re.fullmatch(r'\d+(\.\d+)*((a|b|rc)\d+)?'
+                                 r'(\.dev\d{8}\+g[0-9a-f]+(\.dirty)?|\+dirty)?', version),
                     msg=version)
 
 

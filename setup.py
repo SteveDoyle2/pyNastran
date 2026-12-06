@@ -6,6 +6,7 @@ The version rule lives in pyNastran/git_version.py, so the wheel version
 matches ``pyNastran.__version__`` in a checkout:
  - HEAD on tag v1.5.0a1 -> 1.5.0a1
  - commits past the tag -> 1.5.0a2.dev20261210+g1a2b3c4d5
+ - uncommitted changes  -> 1.5.0a1+dirty, 1.5.0a2.dev20261210+g1a2b3c4d5.dirty
 
 Notes
 -----
@@ -19,7 +20,8 @@ wouldn't match ``pyNastran.__version__``.
 Without git (a wheel built from an sdist), setuptools_scm still calls the
 schemes, with the tag/distance/node/date it saved in the sdist's
 pyNastran.egg-info/scm_version.json; the same rule is applied to those.
-Its node_date is today (UTC) when the sdist was built from a dirty tree.
+Its node_date is today (UTC) when the sdist was built from a dirty tree, so
+a wheel built from a dirty sdist can have a later .dev<date> than the sdist.
 """
 import os
 import importlib.util
@@ -36,7 +38,7 @@ GIT_VERSION, GIT_DATE = git_version.get_git_version(ROOT)
 
 def _full_version(scm_version) -> str:
     """
-    '1.5.0a1' or '1.5.0a2.dev20261210+g1a2b3c4d5'
+    '1.5.0a1' or '1.5.0a2.dev20261210+g1a2b3c4d5' (plus dirty markers)
 
     Without a version tag (shallow clone, or an sdist without git data), this
     is git_version.FALLBACK_VERSION (e.g., '1.5.0.dev0'), not setuptools_scm's
@@ -57,7 +59,8 @@ def _full_version(scm_version) -> str:
     try:
         return git_version.format_version(
             tag, scm_version.distance,
-            (scm_version.node or 'g')[1:10], f'{scm_version.node_date:%Y-%m-%d}')
+            (scm_version.node or 'g')[1:10], f'{scm_version.node_date:%Y-%m-%d}',
+            dirty=scm_version.dirty)
     except ValueError:
         # the tag isn't a version (e.g., 'v.1.2.0')
         return git_version.FALLBACK_VERSION

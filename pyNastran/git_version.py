@@ -9,6 +9,8 @@ Version scheme:
  - HEAD is on a tag     : the tag without the 'v' (v1.5.0a1 -> 1.5.0a1)
  - commits past the tag : <next version>.dev<commit date YYYYMMDD>+g<hash>
                           (1.5.0a1 + commits -> 1.5.0a2.dev20261210+g1a2b3c4d5)
+ - uncommitted changes  : '+dirty' or '.dirty' is added to the local part
+                          (1.5.0a1+dirty, 1.5.0a2.dev20261210+g1a2b3c4d5.dirty)
 
 Notes
 -----
@@ -22,7 +24,12 @@ asked, so depend on one with 'pyNastran>=1.5.0.dev0' (or 'pip install --pre').
 Two commits on the same day share the same ``.dev<date>``; only the local
 ``+g<hash>`` part tells them apart.
 
-A dirty working tree is ignored (HEAD's commit sets the version).
+"Dirty" means a tracked file anywhere in the repository (not just
+pyNastran/; e.g., README.md) has an uncommitted change, staged or not
+(``git describe --dirty``).  Untracked (new, never added) files don't count.
+Committed changes aren't dirty; they move HEAD, which changes the version
+(commits past the tag and the hash).  A dirty build can't claim to be a
+release, and PyPI rejects local versions (``+...``), so it can't be uploaded.
 """
 from __future__ import annotations
 import os
@@ -31,6 +38,11 @@ import subprocess
 
 # git describe pattern; matches setuptools_scm's default tag filter
 TAG_PATTERN = '*[0-9]*'
+
+# Used when git can't give a version (a shallow clone without tags, or a copy
+# that's neither a git checkout nor pip-installed).
+# TODO: bump after each final release (1.5.0 released -> '1.6.0.dev0')
+FALLBACK_VERSION = '1.5.0.dev0'
 
 _TAG_RE = re.compile(r'v?(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?')
 
@@ -66,7 +78,8 @@ def next_version(tag: str) -> str:
     return '.'.join(parts)
 
 
-def format_version(tag: str, distance: int, ghash: str, date: str) -> str:
+def format_version(tag: str, distance: int, ghash: str, date: str,
+                   dirty: bool = False) -> str:
     """
     Formats the version from git describe-style data.
 
@@ -80,16 +93,21 @@ def format_version(tag: str, distance: int, ghash: str, date: str) -> str:
         short commit hash of HEAD, without the 'g' (e.g., '090967c2d')
     date : str
         commit date of HEAD as 'YYYY-MM-DD'
+    dirty : bool; default=False
+        tracked files have uncommitted changes
 
     Returns
     -------
     version : str
-        '1.5.0a1' (on the tag) or '1.5.0a2.dev20261210+g090967c2d'
+        clean: '1.5.0a1' (on the tag) or '1.5.0a2.dev20261210+g090967c2d'
+        dirty: '1.5.0a1+dirty' or '1.5.0a2.dev20261210+g090967c2d.dirty'
     """
     if distance == 0:
         _ = next_version(tag)  # validates the tag
-        return tag.lstrip('v')
-    return f'{next_version(tag)}.dev{date.replace("-", "")}+g{ghash}'
+        version = tag.lstrip('v')
+        return f'{version}+dirty' if dirty else version
+    version = f'{next_version(tag)}.dev{date.replace("-", "")}+g{ghash}'
+    return f'{version}.dirty' if dirty else version
 
 
 def get_git_version(repo_dir: str) -> tuple[str, str]:
@@ -112,22 +130,38 @@ def get_git_version(repo_dir: str) -> tuple[str, str]:
     -----
     A shallow clone without tags (e.g., actions/checkout without
     ``fetch-depth: 0``) has no tag to describe, so this returns ('', '').
-    """
-    try:
-        describe = subprocess.check_output(
-            ['git', 'describe', '--tags', '--long', '--match', TAG_PATTERN],
-            cwd=repo_dir, stderr=subprocess.DEVNULL).decode('utf-8').strip()
-        date = subprocess.check_output(
-            ['git', 'log', '-1', '--format=%cs'],  # 2026-11-21
-            cwd=repo_dir, stderr=subprocess.DEVNULL).decode('utf-8').strip()
-    except (OSError, subprocess.CalledProcessError):
-        # git isn't installed, this isn't a checkout, or there are no tags
-        return '', ''
 
-    # v1.4.1-1698-g090967c2d; tags may contain '-', so split from the right
+    ``--dirty`` makes git check the working tree for changes; it added ~90 ms
+    on the pyNastran checkout (Windows, 2026-12-06), vs ~400 ms just to start
+    each git process.
+    """
+    commands = [
+        ['git', 'describe', '--tags', '--long', '--dirty', '--match', TAG_PATTERN],
+        ['git', 'log', '-1', '--format=%cs'],  # 2026-11-21
+    ]
+    try:
+        # run both at once: starting a git process can take ~0.4 s on Windows
+        # (e.g., antivirus), which is most of the time
+        procs = [subprocess.Popen(command, cwd=repo_dir, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL)
+                 for command in commands]
+    except OSError:
+        # git isn't installed
+        return '', ''
+    outputs = [proc.communicate()[0].decode('utf-8').strip() for proc in procs]
+    if any(proc.returncode for proc in procs):
+        # this isn't a checkout, or there are no tags
+        return '', ''
+    describe, date = outputs
+
+    # v1.4.1-1698-g090967c2d or v1.4.1-1698-g090967c2d-dirty;
+    # tags may contain '-', so split from the right
+    dirty = describe.endswith('-dirty')
+    if dirty:
+        describe = describe[:-len('-dirty')]
     tag, distance, ghash = describe.rsplit('-', 2)
     try:
-        version = format_version(tag, int(distance), ghash[1:], date)
+        version = format_version(tag, int(distance), ghash[1:], date, dirty=dirty)
     except ValueError:
         # the nearest tag isn't a version (e.g., 'v.1.2.0')
         return '', ''
