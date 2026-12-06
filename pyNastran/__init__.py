@@ -5,18 +5,18 @@ is_installed = False
 import os
 import sys
 
-# Version (PEP 440) comes from git; there's nothing to edit for a release.
+# Version (PEP 440) comes from git; no more editing for releases
 # See pyNastran/git_version.py for the rules:
 #   HEAD on tag v1.5.0a1 -> 1.5.0a1             (date = commit date)
 #   commits past the tag -> 1.5.0a2.dev20261210+g1a2b3c4d5
-# A release is just a git tag (e.g., GitHub "Publish release" with tag
+# A release is a git tag (e.g., GitHub "Publish release" with tag
 # v1.5.0a1); the same rule sets the wheel version in setup.py.
 #
 # Where __version__ comes from:
 #   pyInstaller exe -> the frozen version.py written by dev/*.spec
 #   git checkout    -> git describe (the tag and commits since it)
 #   pip install     -> pyNastran/_version.py, written by setuptools_scm
-#   neither         -> '0.0.0.dev0' (e.g., a GitHub source zip)
+#   neither or no tag (shallow clone) -> git_version.FALLBACK_VERSION (1.5.0.dev0)
 
 if is_pynastrangui_exe or is_installed:
     # pyInstaller / 'setup.py install' write a frozen version.py
@@ -32,32 +32,41 @@ else:
         """Version and release date (YYYY-MM-DD) written by setuptools_scm.
 
         Returns ('', '') when pyNastran wasn't installed by pip.
+
+        Notes
+        -----
+        importlib.metadata.version('pyNastran') isn't used: it looks up the
+        name, so it can return a *different* install's version (e.g., a stale
+        editable install), while _version.py is inside this package.
         """
         try:
             from pyNastran._version import __version__ as version, __release_date__
         except ImportError:
-            # not installed, or installed by an older build without a date
-            from importlib.metadata import version as _version, PackageNotFoundError
-            try:
-                return _version('pyNastran'), ''
-            except PackageNotFoundError:
-                return '', ''
+            # not pip-installed (setup.py writes _version.py)
+            return '', ''
         return version, __release_date__
 
     def _get_version() -> tuple[str, str]:
-        """Returns __version__ and its date (YYYY-MM-DD or '')"""
-        from pyNastran.git_version import get_git_version, is_git_checkout
+        """Returns __version__ and its date (YYYY-MM-DD or '')
+
+        Notes
+        -----
+        Without a git tag or pip install, returns
+        git_version.FALLBACK_VERSION (e.g., '1.5.0.dev0') and no date.
+        """
+        from pyNastran.git_version import get_git_version, is_git_checkout, FALLBACK_VERSION
         pkg_dir = os.path.dirname(os.path.abspath(__file__))
-        # git first: an editable install leaves a stale _version.py behind
-        version, date = get_git_version(pkg_dir) if is_git_checkout(pkg_dir) else ('', '')
-        if not version:
+        if is_git_checkout(pkg_dir):
+            # git only: an editable install leaves a stale _version.py behind
+            version, date = get_git_version(pkg_dir)
+        else:
             version, date = _installed_version()
         if not version:
-            version = '0.0.0.dev0'
+            version, date = FALLBACK_VERSION, ''
         return version, date
 
     __version__, _date = _get_version()
-    if _date:
+    if len(_date) == 10 and _date[4] == _date[7] == '-':  # YYYY-MM-DD
         year, month, day = _date.split('-')
         month, day = month.lstrip('0'), day.lstrip('0')
         months = (
@@ -72,7 +81,7 @@ __author__ = 'Steven Doyle'
 __email__ = 'mesheb82@gmail.com'
 __desc__ = 'Nastran BDF/F06/OP2/OP4 File reader/editor/writer/viewer'
 __license__ = 'BSD-3'
-__copyright__ = f'Copyright {__license__}; 2011-2025'
+__copyright__ = f'Copyright {__license__}; 2011-2026'
 __pyside_copyright__ = 'Copyright LGPLv3 - pySide'
 __pyqt_copyright__ = 'Copyright GPLv3 - PyQt'
 __website__ = 'https://github.com/SteveDoyle2/pyNastran'

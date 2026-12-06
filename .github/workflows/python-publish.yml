@@ -45,6 +45,8 @@ jobs:
       with:
         # all history and tags; the version comes from the nearest tag
         fetch-depth: 0
+        # history without old file contents (fastest); see main.yml
+        filter: blob:none
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -63,8 +65,8 @@ jobs:
       env:
         TAG: ${{ github.event.release.tag_name }}
       run: |
-        # v1.5.0a1 -> pyNastran-1.5.0a1-py3-none-any.whl
-        ls "dist/pyNastran-${TAG#v}-py3-none-any.whl"
+        # v1.5.0a1 -> pynastran-1.5.0a1-py3-none-any.whl
+        ls "dist/pynastran-${TAG#v}-py3-none-any.whl"
     - name: Publish
       if: github.event_name == 'release'
       uses: pypa/gh-action-pypi-publish@release/v1

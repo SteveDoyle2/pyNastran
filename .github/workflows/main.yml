@@ -50,6 +50,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # all history and tags: the version comes from the nearest git tag
+          # (pyNastran/git_version.py); a shallow clone has no tags, so the
+          # version would be setuptools_scm's placeholder 0.1.dev1
+          fetch-depth: 0
+          # history without old file contents (69 MB vs 159 MB). Timed against a
+          # full clone and tree:0 (2026-12-06); blob:none was the fastest, and
+          # tree:0 also shortens the version's hash (7 vs 9 characters).
+          # Old file contents (git log -p, git diff <old>, git blame) are
+          # downloaded on demand, which is slow; remove this if a step needs them.
+          filter: blob:none
 
       - uses: actions/setup-python@v7
         with:
