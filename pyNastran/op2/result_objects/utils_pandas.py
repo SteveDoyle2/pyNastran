@@ -301,8 +301,11 @@ def build_pandas_transient_element_node(self: ScalarObject,
         eid_nid_item = []
         neid = len(element_node[0])
         for eid in element_node:
-            eidi = np.vstack([eid]*nheaders)
-            eid_nid_item.append(eidi.ravel())
+            # the rows of A are ordered as:
+            #   for each element/node/layer:
+            #       for each header
+            # so each element/node/layer value is repeated nheaders times
+            eid_nid_item.append(np.repeat(np.asarray(eid), nheaders))
         if 1:
             all_headers = headers * nelements
             # print(all_headers)
