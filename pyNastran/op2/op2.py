@@ -1707,9 +1707,23 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     assert isinstance(load_geometry, bool), load_geometry
     assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
 
-    if fast:
+    if fast or mode == 'fast':
         from pyNastran.op2.fast_op2 import FastOP2
-        return FastOP2(op2_filename)
+        return FastOP2(op2_filename, subcases=subcases,
+                       include_results=include_results,
+                       exclude_results=exclude_results,
+                       load_geometry=load_geometry)
+
+    if mode == 'auto':
+        try:
+            from pyNastran.op2.fast_op2 import FastOP2
+            return FastOP2(op2_filename, subcases=subcases,
+                           include_results=include_results,
+                           exclude_results=exclude_results,
+                           load_geometry=load_geometry)
+        except Exception as e:
+            if log is not None:
+                log.info(f"FastOP2 bypassed, falling back to legacy OP2 reader: {e}")
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom

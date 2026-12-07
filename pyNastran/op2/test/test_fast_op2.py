@@ -729,6 +729,55 @@ class TestFastOP2(unittest.TestCase):
                 self.assertIn((1, 27), ogs)
                 self.assertIn((1, 28), ogs)
 
+    def test_semantic_properties_and_op2_results(self):
+        """Verify semantic pyNastran API properties and op2_results proxy on FastOP2."""
+        elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
+        if elem_path.exists():
+            with FastOP2(elem_path) as op2:
+                disp = op2.displacements[1]
+                self.assertEqual(disp.translations.shape, (1, 42, 3))
+                self.assertEqual(disp.rotations.shape, (1, 42, 3))
+                self.assertEqual(disp.node_gridtype.shape, (42, 2))
+
+                stress = op2.op2_results.stress.cquad4_stress[1]
+                self.assertGreater(len(stress.element), 0)
+
+                force = op2.op2_results.force.cbar_force[1]
+                self.assertGreater(len(force.element), 0)
+
+                energy = op2.op2_results.strain_energy.cquad4_strain_energy[1]
+                self.assertGreater(len(energy.element_ids), 0)
+
+    def test_standalone_geometry_nodes_elements(self):
+        """Verify standalone node and element reading from BGPDT and GEOM2."""
+        elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
+        if elem_path.exists():
+            with FastOP2(elem_path) as op2:
+                self.assertEqual(len(op2.nodes), 42)
+                self.assertEqual(len(op2.node_ids), 42)
+                self.assertEqual(op2.xyz.shape, (42, 3))
+                self.assertIn(1, op2.nodes)
+
+                self.assertGreater(len(op2.elements), 0)
+                self.assertIn(6, op2.elements)
+                elem6 = op2.elements[6]
+                self.assertEqual(elem6.element_name, "CQUAD4")
+                self.assertEqual(len(elem6.node_ids), 4)
+
+    def test_read_op2_auto_fallback(self):
+        """Verify read_op2 mode='auto' and fast=True compatibility integration."""
+        elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
+        if elem_path.exists():
+            m1 = read_op2(elem_path, fast=True)
+            self.assertIsInstance(m1, FastOP2)
+            self.assertIn(1, m1.displacements)
+            m1.close()
+
+            m2 = read_op2(elem_path, mode="auto")
+            self.assertIsInstance(m2, FastOP2)
+            self.assertIn(1, m2.displacements)
+            m2.close()
+
 
 if __name__ == "__main__":
     unittest.main()

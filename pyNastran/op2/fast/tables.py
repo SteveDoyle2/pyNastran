@@ -152,6 +152,30 @@ class VectorTable:
             return self.data[0]
         return self.data
 
+    @property
+    def translations(self) -> np.ndarray:
+        """Returns translational DOFs [T1, T2, T3]."""
+        return self.data[..., :3]
+
+    @property
+    def rotations(self) -> np.ndarray:
+        """Returns rotational DOFs [R1, R2, R3]."""
+        return self.data[..., 3:]
+
+    @property
+    def node_gridtype(self) -> np.ndarray:
+        """Returns (nnodes, 2) array of [node_id, grid_type] matching legacy pyNastran."""
+        return np.column_stack([self.node_ids, self.grid_type])
+
+    def build_dataframe(self):
+        """Builds a pandas DataFrame from nodal vector data."""
+        import pandas as pd
+        cols = ["T1", "T2", "T3", "R1", "R2", "R3"]
+        if len(self.steps) == 1:
+            return pd.DataFrame(self.dofs, index=self.node_ids, columns=cols)
+        idx = pd.MultiIndex.from_product([self.steps, self.node_ids], names=["Step", "NodeID"])
+        return pd.DataFrame(self.data.reshape(-1, 6), index=idx, columns=cols)
+
     def __iter__(self):
         """Allows unpacking: node_ids, dofs = vector_table."""
         return iter((self.node_ids, self.dofs))
@@ -259,6 +283,21 @@ class ElementTable:
     block_index: int = 0
     design_cycle: int = 0
     se_id: int = 0
+
+    @property
+    def element(self) -> np.ndarray:
+        """Returns element IDs array matching legacy pyNastran attribute."""
+        return self.element_ids
+
+    def build_dataframe(self):
+        """Builds a pandas DataFrame from element table data."""
+        import pandas as pd
+        cols = [f"col_{i}" for i in range(self.data.shape[-1])]
+        if len(self.steps) == 1:
+            arr = self.data if self.data.ndim == 2 else self.data[0]
+            return pd.DataFrame(arr, index=self.element_ids, columns=cols)
+        idx = pd.MultiIndex.from_product([self.steps, self.element_ids], names=["Step", "ElementID"])
+        return pd.DataFrame(self.data.reshape(-1, self.data.shape[-1]), index=idx, columns=cols)
 
     def __repr__(self) -> str:
         cols = self.data.shape[-1] if self.data.ndim > 1 else 1

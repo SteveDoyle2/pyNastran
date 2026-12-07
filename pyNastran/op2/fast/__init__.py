@@ -1,5 +1,7 @@
 """pyNastran fast OP2 memory-mapped reader package."""
+from pyNastran.op2.fast.compat import FastOP2Results
 from pyNastran.op2.fast.core import FastOP2
+from pyNastran.op2.fast.geom import ElementTopology, read_elements, read_nodes
 from pyNastran.op2.fast.mmap_io import DataBlock, FastOP2Error, LogicalRecord
 from pyNastran.op2.fast.tables import (
     BoltResultsTable,
@@ -21,9 +23,13 @@ from pyNastran.op2.fast.tables import (
 
 __all__ = [
     "FastOP2",
+    "FastOP2Results",
     "FastOP2Error",
     "DataBlock",
     "LogicalRecord",
+    "ElementTopology",
+    "read_nodes",
+    "read_elements",
     "Eigenvalues",
     "ComplexEigenvalues",
     "VectorTable",

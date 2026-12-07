@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Iterator, Optional, Union
 
 import numpy as np
 
+from pyNastran.op2.fast.compat import FastOP2Results
 from pyNastran.op2.fast.descriptions import format_bytes, format_summary, get_block_info
+from pyNastran.op2.fast.geom import ElementTopology, read_elements, read_nodes
 from pyNastran.op2.fast.matrix import is_matrix, read_matrix, to_pyNastran_matrix
 from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
@@ -55,10 +57,29 @@ class FastOP2:
         Path to the binary OP2 file.
     """
 
-    def __init__(self, path: Union[str, Path, os.PathLike]):
+    def __init__(self, path: Union[str, Path, os.PathLike],
+                 subcases: Optional[Union[int, list[int], set[int]]] = None,
+                 include_results: Optional[list[str]] = None,
+                 exclude_results: Optional[list[str]] = None,
+                 load_geometry: bool = False):
         self.path = Path(path)
         if not self.path.exists():
             raise FileNotFoundError(f"OP2 file not found: {self.path}")
+
+        if isinstance(subcases, int):
+            self.subcases: Optional[set[int]] = {subcases}
+        elif subcases is not None:
+            self.subcases = set(subcases)
+        else:
+            self.subcases = None
+
+        self.include_results = set(include_results) if include_results else None
+        self.exclude_results = set(exclude_results) if exclude_results else None
+        self.load_geometry = load_geometry
+
+        self._nodes_cache: Optional[dict[int, np.ndarray]] = None
+        self._elements_cache: Optional[dict[int, ElementTopology]] = None
+        self._op2_results_proxy: Optional[FastOP2Results] = None
 
         self._fh: Optional[BinaryIO] = open(self.path, "rb")
         try:
@@ -307,3 +328,131 @@ class FastOP2:
     def summary(self) -> str:
         """Generates a formatted summary table of all data blocks in the OP2 file."""
         return format_summary(self)
+
+    # ------------------------------------------------------------------ pyNastran Semantic API
+    @property
+    def op2_results(self) -> FastOP2Results:
+        """Namespace mirroring model.op2_results in legacy pyNastran."""
+        if self._op2_results_proxy is None:
+            self._op2_results_proxy = FastOP2Results(self)
+        return self._op2_results_proxy
+
+    @property
+    def displacements(self) -> dict[int, VectorTable]:
+        """Returns nodal displacement vectors (table_code=1, non-thermal)."""
+        return self._get_vector_category(table_code=1, is_thermal=False)
+
+    @property
+    def velocities(self) -> dict[int, VectorTable]:
+        """Returns nodal velocity vectors (table_code=10)."""
+        return self._get_vector_category(table_code=10, is_thermal=False)
+
+    @property
+    def accelerations(self) -> dict[int, VectorTable]:
+        """Returns nodal acceleration vectors (table_code=11)."""
+        return self._get_vector_category(table_code=11, is_thermal=False)
+
+    @property
+    def eigenvectors(self) -> dict[int, VectorTable]:
+        """Returns real/complex eigenvector mode shapes (table_code=7)."""
+        return self._get_vector_category(table_code=7, is_thermal=False)
+
+    @property
+    def temperatures(self) -> dict[int, VectorTable]:
+        """Returns nodal temperatures (thermal=True)."""
+        return self._get_vector_category(is_thermal=True)
+
+    @property
+    def spc_forces(self) -> dict[int, VectorTable]:
+        """Returns single point constraint (SPC) forces."""
+        for tbl in ("OQG1", "OQGV1"):
+            if tbl in self:
+                return self.read_displacements(tbl)
+        return VectorDict()
+
+    @property
+    def mpc_forces(self) -> dict[int, VectorTable]:
+        """Returns multi-point constraint (MPC) forces."""
+        for tbl in ("OQMG1", "OQMG2"):
+            if tbl in self:
+                return self.read_displacements(tbl)
+        return VectorDict()
+
+    @property
+    def eigenvalues(self) -> dict[str, Union[Eigenvalues, ComplexEigenvalues]]:
+        """Returns real or complex eigenvalues dictionary."""
+        results: dict[str, Union[Eigenvalues, ComplexEigenvalues]] = {}
+        for tbl in ("LAMA", "BLAMA", "CLAMA"):
+            if tbl in self:
+                eig = self.read_eigenvalues(tbl)
+                key = eig.title if eig.title else tbl
+                results[key] = eig
+        return results
+
+    @property
+    def grid_point_forces(self) -> dict[int, GridPointForcesTable]:
+        """Returns Grid Point Force Balance (OGPFB1) results."""
+        if "OGPFB1" in self:
+            return self.read_grid_point_forces("OGPFB1")
+        return {}
+
+    @property
+    def grid_point_weight(self) -> Union[GridPointWeightData, GridPointWeightDict]:
+        """Returns Grid Point Weight Generator (OGPWG) results."""
+        if "OGPWG" in self:
+            return self.read_grid_point_weight("OGPWG")
+        return GridPointWeightDict()
+
+    @property
+    def matrices(self) -> dict[str, Any]:
+        """Returns dictionary of all GINO column-string matrices present in the file."""
+        mats = {}
+        for b in self.block_list:
+            if self.is_matrix(b.name):
+                mats[b.name] = self.to_pyNastran_matrix(b.name)
+        return mats
+
+    @property
+    def nodes(self) -> dict[int, np.ndarray]:
+        """Returns dictionary of grid point coordinates {node_id: np.array([x, y, z])}."""
+        if self._nodes_cache is None:
+            self._nodes_cache = read_nodes(self)
+        return self._nodes_cache
+
+    @property
+    def elements(self) -> dict[int, ElementTopology]:
+        """Returns dictionary of element topologies {element_id: ElementTopology}."""
+        if self._elements_cache is None:
+            self._elements_cache = read_elements(self)
+        return self._elements_cache
+
+    @property
+    def node_ids(self) -> np.ndarray:
+        """Returns array of all node IDs present in the model."""
+        coords = self._get_primary_coords()
+        return coords.node_ids if coords is not None else np.array([], dtype=np.int32)
+
+    @property
+    def xyz(self) -> np.ndarray:
+        """Returns (N, 3) array of all node coordinates."""
+        coords = self._get_primary_coords()
+        return coords.xyz if coords is not None else np.empty((0, 3), dtype=np.float32)
+
+    def _get_primary_coords(self) -> Optional[GeometryCoordsTable]:
+        for tbl in ("BGPDT", "BGPDTS", "GPDT", "GPDTS"):
+            if tbl in self:
+                return self.read_geometry_coords(tbl)
+        return None
+
+    def _get_vector_category(self, table_code: Optional[int] = None, is_thermal: Optional[bool] = None) -> dict[int, VectorTable]:
+        res = VectorDict()
+        for tbl in ("OUGV1", "BOUGV1", "OUG1", "OUGV2", "OPHIG", "BOPHIG"):
+            if tbl in self:
+                all_vtabs = self.read_displacements(tbl)
+                for k, vtab in all_vtabs.items():
+                    if table_code is not None and vtab.table_code != table_code:
+                        continue
+                    if is_thermal is not None and vtab.is_thermal != is_thermal:
+                        continue
+                    res[k] = vtab
+        return res
