@@ -1,22 +1,19 @@
-# TODO: open items found while bumping a downstream pin to 17147687
+# TODO: open items after 2d24e152
 
-Checked by a downstream OP2 -> JSON converter against 139 OP2 files and `read_op2` / `read_op2_geom`. The restored helpers and the
-R1TABRG / HISADD decoders work (model_200: 5 responses, 54 cycles, objective 359.34 and design variables (0, -0.3822, 1.6906) in
-cycle 1 agree with the f06). Still open:
+Checked by a downstream OP2 -> JSON converter (139 OP2 files, against `read_op2` / `read_op2_geom`). Fixed and confirmed on 2d24e152:
+DBCOPT (model_200 54x3, first row as in the f06; NX topology files 22x576 and 21x64), DESCYC (cycle number), PCOMP split from pshell,
+node ids and positions, all element types; compat facade runs without errors. Still open:
 
-## SOL 200 tables
-- [x] `DBCOPT` decodes empty: 0 design variables on model_200 and on the NX topology files, although DBCOPT holds 3 design variables
-      there; the record lengths differ from what the decoder expects.
-- [x] `DESCYC` decodes empty on the same files (same symptom).
+## Results
+- [ ] `OESVM1` / `OESVM1C` in elements/freq_elements2.op2 still differ from `read_op2` ("different" at step 4): 44 and 104 values
+      present in `read_op2` are missing in FastOP2.
 
-## Geometry reader (`geom.py`)
-- [x] `pshell` returns PCOMP property ids (6, 7 on modes_elements.op2) as `ShellProperty`, plus an id 9 with garbled fields.
-- [x] Node ids differ from `read_op2_geom` on modes_elements.op2 (34-38 where pyNastran has 60-64); positions with cp=0 match.
-      Id mapping or decoding difference - not investigated.
-- [x] Fewer element types than `read_op2_geom` (20 vs 46 elements on modes_elements.op2); fewer coordinate systems and properties.
+## Geometry reader
+- [ ] Node lists: where `read_op2_geom` keeps a `None` placeholder for a missing midside or second node, FastOP2 drops the entry, so
+      node positions inside the element's list shift (4 elements on modes_elements.op2). Keeping a placeholder (e.g. 0) would keep
+      positions aligned with the element's node order.
+- [ ] `pcomp` also lists pid 9 on modes_elements.op2, which `read_op2_geom` drops (it flags bad fields for that property) - check
+      whether pid 9 is a real PCOMP or a decoding artefact.
 
-## Results (old, still open)
-- [x] `OESVM1` / `OESVM1C` in elements/freq_elements2.op2: 44 and 104 values present in `read_op2` are missing in FastOP2.
-
-## Not tested downstream
-- compat facade: `spc_forces`, `mpc_forces`, `eigenvalues`, `grid_point_forces`
+## Not compared yet
+- compat facade values (`spc_forces`, `mpc_forces`, `eigenvalues`, `grid_point_forces`) against `read_op2`.
