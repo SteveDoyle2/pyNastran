@@ -1406,7 +1406,7 @@ def _read_stress_responses(i: int, lines: list[str],
             raise RuntimeError(key)
         stress_response2[key] = values2.tolist()
 
-    print(f'stress_response[subcase={subcase_id}] = {stress_response2}')
+    # print(f'stress_response[subcase={subcase_id}] = {stress_response2}')
     return i, line, lines2, stress_response2
 
 
@@ -1715,8 +1715,8 @@ def _read_design_variables(i: int, lines: list[str],
             optimization_result.design_vars['x'].append(x)
             optimization_result.design_vars['xu'].append(xu)
             if internal_id == 1:
-                print(f'design_cycle={design_cycle} idesign={idesign} x={x} xi={xi} xl={xl} xu={xu}')
-                print(f'design_vars={optimization_result.design_vars}')
+                log.debug(f'design_cycle={design_cycle} idesign={idesign} x={x} xi={xi} xl={xl} xu={xu}')
+                log.debug(f'design_vars={optimization_result.design_vars}')
             #print()
             #if internal_id > 100:
                 #print(design_vars)
@@ -2175,13 +2175,13 @@ def plot_sol_200_from_results(all_results: list[OptimizationResult],
     if len(desvars_x_list):
         desvars_x_list2 = [x for x in desvars_xi_list if len(x)]
         desvars = np.vstack(desvars_x_list2)
-        print(desvars.shape)
-        print(desvars[:, :8])
+        # print(desvars.shape)
+        # print(desvars[:, :8])
         dv_max = desvars.max(axis=0)  # len=1309
         dv_min = desvars.min(axis=0)  # len=1309
         dmin_max = dv_max - dv_min
-        print(desvars[:, 0])
-        print(np.abs(dmin_max).max())
+        # print(desvars[:, 0])
+        # print(np.abs(dmin_max).max())
 
     #desvar_id = all_results[0].design_vars['desvar_id']
     #print(desvar_id)
@@ -2211,7 +2211,7 @@ def plot_sol_200_from_results(all_results: list[OptimizationResult],
         fig.savefig(png_filename)
     if show:  # pragma: no cover
         plt.show()
-    print(all_results[-1])
+    # print(all_results[-1])
     return all_results
 
 

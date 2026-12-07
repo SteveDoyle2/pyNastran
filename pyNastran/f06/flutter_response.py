@@ -1863,7 +1863,7 @@ class FlutterResponse:
         ix, xlabel, xunit = self._plot_type_to_ix_xlabel(plot_type)
         ix = self.ieas
         xvalues = self.results[0, :, ix]
-        print(f'zimmerman imodes={imodes}')
+        # print(f'zimmerman imodes={imodes}')
 
         # lines/points like the other flutter plots, so the legend shows
         # the line and symbol (F: 1st symbol, Fs: 2nd symbol)
@@ -1878,7 +1878,7 @@ class FlutterResponse:
                 #     continue
                 Fi, Fsi = self.calculate_zimmerman(imodei, jmodei)
                 # print(axes)
-                print((i, j), (int(jmodei), int(jmodei)), f'shape={axes.shape}')
+                # print((i, j), (int(jmodei), int(jmodei)), f'shape={axes.shape}')
                 ax = axes[i, j]
                 ax.plot(xvalues, Fi, label=f'F({modei}, {modej})',
                         marker=symbols[0], linestyle=linestyle, markevery=markevery)

@@ -116,10 +116,9 @@ def load_f06_op2(f06_filename: PathLike,
         log.error(f'Invalid file type; {f06_filename}')
         return model, responses
 
-    print('responses = ', responses)
+    log.debug(f'responses = {responses}')
     for response in responses.values():
         response.convert_units(out_units_dict)
-    print('sucess')
     return model, responses
 
 def get_noline_nopoints(show_lines: bool,
