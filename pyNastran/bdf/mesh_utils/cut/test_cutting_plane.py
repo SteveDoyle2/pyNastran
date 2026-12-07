@@ -11,8 +11,10 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     IS_MATPLOTLIB = False
 
+from pyNastran import IS_CI
+
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 if IS_MATPLOTLIB:
     matplotlib.use(matplotlib_backend)

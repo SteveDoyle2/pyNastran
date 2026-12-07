@@ -4,8 +4,10 @@ import unittest
 import numpy as np
 from cpylog import SimpleLogger
 
+from pyNastran import IS_CI
+
 # quiet on CI; show warnings when running locally
-LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 np.set_printoptions(suppress=True, precision=3)
 
 import pyNastran

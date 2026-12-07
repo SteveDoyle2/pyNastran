@@ -106,8 +106,7 @@ def run_nastran(bdf_filename: PathLike,
         else:
             print(msg2)
 
-    # run Nastran in out_directory with cwd, so the working 
-    directory never changes
+    # run Nastran in out_directory with cwd, so the working directory never changes
     return_code = None
     if run and (not os.path.exists(op2_filename) or run_if_op2_exists):
         return_code = subprocess.call(call_args, cwd=out_directory)
