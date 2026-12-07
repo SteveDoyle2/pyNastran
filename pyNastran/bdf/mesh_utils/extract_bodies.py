@@ -8,8 +8,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-import scipy.sparse as sp
-from scipy.sparse.csgraph import connected_components
 
 from pyNastran.bdf.bdf import BDF, read_bdf
 if TYPE_CHECKING:  # pragma: no cover
@@ -239,10 +237,71 @@ def _get_components(model: BDF,
         icol = np.hstack(cols)
     else:
         irow = icol = np.zeros(0, dtype='int64')
-    data = np.ones(len(irow), dtype='int8')
-    graph = sp.coo_matrix((data, (irow, icol)), shape=(nnodes, nnodes))
-    unused_ncomponents, labels = connected_components(graph, directed=False)
+    labels = _connected_components(nnodes, irow, icol)
     return nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes
+
+
+def _connected_components(nnodes: int, irow: np.ndarray,
+                          icol: np.ndarray) -> np.ndarray:
+    """
+    Labels the connected components of an undirected graph.
+
+    Parameters
+    ----------
+    nnodes : int
+        the number of nodes in the graph
+    irow, icol : (nedges, ) int ndarray
+        the node indices at the two ends of each edge
+
+    Returns
+    -------
+    labels : (nnodes, ) int ndarray
+        the component of each node, numbered 0 to ncomponents-1
+        in order of each component's lowest node index
+
+    Notes
+    -----
+    Uses scipy.sparse.csgraph when scipy is installed. Without scipy
+    (the minimal install), it falls back to numpy min-label propagation
+    with pointer jumping, which gives the same labels.
+    """
+    try:
+        # imported here, not at module level, so BDF/test_bdf still import
+        # in the minimal no-scipy install
+        import scipy.sparse as sp
+        from scipy.sparse.csgraph import connected_components
+    except ImportError:
+        sp = None
+
+    if sp is not None:
+        data = np.ones(len(irow), dtype='int8')
+        graph = sp.coo_matrix((data, (irow, icol)), shape=(nnodes, nnodes))
+        unused_ncomponents, labels = connected_components(graph, directed=False)
+        return labels
+    return _connected_components_numpy(nnodes, irow, icol)
+
+
+def _connected_components_numpy(nnodes: int, irow: np.ndarray,
+                                icol: np.ndarray) -> np.ndarray:
+    """numpy-only version of ``_connected_components`` (same arguments/labels)"""
+    # every node points at the lowest node index it is known to connect to
+    # (always <= itself); repeat until no edge lowers either end
+    parent = np.arange(nnodes)
+    while True:
+        old_parent = parent.copy()
+        lowest = np.minimum(parent[irow], parent[icol])
+        np.minimum.at(parent, irow, lowest)
+        np.minimum.at(parent, icol, lowest)
+        # pointer jumping: follow the chain to its root
+        while True:
+            grandparent = parent[parent]
+            if np.array_equal(grandparent, parent):
+                break
+            parent = grandparent
+        if np.array_equal(parent, old_parent):
+            break
+    unused_roots, labels = np.unique(parent, return_inverse=True)
+    return labels
 
 
 def _nids_to_inodes(node_ids: list[int | None],
