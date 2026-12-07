@@ -11,6 +11,9 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     IS_MATPLOTLIB = False
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 if IS_MATPLOTLIB:
     matplotlib.use(matplotlib_backend)
 
@@ -34,7 +37,7 @@ class TestCuttingPlane(unittest.TestCase):
     """various cutting plane tests"""
     def test_cut_plate(self):
         """mode 10 is a sine wave"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         dirname = MODEL_PATH / 'plate_py'
         bdf_filename = dirname / 'plate_py.dat'
         op2_filename = dirname / 'plate_py.op2'
@@ -80,7 +83,7 @@ class TestCuttingPlane(unittest.TestCase):
 
     def test_cut_plate_eids(self):
         """recover element ids"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = MODEL_PATH / 'plate_py' / 'plate_py.dat'
         model = read_bdf(bdf_filename, log=log)
         nnodes = len(model.nodes)
@@ -333,7 +336,7 @@ class TestCuttingPlane(unittest.TestCase):
 
 def _cut_shell_model_quads():
     """helper method"""
-    log = SimpleLogger(level='error')
+    log = SimpleLogger(level=LOG_LEVEL)
     pid = 10
     mid1 = 100
     model = BDF(log=log)

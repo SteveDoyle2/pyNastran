@@ -8,6 +8,10 @@ from pyNastran.bdf.cards.bdf_tables import (
     TABDMP1, #TABLES1, TABLEST, TABRND1, TABRNDG,
 )
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 class TestTables(unittest.TestCase):
 
@@ -71,7 +75,7 @@ class TestTables(unittest.TestCase):
         assert np.allclose(y6, y6_expected), f't={time} y6={y6} y6_expected={y6_expected}'
 
     def test_tabrndg(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         tid = 101
         #1 : von Karman
@@ -86,7 +90,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model, run_convert=False, run_quality=False, run_remove_unused=False)
 
     def test_tables1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         tid = 101
         #1 : von Karman
@@ -108,7 +112,7 @@ class TestTables(unittest.TestCase):
             run_save_load_hdf5=False)
 
     def test_tabdmp1_01(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = ['TABDMP1,100,,,,,,,,+',
                  '+,1e-3,.02,200.,.02,ENDT',]
@@ -162,7 +166,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model, run_convert=False, run_quality=False, run_remove_unused=False)
 
     def test_tabled1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLED1, 32',
@@ -190,7 +194,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model, run_convert=False, run_quality=False, run_remove_unused=False)
 
     def test_tabled2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLED2, 15, -10.5',
@@ -220,7 +224,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model, run_convert=False, run_quality=False, run_remove_unused=False)
 
     def test_tabled3(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLED3, 62, 126.9, 30.0',
@@ -247,7 +251,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model, run_convert=False, run_quality=False, run_remove_unused=False)
 
     def test_tabled4(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLED4, 28, 0.0, 1.0, 0.0, 100.',
@@ -292,7 +296,7 @@ class TestTables(unittest.TestCase):
 
 
     def test_tableh1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLEH1, 32',
@@ -315,7 +319,7 @@ class TestTables(unittest.TestCase):
         save_load_deck(model)
 
     def test_tablem1(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLEM1, 32',
@@ -339,7 +343,7 @@ class TestTables(unittest.TestCase):
         #assert np.allclose(interp, [5.5]), interp
 
     def test_tablem2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLEM2, 15, -10.5',
@@ -370,7 +374,7 @@ class TestTables(unittest.TestCase):
         #assert np.allclose(interp, [5.5]), interp
 
     def test_tablem3(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLEM3, 62, 126.9, 30.0',
@@ -403,7 +407,7 @@ class TestTables(unittest.TestCase):
         #assert np.allclose(interp, [5.5]), interp
 
     def test_tablem4(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'TABLEM4, 28, 0.0, 1.0, 0.0, 100.',

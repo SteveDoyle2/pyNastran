@@ -8,6 +8,10 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, transform_inertia)
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 #from pyNastran.op2.op2 import OP2, read_op2
 
 
@@ -20,7 +24,7 @@ class TestMassElements(unittest.TestCase):
     """
     def test_conm1(self):
         """tests a CONM1"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         mass_matrix = np.zeros((6, 6), dtype='float32')
 
@@ -151,7 +155,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_conm2(self):
         """tests a conm2"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         nid = 10
         eid = 20
@@ -223,7 +227,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_cmass1(self):
         """tests a CMASS1, PMASS, CMASS2, DDVAL"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid = 1
         pid = 2
@@ -275,7 +279,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_mass_3_4(self):
         """tests a CMASS3, PMASS, CMASS4"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid = 1
         pid = 2
@@ -317,7 +321,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_cmass4(self):
         """CMASS4"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid1 = 101
         eid2 = 102
@@ -343,7 +347,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_pmass(self):
         """CMASS1/PMASS"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         eid1 = 101
         mass1 = 1.0
@@ -369,7 +373,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_nsm(self):
         """tests the NSM card"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         sid = 1
         nsmi = 0.1
@@ -388,7 +392,7 @@ class TestMassElements(unittest.TestCase):
 
     def test_nsm1(self):
         """tests the NSM1 card"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log)
         sid = 1
         #Type = 'PSHELL'
@@ -418,7 +422,7 @@ class TestMassElements(unittest.TestCase):
           of its axes for both the offset and the inertia, so the results
           match a CORD2R with the same axes
         """
-        log = get_logger(level='error')
+        log = get_logger(level=LOG_LEVEL)
 
         # remark 5: point masses at (1,1,0) and (-1,-1,0); sum(m*x*y) = 2
         points = BDF(log=log)

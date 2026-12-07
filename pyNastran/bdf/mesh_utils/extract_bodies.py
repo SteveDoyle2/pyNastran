@@ -1,199 +1,309 @@
 """
 defines:
-  - extract_bodies(bdf_filename)
+  - extract_bodies(bdf_filename, mpc_id=0)
+  - get_free_node_ids(bdf_filename, mpc_id=0)
 
 """
-from collections import defaultdict
-import numpy as np
-from pyNastran.bdf.bdf import BDF, read_bdf, print_card_16
+from __future__ import annotations
+from typing import TYPE_CHECKING
 
-def extract_bodies(bdf_filename, mpc_id=0):
+import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
+
+from pyNastran.bdf.bdf import BDF, read_bdf
+if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.bdf.cards.elements.rigid import RSSCON
+
+
+def extract_bodies(bdf_filename: str | BDF,
+                   mpc_id: int | None=0) -> dict[int, list[np.ndarray]]:
     """
-    Finds the isolated bodies
+    Finds the isolated bodies (connected components) of a model.
+
+    Used to find the extent of a model and verify there aren't
+    unconnected pieces (a model with more than 1 body has a mechanism
+    unless each body is constrained).
 
     Parameters
     ----------
     bdf_filename : str/BDF
         str : the path the the *.bdf file
-        BDF : a BDF() boject
-    mpc_id : int; default=0
-        0 : consider all MPCs
-        >0 : use this MPC set
-        not supported
+        BDF : a BDF() object
+    mpc_id : int | None; default=0
+        None : ignore MPCs
+        0 : consider all MPC sets
+        >0 : use this MPC/MPCADD set
+
+    Returns
+    -------
+    body_eids : dict[int, list[np.ndarray, np.ndarray]]
+        ibody : [element_ids, rigid_element_ids]
+        element_ids : (nelements, ) int64 ndarray
+            sorted ids from model.elements in this body
+        rigid_element_ids : (nrigid, ) int64 ndarray
+            sorted ids from model.rigid_elements in this body
+        Bodies are sorted by number of nodes (largest first), so body 0
+        is the main structure.  Returns {} for an empty model.
 
     Considers:
      - elements
-     - rigid_elements
+     - rigid_elements (RBAR, RBAR1, RBE1, RBE2, RBE3, RROD, RSPLINE, RSSCON)
+     - MPC / MPCADD (connect bodies, but aren't returned)
+     - GRID, SPOINT, EPOINT
 
     Doesn't consider:
-      - elements_mass
-      - MPC
-      - MPCADD
-      - DMIx
+      - masses (a CONM2 on a node with no elements is a free node;
+        see ``get_free_node_ids``)
+      - DMIG/DMIx
+      - plotels
 
-    Doesn't support:
-      - xref
-      - duplicate element ids
-      - large values
+    Notes
+    -----
+    Nodes that are not attached to any element/rigid element/MPC
+    (free nodes) are not a body.  Use ``get_free_node_ids`` to find them.
+
+    An RSSCON with type=ELEM is only considered if both the shell and
+    solid element are in model.elements.
+
+    Node ids referenced by an element that aren't a GRID/SPOINT/EPOINT
+    (e.g., implicit SPOINTs on a CELAS3, GRIDB, or a missing GRID) are
+    added to the graph and a warning is logged.
+
+    Elements whose node ids require cross-referencing (e.g., CFAST with
+    the PROP/ELEM option) are skipped with a warning when the model
+    isn't cross-referenced.
 
     """
-    if isinstance(bdf_filename, BDF):
-        model = bdf_filename
-    else:
-        model = read_bdf(bdf_filename, xref=False)
-
-    debug = False
-    nnodes = len(model.nodes)
-    nspoints = 0
-    nepoints = 0
-    if model.spoints:
-        nspoints = len(model.spoints)
-    if model.epoints:
-        nepoints = len(model.epoints)
-    npoints = nnodes + nspoints + nepoints
-    nelements = len(model.elements) + len(model.rigid_elements) + len(model.masses)
-    if npoints == 0 or nelements == 0:
+    model = _get_model(bdf_filename)
+    unused_nid_to_inode, labels, elem_inodes, rigid_inodes, unused_mpc_inodes = (
+        _get_components(model, mpc_id))
+    if labels is None:
         return {}
 
-    nid_to_eid_map = defaultdict(list)
-    eid_to_nid_map = defaultdict(list)
-    for eid, elem in model.elements.items():
-        if debug:  # pragma: no cover
-            print(print_card_16(elem.repr_fields()))
-        node_ids = elem.node_ids
-        eid_to_nid_map[eid] = node_ids
-        for nid in node_ids:
-            if nid is None:
-                continue
-            nid_to_eid_map[nid].append(eid)
+    # MPCs merge bodies, but nodes only connected by MPCs (no elements)
+    # aren't a body
+    body_elems: dict[int, list[int]] = {}
+    body_rigids: dict[int, list[int]] = {}
+    for eid, inodes in elem_inodes.items():
+        body_elems.setdefault(labels[inodes[0]], []).append(eid)
+    for eid, inodes in rigid_inodes.items():
+        body_rigids.setdefault(labels[inodes[0]], []).append(eid)
 
-    rigid_offset = 0
-    if len(model.elements):
-        rigid_offset = max(model.elements)
-    for eid, elem in model.rigid_elements.items():
-        if debug:  # pragma: no cover
-            print(print_card_16(elem.repr_fields()))
-        eid += rigid_offset
-        assert eid not in model.elements, 'eid=%s cannot be used twice' % eid
-        #node_ids = elem.node_ids
-        node_ids = elem.independent_nodes + elem.dependent_nodes
-        eid_to_nid_map[eid] = node_ids
-        for nid in node_ids:
-            if nid is None:
-                raise RuntimeError(elem)
-            nid_to_eid_map[nid].append(eid)
-    #mpc_offset = rigid_offset + max(model.rigid_elements)
+    used_labels = set(body_elems) | set(body_rigids)
+    nnodes_per_label = np.bincount(labels)
+    # largest body first; tie-break on label for determinism
+    sorted_labels = sorted(used_labels,
+                           key=lambda label: (-nnodes_per_label[label], label))
 
-    if len(nid_to_eid_map) == 0:
-        raise RuntimeError(model.get_bdf_stats())
-        #return {}
-
-    nids_used = set()
-    eids_used = set()
-    ibody = 0
-    keys = list(nid_to_eid_map.keys())
-    all_nids_to_check = set(keys)
-    key0 = keys[0]
-    nids_to_check = {key0}
-    if debug:  # pragma: no cover
-        print('all_nids_to_check= ', all_nids_to_check)
-    body_eids = {ibody : set()}
-    nbodies_max = 3
-    while all_nids_to_check:
-        if debug:  # pragma: no cover
-            print(all_nids_to_check)
-        while nids_to_check:
-            #if len(nids_to_check) < 10:
-                #print('nids_to_check =', nids_to_check)
-            nid = nids_to_check.pop()
-            if debug:  # pragma: no cover
-                print('nid = ', nid)
-                print('all_nids_to_check =', all_nids_to_check)
-            if nid not in all_nids_to_check:
-                msg = 'nids_to_check = %s' % nids_to_check
-                raise RuntimeError(msg)
-            if debug:  # pragma: no cover
-                print('nids_used         =', nids_used)
-                print('all_nids_to_check =', all_nids_to_check)
-
-            nids_used.add(nid)
-            if debug:  # pragma: no cover
-                print('  adding nid=%s' % nid)
-            all_nids_to_check.remove(nid)
-            if debug:  # pragma: no cover
-                print('  nids_used         =', nids_used)
-                print('  all_nids_to_check =', all_nids_to_check)
-
-            eids = nid_to_eid_map[nid]
-            if debug:  # pragma: no cover
-                print('  eids = %s' % eids)
-            for eidi in eids:
-                if eidi in eids_used:
-                    continue
-                eids_used.add(eidi)
-                try:
-                    elem = model.elements[eidi]
-                except KeyError:
-                    elem = model.rigid_elements[eidi - rigid_offset]
-                if debug:  # pragma: no cover
-                    print(print_card_16(elem.repr_fields()))
-                    print('adding eidi=%s' % eidi)
-                body_eids[ibody].add(eidi)
-                nidsi = eid_to_nid_map[eidi]
-                for nidi in nidsi:
-                    if nidi not in nids_used:
-                        nids_to_check.add(nidi)
-                        if debug:  # pragma: no cover
-                            print('  adding nid=%s' % nidi)
-                del nidsi # , elem
-            if debug:  # pragma: no cover
-                print('next eid\n')
-                print('---------------------------')
-            del nid, eids
-
-        if len(body_eids[ibody]) == 0:
-            return body_eids
-            # unused node
-            #try:
-                #nid = nids_to_check.pop()
-            #except KeyError:
-                #break
-            #continue
-            #msg = 'cannot find a new body...nbodies=%s\nelements:' % ibody
-            #for nid, eids in sorted(nid_to_eid_map.items()):
-                #msg += '  nid=%r eids=%s\n' % (nid, eids)
-                #for eid in eids:
-                    #try:
-                        #elem = model.elements[eid]
-                    #except KeyError:
-                        #elem = model.rigid_elements[eid - rigid_offset]
-                    #msg += print_card_16(elem.repr_fields())
-
-                    #msg += 'eid=%s used=%s\n\n' % (eid, eid in eids_used)
-                #msg += '----------------\n'
-            #msg += ''
-            #raise RuntimeError(msg + model.get_bdf_stats())
-        ibody += 1
-        if ibody > nbodies_max:
-            raise RuntimeError('Too many bodies...\n' + model.get_bdf_stats())
-        body_eids[ibody] = set()
-        #print('--------------------------------------')
-    if len(body_eids[ibody]) == 0:
-        del body_eids[ibody]
-
-    body_eids2 = {}
-    for ibody, body in sorted(body_eids.items()):
-        abody = np.unique(np.array(list(body), dtype='int64'))
-        ielem = np.where(abody <= rigid_offset)
-        irigid = np.where(abody > rigid_offset)
-        #ielem = np.asarray(ielem, dtype='int32')
-        #ielem = np.asarray(ielem, dtype='int32')
-        body_eids2[ibody] = [
-            np.asarray(abody[ielem], dtype='int32'),
-            np.asarray(abody[irigid], dtype='int32')
+    body_eids = {}
+    for ibody, label in enumerate(sorted_labels):
+        body_eids[ibody] = [
+            np.array(sorted(body_elems.get(label, [])), dtype='int64'),
+            np.array(sorted(body_rigids.get(label, [])), dtype='int64'),
         ]
-    #print('body_eids = %s' % body_eids2)
-    nbodies = len(body_eids2)
+
+    nbodies = len(body_eids)
     if nbodies > 1:
-        print('nbodies = %i' % nbodies)
-    return body_eids2
+        model.log.warning(f'nbodies = {nbodies}')
+    return body_eids
+
+
+def get_free_node_ids(bdf_filename: str | BDF,
+                      mpc_id: int | None=0) -> np.ndarray:
+    """
+    Gets the GRID/SPOINT/EPOINT ids that aren't connected to an
+    element, rigid element, or MPC.
+
+    Parameters
+    ----------
+    bdf_filename : str/BDF
+        str : the path the the *.bdf file
+        BDF : a BDF() object
+    mpc_id : int | None; default=0
+        see ``extract_bodies``
+
+    Returns
+    -------
+    free_nids : (nfree, ) int ndarray
+        the sorted free node ids
+
+    Notes
+    -----
+    Masses (e.g., CONM2) don't connect anything, so a node with only
+    a mass on it is free.
+
+    """
+    model = _get_model(bdf_filename)
+    nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes = (
+        _get_components(model, mpc_id))
+    all_nids = np.array(list(nid_to_inode), dtype='int64')
+    if labels is None:
+        return np.unique(all_nids)
+
+    # a node referenced by any element (including a 1-noded CELAS1 to
+    # ground), rigid element, or MPC isn't free
+    connected = np.zeros(len(all_nids), dtype='bool')
+    for inodes in elem_inodes.values():
+        connected[inodes] = True
+    for inodes in rigid_inodes.values():
+        connected[inodes] = True
+    for inodes in mpc_inodes:
+        connected[inodes] = True
+    return np.sort(all_nids[~connected])
+
+
+def _get_model(bdf_filename: str | BDF) -> BDF:
+    """loads the model if necessary"""
+    if isinstance(bdf_filename, BDF):
+        return bdf_filename
+    return read_bdf(bdf_filename, xref=False)
+
+
+def _get_components(model: BDF,
+                    mpc_id: int | None,
+                    ) -> tuple[dict[int, int], np.ndarray | None,
+                               dict[int, np.ndarray], dict[int, np.ndarray],
+                               list[np.ndarray]]:
+    """
+    Builds the node graph and finds the connected components
+
+    Returns
+    -------
+    nid_to_inode : dict[int, int]
+        node id -> graph index
+    labels : (nnodes, ) int ndarray | None
+        the component label for each node; None if there are no nodes
+    elem_inodes : dict[int, (n, ) int ndarray]
+        element id -> graph indices of the element's nodes
+    rigid_inodes : dict[int, (n, ) int ndarray]
+        rigid element id -> graph indices of the rigid element's nodes
+    mpc_inodes : list[(n, ) int ndarray]
+        graph indices of each MPC equation's nodes
+
+    """
+    nids = list(model.nodes)
+    if model.spoints:
+        nids.extend(model.spoints)
+    if model.epoints:
+        nids.extend(model.epoints)
+    nid_to_inode = {nid: inode for inode, nid in enumerate(nids)}
+
+    missing_nids: set[int] = set()
+    elem_inodes = {}
+    for eid, elem in model.elements.items():
+        try:
+            node_ids = elem.node_ids
+        except (RuntimeError, AttributeError, NotImplementedError) as error:
+            # some elements (e.g., CFAST with PROP/ELEM) can only find
+            # their nodes when cross-referenced
+            model.log.warning(f'skipping {elem.type} eid={eid}: '
+                              f'node_ids not available ({error})')
+            continue
+        inodes = _nids_to_inodes(node_ids, nid_to_inode, missing_nids)
+        if len(inodes):
+            elem_inodes[eid] = inodes
+
+    rigid_inodes = {}
+    for eid, elem in model.rigid_elements.items():
+        if elem.type == 'RSSCON':
+            node_ids = _rsscon_node_ids(model, elem)
+        else:
+            node_ids = elem.independent_nodes + elem.dependent_nodes
+        inodes = _nids_to_inodes(node_ids, nid_to_inode, missing_nids)
+        if len(inodes):
+            rigid_inodes[eid] = inodes
+
+    mpc_inodes = _get_mpc_inodes(model, mpc_id, nid_to_inode, missing_nids)
+    if missing_nids:
+        model.log.warning(
+            f'{len(missing_nids)} node ids are referenced, but are not a '
+            f'GRID/SPOINT/EPOINT (e.g., implicit SPOINTs); '
+            f'nids={sorted(missing_nids)[:20]}')
+
+    nnodes = len(nid_to_inode)
+    if nnodes == 0:
+        return nid_to_inode, None, elem_inodes, rigid_inodes, mpc_inodes
+
+    # star graph: connect every node of an element to its first node
+    rows = []
+    cols = []
+    groups = (list(elem_inodes.values()) + list(rigid_inodes.values()) +
+              mpc_inodes)
+    for inodes in groups:
+        if len(inodes) > 1:
+            rows.append(np.full(len(inodes) - 1, inodes[0]))
+            cols.append(inodes[1:])
+    if rows:
+        irow = np.hstack(rows)
+        icol = np.hstack(cols)
+    else:
+        irow = icol = np.zeros(0, dtype='int64')
+    data = np.ones(len(irow), dtype='int8')
+    graph = sp.coo_matrix((data, (irow, icol)), shape=(nnodes, nnodes))
+    unused_ncomponents, labels = connected_components(graph, directed=False)
+    return nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes
+
+
+def _nids_to_inodes(node_ids: list[int | None],
+                    nid_to_inode: dict[int, int],
+                    missing_nids: set[int]) -> np.ndarray:
+    """
+    Maps node ids to graph indices, skipping None/0 (e.g., a CELAS1
+    to ground or a CTETRA10 without midside nodes).
+
+    Undefined node ids (e.g., implicit SPOINTs) are added to
+    nid_to_inode and missing_nids.
+    """
+    inodes = []
+    for nid in node_ids:
+        if nid is None or nid == 0:
+            continue
+        if nid not in nid_to_inode:
+            missing_nids.add(nid)
+            nid_to_inode[nid] = len(nid_to_inode)
+        inodes.append(nid_to_inode[nid])
+    return np.unique(np.array(inodes, dtype='int64'))
+
+
+def _rsscon_node_ids(model: BDF, elem: RSSCON) -> list[int]:
+    """
+    RSSCON.independent_nodes/dependent_nodes are empty, so get the nodes
+    from the grids (type=GRID) or the shell/solid elements (type=ELEM)
+    """
+    if elem.rigid_type == 'GRID':
+        node_ids = []
+        for grids in (elem.shell_grids, elem.a_solid_grids, elem.b_solid_grids):
+            if grids is not None:
+                node_ids.extend(grids)
+        return node_ids
+
+    assert elem.rigid_type == 'ELEM', elem.rigid_type
+    node_ids = []
+    for eid in (elem.shell_eid, elem.solid_eid):
+        if eid in model.elements:
+            node_ids.extend(model.elements[eid].node_ids)
+        else:
+            model.log.warning(f'RSSCON eid={elem.eid} references missing '
+                              f'element {eid}; skipping it')
+            return []
+    return node_ids
+
+
+def _get_mpc_inodes(model: BDF, mpc_id: int | None,
+                    nid_to_inode: dict[int, int],
+                    missing_nids: set[int]) -> list[np.ndarray]:
+    """gets the graph indices for each MPC equation"""
+    if mpc_id is None:
+        return []
+    if mpc_id == 0:
+        mpcs = [mpc for mpcs in model.mpcs.values() for mpc in mpcs]
+    else:
+        mpcs = model.get_reduced_mpcs(mpc_id, consider_mpcadd=True)
+
+    mpc_inodes = []
+    for mpc in mpcs:
+        inodes = _nids_to_inodes(mpc.node_ids, nid_to_inode, missing_nids)
+        if len(inodes):
+            mpc_inodes.append(inodes)
+    return mpc_inodes

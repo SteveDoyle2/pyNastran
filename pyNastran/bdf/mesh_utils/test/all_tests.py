@@ -11,6 +11,7 @@ from pyNastran.bdf.mesh_utils.aero.test_aero_utils import *
 
 if IS_SCIPY:
     from pyNastran.bdf.mesh_utils.test.test_equivalence import *
+    from pyNastran.bdf.mesh_utils.test.test_extract_bodies import *
     from pyNastran.bdf.mesh_utils.test.test_mesh_utils import *
     from pyNastran.bdf.mesh_utils.test.test_inrel import *
     from pyNastran.bdf.mesh_utils.test.test_inertia_relief import *

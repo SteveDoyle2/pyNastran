@@ -10,6 +10,9 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 #from pyNastran.bdf.test.test_bdf import run_bdf
 from pyNastran.bdf.cards.test.utils import save_load_deck
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models'
 assert os.path.exists(MODEL_PATH), MODEL_PATH
@@ -25,14 +28,14 @@ class TestAcoustic(unittest.TestCase):
 
     """
     def test_panel(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         names = ['CAT', 'FROG']
         set_ids = [37, 42]
         model.add_panel(names, set_ids, comment='panel')
 
     def test_pacabs(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         pid = 10
         cutfr = 20.0
@@ -44,7 +47,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model)
 
     def test_acmodl_nx(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
 
         model = BDF(log=log, mode='nx')
         infor = 'CAT'
@@ -57,7 +60,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model)
 
     def test_acmodl_msc(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         infor = 'CAT'
         fset = 11
@@ -69,19 +72,19 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model)
 
     def test_acoustic1(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'ac108vatv5tc.bdf'
         model = read_bdf(bdf_filename, log=log)
         save_load_deck(model, run_renumber=False)
 
     def test_acoustic2(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'acssn108presvar.bdf'
         model = read_bdf(bdf_filename, log=log, mode='nx')
         save_load_deck(model, run_convert=False, run_renumber=False)
 
     def test_acplnw(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         sid = 1
         form = 'REAL'
@@ -97,7 +100,7 @@ class TestAcoustic(unittest.TestCase):
                          comment=comment)
 
     def test_amlreg(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         rid = 1
         sid = 2
@@ -107,7 +110,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model)
 
     def test_micpnt(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         eid = 1
         nid = 2
@@ -116,14 +119,14 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model)
 
     def test_pmic(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         pid = 42
         model.add_pmic(pid, comment='pmic')
         save_load_deck(model, run_remove_unused=False)
 
     def test_matpor(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         mid = 1
         rho = 1.0
@@ -150,7 +153,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model, run_remove_unused=False)
 
     def test_chacab(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         eid = 10
         pid = 11
@@ -165,7 +168,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model, run_remove_unused=False, run_test_bdf=False, run_save_load_hdf5=False)
 
     def test_chacbr(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         eid = 10
         pid = 11
@@ -180,7 +183,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model, run_remove_unused=False, run_test_bdf=False, run_save_load_hdf5=False)
 
     def test_caabsf_paabsf(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         eid = 10
         pid = 11
@@ -197,7 +200,7 @@ class TestAcoustic(unittest.TestCase):
         save_load_deck(model, run_remove_unused=False, run_test_bdf=False, run_save_load_hdf5=False, run_convert=False)
 
     def test_pacbar(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         eid = 10
         pid = 11

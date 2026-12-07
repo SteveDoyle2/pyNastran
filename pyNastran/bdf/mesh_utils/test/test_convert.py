@@ -13,6 +13,9 @@ from pyNastran.bdf.mesh_utils.convert import convert, get_scale_factors, scale_b
 from pyNastran.bdf.mesh_utils.aero.export_caero_mesh import export_caero_mesh
 from pyNastran.bdf.cards.aero.zaero_interface.nastran_to_zaero import nastran_to_zaero
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 pkg_path = Path(pyNastran.__path__[0])
 
@@ -25,7 +28,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_bar(self):
         """converts a bar model"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model_path = pkg_path / '..' / 'models' / 'beam_modes'
         bdf_filename = model_path / 'beam_modes.dat'
         bdf_filename_out = model_path / 'beam_modes_temp.bdf'
@@ -51,7 +54,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_isat(self):
         """converts a isat model"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         model_path = pkg_path / '..' / 'models' / 'iSat'
         bdf_filename = model_path / 'ISat_Dploy_Sm.dat'
         bdf_filename_out = model_path / 'isat.bdf'
@@ -72,7 +75,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_nastran_to_zaero(self):
         """converts a bwb model"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         dirname = pkg_path / '..' / 'models' / 'bwb'
         bdf_filename = dirname / 'bwb_saero.bdf'
         zaero_filename = dirname / 'bwb_saero_zaero.inp'
@@ -89,7 +92,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_bwb(self):
         """converts a bwb model"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         dirname = pkg_path / '..' / 'models' / 'bwb'
         bdf_filename = dirname / 'bwb_saero.bdf'
         bdf_filename_out = dirname / 'bwb_modes.bdf'
@@ -121,7 +124,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_sine(self):
         """converts a sine model"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         model_path = pkg_path / '..' / 'models' / 'freq_sine'
         bdf_filename = model_path / 'good_sine.dat'
         bdf_filename_out = model_path / 'sine_modes.bdf'
@@ -154,7 +157,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_null(self):
         """null conversions to verify any conversion is undone consistently"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         pairs = [
             ['m', 'kg', 's'],
             ['mm', 'kg', 's'],
@@ -187,7 +190,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_units(self):
         """tests various conversions"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         # from -> to
         xyz_scale, mass_scale, time_scale, weight_scale, gravity_scale = get_scale_factors(
             ['in', 'lbm', 's'], ['ft', 'lbm', 's'], log)
@@ -245,7 +248,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_01(self):
         """converts the CONM2s units"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1000
         nid = 100
@@ -267,7 +270,7 @@ class TestConvert(unittest.TestCase):
 
     def test_convert_02(self):
         """converts a full model units"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         dirname = pkg_path / '..' / 'models' / 'bwb'
         bdf_filename = os.path.abspath(dirname / 'bwb_saero.bdf')
         bdf_filename_out = os.path.abspath(dirname / 'bwb_saero.out')

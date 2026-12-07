@@ -26,6 +26,9 @@ from pyNastran.bdf.cards.aero.zaero_cards.ase import (
     LIMTR,
 )
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / ".." / "models"
@@ -56,7 +59,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_mloads(self):
         bdf_file = get_mloads_file()
-        log = SimpleLogger(level="warning", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         model = read_bdf(bdf_file, xref=True, mode="zona", debug=None, log=log)
         model.zaero.view_block_diagram(subcase_id=-1)
         model.zaero.uncross_reference()
@@ -518,7 +521,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_1(self):
         """zaero explicit test"""
-        log = SimpleLogger(level="error", encoding="utf-8")
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
         # log = SimpleLogger(level='debug', encoding='utf-8')
         bdf_filename = ZAERO_PATH / "f16_ma41.bdf"
         model = read_bdf(bdf_filename, xref=False, mode="zona", debug=None, log=log)
@@ -535,7 +538,7 @@ class TestAeroZaero(unittest.TestCase):
 
     def test_zaero_2(self):
         """zaero explicit test"""
-        log = SimpleLogger(level="error", encoding="utf-8")  # lots of zaero errors
+        log = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")  # lots of zaero errors
         bdf_filename = ZAERO_PATH / "ztran.bdf"
         model = read_bdf(bdf_filename, xref=False, debug=None, log=log)
         model.safe_cross_reference()

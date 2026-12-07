@@ -9,6 +9,9 @@ from pyNastran.bdf.bdf import BDF, BDFCard, read_bdf, DMI, DMIG, fill_dmigs
 from pyNastran.bdf.cards.test.utils import save_load_deck, get_matrices
 from pyNastran.bdf.bdf_interface.utils import fill_dmigs
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, "bdf", "cards", "test")
@@ -331,7 +334,7 @@ DMI         W2GJ       1       1 1.54685.1353939.1312423.0986108.0621382
         save_load_deck(model2)
 
     def test_dmi_wkk_diagonal(self):
-        log = SimpleLogger(level="warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         nrows = 100
         GCi = np.arange(1, nrows + 1, dtype="int32")

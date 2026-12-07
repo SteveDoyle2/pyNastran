@@ -6,6 +6,10 @@ from cpylog import get_logger
 from pyNastran.bdf.bdf import BDF, BDFCard, MAT1, MAT8, MAT11
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestMaterials(unittest.TestCase):
@@ -44,7 +48,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat1_02(self):
         """tests MAT1, MATT1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #k = 1000.
@@ -99,7 +103,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_creep(self):
         """tests MAT1/CREEP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #k = 1000.
@@ -137,7 +141,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat2_01(self):
         """tests MAT2, MATT2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         G11 = G22 = G12 = G13 = G22 = G23 = G33 = 1.0
@@ -201,7 +205,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat3_01(self):
         """tests MAT3"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         ex = 3.0e7
@@ -257,7 +261,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat4_01(self):
         """tests MAT4, MATT4"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         k = 1000.
@@ -311,7 +315,7 @@ class TestMaterials(unittest.TestCase):
         #
         #MAT5           1    700.    300.    900.    400.    200.    600.     90.+
         #+             .1
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         mat5 = model.add_mat5(mid, kxx=0., kxy=0., kxz=0., kyy=0., kyz=0.,
@@ -386,7 +390,7 @@ class TestMaterials(unittest.TestCase):
             '*',
         ]
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         card = model._process_card(lines)
         #print(print_card_8(card))
@@ -410,7 +414,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat8_02(self):
         """tests MAT8, MATT8"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         e11 = 3.0e7
@@ -458,7 +462,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat9(self):
         """tests MAT9"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         #e11 = 3.0e7
@@ -495,7 +499,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat11_01(self):
         """tests MAT11"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = [
             'MAT11          1    1.+75000000. 700000.      .1     .13     .267000000.+',
@@ -559,7 +563,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mat3d(self):
         """tests MAT3D"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         e1 = 1.
@@ -586,7 +590,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mats1(self):
         """tests MATS1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
 
         # MAT1 card properties
         mid = 10
@@ -614,7 +618,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_matdmg(self):
         """tests MATDMG"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         mid = 10
@@ -669,7 +673,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_multiple_materials(self):
         """tests multiple materials"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         E = 3.0e7
         G = None
@@ -738,7 +742,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_mathe(self):
         """tests the MATHE"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_model = BDF(log=log)
 
         mid = 10
@@ -821,7 +825,7 @@ class TestMaterials(unittest.TestCase):
 
     def test_matg(self):
         """tests the MATG"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 10
         idmem = 2
@@ -854,7 +858,7 @@ class TestMaterials(unittest.TestCase):
             'G' : 7,
             'H' : 8,
         }
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         nxstrat = model.add_nxstrat(42, params)
         nxstrat.raw_fields()

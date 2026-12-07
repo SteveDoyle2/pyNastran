@@ -12,13 +12,16 @@ from pyNastran.bdf.bdf import BDF, read_bdf, CaseControlDeck, PARAM
 from pyNastran.bdf.mesh_utils.convert import convert, get_scale_factors
 from cpylog import SimpleLogger
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 pkg_path = pyNastran.__path__[0]
 
 np.set_printoptions(edgeitems=3, infstr='inf',
                     linewidth=75, nanstr='nan', precision=3,
                     suppress=True, threshold=1000, formatter=None)
 
-log = SimpleLogger(level='error')
+log = SimpleLogger(level=LOG_LEVEL)
 class TestRemoveUnused(unittest.TestCase):
     """various BDF cleanup tests"""
 

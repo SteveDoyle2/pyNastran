@@ -4,6 +4,10 @@ import unittest
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 #from pyNastran.bdf.field_writer_8 import print_card
 
@@ -11,7 +15,7 @@ class TestContact(unittest.TestCase):
 
     def test_bctparm(self):
         """tests a BCPARM"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         params = {
             'PENN': 10.0,
@@ -30,7 +34,7 @@ class TestContact(unittest.TestCase):
 
     def test_bgset_bgadd(self):
         """checks the BGADD, BGSET cards"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         glue_id = 10
         sids = [11, 12]
@@ -50,7 +54,7 @@ class TestContact(unittest.TestCase):
 
     def test_contact_01(self):
         """checks the BSURF cards"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         lines = [
@@ -66,7 +70,7 @@ class TestContact(unittest.TestCase):
 
     def test_contact_2(self):
         eids = [1, 2, 3]
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         sid = 42
         bsurf = model.add_bsurf(sid, eids, comment='bsurf')
@@ -131,7 +135,7 @@ class TestContact(unittest.TestCase):
          - BLSEG
          - BCONP -> BFRIC
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         nodes = [2, 3]
         contact_id = 4
@@ -168,7 +172,7 @@ class TestContact(unittest.TestCase):
         | BGSET | GSID | SID1 | TID1 | SDIST1  |    | EXT1 |      |    |
         |       |      | SID2 | TID2 | SDIST2  |    | EXT2 |      |    |
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         gsid = 1
         sids = [1, 2, 3]
@@ -194,7 +198,7 @@ class TestContact(unittest.TestCase):
         self.assertNotIn('0.', bgset.write_card().split('\n')[0][40:48])
 
     def test_contact_bcbody(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log, mode='msc')
         contact_id = 42
         bsid = 3
