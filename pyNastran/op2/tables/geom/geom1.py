@@ -1031,7 +1031,8 @@ class GEOM1:
         5 CIDBC        I Coordinate system identification number for the constraints
         6 DATA     CHAR4 Geometry evaluator specific data
         """
-        raise UnsupportedCard('GMCURV')
+        self.op2.log.info('geom skipping GMCURV in GEOM1')
+        return len(data)
         op2: OP2Geom = self.op2
         size = op2.size
         if size == 4:
@@ -1103,7 +1104,8 @@ class GEOM1:
         6 CIDBC     I Coordinate system identification number for the constraints
         7 SURFID(2) I Alternate method used to specify the geometry
         """
-        raise UnsupportedCard('FEFACE')
+        self.op2.log.info('geom skipping FEFACE in GEOM1')
+        return len(data)
         op2: OP2Geom = self.op2
         ntotal = 32 * op2.factor
         structi = Struct(mapfmt(op2._endian + b'8i', op2.size))
@@ -1123,13 +1125,11 @@ class GEOM1:
         return n
 
     def _read_gmsurf(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('GMSURF')
         op2: OP2Geom = self.op2
         op2.log.info('geom skipping GMSURF in GEOM1')
         return len(data)
 
     def _read_gmcord(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('GMCORD')
         op2: OP2Geom = self.op2
         op2.log.info('geom skipping GMCORD in GEOM1')
         return len(data)

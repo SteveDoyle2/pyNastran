@@ -2027,6 +2027,22 @@ class TestXmcTables(unittest.TestCase):
         assert cweld_force.nelements == 4
 
 
+class TestOp2PElementCardSkip(unittest.TestCase):
+    """Tests that unsupported p-element geometry cards are skipped cleanly."""
+
+    def test_pelement_op2_geom_files(self):
+        """OP2Geom skips PVAL/PFACE/FEFACE/GMCURV/GMSURF instead of raising UnsupportedCard."""
+        from pyNastran.op2.op2_geom import read_op2_geom
+        for fname, min_nodes in [
+            ('cc508a.op2', 80),
+            ('cqra00366.op2', 0),
+            ('phsflux2.op2', 363),
+        ]:
+            op2_filename = MODEL_PATH / 'other' / fname
+            model = read_op2_geom(op2_filename, xref=False, debug=False)
+            assert len(model.nodes) >= min_nodes
+
+
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
         unittest.main()
