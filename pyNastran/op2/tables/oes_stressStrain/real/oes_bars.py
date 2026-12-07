@@ -109,7 +109,7 @@ class RealBarArray(OES_Object):
                   table_name, element_name, isubcase,
                   is_sort1, is_random, is_msc,
                   random_code, title, subtitle, label):
-        num_wide = 17
+        num_wide = 16
         data_code = oes_real_data_code(table_name,
                                        element_name, num_wide,
                                        is_sort1=is_sort1, is_random=is_random,

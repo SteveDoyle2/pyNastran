@@ -33,6 +33,9 @@ from pyNastran.bdf.errors import DuplicateIDsError
 from pyNastran.gui import (
     USE_NEW_TERMS_ as USE_NEW_TERMS)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 USE_OLD_TERMS = not USE_NEW_TERMS
 from pyNastran.gui.testing_methods import FakeGUIMethods
 
@@ -1958,13 +1961,13 @@ class TestZaeroGui(unittest.TestCase):
     def test_gui_zaero_model_1(self):
         bdf_filename = MODEL_PATH / 'aero' / 'zona' / 'f16_ma41.bdf'
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_filename)
 
     def test_gui_zona_model_2(self):
         bdf_file = get_zaero_model()
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_file)
 
 #def test_bottle():  # pragma: no cover

@@ -13,6 +13,9 @@ from pyNastran.bdf.mesh_utils.bdf_renumber import bdf_renumber
 from pyNastran.bdf.mesh_utils.remove_cards import remap_cards, delete_elements, delete_properties
 from pyNastran.converters.nastran.nastran_to_surf import nastran_to_surf, read_bdf
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 model_path = os.path.join(PKG_PATH, 'converters', 'tecplot', 'models')
 nastran_path = os.path.join(PKG_PATH, '..', 'models')
@@ -22,7 +25,7 @@ class TestSurf(unittest.TestCase):
     """defines *.surf tests"""
     def test_surf_01(self):
         """tests two_blade_wake_sym_extended.surf"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
         bdf_filename = os.path.join(MODEL_PATH, 'iSat', 'ISat_Launch_Sm_Rgd.dat')
         surf_filename = os.path.join(MODEL_PATH, 'iSat', 'ISat_Launch_Sm_Rgd.surf')

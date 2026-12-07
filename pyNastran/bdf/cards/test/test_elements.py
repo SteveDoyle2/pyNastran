@@ -7,13 +7,17 @@ from pyNastran.bdf.bdf import BDF, BDFCard
 from pyNastran.bdf.bdf import CGAP, PGAP, CBUSH, CFAST
 from pyNastran.bdf.cards.test.utils import save_load_deck, read_write_op2_geom
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestPlotElements(unittest.TestCase):
 
     def test_plotel_01(self):
         """tests a PLOTEL"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -34,7 +38,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plotel_02(self):
         """tests a PLOTEL3/PLOTEL4"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -64,7 +68,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plotel_03(self):
         """tests a PLOTEL6/PLOTEL8"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -100,7 +104,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plottet(self):
         """tests a PLOTTET"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -127,7 +131,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plotpyr(self):
         """tests a PLOTPYR"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -153,7 +157,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plotpen(self):
         """tests a PLOTPEN"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -181,7 +185,7 @@ class TestPlotElements(unittest.TestCase):
 
     def test_plothex(self):
         """tests a PLOTHEX"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.set_error_storage(
             nparse_errors=0, stop_on_parsing_error=True,
@@ -212,7 +216,7 @@ class TestPlotElements(unittest.TestCase):
 class TestBushingElements(unittest.TestCase):
     def test_cbush_01(self):
         """tests a CBUSH"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = ['cbush,101,102,1,,,,,0']
         card = model._process_card(lines)
@@ -235,7 +239,7 @@ class TestBushingElements(unittest.TestCase):
 
     def test_cbush_02(self):
         """tests a CGAP/PGAP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 11
@@ -264,7 +268,7 @@ class TestBushingElements(unittest.TestCase):
 
     def test_cbush_optistruct(self):
         """tests a CGAP/PGAP in optistruct"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 11
@@ -298,7 +302,7 @@ class TestBushingElements(unittest.TestCase):
         save_load_deck(model, run_op2_writer=False)
 
     def test_cbush1d(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         model.add_grid(2, [0., 0., 0.])
@@ -322,7 +326,7 @@ class TestBushingElements(unittest.TestCase):
         save_load_deck(model, run_op2_reader=False)
 
     def test_cbush2d(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         model.add_grid(2, [0., 0., 0.])
@@ -341,7 +345,7 @@ class TestBushingElements(unittest.TestCase):
 
     def test_cbush2d_pbush2d(self):
         """PDAMP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 37
 
@@ -375,7 +379,7 @@ class TestBushingElements(unittest.TestCase):
 class TestElements(unittest.TestCase):
     def test_elements_cgap_01(self):
         """tests a CGAP/PGAP"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         lines = ['CGAP    899     90      21      99      0.      1.      0.      0']
         card = model._process_card(lines)
@@ -424,7 +428,7 @@ class TestElements(unittest.TestCase):
 
     def test_cweld_elemid_x(self):
         connectype = 'ELEMID'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -452,7 +456,7 @@ class TestElements(unittest.TestCase):
 
     def test_cweld_elpat(self):
         connectype = 'ELPAT'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -477,7 +481,7 @@ class TestElements(unittest.TestCase):
 
     def test_cweld_partpat(self):
         connectype = 'ELEMID'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -500,7 +504,7 @@ class TestElements(unittest.TestCase):
         save_load_deck(model)
 
     def test_cweld_elemid_x_none(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -525,7 +529,7 @@ class TestElements(unittest.TestCase):
 
     def test_cfast(self):
         """tests a CFAST/PFAST"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         eid1 = 10
@@ -613,7 +617,7 @@ class TestElements(unittest.TestCase):
         save_load_deck(model)
 
     def test_crac2d(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         model.add_grid(2, [0., 0., 0.])
@@ -656,7 +660,7 @@ class TestElements(unittest.TestCase):
         save_load_deck(model, run_convert=False)
 
     def test_crac3d(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         model.add_grid(2, [0., 0., 0.])
@@ -700,7 +704,7 @@ class TestElements(unittest.TestCase):
 
     def test_genel_1(self):
         """tests a GENEL element"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
 
@@ -756,7 +760,7 @@ class TestElements(unittest.TestCase):
 
     def test_genel_2(self):
         """tests a GENEL element"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [0., 0., 0.])

@@ -10,6 +10,10 @@ from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestBars(unittest.TestCase):
@@ -131,7 +135,7 @@ class TestBars(unittest.TestCase):
 
     def test_pbar_3(self):
         """tests the PBAR validate"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         pid = 42
         mid = 10
         i1 = -1.
@@ -175,7 +179,7 @@ class TestBars(unittest.TestCase):
 
     def test_cbar_g0(self):
         """modification of test_cbeam_01"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         pid = 200
         mid = 6
@@ -597,7 +601,7 @@ class TestBars(unittest.TestCase):
 
     def test_baror(self):
         """tests a BAROR"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         n1 = 10
         n2 = 20
@@ -627,7 +631,7 @@ class TestBars(unittest.TestCase):
         save_load_deck(model)
 
     def test_baror_2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         pid = 12
         is_g0 = True

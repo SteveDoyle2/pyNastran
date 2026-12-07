@@ -17,9 +17,13 @@ from pyNastran.bdf.mesh_utils.cmd_line.remove_duplicates import (
     cmd_line_remove_duplicates,
     remove_duplicates,
 )
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 TEST_DIR = Path(__file__).resolve().parent
-LOG = SimpleLogger(level="warning", encoding="utf-8")
+LOG = SimpleLogger(level=LOG_LEVEL, encoding="utf-8")
 
 
 def _write_test_model(test_dir: Path) -> tuple[str, str, str]:
@@ -56,7 +60,7 @@ def _write_test_model(test_dir: Path) -> tuple[str, str, str]:
         f.write("ENDDATA\n")
 
     # Use BDF API to write properly formatted cards
-    m1 = BDF(log=SimpleLogger(level="error"))
+    m1 = BDF(log=SimpleLogger(level=LOG_LEVEL))
     m1.add_grid(100, [0.0, 0.0, 0.0])
     m1.add_grid(101, [1.0, 0.0, 0.0])
     m1.add_grid(102, [1.0, 1.0, 0.0])
@@ -68,7 +72,7 @@ def _write_test_model(test_dir: Path) -> tuple[str, str, str]:
     m1.add_mat1(1, 1.0e7, None, 0.3)
     m1.write_bdf(inc1, enddata=False)
 
-    m2 = BDF(log=SimpleLogger(level="error"))
+    m2 = BDF(log=SimpleLogger(level=LOG_LEVEL))
     m2.add_grid(100, [0.0, 0.0, 0.0])
     m2.add_grid(101, [1.0, 0.0, 0.0])
     m2.add_grid(102, [1.0, 1.0, 0.0])
@@ -164,7 +168,7 @@ class TestFindDuplicates(unittest.TestCase):
         bdf_file = str(TEST_DIR / "tmp_no_dup.bdf")
         json_file = str(TEST_DIR / "tmp_no_dup_report.json")
         try:
-            m = BDF(log=SimpleLogger(level="error"))
+            m = BDF(log=SimpleLogger(level=LOG_LEVEL))
             m.add_grid(1, [0.0, 0.0, 0.0])
             m.add_grid(2, [1.0, 0.0, 0.0])
             m.write_bdf(bdf_file, enddata=False)
@@ -181,7 +185,7 @@ class TestFindDuplicates(unittest.TestCase):
         bdf_file = str(TEST_DIR / "tmp_punch_dup.bdf")
         json_file = str(TEST_DIR / "tmp_punch_dup_report.json")
         try:
-            m = BDF(log=SimpleLogger(level="error"))
+            m = BDF(log=SimpleLogger(level=LOG_LEVEL))
             m.add_grid(1, [0.0, 0.0, 0.0])
             m.add_grid(2, [1.0, 0.0, 0.0])
             m.write_bdf(bdf_file, enddata=False)
@@ -345,7 +349,7 @@ class TestRemoveDuplicates(unittest.TestCase):
         bdf_file = str(TEST_DIR / "tmp_no_action.bdf")
         json_file = str(TEST_DIR / "tmp_no_action_report.json")
         try:
-            m = BDF(log=SimpleLogger(level="error"))
+            m = BDF(log=SimpleLogger(level=LOG_LEVEL))
             m.add_grid(1, [0.0, 0.0, 0.0])
             m.write_bdf(bdf_file, enddata=False)
 

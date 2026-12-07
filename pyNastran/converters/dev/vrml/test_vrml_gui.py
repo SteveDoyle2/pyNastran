@@ -6,6 +6,9 @@ import pyNastran
 from pyNastran.gui.testing_methods import FakeGUIMethods
 #from pyNastran.bdf.bdf import BDF
 from pyNastran.converters.dev.vrml.vrml_io import Vrml_io
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 #from pyNastran.converters.dev.vrml.vrml import read_vrml
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'dev', 'vrml')
@@ -27,7 +30,7 @@ class TestVrmlGui(unittest.TestCase):
         vrml_filename = os.path.join(MODEL_PATH, 'pyramid_sphere.wrl')
 
         test = VrmlGui()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test.model.load_vrml_geometry(vrml_filename)
 
 

@@ -11,6 +11,9 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
 from pyNastran.bdf.mesh_utils.find_closest_nodes import find_closest_nodes
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()
 BWB_PATH = MODEL_PATH / 'bwb'
@@ -25,7 +28,7 @@ class TestEquiv(unittest.TestCase):
 
     def test_closest(self):
         """Finds the closest nodes to specified points"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         msg = (
             'CEND\n'
             'BEGIN BULK\n'
@@ -79,7 +82,7 @@ class TestEquiv(unittest.TestCase):
 
     def test_eq1(self):
         """Collapse nodes 2 and 3; consider 1-3"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         msg = (
             'CEND\n'
             'BEGIN BULK\n'
@@ -131,7 +134,7 @@ class TestEquiv(unittest.TestCase):
           1       20
 
         """
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         msg = (
             'CEND\n'
             'BEGIN BULK\n'
@@ -267,7 +270,7 @@ class TestEquiv(unittest.TestCase):
 
     def test_eq3(self):
         """node_set=None"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         lines = [
             '$pyNastran: version=msc',
             '$pyNastran: punch=True',
@@ -346,7 +349,7 @@ class TestEquiv(unittest.TestCase):
           1       20
 
         """
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         msg = (
             'CEND\n'
             'BEGIN BULK\n'
@@ -387,7 +390,7 @@ class TestEquiv(unittest.TestCase):
         os.remove(bdf_filename)
 
     def test_eq5(self):
-        log = SimpleLogger(level='info')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename_out = DIRNAME / 'eq5.bdf'
 
         model = BDF(debug=False, log=log, mode='msc')

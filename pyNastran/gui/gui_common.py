@@ -461,6 +461,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('mark_nodes_elements',      'Mark',      'tmark.png',      'Mark a list of nodes/elements', self.mark_obj.set_menu, is_visible),
             ]
 
+        tools.append(('cfd_regions', 'CFD Regions...', '', 'Show/Hide Fluent/Cart3D regions and sum their loads', self.cfd_regions_obj.set_menu, is_visible))
         if hasattr(self, 'cutting_plane_obj'):
             tools.append(('cutting_plane', 'Cutting Plane...', 'cutting_plane.png', 'Create Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible))
 
@@ -588,6 +589,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                           'create_groups_by_visible_result',
                           'create_groups_by_model_group',]
 
+        if 'fluent' in self.fmt_order or 'cart3d' in self.fmt_order:
+            menu_view += ['', 'cfd_regions']
         menu_view += [
             '', 'clipping', 'view', #'axis',
         ]
@@ -1181,6 +1184,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         #eids_off = np.setdiff1d(all_eids, eids)
         #j = np.setdiff1d(all_eids, eids_off)
 
+        # keep the CFD Regions menu's hidden regions hidden
+        ishow = self.cfd_regions_obj.filter_ids_to_show(ishow)
         self.show_ids_mask(ishow)
 
     def hide_eids(self, eids: np.ndarray) -> None:
@@ -1197,8 +1202,24 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         ishow = np.searchsorted(all_eids, eids)
         self.show_ids_mask(ishow)
 
+    def _ensure_element_mask(self) -> None:
+        """
+        Builds the element mask pipeline on first use
+
+        Without groups (the default), grid_selected is self.grid and there
+        is no selection, so show_ids_mask would fail.  We build the
+        selection, then point the main mapper and the edges at the
+        masked grid.
+        """
+        if getattr(self, 'selection', None) is not None:
+            return
+        self._setup_element_mask(create_grid_selected=True)
+        self.grid_mapper.SetInputData(self.grid_selected)
+        self.get_edges()
+
     def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
         """masks the specific 0-based element ids"""
+        self._ensure_element_mask()
         #print('ids_to_show = ', ids_to_show)
         prop: vtkProperty = self.geom_actor.GetProperty()
         if len(ids_to_show) == self.nelements:
@@ -1231,6 +1252,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
     def hide_ids_mask(self, ids_to_hide: np.ndarray):
         """masks the specific 0-based element ids"""
+        self._ensure_element_mask()
         #print('hide_ids_mask = ', hide_ids_mask)
         prop: vtkProperty = self.geom_actor.GetProperty()
         if len(self.ids_to_hide) == 0:
@@ -2353,6 +2375,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if self.is_groups:
             self.post_group(main_group)
             #self.show_elements_mask(np.arange(self.nelements))
+        elif getattr(self, 'selection', None) is not None:
+            # the mask was built on demand (e.g., CFD Regions); show the new model
+            self.show_ids_mask(np.arange(self.nelements))
 
         for unused_module_name, module in self.modules.items():
             module.post_load_geometry()

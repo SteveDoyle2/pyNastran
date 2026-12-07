@@ -71,7 +71,7 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
         should the bdf be cross referenced (default=True)
     build_dataframe : bool; default=False
         builds a pandas DataFrame for op2 objects
-    skip_undefined_matrices : bool; default=False
+    skip_undefined_matrices : bool; default=True
          True : prevents matrix reading crashes
     log : Log()
         a logging object to write debug messages to

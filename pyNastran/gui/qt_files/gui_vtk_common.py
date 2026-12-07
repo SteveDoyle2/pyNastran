@@ -499,6 +499,9 @@ class GuiVTKCommon(GuiQtCommon):
     def show_eids(self, eids) -> None:
         pass
 
+    def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
+        pass
+
     # fake functions
     #---------------
     # real functions

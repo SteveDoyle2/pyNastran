@@ -113,3 +113,147 @@ def _axis_rotation_matrix(axis: str, angle_deg: float) -> np.ndarray:
         return np.array([[c, 0., s], [0., 1., 0.], [-s, 0., c]])
     assert axis == 'z', axis
     return np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+
+
+def get_visible_region_index(region: np.ndarray,
+                             regions_to_include=(),
+                             regions_to_remove=()) -> np.ndarray:
+    """
+    Gets the 0-based element indices that are shown (shared by Fluent and Cart3D)
+
+    Parameters
+    ----------
+    region : (nelements,) int ndarray
+        the region of every element in the model
+    regions_to_include : list[int]; default=()
+        if non-empty, only these regions are shown
+    regions_to_remove : list[int]; default=()
+        these regions are hidden
+
+    Returns
+    -------
+    ielement : (nshown,) int ndarray
+        the sorted 0-based element (vtk cell) indices to show
+
+    Notes
+    -----
+    If both are defined, the include list is applied first and the remove
+    list is then subtracted from it (the preferences menu warns about this).
+    """
+    region = np.asarray(region)
+    is_shown = np.ones(len(region), dtype='bool')
+    if len(regions_to_include):
+        is_shown = np.isin(region, np.asarray(regions_to_include))
+    if len(regions_to_remove):
+        is_shown &= ~np.isin(region, np.asarray(regions_to_remove))
+    return np.where(is_shown)[0]
+
+
+def sum_region_forces_moments(pressure: np.ndarray,
+                              area: np.ndarray,
+                              centroid: np.ndarray,
+                              normal: np.ndarray,
+                              region: np.ndarray,
+                              region_ids,
+                              xyz_sum,
+                              scale: float=1.0) -> tuple[np.ndarray, np.ndarray, int]:
+    """
+    Sums the pressure loads of multiple regions about a point
+    (shared by Fluent and Cart3D)
+
+    f_i = scale * p_i * A_i * n_i
+    F   = sum(f_i)
+    M   = sum((c_i - xyz_sum) x f_i)
+
+    Parameters
+    ----------
+    pressure : (nelements,) float ndarray
+        the centroidal pressure (e.g., Pressure or Cp)
+    area : (nelements,) float ndarray
+        the element area
+    centroid : (nelements, 3) float ndarray
+        the element centroid in the global (basic) frame
+    normal : (nelements, 3) float ndarray
+        the element unit normal in the global (basic) frame
+    region : (nelements,) int ndarray
+        the region of every element
+    region_ids : list[int]
+        the regions to sum
+    xyz_sum : (3,) float ndarray
+        the summation point in the global (basic) frame
+    scale : float; default=1.0
+        scales the pressure (e.g., use q to turn Cp into a pressure)
+
+    Returns
+    -------
+    force : (3,) float ndarray
+        Fx, Fy, Fz in the global (basic) frame
+    moment : (3,) float ndarray
+        Mx, My, Mz about xyz_sum in the global (basic) frame
+    nelements : int
+        the number of summed elements
+
+    Notes
+    -----
+    - The sign convention matches compute_cp_force_moment_coefficients
+      (f = +p*A*n), so the normal must point into the body (e.g., Fluent
+      wall normals point out of the fluid). Flip the sign of scale if the
+      normals point out of the body.
+    - Units are consistent: force = [pressure]*[length]^2 and
+      moment = [force]*[length] in the units of the inputs.
+    - NaN pressures (e.g., Cart3D nodes with rho=0) are skipped.
+    """
+    xyz_sum = np.asarray(xyz_sum, dtype='float64').ravel()
+    assert xyz_sum.shape == (3,), xyz_sum.shape
+    is_summed = np.isin(region, np.asarray(list(region_ids)))
+    pressure = np.asarray(pressure, dtype='float64')[is_summed]
+    is_summed_finite = np.isfinite(pressure)
+    pressure = pressure[is_summed_finite]
+    area = np.asarray(area, dtype='float64')[is_summed][is_summed_finite]
+    centroid = np.asarray(centroid, dtype='float64')[is_summed, :][is_summed_finite, :]
+    normal = np.asarray(normal, dtype='float64')[is_summed, :][is_summed_finite, :]
+
+    forces = (scale * pressure * area)[:, np.newaxis] * normal
+    force = forces.sum(axis=0)
+    moment = np.cross(centroid - xyz_sum, forces).sum(axis=0)
+    return force, moment, len(pressure)
+
+
+def rotate_forces_moments(force: np.ndarray,
+                          moment: np.ndarray,
+                          axis: str,
+                          angle_deg: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Transforms a summed force/moment into a frame that is the global frame
+    rotated about one of its axes (shared by Fluent and Cart3D)
+
+    Parameters
+    ----------
+    force / moment : (3,) float ndarray
+        the force/moment in the global frame (about the summation point)
+    axis : str
+        x, y, or z; the global axis to rotate about
+    angle_deg : float
+        the right-hand rotation angle in degrees
+
+    Returns
+    -------
+    force_rotated / moment_rotated : (3,) float ndarray
+        the force/moment in the rotated frame
+    rotation_matrix : (3, 3) float ndarray
+        the columns are the rotated x', y', z' axes in the global frame
+
+    Notes
+    -----
+    F' = R^T @ F and M' = R^T @ M.  The moment is about the same point,
+    so rotating after summing is exact (no r x F term).
+    e.g., axis='z', angle=90: x' = +Y, so F=(0, 1, 0) -> F'=(1, 0, 0)
+    """
+    if axis not in ('x', 'y', 'z'):
+        raise ValueError(f'axis must be x, y, or z; axis={axis!r}')
+    if not np.isfinite(angle_deg):
+        raise ValueError(f'angle must be finite; angle={angle_deg}')
+    rotation_matrix = _axis_rotation_matrix(axis, angle_deg)
+    force_rotated = rotation_matrix.T @ np.asarray(force, dtype='float64')
+    moment_rotated = rotation_matrix.T @ np.asarray(moment, dtype='float64')
+    return force_rotated, moment_rotated, rotation_matrix

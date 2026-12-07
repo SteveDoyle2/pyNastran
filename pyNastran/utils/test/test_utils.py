@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import io
 import os
 import sys
 import unittest
@@ -73,6 +74,19 @@ class TestUtils(unittest.TestCase):
         out = object_stats(b, mode='public', keys_to_skip=None, filter_properties=False)
         assert len(out) > 0, out
         str(out)
+
+    def test_list_print_numpy_scalars(self):
+        """numpy scalars (np.int64 isn't an int) format like python ones; exact strings"""
+        stdout = sys.stdout
+        sys.stdout = captured = io.StringIO()
+        try:
+            msg_np = list_print([np.int64(3), np.int32(4), np.float32(1.5),
+                                 np.float64(2.5), np.complex64(1+2j)])
+        finally:
+            sys.stdout = stdout
+        msg_py = list_print([3, 4, 1.5, 2.5, 1+2j])
+        assert msg_np == msg_py, (msg_np, msg_py)
+        assert captured.getvalue() == '', captured.getvalue()  # no 'not supported' print
 
     def test_gauss(self):
         """tests ``gauss``"""

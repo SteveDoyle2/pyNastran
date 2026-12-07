@@ -21,11 +21,15 @@ try:
     from pyNastran.bdf.cards.elements.shell_laminate_plot import plot_equivalent_lamina_vs_theta
 except ModuleNotFoundError:
     IS_MATPLOTLIB = False
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestShells(unittest.TestCase):
     def test_pshell(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         pid = 10
         pshell = model.add_pshell(pid, mid1=1, mid2=2, mid3=3, mid4=4, tst=3.14)
@@ -245,7 +249,7 @@ class TestShells(unittest.TestCase):
         self._make_ctria3(model, rho, nu, G, E, t, nsm)
 
     def test_cquad4_01(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 10
         pid = 20
@@ -592,7 +596,7 @@ class TestShells(unittest.TestCase):
 
     def test_cshear(self):
         """tests a PSHEAR/CSHEAR"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -644,7 +648,7 @@ class TestShells(unittest.TestCase):
 
     def test_shells(self):
         """tests a CTRIA3/CQUAD4/PSHELL and CTRIA6/CQUAD8/CQUAD/PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -745,7 +749,7 @@ class TestShells(unittest.TestCase):
 
     def test_trax(self):
         """tests a CTRAX3/CTRAX6/???, which are axisymmetric elements"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -823,7 +827,7 @@ class TestShells(unittest.TestCase):
         save_load_deck(model, run_convert=False)
 
     def test_plsolid(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         mid = 1
         E = 30.e7
@@ -846,7 +850,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctriar_cquadr(self):
         """tests a CTRIAR/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -891,7 +895,7 @@ class TestShells(unittest.TestCase):
 
     def test_pgplsn(self):
         """tests a PGPLSN property card"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         # create control grid point, mat1 material and pgplsn property
@@ -915,7 +919,7 @@ class TestShells(unittest.TestCase):
             save_load_deck(model)
 
     def test_cplsts3(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         # cplsts3 = model.cplsts3
         # cplsts4 = model.cplsts4
@@ -968,7 +972,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplsts34(self):
         """tests a CPLSTS3, CPLSTS4/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1016,7 +1020,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplstn34(self):
         """tests a CPLSTN3, CPLSTN4/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1064,7 +1068,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplsts68(self):
         """tests a CPLSTS6, CPLSTS8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1110,7 +1114,7 @@ class TestShells(unittest.TestCase):
 
     def test_cplstn68(self):
         """tests a CPLSTN6, CPLSTN8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1156,7 +1160,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctrishell68(self):
         """tests a CPLSTN6, CPLSTN8/PSHELL/MAT8"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(5, [.5, 0., 0.])
@@ -1205,7 +1209,7 @@ class TestShells(unittest.TestCase):
         pid_pshell = 11
 
         mid = 100
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1272,7 +1276,7 @@ class TestShells(unittest.TestCase):
 
     def test_cquadx4(self):
         """tests a CQUADX4"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 2
@@ -1304,7 +1308,7 @@ class TestShells(unittest.TestCase):
 
     def test_ctria6_cquad8_cquad9(self):
         """tests a CQUAD8 and CQUAD9"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 10
@@ -1383,7 +1387,7 @@ class TestShells(unittest.TestCase):
 
     def test_cquadx8(self):
         """tests a CQUADX, CTRIAX, CTRIAX6"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         eid = 1
         pid = 10
@@ -1426,7 +1430,7 @@ class TestShells(unittest.TestCase):
 
     def test_shell_mcid(self):
         """tests that mcids=0 are correctly identified as not 0.0 and thus not dropped"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1477,7 +1481,7 @@ class TestShells(unittest.TestCase):
 
     def test_abd_1(self):
         """tests some ABD matrix functionality for a PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1544,7 +1548,7 @@ class TestShells(unittest.TestCase):
 
     def test_abd_2(self):
         """tests some ABD matrix functionality for a PCOMP"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         #--------------------------
@@ -1870,7 +1874,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_nsml1_pcompg_only(self):
         """a PCOMPG-only model used to crash mass_properties_breakdown"""
-        model = BDF(log=SimpleLogger(level='warning'))
+        model = BDF(log=SimpleLogger(level=LOG_LEVEL))
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [2., 0., 0.])
         model.add_grid(3, [2., 2., 0.])
@@ -1893,7 +1897,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_pmic(self):
         """PMIC is massless and allowed on CROD, CTRIA3, CQUAD4, CHEXA, CPENTA, CTETRA, CPYRAM"""
-        model = BDF(log=SimpleLogger(level='warning'))
+        model = BDF(log=SimpleLogger(level=LOG_LEVEL))
         xyz = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
                [0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.], [0.5, 0.5, 2.]]
         for nid, xyzi in enumerate(xyz, start=1):
@@ -1923,7 +1927,7 @@ class TestShells(unittest.TestCase):
 
     def test_mass_breakdown_unsupported_pid_message(self):
         """unsupported properties on line/shell/solid elements fail loudly and say why"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         xyz = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 0., 1.]]
         # (element adder, nodes, property adder); the good property is pid=10,
         # the unsupported one is pid=5 (sorts first) or pid=20 (sorts last)
@@ -1978,7 +1982,7 @@ def _mass_breakdown_model(pid_pcompg: int) -> BDF:
       - eid=2: PCOMPG pid=pid_pcompg, t=1+3 -> mass/area=0.4
       - eid=3: PCOMP  pid=30, t=2, SYM      -> mass/area=0.4
     """
-    model = BDF(log=SimpleLogger(level='warning'))
+    model = BDF(log=SimpleLogger(level=LOG_LEVEL))
     for i, x in enumerate([0., 2., 4., 6.]):
         model.add_grid(2 * i + 1, [x, 0., 0.])
         model.add_grid(2 * i + 2, [x, 2., 0.])

@@ -2,12 +2,16 @@ import unittest
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestParametric(unittest.TestCase):
     def test_parametric(self):
         """tests PVAL, PSET, FEEDGE, FEFACE, GMCURV, GMSURF"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         idi = 10
         poly1 = 11

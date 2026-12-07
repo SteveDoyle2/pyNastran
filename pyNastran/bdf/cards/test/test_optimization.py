@@ -14,6 +14,9 @@ from pyNastran.bdf.cards.optimization import (
     break_word_by_trailing_integer,
     validate_dvcrel, validate_dvmrel, validate_dvprel)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
 
@@ -219,7 +222,7 @@ class TestOpt(unittest.TestCase):
         # validate_dvcrel(validate, element_type, cp_name)
 
     def test_dmncon_dvtrel1_topvar(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         options = {
@@ -322,7 +325,7 @@ class TestOpt(unittest.TestCase):
 
     def test_opt_1(self):
         """tests SOL 200"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = os.path.join(MODEL_PATH, 'sol200', 'model_200.bdf')
         unused_model = read_bdf(bdf_filename, xref=True, debug=False)
         op2_filename = os.path.join(MODEL_PATH, 'sol200', 'model_200.op2')
@@ -350,7 +353,7 @@ class TestOpt(unittest.TestCase):
 
     def test_opt_2(self):
         """tests updating model based on DESVARs"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         modtrak_id = 100
@@ -475,7 +478,7 @@ class TestOpt(unittest.TestCase):
 
     def test_ddval(self):
         """tests a DDVAL"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         oid = 10
         ddvals = [0.1, 0.2, 0.3, 0.5]
@@ -492,7 +495,7 @@ class TestOpt(unittest.TestCase):
         """tests a doptprm"""
         #DOPTPRM    CONV1  .00001  DELOBJ .000001  DESMAX     100      P1       1
         #              P2      13
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         params = {
@@ -518,7 +521,7 @@ class TestOpt(unittest.TestCase):
 
     def test_dlink(self):
         """tests a DLINK"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         oid = 10 # optimization id
         dvid = 11 # dlink id?
@@ -938,7 +941,7 @@ class TestOpt(unittest.TestCase):
 
     def test_dvmrel1(self):
         """tests a DVMREL1"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
 
         model.add_desvar(11, 'X11', 1.0)
@@ -1037,7 +1040,7 @@ class TestOpt(unittest.TestCase):
 
     def test_dvcrel1(self):
         """tests a DVCREL1, DVCREL2, DVGRID"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         oid = 10
         conm2_eid = 100
@@ -1175,7 +1178,7 @@ class TestOpt(unittest.TestCase):
 
     def test_dvgrid(self):
         """tests DVGRID"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         desvar_id = 1
         nid = 2
@@ -1197,7 +1200,7 @@ class TestOpt(unittest.TestCase):
 
     def test_rod_dvprel(self):
         """tests CROD and DVPREL1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1257,7 +1260,7 @@ class TestOpt(unittest.TestCase):
 
     def test_cbar_dvprel(self):
         """tests CBAR and DVPREL1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1358,7 +1361,7 @@ class TestOpt(unittest.TestCase):
 
     def test_shell_dvprel(self):
         """tests CBAR and DVPREL1"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1435,7 +1438,7 @@ class TestOpt(unittest.TestCase):
          - DRESP2
 
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])

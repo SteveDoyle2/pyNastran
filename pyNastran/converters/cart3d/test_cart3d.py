@@ -14,6 +14,9 @@ from pyNastran.converters.cart3d.input_c3d_reader import read_input_c3d
 from pyNastran.converters.cart3d.input_cntl_reader import read_input_cntl
 from pyNastran.converters.format_converter import cmd_line_format_converter
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / 'converters' / 'cart3d' / 'models'
@@ -44,7 +47,7 @@ class TestCart3d(unittest.TestCase):
             "4\n"
             "6\n"
         )
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         infile_name = os.path.join(MODEL_PATH, 'flat_full.tri')
         out_name = os.path.join(MODEL_PATH, 'combined.tri')
         with open(infile_name, 'w') as f:
@@ -104,7 +107,7 @@ class TestCart3d(unittest.TestCase):
         with open(cart3d_filename, 'w') as f:
             f.write(lines)
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = read_cart3d(cart3d_filename, log=log, debug=False,
                             result_names=None)
 
@@ -136,7 +139,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_io_plugs(self):
         """read/write geometry in ascii/binary"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         infile_name = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
         outfile_name = os.path.join(MODEL_PATH, 'threePlugs_out.tri')
         outfile_name_bin = os.path.join(MODEL_PATH, 'threePlugs_bin2.tri')
@@ -166,7 +169,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_to_stl(self):
         """convert to stl"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         cart3d_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
         stl_filename = os.path.join(MODEL_PATH, 'threePlugs.stl')
 
@@ -178,7 +181,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_to_tecplot(self):
         """convert to tecplot"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         cart3d_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
         tecplot_filename = os.path.join(MODEL_PATH, 'threePlugs.plt')
         #cart3d_to_tecplot(cart3d_filename, tecplot_filename, log=log)
@@ -190,7 +193,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_to_nastran_01(self):
         """convert to nastran small field"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         cart3d_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
         bdf_filename = os.path.join(MODEL_PATH, 'threePlugs.bdf')
         #cart3d_to_nastran_filename(cart3d_filename, bdf_filename, log=log)
@@ -202,7 +205,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_to_nastran_02(self):
         """convert to nastran large field"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         cart3d_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
         bdf_filename = os.path.join(MODEL_PATH, 'threePlugs2.bdf')
         model = cart3d_to_nastran_model(cart3d_filename, log=log)
@@ -223,7 +226,7 @@ class TestCart3d(unittest.TestCase):
 
     def test_cart3d_input_c3d(self):
         """tests the input.c3d reading"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         input_c3d_filename = os.path.join(MODEL_PATH, 'input.c3d')
         nodes, elements = read_input_c3d(input_c3d_filename, log=log, debug=False, stack=True)
         assert isinstance(nodes, np.ndarray), nodes
@@ -245,7 +248,7 @@ class TestCart3d(unittest.TestCase):
 
 
     def test_bjet(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'business_jet', 'bJet.a.tri')
 
         model = read_cart3d(geometry_filename, log=log)
@@ -304,7 +307,8 @@ class TestCart3dRotateRegions(unittest.TestCase):
 
     def test_rotate_regions_velocity_warning(self):
         messages = []
-        log = SimpleLogger(level='debug',
+        # not LOG_LEVEL: it's 'error' on CI, which would filter out the warning
+        log = SimpleLogger(level='warning',
                            log_func=lambda typ, filename, lineno, msg: messages.append((typ, msg)))
         rotation = ([2], np.zeros(3), np.eye(3), 'z', 5.)
         model = _two_region_model(log=log)
@@ -321,7 +325,8 @@ class TestCart3dRotateRegions(unittest.TestCase):
     def test_rotate_regions_far_origin(self):
         """region 2 is 1.4 across; an origin ~1000 away warns, the hinge edge doesn't"""
         messages = []
-        log = SimpleLogger(level='debug',
+        # not LOG_LEVEL: it's 'error' on CI, which would filter out the warning
+        log = SimpleLogger(level='warning',
                            log_func=lambda typ, filename, lineno, msg: messages.append((typ, msg)))
         model = _two_region_model(log=log)
         model.rotate_regions([([2], [1., 0., 0.], np.eye(3), 'y', 10.)])  # on the hinge
@@ -340,7 +345,7 @@ class TestCart3dRotateRegions(unittest.TestCase):
 
         cart3d_filename = MODEL_PATH / 'business_jet' / 'bJet.a.tri'
         cart3d_filename_out = MODEL_PATH / 'business_jet' / 'bJet2.tri'
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_cart3d(cart3d_filename, log=log)
         rotation = ([region], origin, np.eye(3), 'z', 30.)
         nodes = np.unique(model.elements[model.regions == region])
@@ -357,7 +362,7 @@ class TestCart3dRotateRegions(unittest.TestCase):
 def _two_region_model(log=None) -> Cart3D:
     """region 1: square in x=[0, 1]; region 2: square in x=[1, 2]; share nodes 1/2"""
     if log is None:
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
     model = Cart3D(log=log)
     model.points = np.array([
         [0., 0., 0.], [1., 0., 0.], [1., 1., 0.],

@@ -10,6 +10,9 @@ import pyNastran
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.usm3d.usm3d_io import Usm3dIO
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'usm3d', 'box')
@@ -26,7 +29,7 @@ class TestUsm3dGUI(unittest.TestCase):
 
     def test_usm3d_geometry_01(self):
         """tests the box.cogwg/box.flo turbulent model"""
-        log = get_logger(level='error', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'box.cogsg')
         flo_filename = os.path.join(MODEL_PATH, 'box.flo')
 

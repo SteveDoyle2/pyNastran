@@ -15,6 +15,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.nastran.nastran_to_ugrid import nastran_to_ugrid
 from pyNastran.bdf.mesh_utils.free_faces import write_skin_solid_faces
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 UGRID_PATH = os.path.join(PKG_PATH, 'converters', 'aflr', 'ugrid', 'models')
 #TECPLOT_PATH = os.path.join(PKG_PATH, 'converters', 'tecplot', 'models')
@@ -36,7 +39,7 @@ class TestUgridGui(unittest.TestCase):
         nastran_filename1 = os.path.join(NASTRAN_PATH, 'solid_bending', 'solid_bending.bdf')
 
         skin_filename = os.path.join(NASTRAN_PATH, 'solid_bending', 'solid_bending_skin.bdf')
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         write_skin_solid_faces(nastran_filename1, skin_filename,
                                write_solids=True, write_shells=True,
                                size=8, is_double=False, encoding=None,
@@ -57,7 +60,7 @@ class TestUgridGui(unittest.TestCase):
         """tests plate_with_circular_hole"""
         bdf_filename = os.path.join(NASTRAN_PATH, 'plate_with_circular_hole', 'a101x.dat')
         ugrid_filename = os.path.join(NASTRAN_PATH, 'plate_with_circular_hole', 'a101x.b8.ugrid')
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
 
         with self.assertRaises(RuntimeError):
             nastran_to_ugrid(bdf_filename, ugrid_filename_out=ugrid_filename,
@@ -83,7 +86,7 @@ class TestUgridGui(unittest.TestCase):
         with open(ugrid_filename, 'w') as ugrid_file:
             ugrid_file.write(msg)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         test = UGRID_GUI()
         test.log = log
         test.on_load_geometry(ugrid_filename, geometry_format='ugrid', stop_on_failure=True)
@@ -94,7 +97,7 @@ class TestUgridGui(unittest.TestCase):
         """simple UGRID3D box model"""
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         test = UGRID_GUI()
         test.log = log
         test.on_load_geometry(ugrid_filename, geometry_format='ugrid', stop_on_failure=True)

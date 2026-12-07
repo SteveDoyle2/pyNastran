@@ -20,6 +20,11 @@ try:
 except ModuleNotFoundError:
     IS_PANDAS = False
 
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
+
 if IS_MATPLOTLIB:
     matplotlib.use(matplotlib_backend)
 
@@ -105,7 +110,7 @@ class TestStiffnessPlot(unittest.TestCase):
             os.remove(csv_filename)
 
     def test_shell_inertia(self):
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = BDF(debug=False, log=log, mode='msc')
 
         # x-axis is at 0 degrees
@@ -240,7 +245,7 @@ class TestStiffnessPlot(unittest.TestCase):
     def test_cut_quad_mat8(self):
         """cut_and_plot_moi"""
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dy = 0.5
         t = 0.1
@@ -396,7 +401,7 @@ class TestStiffnessPlot(unittest.TestCase):
     def test_cut_quad_mat1(self):
         """cut_and_plot_moi"""
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dy = 0.5
         t = 0.1
@@ -507,7 +512,7 @@ class TestStiffnessPlot(unittest.TestCase):
         """
         dirname = TEST_PATH
         tag = 'ellipse_'
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
 
         a, b, t = 20., 10., 0.1
         E, nu = 1.0e7, 0.3
@@ -654,7 +659,7 @@ class TestStiffnessPlot(unittest.TestCase):
         """
         dirname = TEST_PATH
         tag = 'fuse_ellipse_'
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
 
         a, b, t = 20., 10., 0.1
         E, nu = 1.0e7, 0.3
@@ -737,7 +742,7 @@ class TestStiffnessPlot(unittest.TestCase):
 
         """
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         tag = 'bgo_'
         a, b, t = 20., 10., 0.1
         span, nspan, ntheta = 100., 20, 40
@@ -865,7 +870,7 @@ class TestStiffnessPlot(unittest.TestCase):
         I12 is comfortably non-zero.
         """
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         tag = 'efr_'
         a, b, t = 20., 10., 0.1
         span, nspan, ntheta = 100., 20, 40
@@ -931,7 +936,7 @@ class TestStiffnessPlot(unittest.TestCase):
     def test_cut_quad_shell_mat1_zoffset(self):
         """cut_and_plot_moi"""
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dy = 0.5
         model, coord = _build_quad(log, dy, zoffset=10.0)
@@ -999,7 +1004,7 @@ class TestStiffnessPlot(unittest.TestCase):
     def test_cut_quad_shell_zoffset(self):
         """cut_and_plot_moi"""
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dy = 0.5
         model, coord = _build_quad(log, dy, zoffset=10.0)
@@ -1066,7 +1071,7 @@ class TestStiffnessPlot(unittest.TestCase):
     def test_cut_tet(self):
         """cut_and_plot_moi"""
         dirname = TEST_PATH
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dy = 0.5
         model, coord = _build_tet(log, dy)
@@ -1138,7 +1143,7 @@ class TestStiffnessPlot(unittest.TestCase):
         run_y_cuts = True
         run_x_cuts = True
 
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         dirname = MODEL_PATH / 'bwb'
         bdf_filename = dirname / 'bwb_saero.bdf'  # ymax~=1262.0
@@ -1776,7 +1781,7 @@ class TestBarBeamContributions(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_find_bar_crossings(self):
         """``_find_bar_beam_crossings`` locates bars straddling the cut plane."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         mid, pid = 1, 1
         E, nu = 1e7, 0.3
@@ -1823,7 +1828,7 @@ class TestBarBeamContributions(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_get_bar_section_props_pbar(self):
         """``_get_bar_section_props`` returns correct values for PBAR."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         model.add_mat1(1, E=1e7, G=4e6, nu=0.25)
         model.add_pbar(10, 1, A=3.5, i1=1.2, i2=0.4, i12=0.05, j=0.9)
@@ -1838,7 +1843,7 @@ class TestBarBeamContributions(unittest.TestCase):
 
     def test_get_bar_section_props_pbeam(self):
         """``_get_bar_section_props`` interpolates along PBEAM xxb stations."""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         model.add_mat1(1, E=1e7, G=4e6, nu=0.25)
         # two-station PBEAM: A from 4 to 2 linearly
@@ -1873,7 +1878,7 @@ class TestBarBeamContributions(unittest.TestCase):
         The shell part is identical and cancels in the difference, leaving
         an exact analytical prediction for the bar delta-I.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         R, t_shell = 10., 0.1
         E, nu = 1e7, 0.3
@@ -1972,7 +1977,7 @@ class TestBarBeamContributions(unittest.TestCase):
         ``include_lines=False`` (the default) gives identical section
         properties whether or not the model contains CBAR elements.
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         R, t_shell = 10., 0.1
         E, nu = 1e7, 0.3

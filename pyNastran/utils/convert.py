@@ -1,7 +1,8 @@
 import numpy as np
 
 # exact by definition: 1 lbf = 4.4482216152605 N, 1 ft = 0.3048 m
-PSF_TO_PA = 4.4482216152605 / 0.3048**2   # 47.88025898... Pa
+LBF_TO_N = 4.4482216152605
+PSF_TO_PA = LBF_TO_N / 0.3048**2   # 47.88025898... Pa
 
 
 def convert_altitude(alt: float, alt_units_in: str, alt_units_out: str) -> float:
@@ -339,30 +340,34 @@ def _force_factor(force_units_in: str, force_units_out: str) -> float:
     """helper method for convert_force"""
     factor = 1.0
     if force_units_in == 'MN':
-        factor *= 224809.4
+        factor *= 1e6 / LBF_TO_N
+    elif force_units_in == 'kN':
+        factor *= 1e3 / LBF_TO_N
     elif force_units_in == 'N':
-        factor *= 0.2248094
+        factor /= LBF_TO_N
     elif force_units_in == 'cN':
-        factor *= 0.002248094
+        factor *= 1e-2 / LBF_TO_N
     elif force_units_in == 'mN':
-        factor *= 0.0002248094
+        factor *= 1e-3 / LBF_TO_N
     elif force_units_in == 'lbf':
         pass
     else:
-        msg = f'force_units_in={force_units_in!r} is not valid; use [MN, N, cN, mN, lbf]'
+        msg = f'force_units_in={force_units_in!r} is not valid; use [MN, kN, N, cN, mN, lbf]'
         raise RuntimeError(msg)
 
     if force_units_out == 'MN':
-        factor /= 224809.4
+        factor /= (1e6 / LBF_TO_N)
+    elif force_units_out == 'kN':
+        factor /= (1e3 / LBF_TO_N)
     elif force_units_out == 'N':
-        factor /= 0.2248094
+        factor *= LBF_TO_N
     elif force_units_out == 'cN':
-        factor /= 0.002248094
+        factor /= (1e-2 / LBF_TO_N)
     elif force_units_out == 'mN':
-        factor /= 0.0002248094
+        factor /= (1e-3 / LBF_TO_N)
     elif force_units_out == 'lbf':
         pass
     else:
-        msg = f'force_units_out={force_units_out!r} is not valid; use [MN, N, cN, mN, lbf]'
+        msg = f'force_units_out={force_units_out!r} is not valid; use [MN, kN, N, cN, mN, lbf]'
         raise RuntimeError(msg)
     return factor

@@ -6,6 +6,9 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.mesh_utils.bdf_renumber import bdf_renumber
 
 import pyNastran
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'test')
@@ -83,7 +86,7 @@ class TestRenumber(unittest.TestCase):
         bdf_filename = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm.dat')
         bdf_filename_renumber = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm_renumber.dat')
         bdf_filename_check = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm_check.dat')
-        log = SimpleLogger('error')
+        log = SimpleLogger(level=LOG_LEVEL)
         check_renumber(bdf_filename, bdf_filename_renumber, bdf_filename_check, log=log)
 
     def test_renumber_03(self):
@@ -101,7 +104,7 @@ class TestRenumber(unittest.TestCase):
 
     def test_renumber_05(self):
         """renumbers a deck in a couple ways"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         bdf_filename_out1 = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero1.out')
         bdf_filename_out2 = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero2.out')

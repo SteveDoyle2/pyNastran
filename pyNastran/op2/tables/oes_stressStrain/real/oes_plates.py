@@ -831,7 +831,7 @@ class RealPlateArray(OES_Object):
             # tan(2*theta) = 2*txy / (oyy-oxx)
             # https://www.engapplets.vt.edu/Mohr/java/nsfapplets/MohrCircles2-3D/Theory/theory.htm
             # tan(2*theta) = 2*txy / (oxx-oyy)
-            theta2 = np.degrees(np.atan2(2 * txy, oyy - oxx))
+            theta2 = np.degrees(np.arctan2(2 * txy, oyy - oxx))
             theta = theta2 / 2
         else:
             # https://www.simscale.com/docs/simwiki/fea-finite-element-analysis/principal-stress-and-principal-strain/
@@ -844,10 +844,10 @@ class RealPlateArray(OES_Object):
             # https://en.wikipedia.org/wiki/Mohr%27s_circle
             # https://web1.eng.famu.fsu.edu/~woates/template/Kaushik%20Bhattacharya%27s%20Group_files/teaching/MoMI/Chapter15.pdf
             # https://users.ox.ac.uk/~kneabz/Stress8_ht08.pdf
-            theta2 = np.degrees(np.atan2(txy, oxx - oyy)) # -50 vs -79
+            theta2 = np.degrees(np.arctan2(txy, oxx - oyy)) # -50 vs -79
 
             # https://users.ox.ac.uk/~kneabz/Stress8_ht08.pdf
-            # theta2_shear = np.degrees(np.atan2(oxx - oyy, -txy)) # -50 vs -79
+            # theta2_shear = np.degrees(np.arctan2(oxx - oyy, -txy)) # -50 vs -79
             theta = theta2 / 2
 
 

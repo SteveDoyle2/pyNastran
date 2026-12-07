@@ -60,18 +60,18 @@ class FluentIO:
         nodes = model.xyz
         assert len(node_id) == len(np.unique(node_id))
 
-        #regions_to_remove = [] #3
-        #regions_to_include = [7, 4]
-        #regions_to_include = []
-        regions_to_remove = other_settings.cart3d_fluent_remove
-        regions_to_include = other_settings.cart3d_fluent_include
+        # Load every region; Regions (Include)/(Remove) are applied as a
+        # visibility mask after loading (cfd_regions_obj), so they can be
+        # changed live without reloading.
+        regions_to_remove = []
+        regions_to_include = []
 
         assert len(model.result_element_id) > 0
         if 1:  # hack fix
             titles = model.titles
             result_element_id, tris, quads, region, results = model.get_filtered_data(
                 regions_to_remove, regions_to_include, return_model=False)
-        else:
+        else:  # pragma: no cover
             model2 = model.get_filtered_data(
                 regions_to_remove, regions_to_include, return_model=True)
             str(model2)
@@ -132,14 +132,25 @@ class FluentIO:
         units_pressure_in = other_settings.units_model_in[-1]
         units_pressure_out = other_settings.units_pressure
 
-        if units_pressure_in not in {'', 'unitless'} and 'Pressure' in titles_list:
+        # the header doesn't say if 'Pressure' is a pressure or a Cp
+        is_pressure_cp = (other_settings.fluent_pressure_type == 'cp')
+        if is_pressure_cp and 'Pressure' in titles_list:
+            log.info('fluent_pressure_type=cp; "Pressure" is a pressure '
+                     'coefficient (no unit conversion)')
+        if (not is_pressure_cp and units_pressure_in not in {'', 'unitless'}
+                and 'Pressure' in titles_list):
             ipressure = titles_list.index('Pressure')
             results[:, ipressure] = convert_pressure(
                 results[:, ipressure],
                 units_pressure_in, units_pressure_out)
 
+        cp_name = ''
         if 'Pressure Coefficient' in titles_list:
-            icp = titles_list.index('Pressure Coefficient')
+            cp_name = 'Pressure Coefficient'
+        elif is_pressure_cp and 'Pressure' in titles_list:
+            cp_name = 'Pressure'
+        if cp_name:
+            icp = titles_list.index(cp_name)
             cp = results[:, icp]
             self.force_moment_coefficients = compute_cp_force_moment_coefficients(
                 cp, area, centroid, normal, region,
@@ -150,6 +161,10 @@ class FluentIO:
                 units_length_in=other_settings.units_model_in[0],
                 units_length_out=other_settings.units_length,
                 log_info=gui.log_info)
+
+        _set_cfd_regions(gui, region, area, centroid, normal,
+                         results, titles_list, model_name,
+                         is_pressure_cp=is_pressure_cp)
 
         nnodes = len(nodes)
         gui.nnodes = nnodes
@@ -196,7 +211,41 @@ class FluentIO:
         gui.element_ids = result_element_id
         #log.debug(f'running _finish_results_io2')
         gui._finish_results_io2(model_name, form, cases)
+        gui.cfd_regions_obj.apply_settings()
         #log.info(f'finished')
+
+
+def _set_cfd_regions(gui: MainWindow,
+                     region: np.ndarray,
+                     area: np.ndarray,
+                     centroid: np.ndarray,
+                     normal: np.ndarray,
+                     results: np.ndarray,
+                     titles_list: list[str],
+                     model_name: str,
+                     is_pressure_cp: bool=False) -> None:
+    """
+    Stores the per-element data for the CFD Regions menu
+    (live show/hide and multi-region load summation)
+
+    area/centroid are in the model units, so they're scaled to the GUI
+    length units (the same as the nodes).  Pressure has already been
+    converted to units_pressure, unless is_pressure_cp (fluent_pressure_type='cp'),
+    where 'Pressure' is a pressure coefficient.
+    """
+    length_factor = float(gui.scale_length(np.ones(1))[0])
+    pressures = {}
+    pressure_kinds = {
+        'Pressure': 'cp' if is_pressure_cp else 'pressure',
+        'Pressure Coefficient': 'cp',
+    }
+    for name in ('Pressure', 'Pressure Coefficient'):
+        if name in titles_list:
+            pressures[name] = results[:, titles_list.index(name)]
+    gui.cfd_regions_obj.set_model(
+        region, area * length_factor**2, gui.scale_length(centroid), normal,
+        pressures, model_name=model_name,
+        pressure_kinds={name: pressure_kinds[name] for name in pressures})
 
 
 def _create_elements(ugrid: vtkUnstructuredGrid,

@@ -1,6 +1,12 @@
 name: CI
 
 on:
+  # Every branch runs on push. A PR from a branch in this repo would also
+  # trigger pull_request and run every job twice, so pull_request runs are
+  # skipped (see 'if' on the jobs) unless the PR comes from a fork, whose
+  # pushes don't trigger CI here. Skipped jobs show as skipped, not failed.
+  # (Deduping with a shared concurrency group instead cancels one of the two
+  # runs, and GitHub shows a cancelled check as failed.)
   push:
     paths-ignore:
       - '*.md'
@@ -12,9 +18,17 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch:
 
+# A new push to a branch cancels that branch's older in-progress run (only the
+# superseded commit's checks show as cancelled). main is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   lint:
     name: Lint (Ruff)
+    # skip same-repo PRs; the push run already covers them
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -23,16 +37,18 @@ jobs:
   build:
     needs: lint
     name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}
-    runs-on: ubuntu-latest
+    # x86_64 only; arm64 isn't supported (pinned so ubuntu-latest can't drift)
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
           - {python-version: '3.11', mode: latest, extras: 'nogui,dev,ci'}
-          - {python-version: '3.12', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.13', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.14', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.15', mode: latest, extras: 'nogui,dev,ci'}
+          # oldest supported numpy/scipy/pandas (pinned in constraints_oldest.txt)
+          - {python-version: '3.11', mode: oldest, extras: 'nogui,dev,ci'}
           - {python-version: '3.11', mode: basic, extras: ci}
           - {python-version: '3.13', mode: basic, extras: ci}
           - {python-version: '3.15', mode: basic, extras: ci}
@@ -41,7 +57,6 @@ jobs:
           - {python-version: '3.11', mode: gui, extras: 'gui_pyqt5,dev,ci', qt-api: pyqt5}
           - {python-version: '3.11', mode: gui, extras: 'gui_pyqt6,dev,ci', qt-api: pyqt6}
           - {python-version: '3.11', mode: gui, extras: 'gui_pyside6,dev,ci', qt-api: pyside6}
-          - {python-version: '3.12', mode: gui, extras: 'gui_pyqt6,dev,ci', qt-api: pyqt6}
           - {python-version: '3.12', mode: gui, extras: 'gui_pyside6,dev,ci', qt-api: pyside6}
           - {python-version: '3.13', mode: gui, extras: 'gui_pyqt6,dev,ci', qt-api: pyqt6}
           - {python-version: '3.13', mode: gui, extras: 'gui_pyside6,dev,ci', qt-api: pyside6}
@@ -50,10 +65,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # all history and tags: the version comes from the nearest git tag
+          # (pyNastran/git_version.py); a shallow clone has no tags, so the
+          # version would be setuptools_scm's placeholder 0.1.dev1
+          fetch-depth: 0
+          # history without old file contents (69 MB vs 159 MB). Timed against a
+          # full clone and tree:0 (2026-12-06); blob:none was the fastest, and
+          # tree:0 also shortens the version's hash (7 vs 9 characters).
+          # Old file contents (git log -p, git diff <old>, git blame) are
+          # downloaded on demand, which is slow; remove this if a step needs them.
+          filter: blob:none
 
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          architecture: x64
 
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
@@ -62,8 +89,13 @@ jobs:
         if: matrix.mode != 'no_scipy'
         env:
           EXTRAS: ${{ matrix.extras }}
+          MODE: ${{ matrix.mode }}
         run: |
-          python -m pip install -e ".[${EXTRAS}]"
+          if [ "${MODE}" = "oldest" ]; then
+            python -m pip install -e ".[${EXTRAS}]" -c constraints_oldest.txt
+          else
+            python -m pip install -e ".[${EXTRAS}]"
+          fi
           python -m pip check
 
       - name: Install minimal no-SciPy configuration
@@ -91,7 +123,7 @@ jobs:
         run: coverage run pyNastran/all_tests_no_scipy.py
 
       - name: Run non-GUI tests
-        if: matrix.mode == 'latest' || matrix.mode == 'basic'
+        if: matrix.mode == 'latest' || matrix.mode == 'oldest' || matrix.mode == 'basic'
         run: coverage run pyNastran/all_tests_no_gui.py
 
       - name: Run GUI and non-GUI tests

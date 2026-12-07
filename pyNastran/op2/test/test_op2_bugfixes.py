@@ -20,7 +20,7 @@ import numpy as np
 from cpylog import SimpleLogger
 
 import pyNastran
-from pyNastran.op2.op2 import read_op2
+from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_shear import (
     ComplexShearStressArray, ComplexShearStrainArray)
 from pyNastran.op2.tables.oes_stressStrain.utils_cshear import (
@@ -185,6 +185,35 @@ class TestWriteOp2Constructed(unittest.TestCase):
         bar = RealBarStressArray.add_static_case('OES1X1', 'CBAR', element, data, isubcase=1)
         nbytes = self._write_op2_result(bar)
         assert nbytes > 100, f'expected >100 bytes, got {nbytes}'
+
+    def test_bar_stress_add_transient_case_round_trip(self):
+        """RealBarStressArray.add_transient_case -> OP2().write_op2 -> read_op2.
+
+        Regression: ``_add_case`` set num_wide=17, but a real CBAR stress
+        record is 16 words (eid + 15 floats), so the file did not read back.
+        Data: 2 CBAR elements, 3 time steps, 15 columns; exact float32 match.
+        """
+        element = np.array([10, 11], dtype='int32')
+        times = np.array([0.0, 0.1, 0.2], dtype='float32')
+        data = np.random.rand(3, 2, 15).astype('float32')
+        bar = RealBarStressArray.add_transient_case(
+            'OES1X', 'CBAR', element, data, isubcase=1, times=times, is_msc=False)
+        assert bar.num_wide == 16, bar.num_wide
+
+        model = OP2(debug=None)
+        model.set_mode('nx')
+        model.op2_results.stress.cbar_stress[1] = bar
+        fd, out_file = tempfile.mkstemp(suffix='.op2')
+        os.close(fd)
+        try:
+            model.write_op2(out_file)
+            model2 = read_op2(out_file, debug=None)
+            bar2 = model2.op2_results.stress.cbar_stress[1]
+            assert np.array_equal(bar2.element, element)
+            assert np.allclose(bar2._times, times)
+            assert np.array_equal(bar2.data, data)
+        finally:
+            os.remove(out_file)
 
     def test_write_real_shear_stress(self):
         """RealShearStressArray.write_op2 produces valid binary for a 2-element static case.

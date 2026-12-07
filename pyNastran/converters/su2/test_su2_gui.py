@@ -4,6 +4,11 @@ import unittest
 
 import numpy as np
 from cpylog import get_logger
+
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -27,7 +32,7 @@ class TestSU2GUI(unittest.TestCase):
 
     def test_su2_geometry(self):
         """tests mesh_naca0012_inv.su2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'mesh_naca0012_inv.su2')
 
         test = SU2_GUI()

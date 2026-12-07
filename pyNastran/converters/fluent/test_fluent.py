@@ -22,6 +22,9 @@ try:
 except ImportError:  # pragma: no cover
     IS_TABLES = False
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter("always")
 np.seterr(all="raise")
 
@@ -48,7 +51,7 @@ class TestFluent(unittest.TestCase):
              2      8.91578650948743      1.88831278193532      1.27715047467296
              3      8.91578650948743      1.88831278193532      1.27715047467296
              4      8.91578650948743      1.88831278193532      1.27715047467296""")
-        log = SimpleLogger(level="warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         node_id, xyz = read_vrt(vrt_filename, log)
         assert len(xyz) == 4, xyz
         assert np.array_equal(node_id, [1, 2, 3, 4]), node_id
@@ -60,7 +63,7 @@ class TestFluent(unittest.TestCase):
              4000         0         0         0         0         0         0         0
                  1          3          3          3          4
                  1          1          2          3""")
-        log = SimpleLogger(level="warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         (quads, tris), element_ids = read_cell(cell_filename, log)
         regions = tris[:, 1]
         assert len(quads) == 0, quads
@@ -75,7 +78,7 @@ class TestFluent(unittest.TestCase):
              4000         0         0         0         0         0         0         0
                  1          3          4         100         4
                  1          1          2          3          4""")
-        log = SimpleLogger(level="warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         (quads, tris), element_ids = read_cell(cell_filename, log)
         assert len(quads) == 1, quads
         assert len(tris) == 0, tris
@@ -117,7 +120,7 @@ class TestFluent(unittest.TestCase):
         # is_loaded = model.read_h5(h5_filename)
         # assert is_loaded is True, h5_filename
 
-        log = SimpleLogger("warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         nastran_to_fluent(nastran_filename, vrt_filename, log=log)
 
         node_id, xyz = read_vrt(vrt_filename, log)
@@ -181,7 +184,7 @@ class TestFluent(unittest.TestCase):
         _assert_zone_geometry(model, model.tris, tri_zone.xyz, tri_zone.tri_elements)
         _assert_zone_geometry(model, model.quads, quad_zone.xyz, quad_zone.quad_elements)
 
-        tecplot2 = read_tecplot(tecplot_filename, log=SimpleLogger(level="warning"))
+        tecplot2 = read_tecplot(tecplot_filename, log=SimpleLogger(level=LOG_LEVEL))
         _assert_tecplot_equal(tecplot, tecplot2)
 
     def test_fluent_to_tecplot_one_element_type(self):
@@ -587,7 +590,7 @@ class TestFluent(unittest.TestCase):
         model.write_fluent(fluent_filename)
         try:
             model2 = read_fluent(
-                fluent_filename, auto_read_write_h5=False, log=SimpleLogger(level="warning")
+                fluent_filename, auto_read_write_h5=False, log=SimpleLogger(level=LOG_LEVEL)
             )
             assert np.array_equal(model2.result_element_id, [1, 2, 3, 4, 5])
             element_id, tris, quads, region, results = model2.get_filtered_data()
@@ -685,7 +688,7 @@ def _assert_tecplot_equal(tecplot1, tecplot2, atol: float = 1e-8) -> None:
 
 def _three_region_model() -> Fluent:
     """3 unit quads in regions 1/2/3 that don't share nodes"""
-    model = Fluent(auto_read_write_h5=False, log=SimpleLogger(level="warning"))
+    model = Fluent(auto_read_write_h5=False, log=SimpleLogger(level=LOG_LEVEL))
     model.node_id = np.arange(1, 13)
     square = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
     model.xyz = np.vstack([square, square + [2.0, 0.0, 0.0], square + [4.0, 0.0, 1.0]])
@@ -702,7 +705,7 @@ def _three_region_model() -> Fluent:
 
 def _tri_quad_model() -> Fluent:
     """2 quads (1, 3) and 3 tris (2, 4, 5); results = [10*eid, -eid]"""
-    model = Fluent(auto_read_write_h5=False, log=SimpleLogger(level="warning"))
+    model = Fluent(auto_read_write_h5=False, log=SimpleLogger(level=LOG_LEVEL))
     model.node_id = np.array([1, 2, 3, 4, 5, 6])
     model.xyz = np.array(
         [

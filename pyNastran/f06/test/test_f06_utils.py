@@ -12,7 +12,7 @@ import numpy as np
 from scipy.spatial import KDTree
 from scipy.interpolate import interp1d, splrep, splev
 
-from cpylog import SimpleLogger, get_logger
+from cpylog import SimpleLogger
 try:
     import matplotlib  # pylint: disable=unused-import
     IS_MATPLOTLIB = True
@@ -49,6 +49,8 @@ from pyNastran.f06.f06_to_pressure_loads import f06_to_pressure_loads
 from pyNastran.op2.op2 import OP2
 
 IS_DEV = pyNastran.DEV
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 if IS_DEV: # pragma: no cover
     from pyNastran.f06.dev.read_sol_200 import plot_sol_200  # read_sol_200
 
@@ -234,7 +236,7 @@ class TestF06Flutter(unittest.TestCase):
 
     def test_f06_pt145(self):
         """tests read_f06_trim"""
-        log = get_logger(log=None, level=None, encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / 'pt145.f06'
 
         plot_methods = [
@@ -264,7 +266,7 @@ class TestF06Flutter(unittest.TestCase):
     def test_plot_flutter_bah(self):
         """tests plot_flutter_f06"""
         f06_filename = AERO_PATH / 'bah_plane' / 'bah_plane.f06'
-        log = get_logger(log=None, level=None, encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL)
         flutters, data = plot_flutter_f06(
             f06_filename, show=False, close=True,
             plot_vg=True, plot_vg_vf=True, plot_root_locus=True, plot_kfreq_damping=True,
@@ -295,7 +297,7 @@ class TestF06Flutter(unittest.TestCase):
          - freq_tol_remove modes are removed
         """
         f06_filename = AERO_PATH / 'bah_plane' / 'bah_plane.f06'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         resp = resps[1]
@@ -349,7 +351,7 @@ class TestF06Flutter(unittest.TestCase):
     def test_plot_freq_tol_legend(self):
         """modes filtered by freq_tol (gray/dashed) aren't in any legend"""
         f06_filename = AERO_PATH / 'bah_plane' / 'bah_plane.f06'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         resp = resps[1]
@@ -391,7 +393,7 @@ class TestF06Flutter(unittest.TestCase):
     def test_plot_kfreq_damping_legend_outside(self):
         """the x-kfreq legend is placed like the x-freq legend: right of the axes"""
         f06_filename = AERO_PATH / 'bah_plane' / 'bah_plane.f06'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         resp = resps[1]
@@ -423,7 +425,7 @@ class TestF06Flutter(unittest.TestCase):
         """
         from matplotlib.colors import to_rgba
         f06_filename = AERO_PATH / 'bah_plane' / 'bah_plane.f06'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         resp = resps[1]
@@ -470,7 +472,7 @@ class TestF06Flutter(unittest.TestCase):
         (e.g., line+symbol when both are shown)
         """
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'  # PKNL for zimmerman
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_in', log=log)
         resp = resps[1]
@@ -510,7 +512,7 @@ class TestF06Flutter(unittest.TestCase):
         V-g and kfreq plots use a constant point size on the lines
         """
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_in', log=log)
         resp = resps[1]
@@ -552,7 +554,7 @@ class TestF06Flutter(unittest.TestCase):
         f06_filename = MODEL_PATH / 'bwb' / 'bwb_saero_flutter.f06'
         if not f06_filename.exists():
             return
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(
             f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         resp = resps[1]
@@ -585,9 +587,9 @@ class TestF06Flutter(unittest.TestCase):
         dirname = AERO_PATH / 'flutter_bug'
         f06_filename = dirname / 'bad_mode.f06'
 
-        #log = get_logger(log=None, level=None, encoding='utf-8')
+        #log = SimpleLogger(level=LOG_LEVEL)
         # log = get_logger(log=None, level=False, encoding='utf-8')
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         resps, data = make_flutter_response(f06_filename, f06_units='english_in', out_units='english_kt', log=log)
         assert data == {'matrices': {}}, data
         del data
@@ -647,9 +649,9 @@ class TestF06Flutter(unittest.TestCase):
         dirname = AERO_PATH / '2_mode_flutter'
         f06_filename = dirname / '0012_flutter.f06'
 
-        #log = get_logger(log=None, level=None, encoding='utf-8')
+        #log = SimpleLogger(level=LOG_LEVEL)
         # log = get_logger(log=None, level=False, encoding='utf-8')
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         plot_flutter_f06(
             f06_filename,
             modes=[2],
@@ -713,7 +715,7 @@ class TestF06Flutter(unittest.TestCase):
                 f06_units='si', out_units='english_ft',
                 plot_vg=True, plot_vg_vf=True, plot_root_locus=True,
                 plot_kfreq_damping=True,
-                show=True, close=True, log=log)
+                show=False, close=True, log=log)
 
         flutters, mass = plot_flutter_f06(
             f06_filename,
@@ -800,7 +802,7 @@ class TestF06Flutter(unittest.TestCase):
                                show=False, clear=True, close=True)
 
     def test_cmd_line_plot_flutter_0012(self):
-        log = get_logger(log=None, level=None, encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
         ivel = '0'
         mode = '1:2'
@@ -817,7 +819,7 @@ class TestF06Flutter(unittest.TestCase):
 
     def test_cmd_line_plot_flutter_no_input_0012(self):
         """no input???"""
-        log = get_logger(log=None, level=None, encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
         argv = ['f06', 'plot_145', str(f06_filename), '--eas',
                 '--out_units', 'english_in']
@@ -826,7 +828,7 @@ class TestF06Flutter(unittest.TestCase):
 
     @unittest.skipIf(not IS_MATPLOTLIB, 'no matplotlib')
     def test_plot_func_0012(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         dirname = AERO_PATH / '2_mode_flutter'
         f06_filename = dirname / '0012_flutter.f06'
         zaero_filename = dirname / 'junk.zaero'
@@ -877,7 +879,7 @@ class TestF06Flutter(unittest.TestCase):
         flutter.plot_kfreq_damping2()
 
     def test_fix_modes_0012(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'
         flutters, mass = make_flutter_response(f06_filename, f06_units='si', log=log)
         flutter = flutters[1]
@@ -1135,11 +1137,11 @@ class TestF06Utils(unittest.TestCase):
     @unittest.skipIf(not IS_DEV, 'skipping plot_sol_200')
     def test_opt_aerobeam(self):
         """tests optimization"""
-        log = SimpleLogger('warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         f06_filename = AERO_PATH / 'aerobeam.f06'
         png_filename = AERO_PATH / 'aerobeam.png'
         plot_sol_200(f06_filename, png_filename=png_filename,
-                     show=True, log=log)
+                     show=False, log=log)
         argv = ['f06', 'plot_200', str(f06_filename)]
         cmd_line_f06(argv, plot=False, show=False, log=log)
 
@@ -1148,10 +1150,10 @@ class TestF06Utils(unittest.TestCase):
         """tests optimization"""
         f06_filename = MODEL_PATH / 'other' / 'mdb200.f06'
         png_filename = MODEL_PATH / 'other' / 'mdb200.png'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         plot_sol_200(
             f06_filename, png_filename=png_filename,
-            log=log, show=True)
+            log=log, show=False)
 
     def test_f06_trim_bwb(self):
         """tests f06_to_pressure_loads"""
@@ -1161,7 +1163,7 @@ class TestF06Utils(unittest.TestCase):
         loads_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim.blk'
         nid_csv_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim.nid'
         eid_csv_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim.eid'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_bdf(bdf_filename, log=log)
         # export_caero_mesh(
         #     model,
@@ -1194,7 +1196,7 @@ class TestF06Utils(unittest.TestCase):
         argv = [
             'f06', 'plot_144', str(f06_filename),
             '--aerobox', str(aerobox_caero_filename)]
-        #log = get_logger(log=None, level=None, encoding='utf-8')
+        #log = SimpleLogger(level=LOG_LEVEL)
         cmd_line_f06(argv=argv, plot=IS_MATPLOTLIB,
                      show=False, log=log)
 
@@ -1249,7 +1251,7 @@ class TestF06Utils(unittest.TestCase):
         loads_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim_force.blk'
         nid_csv_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim_force.nid'
         eid_csv_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim_force.eid'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_bdf(bdf_filename, log=log)
         export_caero_mesh(
             model,
@@ -1311,7 +1313,7 @@ class TestF06Utils(unittest.TestCase):
         key0 = keys[0]
         #print(f'keys = {list(trim_results.aero_pressure.keys())}')
         apress = trim_results.aero_pressure[key0]
-        print(trim_results.aero_force[key0])
+        # print(trim_results.aero_force[key0])
         nids = apress.nodes
         press = apress.pressure
 

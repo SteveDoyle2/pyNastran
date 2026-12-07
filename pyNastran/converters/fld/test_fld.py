@@ -10,6 +10,9 @@ from cpylog import get_logger
 import pyNastran
 from pyNastran.converters.fld.fld import read_fld
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -20,7 +23,7 @@ TEST_PATH = Path(os.path.join(PKG_PATH, 'converters', 'fld'))
 class TestFLD(unittest.TestCase):
 
     def test_fld_io_01(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         fld_filename = TEST_PATH / 'test.fld'
 
         model = read_fld(fld_filename, log=log, debug=False)
