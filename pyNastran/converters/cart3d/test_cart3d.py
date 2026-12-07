@@ -307,7 +307,8 @@ class TestCart3dRotateRegions(unittest.TestCase):
 
     def test_rotate_regions_velocity_warning(self):
         messages = []
-        log = SimpleLogger(level=LOG_LEVEL,
+        # not LOG_LEVEL: it's 'error' on CI, which would filter out the warning
+        log = SimpleLogger(level='warning',
                            log_func=lambda typ, filename, lineno, msg: messages.append((typ, msg)))
         rotation = ([2], np.zeros(3), np.eye(3), 'z', 5.)
         model = _two_region_model(log=log)
@@ -324,7 +325,8 @@ class TestCart3dRotateRegions(unittest.TestCase):
     def test_rotate_regions_far_origin(self):
         """region 2 is 1.4 across; an origin ~1000 away warns, the hinge edge doesn't"""
         messages = []
-        log = SimpleLogger(level=LOG_LEVEL,
+        # not LOG_LEVEL: it's 'error' on CI, which would filter out the warning
+        log = SimpleLogger(level='warning',
                            log_func=lambda typ, filename, lineno, msg: messages.append((typ, msg)))
         model = _two_region_model(log=log)
         model.rotate_regions([([2], [1., 0., 0.], np.eye(3), 'y', 10.)])  # on the hinge

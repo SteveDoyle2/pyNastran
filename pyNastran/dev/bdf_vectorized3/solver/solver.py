@@ -1359,7 +1359,7 @@ class Solver:
             # $$ u(t) =
             tf = np.sqrt((1 - omega2i / omegan2) ** 2 + (zomegan2 / omegan) ** 2)
             mag = p / khh_diag * tf
-            phase = -np.atan2(zomegan2 / omegan, 1 - omega2i / omegan2)
+            phase = -np.arctan2(zomegan2 / omegan, 1 - omega2i / omegan2)
             real = mag * np.cos(phase)
             imag = mag * np.sin(phase)
             xq_freq = real + 1j * imag

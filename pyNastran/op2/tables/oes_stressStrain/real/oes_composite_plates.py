@@ -609,7 +609,7 @@ class RealCompositePlateArray(OES_Object):
         mid = (o11 + o22) / 2
         do11_22 = o11 - o22
         radius = np.sqrt((do11_22 / 2)**2 + t12**2)
-        theta2 = np.atan2(2*t12, do11_22)
+        theta2 = np.arctan2(2*t12, do11_22)
         maxi = mid + radius
         mini = mid - radius
 
