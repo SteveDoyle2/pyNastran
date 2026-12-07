@@ -789,7 +789,7 @@ class TestFastOP2(unittest.TestCase):
                 tables_sc1 = disps.get_tables(1)
                 self.assertEqual(len(tables_sc1), 2)
                 self.assertEqual(tables_sc1[0].design_cycle, 0)
-                self.assertEqual(tables_sc1[1].design_cycle, 1)
+                self.assertEqual(tables_sc1[1].design_cycle, 53)
 
         # 2. see101nd.op2 (superelements)
         see_path = PKG_PATH.parent / "models" / "other" / "see101nd.op2"
@@ -888,6 +888,269 @@ class TestFastOP2(unittest.TestCase):
                 # Rotation matrix should be orthogonal: R @ R.T == I
                 R = coord.rotation_matrix
                 np.testing.assert_allclose(R @ R.T, np.eye(3), atol=1e-5)
+
+
+class TestFastOP2AgainstReadOp2(unittest.TestCase):
+    """FastOP2 results against the classic reader (read_op2) on the pyNastran test models."""
+
+    @staticmethod
+    def _model(*parts):
+        path = PKG_PATH.parent / "models" / Path(*parts)
+        if not path.exists():
+            raise unittest.SkipTest(f"model {path} is not available")
+        return path
+
+    @staticmethod
+    def _assert_close(test, fast, ref, what=""):
+        """rtol=1e-6 of the step maximum (the real and imaginary parts of polar data cancel)."""
+        fast = np.asarray(fast)
+        ref = np.asarray(ref)
+        test.assertEqual(fast.shape, ref.shape, what)
+        scale = max(float(np.max(np.abs(ref))) if ref.size else 0.0, 1e-30)
+        np.testing.assert_allclose(fast, ref, rtol=1e-6, atol=1e-6 * scale, err_msg=what)
+
+    def test_polar_conversion_in_double_precision_ogpfb1(self):
+        """OGPFB1 of freq_elements2 (polar, format code 3): every step equals read_op2, also the last one."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref = read_op2(path, debug=False).grid_point_forces[1]
+        with FastOP2(path) as op2:
+            tbl = op2["OGPFB1"][1]
+        self.assertEqual(tbl.data.shape, ref.data.shape)
+        for i in range(ref.data.shape[0]):
+            self._assert_close(self, tbl.data[i], ref.data[i], f"step {i}")
+        # 1 ulp of float32 per value (the polar conversion is done in float64, then rounded once)
+        for part in ("real", "imag"):
+            f = getattr(tbl.data, part).astype(np.float64)
+            r = getattr(ref.data, part).astype(np.float64)
+            tol = np.spacing(np.abs(r).astype(np.float32)).astype(np.float64)
+            self.assertTrue(bool(np.all(np.abs(f - r) <= tol)), part)
+
+    @staticmethod
+    def _fast_pool(table):
+        """All values (real and imaginary parts) of a FastOP2 element/vector result as one float64 array."""
+        out = []
+
+        def walk(x):
+            if isinstance(x, np.ndarray):
+                if x.dtype.kind == "c":
+                    out.extend([x.real.ravel(), x.imag.ravel()])
+                elif x.dtype.kind == "f":
+                    out.append(x.ravel())
+            elif isinstance(x, dict):
+                for v in x.values():
+                    walk(v)
+            elif hasattr(x, "__dataclass_fields__"):
+                for k in x.__dataclass_fields__:
+                    walk(getattr(x, k))
+
+        walk(table)
+        return np.unique(np.concatenate(out).astype(np.float64))
+
+    def _assert_steps_contained(self, path, table_name, ref_table_name=None, subcases=None):
+        """Every step of every read_op2 object of `table_name` (nonzero values, real and imaginary parts) occurs in FastOP2."""
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            pool = self._fast_pool(op2[table_name])
+        nobj = 0
+        for name in ref_op2.get_table_types():
+            res = ref_op2.get_result(name)
+            if not isinstance(res, dict):
+                continue
+            for obj in res.values():
+                if getattr(obj, "table_name", None) not in (table_name, ref_table_name):
+                    continue
+                if not isinstance(getattr(obj, "data", None), np.ndarray):
+                    continue
+                data = obj.data
+                for i in range(data.shape[0] if data.ndim == 3 else 1):
+                    step = data[i] if data.ndim == 3 else data
+                    vals = np.concatenate([step.real.ravel(), step.imag.ravel()]).astype(np.float64)
+                    vals = np.unique(vals[np.isfinite(vals) & (vals != 0)])
+                    if vals.size == 0:
+                        continue
+                    pos = np.clip(np.searchsorted(pool, vals), 1, pool.size - 1)
+                    near = np.where(np.abs(vals - pool[pos - 1]) <= np.abs(vals - pool[pos]), pool[pos - 1], pool[pos])
+                    tol = np.maximum(np.spacing(np.abs(vals).astype(np.float32)), 1e-6 * np.abs(vals))
+                    tol = np.maximum(tol, 4e-7 * float(np.max(np.abs(vals))))
+                    bad = np.abs(vals - near) > tol
+                    if bad.any():
+                        self.fail(f"{table_name} {type(obj).__name__} step {i}: {int(bad.sum())} values of read_op2 "
+                                  f"not in FastOP2 (first {vals[bad][0]!r})")
+                    nobj += 1
+        self.assertGreater(nobj, 0)
+
+    def test_polar_element_layouts_freq_elements2(self):
+        """Nodal shell forces and von Mises stresses (polar) of freq_elements2: OEF1X and OESVM1 equal read_op2 in every step."""
+        path = self._model("elements", "freq_elements2.op2")
+        self._assert_steps_contained(path, "OEF1X")
+        self._assert_steps_contained(path, "OESVM1")
+
+    def test_polar_element_layouts_api3(self):
+        """Beam/bend forces, shell and solid stresses (polar) of api3: OEF1X and OES1X equal read_op2 in every step."""
+        path = self._model("other", "api3.op2")
+        self._assert_steps_contained(path, "OEF1X")
+        self._assert_steps_contained(path, "OES1X")
+
+    def test_polar_element_layouts_good_sine(self):
+        """good_sine OEF1X: all 606 steps equal read_op2."""
+        self._assert_steps_contained(self._model("freq_sine", "good_sine.op2"), "OEF1X")
+
+    def test_ogpfb1_ids_per_step_freq_elements2(self):
+        """OGPFB1 of freq_elements2: steps of 161 and 167 rows keep their own node and element ids (as in read_op2)."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref = read_op2(path, debug=False).grid_point_forces[1]
+        with FastOP2(path) as op2:
+            tbl = op2["OGPFB1"][1]
+        self.assertEqual(tbl.n_rows.tolist(), [161, 161, 161, 161, 167])
+        for i, n in enumerate(tbl.n_rows):
+            np.testing.assert_array_equal(tbl.node_ids_by_step[i, :n], ref.node_element[i, :n, 0])
+            np.testing.assert_array_equal(tbl.element_ids_by_step[i, :n], ref.node_element[i, :n, 1])
+            self._assert_close(self, tbl.data[i, :n], ref.data[i, :n], f"step {i}")
+
+    @staticmethod
+    def _strain_energy_objects(ref_op2):
+        return [obj for name in ref_op2.get_table_types() if name.startswith("strain_energy.")
+                for obj in ref_op2.get_result(name).values()]
+
+    def _assert_strain_energy_equal(self, path, tables):
+        """Every step of every read_op2 strain energy object is found by element id in one of the FastOP2 tables."""
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            fast = [op2[t] for t in tables if t in op2]
+        objs = self._strain_energy_objects(ref_op2)
+        self.assertGreater(len(objs), 0)
+        for obj in objs:
+            ids2d = np.asarray(obj.element)
+            if ids2d.ndim == 1:
+                ids2d = np.tile(ids2d, (obj.data.shape[0], 1))
+            for i in range(obj.data.shape[0]):
+                ids = ids2d[i]
+                keep = ids != 0
+                ok = False
+                for res in fast:
+                    tbl = res.get(obj.isubcase, {}).get(obj.element_name)
+                    if tbl is None:
+                        continue
+                    pos = {e: j for j, e in enumerate(tbl.element_ids.tolist())}
+                    if not all(e in pos for e in ids[keep].tolist()):
+                        continue
+                    cols = [pos[e] for e in ids[keep].tolist()]
+                    for j in range(tbl.energy.shape[0] if tbl.energy.ndim == 2 else 1):
+                        en = tbl.energy[j] if tbl.energy.ndim == 2 else tbl.energy
+                        pe = tbl.percent[j] if tbl.percent.ndim == 2 else tbl.percent
+                        de = tbl.density[j] if tbl.density.ndim == 2 else tbl.density
+                        got = np.stack([en[cols], pe[cols], de[cols]], axis=-1)
+                        with np.errstate(under="ignore", invalid="ignore"):
+                            if np.allclose(got, obj.data[i][keep][:, :3], rtol=1e-6, atol=0, equal_nan=True):
+                                ok = True
+                                break
+                    if ok:
+                        break
+                self.assertTrue(ok, f"{obj.element_name} subcase {obj.isubcase} step {i} not found in {tables}")
+
+    def test_strain_energy_modes_elements(self):
+        """ONRGY1 and ONRGY2 of modes_elements (read_op2 files the ONRGY2 results under the same table name): all 105 steps."""
+        self._assert_strain_energy_equal(self._model("elements", "modes_elements.op2"), ("ONRGY1", "ONRGY2"))
+
+    def test_strain_energy_random_aux_value_rms_tri(self):
+        """The 5-word random record: the fourth value (read_op2 data column 3) is returned as `aux`."""
+        path = self._model("random", "rms_tri_oesrmx1.op2")
+        self._assert_strain_energy_equal(path, ("ONRGY1",))
+        ref_op2 = read_op2(path, debug=False)
+        with FastOP2(path) as op2:
+            quad = op2["ONRGY1"][1]["QUAD4"]
+        ref = ref_op2.op2_results.strain_energy.cquad4_strain_energy
+        ref = next(iter(ref.values()))
+        np.testing.assert_allclose(quad.aux.reshape(ref.data[:, :, 3].shape), ref.data[:, :, 3], rtol=1e-6)
+
+    def test_strain_energy_dmig_text_id_ab4(self):
+        """ab4: the DMIG entry keeps the text id MATK and equals read_op2."""
+        path = self._model("other", "ab4.op2")
+        self._assert_strain_energy_equal(path, ("ONRGY1",))
+        with FastOP2(path) as op2:
+            self.assertIn("MATK", op2["ONRGY1"][1]["DMIG"].element_ids)
+
+    BLOCK_IDENTITY_MODELS = (
+        "aero/aerobeam.op2", "aero/cpmopt.op2", "nx/normalized_mass_density/s200tpgdsobj2e.op2",
+        "nx/normalized_mass_density/s200tpgext1.op2", "other/cc508a.op2", "other/dofm12.op2", "other/see101nd.op2",
+        "other/see101ta.op2", "sol200/model_200.op2", "sol_101_elements/transient_solid_shell_bar.op2",
+        "sol_101_elements/buckling_solid_shell_bar.op2")
+
+    def _vector_tables(self, path, names=("OUGV1", "BOUGV1", "OPG1", "OQG1")):
+        with FastOP2(path) as op2:
+            out = {}
+            for name in names:
+                if name in op2:
+                    seen = {}
+                    for tbl in dict.values(op2[name]):
+                        seen[id(tbl)] = tbl
+                    out[name] = list(seen.values())
+        return out
+
+    def test_block_identity_vector_tables_equal_read_op2(self):
+        """Every read_op2 vector object of the several-blocks models has exactly one FastOP2 table with the same subcase,
+        nodes and values (the blocks that read_op2 keeps apart are separate tables)."""
+        for rel in self.BLOCK_IDENTITY_MODELS:
+            path = self._model(*rel.split("/"))
+            tables = self._vector_tables(path)
+            ref_op2 = read_op2(path, debug=False)
+            nref = 0
+            for name in ref_op2.get_table_types():
+                res = ref_op2.get_result(name)
+                if not isinstance(res, dict):
+                    continue
+                for obj in res.values():
+                    tn = getattr(obj, "table_name", None)
+                    tn = tn.decode() if isinstance(tn, bytes) else tn
+                    if tn not in tables or getattr(getattr(obj, "data", None), "ndim", 0) != 3:
+                        continue
+                    nref += 1
+                    nodes = np.asarray(obj.node_gridtype)[:, 0]
+                    scale = max(float(np.max(np.abs(obj.data))), 1e-30)
+                    cands = [t for t in tables[tn]
+                             if t.subcase == obj.isubcase and t.data.shape[0] == obj.data.shape[0]
+                             and np.array_equal(t.node_ids, nodes)
+                             and float(np.max(np.abs(t.data[:, :, :obj.data.shape[2]] - obj.data))) <= 2e-5 * scale]
+                    self.assertEqual(len(cands), 1, f"{rel} {tn} subcase {obj.isubcase}: {len(cands)} matching FastOP2 tables")
+            self.assertGreater(nref, 0, rel)
+
+    def test_block_identity_design_cycle_and_superelement(self):
+        """The design cycle is the DESCYC number of the block, the superelement id the one of the block title."""
+        tabs = self._vector_tables(self._model("sol200", "model_200.op2"))["OUGV1"]
+        self.assertEqual(sorted(t.design_cycle for t in tabs), [0, 53])
+        tabs = self._vector_tables(self._model("aero", "aerobeam.op2"))["OUGV1"]
+        self.assertEqual(sorted({t.design_cycle for t in tabs}), [0, 4])
+        self.assertEqual(len({t.block_index for t in tabs}), 2)
+        tabs = self._vector_tables(self._model("other", "see101nd.op2"))["BOUGV1"]
+        self.assertEqual(sorted(t.se_id for t in tabs), list(range(8)))
+        for t in tabs:
+            self.assertEqual(t.superelement, f"SUPERELEMENT {t.se_id},1")
+            self.assertTrue(t.title.startswith("LOOP STRUCTURE WITH SELOC"), t.title)
+        tabs = self._vector_tables(self._model("sol_101_elements", "buckling_solid_shell_bar.op2"))["OUGV1"]
+        self.assertEqual(sorted(t.analysis_code for t in tabs), [1, 8])  # statics and buckling are separate tables
+
+    def test_composite_von_mises_polar_freq_elements2(self):
+        """OESVM1C (95/97/232/233, 13 words, magnitude/phase): every element, ply and step equals read_op2 (rtol 1e-6)."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        names = {"cquad4_composite_stress": "CQUAD4_COMPOSITE", "cquadr_composite_stress": "CQUADR_COMPOSITE",
+                 "ctria3_composite_stress": "CTRIA3_COMPOSITE", "ctriar_composite_stress": "CTRIAR_COMPOSITE"}
+        nsteps = 0
+        with FastOP2(path) as op2:
+            for rname, fname in names.items():
+                ref = ref_op2.get_result("modal_contribution." + rname)[1]
+                fast = op2["OESVM1C"][1][fname]
+                self.assertEqual(fast.data.shape[:2], ref.data.shape[:2], fname)
+                np.testing.assert_array_equal(fast.element_ids, ref.element_layer[:, 0])
+                for step in range(ref.data.shape[0]):
+                    f = fast.data[step]
+                    np.testing.assert_array_equal(f[:, 0].view(np.int32), ref.element_layer[:, 1])
+                    got = np.concatenate([f[:, 1:6] + 1j * f[:, 6:11], f[:, 11:12] + 0j], axis=1)
+                    want = ref.data[step]
+                    tol = 1e-6 * np.abs(want) + np.spacing(np.abs(want).astype(np.float32))
+                    self.assertTrue(bool(np.all(np.abs(got - want) <= tol)), f"{fname} step {step}")
+                    nsteps += 1
+        self.assertEqual(nsteps, 20)
 
 
 if __name__ == "__main__":

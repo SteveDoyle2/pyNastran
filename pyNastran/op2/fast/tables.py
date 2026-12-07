@@ -48,18 +48,102 @@ ELEMENT_TYPE_TO_NAME: dict[int, str] = {
 
 
 def polar_to_cartesian(mag: np.ndarray, phase_deg: np.ndarray) -> np.ndarray:
-    """Converts Nastran polar (magnitude, phase in degrees) to complex rectangular (real + 1j*imag)."""
+    """Converts Nastran polar (magnitude, phase in degrees) to complex rectangular (real + 1j*imag).
+
+    The conversion is done in double precision and rounded once to the precision of the file (complex64 for float32 data)."""
+    mag = np.asarray(mag)
+    out = np.empty(mag.shape, dtype=np.complex64 if mag.dtype == np.float32 else np.complex128)
     with np.errstate(all="ignore"):
-        ph_rad = np.radians(phase_deg)
-        return mag * np.cos(ph_rad) + 1j * mag * np.sin(ph_rad)
+        ph = np.asarray(phase_deg, dtype=np.float64)
+        ph = ph * (np.pi / 180.0)
+        m = mag.astype(np.float64)
+        out.real = m * np.cos(ph)
+        out.imag = m * np.sin(ph)
+    return out
 
 
-def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int) -> np.ndarray:
-    """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs."""
+def _polar_inplace(res: np.ndarray, raw: np.ndarray, mag_cols: slice, phase_cols: slice) -> None:
+    c = polar_to_cartesian(raw[:, mag_cols], raw[:, phase_cols])
+    res[:, mag_cols] = c.real
+    res[:, phase_cols] = c.imag
+
+
+def _text_field(raw: bytes, w: int) -> str:
+    """Decodes a 128-character header text field (stored with 8-byte words in 64-bit files)."""
+    if w == 8:
+        raw = b"".join(raw[i:i + 4] for i in range(0, len(raw), 8))
+    return raw.decode("latin1", errors="ignore")
+
+
+def read_block_identity(hdr_data: bytes, w: int) -> dict[str, Any]:
+    """Title, subtitle, label and the superelement of an identification record (the 584-byte, or 1168 in 64 bit, header).
+
+    The superelement text is the tail (characters 99..) of the subtitle field, e.g. ``SUPERELEMENT 2       ,   1``.
+    Returns superelement ('SUPERELEMENT 2,1' or '' when absent), se_id (the first number, 0 when absent), title,
+    subtitle (first 67 characters) and label.
+    """
+    n = 32 * w  # bytes of one text field (128 characters)
+    first = 50 * w
+    out = {"superelement": "", "se_id": 0, "title": "", "subtitle": "", "label": ""}
+    if len(hdr_data) < first + 3 * n:
+        return out
+    title = _text_field(hdr_data[first:first + n], w)
+    subtitle = _text_field(hdr_data[first + n:first + 2 * n], w)
+    label = _text_field(hdr_data[first + 2 * n:first + 3 * n], w)
+    out["title"] = title.strip()
+    out["subtitle"] = subtitle[:67].strip()
+    out["label"] = label.strip()
+    tail = subtitle[99:].strip()
+    if tail.startswith("SUPERELEMENT"):
+        parts = tail.replace(",", " ").split()
+        if len(parts) > 1 and parts[1].isdigit():
+            out["se_id"] = int(parts[1])
+            out["superelement"] = "SUPERELEMENT " + ",".join(parts[1:3])
+    return out
+
+
+def design_cycles_by_block(op2: "FastOP2") -> dict[int, tuple[int, int]]:
+    """Optimisation position of every block: {block index: (design cycle, ordinal)}.
+
+    design cycle is the number in the last DESCYC block in front of the block (0 without DESCYC); ordinal counts the
+    DESCYC and R1TABRG blocks in front of it (each design cycle writes one of each). read_op2 keeps results of
+    different ordinals apart, results of equal ordinals are merged.
+    """
+    cached = op2.__dict__.get("_design_cycles")
+    if cached is not None:
+        return cached
+    w = op2.word_size
+    cur = 0
+    count = 0
+    out: dict[int, tuple[int, int]] = {}
+    for blk in op2.block_list:
+        if blk.name == "DESCYC":
+            count += 1
+            recs = op2.records(blk)
+            if len(recs) > 1 and recs[1].nbytes >= w:
+                cur = int(struct.unpack_from(op2.endian + op2.mmap_io.int_fmt, op2.read_record_bytes(recs[1], 0, w), 0)[0])
+        elif blk.name == "R1TABRG":
+            count += 1
+        out[blk.index] = (cur, count)
+    op2.__dict__["_design_cycles"] = out
+    return out
+
+
+def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarray, format_code: int,
+                                   table_name: str = "") -> np.ndarray:
+    """Converts polar magnitude/phase in format_code 3 to Cartesian without corrupting stations/grid IDs.
+
+    The word layout depends on the table: kind F = element forces (OEF*), V = von Mises stress/strain (OESVM*, OSTRVM*),
+    S = everything else (stress/strain)."""
+    kind = "F" if table_name.startswith("OEF") else "V" if ("VM" in table_name) else "S"
     if format_code != 3:
         return raw_flts
     res = raw_flts.copy()
-    if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 102) or (etype == 34 and numwide == 17):
+    if etype == 4 and numwide == 5 and kind == "V":  # CSHEAR von Mises: [max_shear mag, phase, avg_shear mag, phase] -> halves [re, re, im, im]
+        c = polar_to_cartesian(raw_flts[:, 1:5:2], raw_flts[:, 2:5:2])
+        res[:, 1:3] = c.real
+        res[:, 3:5] = c.imag
+    elif etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 102) or (etype == 34 and numwide == 17):
         ncols = raw_flts.shape[1] - 1
         half = ncols // 2
         mag = raw_flts[:, 1:1 + half]
@@ -80,6 +164,39 @@ def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarra
             cm = polar_to_cartesian(raw_flts[:, base + 2:base + 6], raw_flts[:, base + 6:base + 10])
             res[:, base + 2:base + 6] = cm.real
             res[:, base + 6:base + 10] = cm.imag
+    elif etype in (33, 74) and numwide == 17 and kind == "F":  # CQUAD4/CTRIA3 element forces: 8 magnitudes, 8 phases
+        _polar_inplace(res, raw_flts, slice(1, 9), slice(9, 17))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and kind == "F":  # nodal shell forces: [grid, 8 mag, 8 phase] per node
+        for base in range(2, numwide, 17):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 9), slice(base + 9, base + 17))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and kind == "V":  # nodal shell von Mises: per layer [fd, 3 x (mag, phase), vm]
+        for base in range(2, numwide, 17):
+            for lay in (base + 1, base + 9):
+                _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype == 74 and numwide == 17 and kind == "V":  # CTRIA3 von Mises: two layers [fd, 3 x (mag, phase), vm] without grid word
+        for lay in (1, 9):
+            _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype in (64, 70, 75, 82, 144) and numwide in (62, 77) and kind == "S":  # nodal shell stresses: per layer [fd, 3 x (mag, phase)]
+        for base in range(2, numwide, 15):
+            for lay in (base + 1, base + 8):
+                _polar_inplace(res, raw_flts, slice(lay + 1, lay + 6, 2), slice(lay + 2, lay + 7, 2))
+    elif etype in (39, 67, 68) and numwide in (69, 95, 121) and kind == "S":  # solid stresses: [grid, 6 mag, 6 phase] per node
+        for base in range(4, numwide, 13):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype in (39, 67, 68) and numwide in (74, 102, 130) and kind == "V":  # solid von Mises: [grid, 6 mag, 6 phase, vm] per node
+        for base in range(4, numwide, 14):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype == 2 and numwide == 177 and kind == "F":  # CBEAM forces: 11 stations [grid, sd, 7 mag, 7 phase]
+        for base in range(1, numwide, 16):
+            _polar_inplace(res, raw_flts, slice(base + 2, base + 9), slice(base + 9, base + 16))
+    elif etype == 69 and numwide == 27 and kind == "F":  # CBEND forces: 2 ends [grid, 6 mag, 6 phase]
+        for base in range(1, numwide, 13):
+            _polar_inplace(res, raw_flts, slice(base + 1, base + 7), slice(base + 7, base + 13))
+    elif etype == 69 and numwide == 21 and kind == "S":  # CBEND stresses: 2 ends [grid, angle, 4 mag, 4 phase]
+        for base in range(1, numwide, 10):
+            _polar_inplace(res, raw_flts, slice(base + 2, base + 6), slice(base + 6, base + 10))
+    elif etype in (95, 97, 232, 233) and numwide == 13 and kind == "V":  # composite shell von Mises (OESVM1C): [eid, layer, 5 mag, 5 phase, vm]
+        _polar_inplace(res, raw_flts, slice(2, 7), slice(7, 12))
     elif etype in (33, 74) and numwide == 15:
         c1 = polar_to_cartesian(raw_flts[:, [2, 4, 6]], raw_flts[:, [3, 5, 7]])
         c2 = polar_to_cartesian(raw_flts[:, [9, 11, 13]], raw_flts[:, [10, 12, 14]])
@@ -144,6 +261,12 @@ class VectorTable:
     block_index: int = 0
     design_cycle: int = 0
     se_id: int = 0
+    title: str = ""
+    subtitle: str = ""
+    label: str = ""
+    analysis_code: int = 0
+    step_block_index: Optional[np.ndarray] = None
+    step_design_cycle: Optional[np.ndarray] = None
 
     @property
     def dofs(self) -> np.ndarray:
@@ -472,6 +595,7 @@ class StrainEnergyTable:
     block_index: int = 0
     design_cycle: int = 0
     se_id: int = 0
+    aux: Optional[np.ndarray] = None
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -486,6 +610,9 @@ class GridPointForcesTable:
     element_ids: np.ndarray       # (N,) element IDs (or 0 for total/app-load/spc)
     data: np.ndarray              # (N_steps, N, 6) or (N, 6) [Fx, Fy, Fz, Mx, My, Mz]
     steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
+    node_ids_by_step: Optional[np.ndarray] = None      # (N_steps, N)
+    element_ids_by_step: Optional[np.ndarray] = None   # (N_steps, N)
+    n_rows: Optional[np.ndarray] = None                # (N_steps,)
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -704,6 +831,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
     tables: dict[tuple, dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -738,19 +866,10 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                 thermal_int = struct.unpack_from(f"{op2.endian}{op2.mmap_io.int_fmt}", hdr_data, 22 * w)[0]
                 is_thermal = (thermal_int == 1)
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle, opt_count = dcycles.get(b_idx, (0, 0))
 
             if analysis_code in (2, 9):
                 step_val = float(ints[4])
@@ -790,23 +909,17 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             else:
                 continue
 
-            if analysis_code in (2, 9) and mode_num > 0:
-                cand_key = (subcase, table_code, se_id, 0)
-                if cand_key in tables and len(tables[cand_key]["node_ids"]) == len(node_ids) and np.array_equal(tables[cand_key]["node_ids"], node_ids):
-                    grp_key = cand_key
-                else:
-                    grp_key = (subcase, table_code, se_id, design_cycle)
-            else:
-                grp_key = (subcase, table_code, se_id, design_cycle)
-
-            if grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids) or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
-                grp_key = (subcase, table_code, se_id, design_cycle, len(tables))
+            grp_key = (subcase, table_code, analysis_code, sort_method, opt_count, superelement, 0)
+            while grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids)
+                                         or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
+                grp_key = grp_key[:-1] + (grp_key[-1] + 1,)
 
             if grp_key not in tables:
                 tables[grp_key] = {
                     "subcase": subcase,
                     "table_name": table_name,
                     "table_code": table_code,
+                    "analysis_code": analysis_code,
                     "sort_code": sort_code,
                     "is_sort1": is_sort1,
                     "is_sort2": is_sort2,
@@ -821,14 +934,21 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
                     "block_index": b_idx,
                     "design_cycle": design_cycle,
                     "se_id": se_id,
+                    "title": ident["title"],
+                    "subtitle": ident["subtitle"],
+                    "label": ident["label"],
+                    "step_block": [],
+                    "step_cycle": [],
                 }
 
+            tables[grp_key]["step_block"].append(b_idx)
+            tables[grp_key]["step_cycle"].append(design_cycle)
             tables[grp_key]["steps"].append(step_val)
             tables[grp_key]["modes"].append(mode_num)
             tables[grp_key]["dofs_list"].append(dofs)
 
     results = VectorDict()
-    for grp_key, grp in tables.items():
+    for ordinal, (grp_key, grp) in enumerate(tables.items()):
         steps_arr = np.array(grp["steps"])
         modes_arr = np.array(grp["modes"], dtype=int_dtype)
         dofs_stack = np.stack(grp["dofs_list"], axis=0)
@@ -842,6 +962,7 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             is_sort2=grp["is_sort2"],
             is_thermal=grp["is_thermal"],
             format_code=grp["format_code"],
+            analysis_code=grp["analysis_code"],
             steps=steps_arr,
             modes=modes_arr,
             node_ids=grp["node_ids"],
@@ -851,21 +972,29 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             block_index=grp["block_index"],
             design_cycle=grp["design_cycle"],
             se_id=grp["se_id"],
+            title=grp["title"],
+            subtitle=grp["subtitle"],
+            label=grp["label"],
+            step_block_index=np.array(grp["step_block"], dtype=np.int64),
+            step_design_cycle=np.array(grp["step_cycle"], dtype=np.int64),
         )
-        results[grp_key] = vtab
 
-        sub = grp["subcase"]
-        tc = grp["table_code"]
-        sid = grp["se_id"]
+        short = (grp["subcase"], grp["table_code"])
+        key = short
+        if key in results:
+            key = short + (grp["superelement"],) if grp["superelement"] else short + (ordinal,)
+            if key in results:
+                key = short + (grp["superelement"], ordinal)
+        results[key] = vtab
 
-        if (sub, tc, sid) not in results:
-            results[(sub, tc, sid)] = vtab
-        if (sub, tc) not in results:
-            results[(sub, tc)] = vtab
-        if sub not in results:
-            results[sub] = vtab
+        # Also store under canonical block identity and fallback keys
+        results[(grp["subcase"], grp["table_code"], grp["se_id"], grp["design_cycle"])] = vtab
+        if (grp["subcase"], grp["table_code"], grp["se_id"]) not in results:
+            results[(grp["subcase"], grp["table_code"], grp["se_id"])] = vtab
+        if grp["subcase"] not in results:
+            results[grp["subcase"]] = vtab
         if grp["superelement"]:
-            results[(sub, tc, grp["superelement"])] = vtab
+            results[(grp["subcase"], grp["table_code"], grp["superelement"])] = vtab
 
         for s_idx, m_id in enumerate(grp["modes"]):
             if m_id > 0:
@@ -1041,6 +1170,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
     # Map: (subcase, ename) -> metadata + step data
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -1070,19 +1200,10 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
             ename = ELEMENT_TYPE_TO_NAME.get(etype, f"TYPE_{etype}")
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle = dcycles.get(b_idx, (0, 0))[0]
 
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
@@ -1111,7 +1232,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             # Nastran SORT1 element headers encode element_id as eid*10 + device_code
             eids = (raw_eids // 10).copy() if is_sort1 else raw_eids.copy()
 
-            conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code)
+            conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code, table_name)
             data_cols = conv_flts[:, 1:].copy()
             if format_code in (2, 3):
                 if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 34, 102):
@@ -1261,6 +1382,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
 
     # Group by (subcase, ename)
     grouped: dict[tuple[int, str], dict[str, Any]] = {}
+    dcycles = design_cycles_by_block(op2)
 
     for blk_idx, blk in enumerate(blocks):
         recs = op2.records(blk)
@@ -1281,19 +1403,10 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
 
-            superelement = ""
-            if len(hdr_data) >= 89 * w:
-                sub_bytes = hdr_data[57 * w: 89 * w]
-                pos = sub_bytes.find(b"SUPERELEMENT")
-                if pos != -1:
-                    superelement = sub_bytes[pos:pos + 30].decode("latin1", errors="ignore").strip().rstrip(",").strip()
-
-            se_id = 0
-            if superelement:
-                parts = superelement.replace(",", " ").split()
-                if len(parts) > 1 and parts[1].isdigit():
-                    se_id = int(parts[1])
-            design_cycle = blk_idx
+            ident = read_block_identity(hdr_data, w)
+            superelement = ident["superelement"]
+            se_id = ident["se_id"]
+            design_cycle = dcycles.get(b_idx, (0, 0))[0]
 
             if analysis_code in (2, 9):
                 step_val = float(mode_num)
@@ -1332,6 +1445,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                 energy = raw_flts[:, 1].copy()
                 percent = raw_flts[:, 2].copy()
                 density = raw_flts[:, 3].copy()
+            aux = raw_flts[:, 4].copy() if (numwide >= 5 and ename != "DMIG") else None
 
             key = (subcase, ename)
             if key not in grouped:
@@ -1344,6 +1458,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                     "energy_list": [],
                     "percent_list": [],
                     "density_list": [],
+                    "aux_list": [],
                     "superelement": superelement,
                     "block_index": b_idx,
                     "design_cycle": design_cycle,
@@ -1359,6 +1474,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             grouped[key]["energy_list"].append(energy)
             grouped[key]["percent_list"].append(percent)
             grouped[key]["density_list"].append(density)
+            grouped[key]["aux_list"].append(aux)
 
     results: dict[int, dict[str, StrainEnergyTable]] = {}
     for (subcase, ename), grp in grouped.items():
@@ -1390,6 +1506,18 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             p_arr = np.stack(aligned_p, axis=0)
             d_arr = np.stack(aligned_d, axis=0)
 
+        aux_arr = None
+        a_list = grp["aux_list"]
+        if a_list and all(a is not None for a in a_list):
+            if all_same:
+                aux_arr = a_list[0] if len(a_list) == 1 else np.stack(a_list, axis=0)
+            else:
+                aligned_a = []
+                for s_eids, s_a in zip(grp["eid_list"], a_list):
+                    a_map = dict(zip(s_eids, s_a))
+                    aligned_a.append(np.array([a_map.get(eid, 0.0) for eid in full_eids], dtype=s_a.dtype))
+                aux_arr = np.stack(aligned_a, axis=0)
+
         table = StrainEnergyTable(
             subcase=subcase,
             element_name=ename,
@@ -1402,6 +1530,7 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             block_index=grp["block_index"],
             design_cycle=grp["design_cycle"],
             se_id=grp["se_id"],
+            aux=aux_arr,
         )
 
         if subcase not in results:
@@ -1486,6 +1615,7 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
     for subcase, grp in grouped.items():
         steps_arr = np.array(grp["steps"])
         d_list = grp["data_list"]
+        by_step = None
         n_list = grp["node_ids_list"]
         e_list = grp["element_ids_list"]
 
@@ -1499,11 +1629,16 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
             node_ids = n_list[longest_idx]
             element_ids = e_list[longest_idx]
             aligned = []
-            for x in d_list:
+            nid_by_step = np.zeros((len(d_list), max_n), dtype=node_ids.dtype)
+            eid_by_step = np.zeros((len(d_list), max_n), dtype=element_ids.dtype)
+            for i, x in enumerate(d_list):
                 arr = np.zeros((max_n, 6), dtype=x.dtype)
                 arr[:len(x)] = x
                 aligned.append(arr)
+                nid_by_step[i, :len(x)] = n_list[i]
+                eid_by_step[i, :len(x)] = e_list[i]
             data_arr = np.stack(aligned, axis=0)
+            by_step = (nid_by_step, eid_by_step, np.array([len(x) for x in d_list]))
 
         results[subcase] = GridPointForcesTable(
             subcase=subcase,
@@ -1511,6 +1646,9 @@ def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[i
             element_ids=element_ids,
             data=data_arr,
             steps=steps_arr,
+            node_ids_by_step=by_step[0] if by_step else None,
+            element_ids_by_step=by_step[1] if by_step else None,
+            n_rows=by_step[2] if by_step else None,
         )
 
     return results
