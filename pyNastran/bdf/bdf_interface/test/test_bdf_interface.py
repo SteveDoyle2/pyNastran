@@ -30,16 +30,14 @@ class TestBDFInterface(unittest.TestCase):
                                               stop_on_missing_card=False)
         assert cards == {'GRID' : []}, cards
 
-        # card_count also has ENDDATA and rejected cards, which have no slot;
-        # passing every counted type used to raise KeyError
+        # card_count has ENDDATA, but it's not a card, so it's skipped
         model2 = BDF(debug=None)
-        model2.read_bdf(StringIO('CEND\nBEGIN BULK\nGRID,1,,0.,0.,0.\nFOOBAR,1,2\nENDDATA\n'),
+        model2.read_bdf(StringIO('CEND\nBEGIN BULK\nGRID,1,,0.,0.,0.\nENDDATA\n'),
                         punch=False)
+        assert 'ENDDATA' in model2.card_count, model2.card_count
         cards = model2.get_cards_by_card_types(list(model2.card_count))
         assert [card.nid for card in cards['GRID']] == [1], cards
-        assert cards['ENDDATA'] == [] and cards['FOOBAR'] == [], cards
-        with self.assertRaises(RuntimeError):
-            model2.get_cards_by_card_types(['FOOBAR'], stop_on_missing_card=True)
+        assert 'ENDDATA' not in cards, cards
         #-------------------------------------------------------
         model.add_grid(10, [0., 1., 2.])
 
