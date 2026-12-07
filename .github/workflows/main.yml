@@ -1,6 +1,12 @@
 name: CI
 
 on:
+  # Every branch runs on push. A PR from a branch in this repo would also
+  # trigger pull_request and run every job twice, so pull_request runs are
+  # skipped (see 'if' on the jobs) unless the PR comes from a fork, whose
+  # pushes don't trigger CI here. Skipped jobs show as skipped, not failed.
+  # (Deduping with a shared concurrency group instead cancels one of the two
+  # runs, and GitHub shows a cancelled check as failed.)
   push:
     paths-ignore:
       - '*.md'
@@ -12,18 +18,17 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch:
 
-# A branch with an open PR triggers both 'push' and 'pull_request'. Both runs
-# share this group (keyed on the source repo + branch name, so a fork's
-# same-named branch can't collide), so the later one cancels the earlier one.
-# A new push to a branch also cancels that branch's older in-progress run.
-# main is never cancelled, so every main commit gets a full run.
+# A new push to a branch cancels that branch's older in-progress run (only the
+# superseded commit's checks show as cancelled). main is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
     name: Lint (Ruff)
+    # skip same-repo PRs; the push run already covers them
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
