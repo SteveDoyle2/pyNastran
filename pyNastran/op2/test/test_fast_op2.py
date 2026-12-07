@@ -778,6 +778,117 @@ class TestFastOP2(unittest.TestCase):
             self.assertIn(1, m2.displacements)
             m2.close()
 
+    def test_block_identity_and_multiblock(self):
+        """Verify block identity and multi-block access across design cycles and superelements."""
+        # 1. model_200.op2 (design cycles 0 and 1)
+        m200_path = PKG_PATH.parent / "models" / "sol200" / "model_200.op2"
+        if m200_path.exists():
+            with FastOP2(m200_path) as op2:
+                disps = op2.displacements
+                self.assertIn(1, disps)
+                tables_sc1 = disps.get_tables(1)
+                self.assertEqual(len(tables_sc1), 2)
+                self.assertEqual(tables_sc1[0].design_cycle, 0)
+                self.assertEqual(tables_sc1[1].design_cycle, 1)
+
+        # 2. see101nd.op2 (superelements)
+        see_path = PKG_PATH.parent / "models" / "other" / "see101nd.op2"
+        if see_path.exists():
+            with FastOP2(see_path) as op2:
+                disps = op2.displacements
+                self.assertIn(1, disps)
+                self.assertIn(2, disps)
+                self.assertEqual(len(disps.get_tables(1)), 1)
+                self.assertEqual(len(disps.get_tables(2)), 7)
+
+        # 3. rotor049.op2 (modal continuation)
+        rotor_path = PKG_PATH.parent / "models" / "nx" / "rotor" / "rotor049.op2"
+        if rotor_path.exists():
+            with FastOP2(rotor_path) as op2:
+                eigs = op2.eigenvectors
+                self.assertIn(1, eigs)
+                self.assertEqual(len(eigs[1].steps), 119 * 4)
+
+    def test_coordinate_transformation(self):
+        """Verify VectorTable coordinate transformation methods."""
+        rand_path = PKG_PATH.parent / "models" / "other" / "randvar2.op2"
+        if rand_path.exists():
+            with FastOP2(rand_path) as op2:
+                self.assertIn(2, op2.coords)
+                vtab = op2.displacements[1]
+
+                # Uniform 3x3 rotation: rotate 90 deg about Z
+                theta = np.pi / 2
+                R_z = np.array([
+                    [np.cos(theta), -np.sin(theta), 0.0],
+                    [np.sin(theta),  np.cos(theta), 0.0],
+                    [0.0,            0.0,           1.0],
+                ])
+                vtab_rot = vtab.transform(R_z)
+                with np.errstate(under="ignore", invalid="ignore"):
+                    norm_orig = np.linalg.norm(vtab.data[..., :3], axis=-1)
+                    norm_rot = np.linalg.norm(vtab_rot.data[..., :3], axis=-1)
+                np.testing.assert_allclose(norm_orig, norm_rot, atol=1e-5)
+
+                # Transform to CID 2 from op2.coords
+                vtab_cid2 = vtab.transform_to_cid(2, op2.coords)
+                with np.errstate(under="ignore", invalid="ignore"):
+                    norm_cid2 = np.linalg.norm(vtab_cid2.data[..., :3], axis=-1)
+                np.testing.assert_allclose(norm_orig, norm_cid2, atol=1e-5)
+
+                # Transform to global (CID 0)
+                vtab_glob = vtab.transform_to_global()
+                self.assertEqual(vtab_glob.data.shape, vtab.data.shape)
+
+    def test_optimization_responses_and_history(self):
+        """Verify standalone R1TABRG and HISADD optimization table decoding."""
+        m200_path = PKG_PATH.parent / "models" / "sol200" / "model_200.op2"
+        if m200_path.exists():
+            with FastOP2(m200_path) as op2:
+                self.assertIn("R1TABRG", op2)
+                self.assertIn("HISADD", op2)
+
+                # R1TABRG responses
+                resp = op2.optimization_responses
+                self.assertIsNotNone(resp)
+                self.assertEqual(len(resp), 5)
+                self.assertEqual(resp[0].response_label, "DISP1")
+                self.assertEqual(resp[0].response_type_name, "DISP")
+
+                # HISADD history
+                hist = op2.optimization_history
+                self.assertIsNotNone(hist)
+                self.assertEqual(len(hist), 54)
+                self.assertEqual(hist.iterations[0], 1)
+                self.assertEqual(hist.iterations[-1], 54)
+                self.assertAlmostEqual(hist.objective_final[-1], 0.01757, places=4)
+                self.assertEqual(hist.desvar_values.shape, (54, 3))
+
+    def test_extended_geometry_properties(self):
+        """Verify PSHELL properties and CORD2 coordinate system decoding."""
+        # PSHELL in composite_plate_2022.op2
+        plate_path = PKG_PATH.parent / "models" / "optistruct" / "composite_strain_bug" / "composite_plate_2022.op2"
+        if plate_path.exists():
+            with FastOP2(plate_path) as op2:
+                self.assertIn(1, op2.pshell)
+                prop = op2.pshell[1]
+                self.assertEqual(prop.pid, 1)
+                self.assertAlmostEqual(prop.thickness, 0.02376, places=4)
+                self.assertEqual(prop.mid1, 100000001)
+
+        # CORD2R in test_model_cfast.op2
+        cfast_path = PKG_PATH.parent / "models" / "msc" / "test_model_cfast.op2"
+        if cfast_path.exists():
+            with FastOP2(cfast_path) as op2:
+                self.assertIn(1, op2.coords)
+                coord = op2.coords[1]
+                self.assertEqual(coord.cid, 1)
+                self.assertEqual(coord.coord_type, "R")
+                self.assertEqual(coord.transformation_matrix.shape, (3, 3))
+                # Rotation matrix should be orthogonal: R @ R.T == I
+                R = coord.rotation_matrix
+                np.testing.assert_allclose(R @ R.T, np.eye(3), atol=1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

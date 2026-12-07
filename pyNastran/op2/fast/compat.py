@@ -61,10 +61,14 @@ class ElementCategoryProxy:
         for tbl_name in table_names:
             if tbl_name in self._op2:
                 sub_tables = self._op2[tbl_name]
-                for subcase, elem_map in sub_tables.items():
+                for key, elem_map in sub_tables.items():
+                    sc = key[0] if isinstance(key, tuple) else key
                     for target_name in names_to_try:
-                        if target_name in elem_map and subcase not in results:
-                            results[subcase] = elem_map[target_name]
+                        if target_name in elem_map:
+                            if sc not in results:
+                                results[sc] = elem_map[target_name]
+                            if key not in results:
+                                results[key] = elem_map[target_name]
 
         return results
 

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 import numpy as np
 
@@ -167,6 +167,61 @@ class VectorTable:
         """Returns (nnodes, 2) array of [node_id, grid_type] matching legacy pyNastran."""
         return np.column_stack([self.node_ids, self.grid_type])
 
+    def transform(self, R: np.ndarray) -> "VectorTable":
+        """Transforms translational and rotational DOFs by 3x3 or (N_nodes, 3, 3) matrix.
+
+        Parameters
+        ----------
+        R : np.ndarray
+            (3, 3) global transformation matrix or (N_nodes, 3, 3) per-node transformation matrices.
+
+        Returns
+        -------
+        transformed : VectorTable
+            A new VectorTable with transformed DOF data.
+        """
+        new_data = self.data.copy()
+        if R.shape == (3, 3):
+            new_data[..., :3] = np.dot(self.data[..., :3], R.T)
+            new_data[..., 3:] = np.dot(self.data[..., 3:], R.T)
+        elif R.ndim == 3 and R.shape[1:] == (3, 3):
+            for s in range(len(self.steps)):
+                new_data[s, :, :3] = np.einsum("nij,nj->ni", R, self.data[s, :, :3])
+                new_data[s, :, 3:] = np.einsum("nij,nj->ni", R, self.data[s, :, 3:])
+        else:
+            raise ValueError(f"Expected R with shape (3, 3) or ({len(self.node_ids)}, 3, 3), got {R.shape}")
+
+        return replace(self, data=new_data)
+
+    def transform_to_cid(self, cid: int, coords: dict[int, Any] | None = None) -> "VectorTable":
+        """Transforms nodal DOFs to target coordinate system CID.
+
+        Parameters
+        ----------
+        cid : int
+            Target coordinate system ID (0 for basic rectangular).
+        coords : dict[int, CoordSystem], optional
+            Mapping of {cid: CoordSystem}.
+
+        Returns
+        -------
+        transformed : VectorTable
+        """
+        if cid == 0 and not coords:
+            return self
+
+        if coords is not None and cid in coords:
+            R_target = coords[cid].rotation_matrix
+            return self.transform(R_target)
+        elif cid == 0:
+            return self
+        else:
+            raise KeyError(f"Coordinate system {cid} not found in provided coords.")
+
+    def transform_to_global(self, coords: dict[int, Any] | None = None) -> "VectorTable":
+        """Transforms nodal DOFs to the basic/global rectangular coordinate system (CID=0)."""
+        return self.transform_to_cid(0, coords=coords)
+
     def build_dataframe(self):
         """Builds a pandas DataFrame from nodal vector data."""
         import pandas as pd
@@ -199,8 +254,23 @@ class VectorDict(dict):
         super().__init__(*args, **kwargs)
         self._mode_map: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
+    def get_tables(self, subcase: int) -> list[VectorTable]:
+        """Returns all distinct VectorTables matching a subcase ID."""
+        matches: list[VectorTable] = []
+        seen = set()
+        for k, vtab in self.items():
+            if isinstance(k, tuple) and k[0] == subcase:
+                if id(vtab) not in seen:
+                    seen.add(id(vtab))
+                    matches.append(vtab)
+            elif k == subcase:
+                if id(vtab) not in seen:
+                    seen.add(id(vtab))
+                    matches.append(vtab)
+        return matches
+
     def get_table(self, key: Union[int, tuple]) -> VectorTable:
-        """Returns the underlying VectorTable for a subcase or (subcase, table_code)."""
+        """Returns the underlying VectorTable for a subcase, (subcase, table_code), or full tuple key."""
         if isinstance(key, tuple) and key in self:
             return super().__getitem__(key)
         for k, vtab in self.items():
@@ -213,7 +283,7 @@ class VectorDict(dict):
             if key in self._mode_map:
                 return self._mode_map[key]
             for k, vtab in self.items():
-                if isinstance(k, tuple) and k[0] == key:
+                if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return vtab
 
         try:
@@ -234,7 +304,7 @@ class VectorDict(dict):
             if key in self._mode_map:
                 return True
             for k in self.keys():
-                if isinstance(k, tuple) and k[0] == key:
+                if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return True
         elif isinstance(key, tuple):
             for k in self.keys():
@@ -246,6 +316,61 @@ class VectorDict(dict):
         if len(self._mode_map) > 0:
             return len(self._mode_map)
         return super().__len__()
+
+
+class ElementDict(dict):
+    """Dictionary holding ElementTable results with fallback lookup by subcase or full key."""
+    def get_tables(self, subcase: int) -> list[dict[str, ElementTable]]:
+        """Returns all element table dictionaries matching a subcase ID."""
+        matches: list[dict[str, ElementTable]] = []
+        seen = set()
+        for k, v in self.items():
+            if (isinstance(k, tuple) and k[0] == subcase) or k == subcase:
+                if id(v) not in seen:
+                    seen.add(id(v))
+                    matches.append(v)
+        return matches
+
+    def get_table(self, key: Union[int, tuple]) -> dict[str, ElementTable]:
+        if key in self:
+            return super().__getitem__(key)
+        if isinstance(key, int):
+            for k, v in self.items():
+                if (isinstance(k, tuple) and k[0] == key) or k == key:
+                    return v
+        elif isinstance(key, tuple):
+            for k, v in self.items():
+                if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
+                    return v
+        raise KeyError(key)
+
+    def __getitem__(self, key: Any) -> Any:
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            pass
+        if isinstance(key, int):
+            for k, v in self.items():
+                if (isinstance(k, tuple) and k[0] == key) or k == key:
+                    return v
+        elif isinstance(key, tuple):
+            for k, v in self.items():
+                if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
+                    return v
+        raise KeyError(key)
+
+    def __contains__(self, key: Any) -> bool:
+        if super().__contains__(key):
+            return True
+        if isinstance(key, int):
+            for k in self.keys():
+                if (isinstance(k, tuple) and k[0] == key) or k == key:
+                    return True
+        elif isinstance(key, tuple):
+            for k in self.keys():
+                if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
+                    return True
+        return False
 
 
 @dataclass
@@ -665,12 +790,17 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             else:
                 continue
 
-            if superelement:
-                grp_key = (subcase, table_code, superelement)
+            if analysis_code in (2, 9) and mode_num > 0:
+                cand_key = (subcase, table_code, se_id, 0)
+                if cand_key in tables and len(tables[cand_key]["node_ids"]) == len(node_ids) and np.array_equal(tables[cand_key]["node_ids"], node_ids):
+                    grp_key = cand_key
+                else:
+                    grp_key = (subcase, table_code, se_id, design_cycle)
             else:
-                grp_key = (subcase, table_code)
-                if grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids) or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
-                    grp_key = (subcase, table_code, len(tables))
+                grp_key = (subcase, table_code, se_id, design_cycle)
+
+            if grp_key in tables and (len(tables[grp_key]["node_ids"]) != len(node_ids) or not np.array_equal(tables[grp_key]["node_ids"], node_ids)):
+                grp_key = (subcase, table_code, se_id, design_cycle, len(tables))
 
             if grp_key not in tables:
                 tables[grp_key] = {
@@ -723,8 +853,19 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
             se_id=grp["se_id"],
         )
         results[grp_key] = vtab
-        if grp["subcase"] not in results:
-            results[grp["subcase"]] = vtab
+
+        sub = grp["subcase"]
+        tc = grp["table_code"]
+        sid = grp["se_id"]
+
+        if (sub, tc, sid) not in results:
+            results[(sub, tc, sid)] = vtab
+        if (sub, tc) not in results:
+            results[(sub, tc)] = vtab
+        if sub not in results:
+            results[sub] = vtab
+        if grp["superelement"]:
+            results[(sub, tc, grp["superelement"])] = vtab
 
         for s_idx, m_id in enumerate(grp["modes"]):
             if m_id > 0:
@@ -979,7 +1120,15 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                         half = ncols // 2
                         data_cols = (data_cols[:, :half] + 1j * data_cols[:, half:]).copy()
 
-            key = (subcase, ename)
+            if analysis_code in (2, 9) and step_val > 0:
+                cand_key = (subcase, table_code, se_id, 0, ename)
+                if cand_key in grouped and len(grouped[cand_key]["element_ids"]) == len(eids) and np.array_equal(grouped[cand_key]["element_ids"], eids):
+                    key = cand_key
+                else:
+                    key = (subcase, table_code, se_id, design_cycle, ename)
+            else:
+                key = (subcase, table_code, se_id, design_cycle, ename)
+
             if key not in grouped:
                 grouped[key] = {
                     "subcase": subcase,
@@ -1001,8 +1150,14 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             grouped[key]["steps"].append(step_val)
             grouped[key]["data_list"].append(data_cols)
 
-    results: dict[int, dict[str, ElementTable]] = {}
-    for (subcase, ename), grp in grouped.items():
+    results = ElementDict()
+    block_tables: dict[tuple, dict[str, ElementTable]] = {}
+
+    for (subcase, table_code, se_id, design_cycle, ename), grp in grouped.items():
+        blk_key = (subcase, table_code, se_id, design_cycle)
+        if blk_key not in block_tables:
+            block_tables[blk_key] = {}
+
         steps_arr = np.array(grp["steps"])
         data_list = grp["data_list"]
         if len(data_list) == 1:
@@ -1022,17 +1177,24 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             steps=steps_arr,
             data=data_arr,
             is_sort1=grp["is_sort1"],
-            table_code=grp["table_code"],
+            table_code=table_code,
             format_code=grp["format_code"],
             superelement=grp["superelement"],
             block_index=grp["block_index"],
-            design_cycle=grp["design_cycle"],
-            se_id=grp["se_id"],
+            design_cycle=design_cycle,
+            se_id=se_id,
         )
+        block_tables[blk_key][ename] = elem_table
 
+    for blk_key, edict in block_tables.items():
+        subcase, table_code, se_id, design_cycle = blk_key
+        results[blk_key] = edict
+        if (subcase, table_code, se_id) not in results:
+            results[(subcase, table_code, se_id)] = edict
+        if (subcase, table_code) not in results:
+            results[(subcase, table_code)] = edict
         if subcase not in results:
-            results[subcase] = {}
-        results[subcase][ename] = elem_table
+            results[subcase] = edict
 
     return results
 
@@ -1600,8 +1762,243 @@ def read_design_variables(op2: "FastOP2", table_name: str = "DBCOPT") -> DesignV
     return DesignVariablesTable(desvar_ids=np.array([], dtype=np.int32), values=np.array([], dtype=np.float32))
 
 
+RESPONSE_TYPE_NAMES: dict[int, str] = {
+    1: "WEIGHT",
+    2: "VOLUME",
+    4: "EIGN",
+    5: "DISP",
+    6: "STRESS",
+    7: "STRAIN",
+    8: "FORCE",
+    10: "CFAILURE",
+    15: "CEIG",
+    23: "FRACMASS",
+    84: "FLUTTER",
+}
+
+
+@dataclass
+class OptimizationResponse:
+    """A single design response definition from R1TABRG."""
+    internal_id: int
+    dresp_id: int
+    response_type: int
+    response_type_name: str
+    response_label: str
+    region: int
+    subcase: int
+    seid: int
+
+
+@dataclass
+class OptimizationResponsesTable:
+    """SOL 200 Design Responses Table (R1TABRG)."""
+    table_name: str
+    responses: list[OptimizationResponse]
+
+    def build_dataframe(self):
+        """Builds a pandas DataFrame from optimization responses."""
+        import pandas as pd
+        records = [
+            {
+                "internal_id": r.internal_id,
+                "dresp_id": r.dresp_id,
+                "response_type": r.response_type,
+                "type_name": r.response_type_name,
+                "label": r.response_label,
+                "region": r.region,
+                "subcase": r.subcase,
+                "seid": r.seid,
+            }
+            for r in self.responses
+        ]
+        return pd.DataFrame(records)
+
+    def __len__(self) -> int:
+        return len(self.responses)
+
+    def __iter__(self):
+        return iter(self.responses)
+
+    def __getitem__(self, idx: int) -> OptimizationResponse:
+        return self.responses[idx]
+
+    def __repr__(self) -> str:
+        return f"OptimizationResponsesTable({self.table_name}, {len(self.responses)} responses)"
+
+
+@dataclass
+class OptimizationConvergenceHistory:
+    """SOL 200 Optimization Convergence History (HISADD)."""
+    table_name: str
+    iterations: np.ndarray          # (N_iter,)
+    iconvergence: np.ndarray        # (N_iter,)
+    conv_result: np.ndarray         # (N_iter,)
+    objective_initial: np.ndarray   # (N_iter,)
+    objective_final: np.ndarray     # (N_iter,)
+    constraint_max: np.ndarray      # (N_iter,)
+    row_constraint_max: np.ndarray  # (N_iter,)
+    desvar_values: np.ndarray       # (N_iter, N_dvs)
+
+    def build_dataframe(self):
+        """Builds a pandas DataFrame of the optimization convergence history."""
+        import pandas as pd
+        data = {
+            "Iteration": self.iterations,
+            "Obj_Initial": self.objective_initial,
+            "Obj_Final": self.objective_final,
+            "Constraint_Max": self.constraint_max,
+            "Row_Max": self.row_constraint_max,
+        }
+        if self.desvar_values.ndim == 2 and self.desvar_values.shape[1] > 0:
+            for d in range(self.desvar_values.shape[1]):
+                data[f"DESVAR_{d+1}"] = self.desvar_values[:, d]
+        return pd.DataFrame(data).set_index("Iteration")
+
+    def __len__(self) -> int:
+        return len(self.iterations)
+
+    def __repr__(self) -> str:
+        final_val = self.objective_final[-1] if len(self.objective_final) else None
+        return (f"OptimizationConvergenceHistory({self.table_name}, "
+                f"iterations={len(self.iterations)}, "
+                f"final_obj={final_val})")
+
+
+def read_r1tabrg(op2: "FastOP2", table_name: str = "R1TABRG") -> OptimizationResponsesTable:
+    """Reads SOL 200 optimization design responses from R1TABRG."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Optimization table '{table_name}' not found. Available: {op2.block_names}")
+
+    blocks = op2.get_blocks(table_name)
+    w = op2.word_size
+    responses: list[OptimizationResponse] = []
+    seen_ids = set()
+
+    for blk in blocks:
+        recs = op2.records(blk)
+        for r_idx in range(1, len(recs)):
+            rec = recs[r_idx]
+            if rec.nbytes < 15 * w:
+                continue
+            data = op2.read_record_bytes(rec)
+            fmt = f"{op2.endian}3i8s4ii5i" if w == 4 else f"{op2.endian}3q16s4qq5q"
+            entry_len = struct.calcsize(fmt)
+            if len(data) < entry_len:
+                continue
+            out = struct.unpack_from(fmt, data, 0)
+            int_id = int(out[0])
+            dresp_id = int(out[1])
+            resp_type = int(out[2])
+            raw_label = out[3]
+            resp_label = raw_label.decode("latin1", errors="ignore").strip()
+            region = int(out[4])
+            subcase = int(out[5])
+            seid = int(out[13]) if len(out) > 13 else 0
+
+            key = (int_id, dresp_id, resp_type, resp_label, subcase)
+            if key in seen_ids:
+                continue
+            seen_ids.add(key)
+
+            responses.append(OptimizationResponse(
+                internal_id=int_id,
+                dresp_id=dresp_id,
+                response_type=resp_type,
+                response_type_name=RESPONSE_TYPE_NAMES.get(resp_type, f"TYPE_{resp_type}"),
+                response_label=resp_label,
+                region=region,
+                subcase=subcase,
+                seid=seid,
+            ))
+
+    return OptimizationResponsesTable(table_name=table_name, responses=responses)
+
+
+def read_hisadd(op2: "FastOP2", table_name: str = "HISADD") -> OptimizationConvergenceHistory:
+    """Reads SOL 200 optimization iteration history and convergence data from HISADD."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Optimization history table '{table_name}' not found. Available: {op2.block_names}")
+
+    blocks = op2.get_blocks(table_name)
+    w = op2.word_size
+    flt_fmt = "d" if w == 8 else "f"
+    int_fmt = op2.mmap_io.int_fmt
+
+    iters = []
+    iconvs = []
+    conv_results = []
+    obj_inits = []
+    obj_fins = []
+    constr_maxs = []
+    row_maxs = []
+    desvars_list = []
+
+    for blk in blocks:
+        recs = op2.records(blk)
+        for rec in recs:
+            if rec.nbytes < 7 * w:
+                continue
+            data = op2.read_record_bytes(rec)
+            fmt = f"{op2.endian}3{int_fmt}3{flt_fmt}{int_fmt}"
+            header_size = struct.calcsize(fmt)
+            if len(data) < header_size:
+                continue
+            out = struct.unpack_from(fmt, data, 0)
+            d_iter, iconv, c_res = int(out[0]), int(out[1]), int(out[2])
+            o_init, o_fin, c_max = float(out[3]), float(out[4]), float(out[5])
+            r_max = int(out[6])
+
+            ndvs = (len(data) - header_size) // w
+            if ndvs > 0:
+                dvs = struct.unpack_from(f"{op2.endian}{ndvs}{flt_fmt}", data, header_size)
+                dvs_arr = np.array(dvs, dtype=np.float64)
+            else:
+                dvs_arr = np.empty((0,), dtype=np.float64)
+
+            iters.append(d_iter)
+            iconvs.append(iconv)
+            conv_results.append(c_res)
+            obj_inits.append(o_init)
+            obj_fins.append(o_fin)
+            constr_maxs.append(c_max)
+            row_maxs.append(r_max)
+            desvars_list.append(dvs_arr)
+
+    iters_arr = np.array(iters, dtype=int)
+    iconvs_arr = np.array(iconvs, dtype=int)
+    cres_arr = np.array(conv_results, dtype=int)
+    oinit_arr = np.array(obj_inits, dtype=np.float64)
+    ofin_arr = np.array(obj_fins, dtype=np.float64)
+    cmax_arr = np.array(constr_maxs, dtype=np.float64)
+    rmax_arr = np.array(row_maxs, dtype=int)
+
+    if len(desvars_list) > 0 and len(desvars_list[0]) > 0:
+        try:
+            dvs_matrix = np.vstack(desvars_list)
+        except ValueError:
+            dvs_matrix = np.array(desvars_list, dtype=object)
+    else:
+        dvs_matrix = np.empty((len(iters), 0), dtype=np.float64)
+
+    return OptimizationConvergenceHistory(
+        table_name=table_name,
+        iterations=iters_arr,
+        iconvergence=iconvs_arr,
+        conv_result=cres_arr,
+        objective_initial=oinit_arr,
+        objective_final=ofin_arr,
+        constraint_max=cmax_arr,
+        row_constraint_max=rmax_arr,
+        desvar_values=dvs_matrix,
+    )
+
+
 # Dispatcher map connecting table names to their specialized reader functions
 TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
+    # Optimization responses and convergence history
+    "R1TABRG": read_r1tabrg,
+    "HISADD": read_hisadd,
     # Eigenvalues
     "LAMA": read_eigenvalues,
     "BLAMA": read_eigenvalues,

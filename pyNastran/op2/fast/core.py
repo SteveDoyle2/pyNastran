@@ -10,7 +10,16 @@ import numpy as np
 
 from pyNastran.op2.fast.compat import FastOP2Results
 from pyNastran.op2.fast.descriptions import format_bytes, format_summary, get_block_info
-from pyNastran.op2.fast.geom import ElementTopology, read_elements, read_nodes
+from pyNastran.op2.fast.geom import (
+    CoordSystem,
+    ElementTopology,
+    ShellProperty,
+    read_coords,
+    read_elements,
+    read_nodes,
+    read_properties,
+    read_pshell,
+)
 from pyNastran.op2.fast.matrix import is_matrix, read_matrix, to_pyNastran_matrix
 from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord, MmapIO
 from pyNastran.op2.fast.tables import (
@@ -19,6 +28,7 @@ from pyNastran.op2.fast.tables import (
     ComplexEigenvalues,
     DesignVariablesTable,
     Eigenvalues,
+    ElementDict,
     ElementTable,
     FailureIndices,
     GeometryCoordsTable,
@@ -27,6 +37,9 @@ from pyNastran.op2.fast.tables import (
     GridPointStressTable,
     GridPointWeightData,
     GridPointWeightDict,
+    OptimizationConvergenceHistory,
+    OptimizationResponse,
+    OptimizationResponsesTable,
     StrainEnergyTable,
     VectorDict,
     VectorTable,
@@ -41,6 +54,8 @@ from pyNastran.op2.fast.tables import (
     read_grid_point_forces,
     read_grid_point_stresses,
     read_grid_point_weight,
+    read_hisadd,
+    read_r1tabrg,
     read_strain_energy,
 )
 
@@ -79,6 +94,8 @@ class FastOP2:
 
         self._nodes_cache: Optional[dict[int, np.ndarray]] = None
         self._elements_cache: Optional[dict[int, ElementTopology]] = None
+        self._coords_cache: Optional[dict[int, CoordSystem]] = None
+        self._properties_cache: Optional[dict[int, Any]] = None
         self._op2_results_proxy: Optional[FastOP2Results] = None
 
         self._fh: Optional[BinaryIO] = open(self.path, "rb")
@@ -302,6 +319,20 @@ class FastOP2:
         """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
         return read_design_variables(self, table_name=table_name)
 
+    def read_optimization_responses(self, table_name: str = "R1TABRG") -> OptimizationResponsesTable:
+        """Reads SOL 200 optimization design responses table (R1TABRG)."""
+        return read_r1tabrg(self, table_name=table_name)
+
+    def read_optimization_history(self, table_name: str = "HISADD") -> OptimizationConvergenceHistory:
+        """Reads SOL 200 optimization iteration history and convergence data (HISADD)."""
+        return read_hisadd(self, table_name=table_name)
+
+    def read_table(self, table_name: str) -> Any:
+        """Dispatches to the appropriate specialized reader function for a table."""
+        if table_name in TABLE_DISPATCHERS:
+            return TABLE_DISPATCHERS[table_name](self, table_name)
+        raise KeyError(f"No specialized decoder registered for table '{table_name}'. Available: {list(TABLE_DISPATCHERS.keys())}")
+
     def read_modal_flutter_vectors(self, name: str = "FPHH1") -> np.ndarray:
         """Reads complex modal flutter eigenvectors (FPHH1, FPHH, FPHL).
 
@@ -425,6 +456,39 @@ class FastOP2:
         if self._elements_cache is None:
             self._elements_cache = read_elements(self)
         return self._elements_cache
+
+    @property
+    def coords(self) -> dict[int, CoordSystem]:
+        """Returns dictionary of coordinate systems {cid: CoordSystem} from GEOM1/GEOM1S."""
+        if self._coords_cache is None:
+            self._coords_cache = read_coords(self)
+        return self._coords_cache
+
+    @property
+    def properties(self) -> dict[int, Any]:
+        """Returns dictionary of element properties from EPT/EPTS (PSHELL, etc.)."""
+        if self._properties_cache is None:
+            self._properties_cache = read_properties(self)
+        return self._properties_cache
+
+    @property
+    def pshell(self) -> dict[int, ShellProperty]:
+        """Returns dictionary of PSHELL properties {pid: ShellProperty} from EPT/EPTS."""
+        return read_pshell(self)
+
+    @property
+    def optimization_responses(self) -> Optional[OptimizationResponsesTable]:
+        """Returns optimization design responses table (R1TABRG) if present."""
+        if "R1TABRG" in self:
+            return self.read_table("R1TABRG")
+        return None
+
+    @property
+    def optimization_history(self) -> Optional[OptimizationConvergenceHistory]:
+        """Returns optimization convergence history (HISADD) if present."""
+        if "HISADD" in self:
+            return self.read_table("HISADD")
+        return None
 
     @property
     def node_ids(self) -> np.ndarray:

@@ -105,3 +105,164 @@ def read_elements(op2: "FastOP2") -> dict[int, ElementTopology]:
                 )
 
     return elements
+
+
+@dataclass
+class ShellProperty:
+    """Represents a PSHELL property card."""
+    pid: int
+    mid1: int
+    thickness: float
+    mid2: int
+    bending_moment_of_inertia_ratio: float
+    mid3: int
+    shear_thickness_ratio: float
+    non_structural_mass: float
+    z1: float
+    z2: float
+    mid4: int
+
+    def __repr__(self) -> str:
+        return f"ShellProperty(pid={self.pid}, t={self.thickness}, mid1={self.mid1})"
+
+
+@dataclass
+class CoordSystem:
+    """Represents a coordinate system (CORD2R, CORD2C, CORD2S)."""
+    cid: int
+    coord_type: str  # 'R', 'C', or 'S'
+    rid: int
+    origin: np.ndarray          # (3,)
+    z_axis_point: np.ndarray    # (3,)
+    xz_plane_point: np.ndarray  # (3,)
+
+    @property
+    def transformation_matrix(self) -> np.ndarray:
+        """3x3 transformation matrix M = [i, j, k] such that v_basic = M @ v_local."""
+        k = self.z_axis_point - self.origin
+        norm_k = np.linalg.norm(k)
+        k = k / norm_k if norm_k > 0 else np.array([0.0, 0.0, 1.0])
+
+        v = self.xz_plane_point - self.origin
+        j = np.cross(k, v)
+        norm_j = np.linalg.norm(j)
+        j = j / norm_j if norm_j > 0 else np.array([0.0, 1.0, 0.0])
+
+        i = np.cross(j, k)
+        norm_i = np.linalg.norm(i)
+        i = i / norm_i if norm_i > 0 else np.array([1.0, 0.0, 0.0])
+
+        return np.column_stack([i, j, k])
+
+    @property
+    def rotation_matrix(self) -> np.ndarray:
+        """3x3 rotation matrix R = M.T such that v_local = R @ v_basic."""
+        return self.transformation_matrix.T
+
+    def __repr__(self) -> str:
+        return f"CoordSystem(cid={self.cid}, type={self.coord_type!r}, rid={self.rid}, origin={self.origin.tolist()})"
+
+
+def read_pshell(op2: "FastOP2") -> dict[int, ShellProperty]:
+    """Reads PSHELL shell properties from EPT or EPTS data blocks."""
+    props: dict[int, ShellProperty] = {}
+    w = op2.word_size
+    flt_fmt = "d" if w == 8 else "f"
+    int_fmt = op2.mmap_io.int_fmt
+
+    fmt = f"{op2.endian}2{int_fmt}{flt_fmt}{int_fmt}{flt_fmt}{int_fmt}4{flt_fmt}{int_fmt}"
+    entry_bytes = 11 * w
+
+    for tbl_name in ("EPT", "EPTS"):
+        if tbl_name not in op2:
+            continue
+        recs = op2.records(tbl_name)
+        for r_idx in range(1, len(recs)):
+            rec = recs[r_idx]
+            if rec.nbytes < 3 * w:
+                continue
+            hdr = op2.read_record_bytes(rec, 0, 3 * w)
+            key_ints = struct.unpack_from(f"{op2.endian}3{int_fmt}", hdr, 0)
+            if (key_ints[0], key_ints[1], key_ints[2]) != (2302, 23, 283):
+                continue
+
+            payload = op2.read_record_bytes(rec, 3 * w)
+            if len(payload) < entry_bytes:
+                continue
+            nentries = len(payload) // entry_bytes
+            for j in range(nentries):
+                out = struct.unpack_from(fmt, payload, j * entry_bytes)
+                pid = int(out[0])
+                props[pid] = ShellProperty(
+                    pid=pid,
+                    mid1=int(out[1]),
+                    thickness=float(out[2]),
+                    mid2=int(out[3]),
+                    bending_moment_of_inertia_ratio=float(out[4]),
+                    mid3=int(out[5]),
+                    shear_thickness_ratio=float(out[6]),
+                    non_structural_mass=float(out[7]),
+                    z1=float(out[8]),
+                    z2=float(out[9]),
+                    mid4=int(out[10]),
+                )
+    return props
+
+
+def read_properties(op2: "FastOP2") -> dict[int, Any]:
+    """Reads element properties from EPT / EPTS blocks (currently PSHELL)."""
+    return read_pshell(op2)
+
+
+def read_coords(op2: "FastOP2") -> dict[int, CoordSystem]:
+    """Reads coordinate systems (CORD2R, CORD2C, CORD2S) from GEOM1 or GEOM1S data blocks."""
+    coords: dict[int, CoordSystem] = {}
+    w = op2.word_size
+    flt_fmt = "d" if w == 8 else "f"
+    int_fmt = op2.mmap_io.int_fmt
+
+    fmt = f"{op2.endian}4{int_fmt}9{flt_fmt}"
+    entry_bytes = 13 * w
+
+    coord_keys = {
+        (2101, 21, 8): "R",
+        (2201, 22, 9): "C",
+        (2301, 23, 10): "S",
+    }
+
+    for tbl_name in ("GEOM1", "GEOM1S"):
+        if tbl_name not in op2:
+            continue
+        recs = op2.records(tbl_name)
+        for r_idx in range(1, len(recs)):
+            rec = recs[r_idx]
+            if rec.nbytes < 3 * w:
+                continue
+            hdr = op2.read_record_bytes(rec, 0, 3 * w)
+            key_ints = struct.unpack_from(f"{op2.endian}3{int_fmt}", hdr, 0)
+            card_key = (int(key_ints[0]), int(key_ints[1]), int(key_ints[2]))
+            coord_type = coord_keys.get(card_key)
+            if coord_type is None:
+                continue
+
+            payload = op2.read_record_bytes(rec, 3 * w)
+            if len(payload) < entry_bytes:
+                continue
+            nentries = len(payload) // entry_bytes
+            for j in range(nentries):
+                out = struct.unpack_from(fmt, payload, j * entry_bytes)
+                cid = int(out[0])
+                rid = int(out[3])
+                orig = np.array(out[4:7], dtype=float)
+                z_pt = np.array(out[7:10], dtype=float)
+                xz_pt = np.array(out[10:13], dtype=float)
+
+                coords[cid] = CoordSystem(
+                    cid=cid,
+                    coord_type=coord_type,
+                    rid=rid,
+                    origin=orig,
+                    z_axis_point=z_pt,
+                    xz_plane_point=xz_pt,
+                )
+    return coords
