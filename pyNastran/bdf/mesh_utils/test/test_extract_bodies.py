@@ -7,7 +7,13 @@ from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.bdf.bdf import BDF
-from pyNastran.bdf.mesh_utils.extract_bodies import extract_bodies, get_free_node_ids
+from pyNastran.bdf.mesh_utils.extract_bodies import (
+    extract_bodies, get_free_node_ids, _connected_components_numpy)
+try:
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+except ImportError:  # minimal no-scipy install
+    coo_matrix = None
 
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
@@ -237,6 +243,46 @@ class TestExtractBodies(unittest.TestCase):
             self.assertEqual(len(elems), 1)
             self.assertEqual(len(rigids), 0)
         self.assertEqual(len(get_free_node_ids(bdf_filename)), 0)
+
+    def test_connected_components_numpy(self) -> None:
+        """
+        Tests the numpy-only connected components (used without scipy).
+
+        Tests
+        -----
+        - hand-built graphs (no edges, chain in reverse order, two bodies)
+          give the exact expected labels
+        - 50 random graphs (up to 200 nodes) give exactly the same labels
+          as scipy.sparse.csgraph.connected_components (if scipy is installed)
+
+        Tolerances: none (integer labels must match exactly)
+        """
+        empty = np.zeros(0, dtype='int64')
+        assert np.array_equal(_connected_components_numpy(3, empty, empty), [0, 1, 2])
+
+        # chain 4-3-2-1-0 given high-to-low, so labels need several passes
+        irow = np.array([4, 3, 2, 1])
+        icol = np.array([3, 2, 1, 0])
+        assert np.array_equal(_connected_components_numpy(5, irow, icol), [0] * 5)
+
+        # bodies {0, 3} and {1, 2, 4}; node 5 is free
+        irow = np.array([3, 4, 2])
+        icol = np.array([0, 2, 1])
+        labels = _connected_components_numpy(6, irow, icol)
+        assert np.array_equal(labels, [0, 1, 1, 0, 1, 2]), labels
+
+        if coo_matrix is None:
+            return
+        rng = np.random.default_rng(42)
+        for unused_i in range(50):
+            nnodes = int(rng.integers(1, 200))
+            nedges = int(rng.integers(0, 2 * nnodes))
+            irow = rng.integers(0, nnodes, nedges)
+            icol = rng.integers(0, nnodes, nedges)
+            graph = coo_matrix((np.ones(nedges), (irow, icol)), shape=(nnodes, nnodes))
+            unused_n, expected = connected_components(graph, directed=False)
+            labels = _connected_components_numpy(nnodes, irow, icol)
+            assert np.array_equal(labels, expected), (nnodes, nedges)
 
 
 if __name__ == '__main__':  # pragma: no cover
