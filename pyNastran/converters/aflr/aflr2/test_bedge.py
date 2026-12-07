@@ -11,6 +11,9 @@ from pyNastran.converters.aflr.aflr2.aflr2 import (
     read_bedge, export_to_bedge, get_triangle_input)
 from pyNastran.converters.aflr.ugrid.ugrid2d_reader import UGRID2D_Reader
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'converters' / 'aflr' / 'aflr2'
 warnings.simplefilter('always')
@@ -22,7 +25,7 @@ class TestBEdge(unittest.TestCase):
 
     def test_bedge_1(self):
         """tests the m3 model"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #log = get_logger(level='debug')
         bedge_filename = TEST_PATH / 'm3.bedge'
         bdf_filename = TEST_PATH / 'm3.bdf'
@@ -95,7 +98,7 @@ class TestBEdge(unittest.TestCase):
 
     def test_ugrid2d(self):
         """simple UGRID2D model"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         ugrid_filename = os.path.join(TEST_PATH, 'quad_tri.ugrid')
         #if not os.path.exists(ugrid_filename):
         msg = (

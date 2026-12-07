@@ -8,6 +8,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.stl.stl_io import STL_IO
 import pyNastran
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -26,7 +29,7 @@ class STL_GUITest(unittest.TestCase):
 
     def test_stl_geometry(self):
         from cpylog import get_logger
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'sphere.stl')
 
         test = STL_GUI()

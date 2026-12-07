@@ -16,6 +16,9 @@ from pyNastran.converters.fluent.ugrid_to_fluent import ugrid_to_fluent_filename
 from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.qt_files.mark_actions import label_values
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH /  '..' / 'models'
@@ -35,7 +38,7 @@ class TestFluentGui(unittest.TestCase):
 
     def test_fluent_geometry_01(self):
         """tests the bwb model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #geometry_filename = MODEL_PATH / 'threePlugs.a.tri'
 
         nastran_filename = BWB_PATH / 'bwb_saero.bdf'
@@ -46,7 +49,7 @@ class TestFluentGui(unittest.TestCase):
         tecplot_filename = BWB_PATH / 'bwb_saero.plt'
         nastran_to_fluent(nastran_filename, vrt_filename, log=log)
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test = FluentGui()
         test.log = log
         test.on_load_geometry(
@@ -62,7 +65,7 @@ class TestFluentGui(unittest.TestCase):
             os.remove(h5_filename)
         fluent_model = ugrid_to_fluent_filename(ugrid_filename, fluent_filename)
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test = FluentGui()
         test.log = log
         test.on_load_geometry(
@@ -84,7 +87,7 @@ class TestFluentGui(unittest.TestCase):
         - a column with labels must use whole-number codes, and every code
           needs a label (GuiResult raises otherwise)
         """
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         nx, ny = 3, 2
         x, y = np.meshgrid(np.linspace(0., 1., nx + 1), np.linspace(-0.5, 0.5, ny + 1),
                            indexing='ij')
@@ -179,7 +182,7 @@ class TestFluentGui(unittest.TestCase):
         model.titles = ['ShellID', 'Pi']
         model.results = np.ones((len(model.result_element_id), 1)) * 3.14
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test = FluentGui()
         test.log = log
         test.model.load_fluent_geometry(model)
@@ -194,7 +197,7 @@ class TestFluentGui(unittest.TestCase):
         """
         model = _two_element_cp_model()
         test = FluentGui()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test.model.load_fluent_geometry(model)
 
         cf, cm, region_dict = test.model.force_moment_coefficients
@@ -223,7 +226,7 @@ class TestFluentGui(unittest.TestCase):
         """
         model = _two_element_cp_model()
         test = FluentGui()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         other_settings = test.settings.other_settings
         other_settings.units_model_in = ('m', 'N', 's', 'Pa')
         other_settings.units_length = 'in'
@@ -303,7 +306,7 @@ class TestFluentGui(unittest.TestCase):
         """
         model = _two_element_cp_model()
         test = FluentGui()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test.settings.other_settings.cart3d_fluent_include = (20,)
         test.model.load_fluent_geometry(model)
         cfd = test.cfd_regions_obj
@@ -385,7 +388,7 @@ class TestFluentGui(unittest.TestCase):
 
         # units: model in m, GUI in in/psi
         test = FluentGui()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         other_settings = test.settings.other_settings
         other_settings.units_model_in = ('m', 'N', 's', 'Pa')
         other_settings.units_length = 'in'

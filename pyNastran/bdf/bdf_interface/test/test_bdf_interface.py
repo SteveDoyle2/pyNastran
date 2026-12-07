@@ -1,4 +1,5 @@
 import unittest
+from io import StringIO
 import numpy as np
 from pyNastran.bdf.bdf import BDF, CaseControlDeck
 from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays
@@ -28,6 +29,17 @@ class TestBDFInterface(unittest.TestCase):
         cards = model.get_cards_by_card_types(card_types, reset_type_to_slot_map=True,
                                               stop_on_missing_card=False)
         assert cards == {'GRID' : []}, cards
+
+        # card_count also has ENDDATA and rejected cards, which have no slot;
+        # passing every counted type used to raise KeyError
+        model2 = BDF(debug=None)
+        model2.read_bdf(StringIO('CEND\nBEGIN BULK\nGRID,1,,0.,0.,0.\nFOOBAR,1,2\nENDDATA\n'),
+                        punch=False)
+        cards = model2.get_cards_by_card_types(list(model2.card_count))
+        assert [card.nid for card in cards['GRID']] == [1], cards
+        assert cards['ENDDATA'] == [] and cards['FOOBAR'] == [], cards
+        with self.assertRaises(RuntimeError):
+            model2.get_cards_by_card_types(['FOOBAR'], stop_on_missing_card=True)
         #-------------------------------------------------------
         model.add_grid(10, [0., 1., 2.])
 

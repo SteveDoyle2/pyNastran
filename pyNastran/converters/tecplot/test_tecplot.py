@@ -17,6 +17,9 @@ from pyNastran.converters.nastran.nastran_to_tecplot import (
 from pyNastran.converters.tecplot.utils import merge_tecplot
 from pyNastran.converters.format_converter import cmd_line_format_converter
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / 'converters' / 'tecplot' / 'models'
 NASTRAN_MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
@@ -30,7 +33,7 @@ class TestTecplot(unittest.TestCase):
         read_tecplot(tecplot_filename, filetype='ascii')
 
     def test_split_headers(self):
-        log = SimpleLogger(level='info', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         headers = [
             ('Zone I=    17, J=    17, K=     1, F=POINT', 4)
         ]
@@ -40,7 +43,7 @@ class TestTecplot(unittest.TestCase):
 
     def test_split_headers_varlocation(self):
         """commas inside VARLOCATION=(...) don't split the header"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         header = ('ZONE T="wing", n=6, e=3, ZONETYPE=FETRIANGLE, DATAPACKING=BLOCK,'
                   'VARLOCATION=([1, 2, 3]=NODAL,[4-6]=CELLCENTERED)')
         headers = split_headers(header, log)
@@ -77,7 +80,7 @@ class TestTecplot(unittest.TestCase):
          - a 2nd zone that reuses the VARIABLES
          - cell-centered before nodal raises NotImplementedError
         """
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'TITLE = "varlocation"\n'
             'VARIABLES = "X", "Y", "Z", "Cp", "Region"\n'
@@ -118,7 +121,7 @@ class TestTecplot(unittest.TestCase):
         tecplot_filenames = [
             'binary/point_febrick_3d_02.plt',  # works
         ]
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         binary_plt = os.path.join(MODEL_PATH, 'ascii.plt')
         ascii_plt = os.path.join(MODEL_PATH, 'binary.plt')
         for fname in tecplot_filenames:
@@ -152,7 +155,7 @@ class TestTecplot(unittest.TestCase):
             'ascii/simp3dbk.dat',  # 3d structured block - good
             'ascii/simp3dpt.dat', #  3d structured point - good
         ]
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         #log = SimpleLogger(level='debug', encoding='utf-8')
         ascii_plt = os.path.join(MODEL_PATH, 'ascii.plt')
         binary_plt = os.path.join(MODEL_PATH, 'binary.plt')
@@ -183,7 +186,7 @@ class TestTecplot(unittest.TestCase):
             os.path.join(MODEL_PATH, 'ascii/humanoid_tri.dat'),
         ]
         tecplot_filename_out = os.path.join(MODEL_PATH, 'junk.plt')
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         args = tecplot_filenames + ['-b', '-o', tecplot_filename_out]
         merge_tecplot(argv=args, log=log)
 
@@ -212,7 +215,7 @@ class TestTecplot(unittest.TestCase):
             'ascii/point_fequad_2d.dat',  # 2d; good
             'ascii/tiny.dat',  # good
         ]
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         ascii_plt = os.path.join(MODEL_PATH, 'ascii.plt')
         binary_plt = os.path.join(MODEL_PATH, 'binary.plt')
         for fname in tecplot_filenames:
@@ -255,7 +258,7 @@ class TestTecplot(unittest.TestCase):
 
     def test_tecplot_ctria3_split(self):
         """CTRIA3 elements"""
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         lines = [
             'TITLE     = "Solution mapped to surface triangulation"',
@@ -290,7 +293,7 @@ class TestTecplot(unittest.TestCase):
 
     def test_tecplot_ctria3(self):
         """CTRIA3 elements"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         tecplot_filename1 = os.path.join(MODEL_PATH, 'ascii', 'point_fetri_2d_02.dat')
         #tecplot_filename2 = os.path.join(MODEL_PATH, 'ascii', 'point_fetri_2d_02.dat_out')
 
@@ -310,7 +313,7 @@ class TestTecplot(unittest.TestCase):
 
     def test_tecplot_ctetra(self):
         """CTETRA10 elements"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model_path = os.path.join(NASTRAN_MODEL_PATH, 'solid_bending')
         nastran_filename1 = os.path.join(model_path, 'solid_bending.bdf')
         nastran_filename2 = os.path.join(model_path, 'solid_bending2.bdf')
@@ -329,7 +332,7 @@ class TestTecplot(unittest.TestCase):
         cmd_line_format_converter(argv=argv, quiet=True)
 
     def test_tecplot_03(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         nastran_filename = os.path.join(NASTRAN_MODEL_PATH, 'elements', 'static_elements.bdf')
         tecplot_filename = os.path.join(NASTRAN_MODEL_PATH, 'elements', 'static_elements.plt')
         unused_tecplot = nastran_to_tecplot_filename(nastran_filename, tecplot_filename, log=log)
@@ -384,7 +387,7 @@ class TestTecplot(unittest.TestCase):
         tecplot_file = StringIO()
         tecplot_file.write('\n'.join(lines))
         tecplot_file.seek(0)
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_tecplot(tecplot_file, use_cols=None, dtype=None,
                              filetype='ascii', log=log, debug=False)
         nodes, tris, quads, tets, hexas, zone_ids, names = model.stack_geometry()
@@ -436,7 +439,7 @@ class TestTecplot(unittest.TestCase):
         file = StringIO()
         file.write('\n'.join(lines))
         file.seek(0)
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = read_tecplot(file, use_cols=None, dtype=None,
                              filetype='ascii', log=log, debug=False)
         nodes, tris, quads, tets, hexas, zone_ids, names = model.stack_geometry()

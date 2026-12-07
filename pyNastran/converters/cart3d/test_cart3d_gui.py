@@ -12,6 +12,9 @@ from pyNastran.converters.cart3d.cart3d import Cart3D
 from pyNastran.converters.nastran.nastran_to_cart3d import (
     nastran_to_cart3d, nastran_to_cart3d_filename)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'cart3d', 'models')
@@ -28,7 +31,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_01(self):
         """tests the ascii three plugs model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'threePlugs.a.tri')
 
         test = Cart3dGUI()
@@ -37,7 +40,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_02(self):
         """tests the binary three plugs model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
 
         test = Cart3dGUI()
@@ -46,7 +49,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_03(self):
         """tests the business jet model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'business_jet', 'bJet.a.tri')
 
         test = Cart3dGUI()
@@ -55,7 +58,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_bcs(self):
         """tests the power cube model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'power_cube', 'Components.i.tri')
 
         test = Cart3dGUI()
@@ -63,7 +66,7 @@ class TestCart3dGUI(unittest.TestCase):
         test.model.load_cart3d_geometry(geometry_filename)
 
     def test_cart3d_results(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             "5 3 6\n"
             "0. 0. 0.\n"
@@ -129,7 +132,7 @@ class TestCart3dGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             geometry_filename = _write_flat_plate_cp(dirname)
             test = Cart3dGUI()
-            test.log = get_logger(level='warning', encoding='utf-8')
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
             test.model.load_cart3d_geometry(geometry_filename)
 
         cf, cm, region_dict = test.model.force_moment_coefficients
@@ -155,7 +158,7 @@ class TestCart3dGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             geometry_filename = _write_flat_plate_cp(dirname)
             test = Cart3dGUI()
-            test.log = get_logger(level='warning', encoding='utf-8')
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
             other_settings = test.settings.other_settings
             other_settings.units_model_in = ('m', 'N', 's', 'Pa')
             other_settings.units_length = 'in'
@@ -195,7 +198,7 @@ class TestCart3dGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             geometry_filename = _write_flat_plate_cp(dirname)
             test = Cart3dGUI()
-            test.log = get_logger(level='warning', encoding='utf-8')
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
             test.settings.other_settings.cart3d_fluent_remove = (2,)
             test.model.load_cart3d_geometry(geometry_filename)
         cfd = test.cfd_regions_obj
@@ -219,7 +222,7 @@ class TestCart3dGUI(unittest.TestCase):
         assert 'cfd_summation_point' in test.geometry_actors
 
     def test_nastran_to_cart3d_01(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'
@@ -251,7 +254,7 @@ class TestCart3dGUI(unittest.TestCase):
         os.remove(cart3d_filename_out)
 
     def test_nastran_to_cart3d_02(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'
@@ -283,7 +286,7 @@ class TestCart3dGUI(unittest.TestCase):
         os.remove(cart3d_filename_out)
 
     def test_nastran_to_cart3d_03(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'

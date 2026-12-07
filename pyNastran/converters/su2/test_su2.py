@@ -4,6 +4,9 @@ import unittest
 
 import numpy as np
 from cpylog import get_logger
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -18,7 +21,7 @@ class TestSU2(unittest.TestCase):
 
     def test_su2_01(self):
         """tests mesh_naca0012_inv.su2"""
-        log = get_logger(level='info')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'mesh_naca0012_inv.su2')
         geometry_filename2 = os.path.join(MODEL_PATH, 'mesh_naca0012_inv_out.su2')
         model, unused_zones = read_su2(geometry_filename, log=log)
@@ -27,7 +30,7 @@ class TestSU2(unittest.TestCase):
 
     def test_su2_02(self):
         """tests sliding_interface_pipe.su2"""
-        log = get_logger(level='info')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'sliding_interface_pipe.su2')
         geometry_filename2 = os.path.join(MODEL_PATH, 'sliding_interface_pipe_out.su2')
         model, unused_zones = read_su2(geometry_filename, log=log)
@@ -36,7 +39,7 @@ class TestSU2(unittest.TestCase):
 
     def test_su2_03(self):
         """tests fea_fsi_wall_channel_2d_mesh_fea.su2"""
-        log = get_logger(level='info')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'fea_fsi_wall_channel_2d_mesh_fea.su2')
         geometry_filename2 = os.path.join(MODEL_PATH, 'fea_fsi_wall_channel_2d_mesh_fea_out.su2')
         model, unused_zones = read_su2(geometry_filename, log=log)

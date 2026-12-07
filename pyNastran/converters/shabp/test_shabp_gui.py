@@ -7,6 +7,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.shabp.shabp_io import ShabpIO
 from pyNastran.converters.shabp.shabp import read_shabp
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'shabp', 'models')
 
@@ -21,7 +24,7 @@ class ShabpGUI(ShabpIO, FakeGUIMethods):
 class TestShabpGUI(unittest.TestCase):
 
     def test_shabp_results_1(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         test = ShabpGUI()
         test.log = log
         shabp_infilename = os.path.join(MODEL_PATH, 'flap', 'flap_inviscid.mk5')

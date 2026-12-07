@@ -7,6 +7,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 #from pyNastran.bdf.bdf import BDF
 from pyNastran.converters.dev.avus.avus_io import AvusIO
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 test_path = os.path.join(PKG_PATH, 'converters', 'dev', 'avus')
 
@@ -54,7 +57,7 @@ class TestAvusGUI(unittest.TestCase):
             avus_file.write(lines)
 
         test = AvusGUI()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test.model.load_avus_geometry(avus_filename)
         os.remove(avus_filename)
 
@@ -86,7 +89,7 @@ class TestAvusGUI(unittest.TestCase):
             avus_file.write(lines)
 
         test = AvusGUI()
-        test.log = get_logger(level='warning', encoding='utf-8')
+        test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         test.model.load_avus_geometry(avus_filename)
 
 

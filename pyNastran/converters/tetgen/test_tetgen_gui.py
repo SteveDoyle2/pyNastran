@@ -4,6 +4,9 @@ import warnings
 
 import numpy as np
 from cpylog import get_logger
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -34,7 +37,7 @@ class TestTetgenGUI(unittest.TestCase):
 
 
     def test_tetgen_geometry_01(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(model_path, 'gear.smesh')
 
         test = TetgenGUI()
@@ -43,7 +46,7 @@ class TestTetgenGUI(unittest.TestCase):
         test.on_load_geometry(geometry_filename, geometry_format='tetgen', stop_on_failure=True)
 
     def test_tetgen_geometry_02(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         regenerate_files = False
         if regenerate_files: # pragma: no cover
             from pyNastran.converters.stl.stl import read_stl

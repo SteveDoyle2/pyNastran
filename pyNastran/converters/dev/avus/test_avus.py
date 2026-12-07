@@ -6,6 +6,9 @@ from cpylog import get_logger
 import pyNastran
 from pyNastran.converters.dev.avus.avus_grid import read_avus
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 test_path = os.path.join(PKG_PATH, 'converters', 'dev', 'avus')
 
@@ -44,7 +47,7 @@ class TestAvus(unittest.TestCase):
         with open(infile_name, 'w') as avus_file:
             avus_file.write(lines)
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = read_avus(infile_name, log=log, debug=False)
         assert len(model.nodes) == 7, 'nnodes=%s' % len(model.nodes)
         assert len(model.tri_elements) == 6, 'nelements=%s' % len(model.tri_elements)
@@ -79,7 +82,7 @@ class TestAvus(unittest.TestCase):
         with open(avus_filename, 'w') as avus_file:
             avus_file.write(lines)
 
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = read_avus(avus_filename, log=log, debug=False)
 
         assert len(model.nodes) == 5, 'nnodes=%s' % len(model.nodes)

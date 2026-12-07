@@ -11,6 +11,9 @@ from pyNastran.converters.dev.openvsp.degen_geom import read_degen_geom
 from cpylog import get_logger
 import pyNastran
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -29,7 +32,7 @@ class OpenVSP_GUI(DegenGeomIO, ADB_IO, FakeGUIMethods):
 class TestOpenVSP_GUI(unittest.TestCase):
 
     def test_openvsp_geometry_1(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         geometry_filename = os.path.join(MODEL_PATH, 'wing_fuse.csv')
 
         test = OpenVSP_GUI()
@@ -39,7 +42,7 @@ class TestOpenVSP_GUI(unittest.TestCase):
         test.on_load_geometry(geometry_filename, geometry_format='degen_geom', stop_on_failure=True)
 
     def test_openvsp_geometry_2(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         degen_geom_csv = os.path.join(MODEL_PATH, 'wing_fuse.csv')
         bdf_filename = os.path.join(MODEL_PATH, 'wing_fuse.bdf')
         panair_filename = os.path.join(MODEL_PATH, 'wing_fuse.inp')

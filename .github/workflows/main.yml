@@ -33,6 +33,8 @@ jobs:
           - {python-version: '3.13', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.14', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.15', mode: latest, extras: 'nogui,dev,ci'}
+          # oldest supported numpy/scipy/pandas (pinned in constraints_oldest.txt)
+          - {python-version: '3.11', mode: oldest, extras: 'nogui,dev,ci'}
           - {python-version: '3.11', mode: basic, extras: ci}
           - {python-version: '3.13', mode: basic, extras: ci}
           - {python-version: '3.15', mode: basic, extras: ci}
@@ -73,8 +75,13 @@ jobs:
         if: matrix.mode != 'no_scipy'
         env:
           EXTRAS: ${{ matrix.extras }}
+          MODE: ${{ matrix.mode }}
         run: |
-          python -m pip install -e ".[${EXTRAS}]"
+          if [ "${MODE}" = "oldest" ]; then
+            python -m pip install -e ".[${EXTRAS}]" -c constraints_oldest.txt
+          else
+            python -m pip install -e ".[${EXTRAS}]"
+          fi
           python -m pip check
 
       - name: Install minimal no-SciPy configuration
@@ -102,7 +109,7 @@ jobs:
         run: coverage run pyNastran/all_tests_no_scipy.py
 
       - name: Run non-GUI tests
-        if: matrix.mode == 'latest' || matrix.mode == 'basic'
+        if: matrix.mode == 'latest' || matrix.mode == 'oldest' || matrix.mode == 'basic'
         run: coverage run pyNastran/all_tests_no_gui.py
 
       - name: Run GUI and non-GUI tests

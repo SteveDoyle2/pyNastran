@@ -10,6 +10,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.fld.fld_io import FLD_IO
 import pyNastran
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 warnings.simplefilter('always')
 np.seterr(all='raise')
 
@@ -26,7 +29,7 @@ class FLD_GUI(FakeGUIMethods):
 
 class TestFldGui(unittest.TestCase):
     def test_fld_geometry(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         fld_filename = TEST_PATH / 'test.fld'
 
         test = FLD_GUI()
