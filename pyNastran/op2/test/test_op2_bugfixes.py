@@ -2043,6 +2043,18 @@ class TestOp2PElementCardSkip(unittest.TestCase):
             assert len(model.nodes) >= min_nodes
 
 
+class TestOp2StdispAndMonitor(unittest.TestCase):
+    """Tests for STDISP, AEMONPT, and MONITOR table reading in op2_reader.py."""
+
+    def test_aero_loads_op2(self):
+        """OP2 reads aero/loads.op2 containing STDISP, AEMONPT, and MONITOR tables."""
+        op2_filename = MODEL_PATH / 'aero' / 'loads.op2'
+        model = read_op2(op2_filename, debug=False)
+        assert len(model.monitor_data) == 5
+        assert 'SDT' in model.matrices
+        assert 'ADSPT' in model.matrices
+
+
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
         unittest.main()

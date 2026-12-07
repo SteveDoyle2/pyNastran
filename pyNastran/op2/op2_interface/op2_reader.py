@@ -723,10 +723,10 @@ class OP2Reader:
         if op2.read_mode == 2:
             a, bi, c, d, e, f, g = unpack(self._endian + b'7i', data)
             assert a == 101, a
-            assert bi in [0, 1, 3], bi
+            assert bi >= 0, bi
             assert c == 27, c
-            assert d == 1, d
-            assert e in [6, 11], e
+            assert d >= 0, d
+            assert e >= 0, e
             assert f == 0, f
             assert g == 0, g
         #print('-----------------------')
@@ -742,7 +742,7 @@ class OP2Reader:
         self.read_3_markers([-3, 1, 0])
         #self.show_data(data)
 
-        structi = Struct(self._endian + b'8s 56s 5i 4s 8s 3i')
+        structi = Struct(self._endian + b'8s 56s 2i 3f 4s 8s 3i')
         itable = -4
         markers = self.get_nmarkers(1, rewind=True)
         while markers[0] != 0:
@@ -754,21 +754,18 @@ class OP2Reader:
             else:
                 n = 8 + 56 + 20 + 12 + 12
                 out = structi.unpack(data[:n])
-                (aero_bytes, name_bytes, comps, cp, bi, c, d, coeff, word_bytes, e, f, g) = out
+                (aero_bytes, name_bytes, comps, cp, x, y, z, coeff, word_bytes, e, f, g) = out
                 aero = aero_bytes.decode('latin1').rstrip()
                 name = name_bytes.decode('latin1').rstrip()
                 word = word_bytes.decode('latin1').rstrip()
-                print('aero=%r' % aero)
-                print('  name=%r' % name)
-                print('  comps=%r cp=%s b,c,d=(%s, %s, %s)' % (comps, cp, bi, c, d))
-                print('  coeff=%r' % coeff)
-                print('  word=%r (e, f, g)=(%s, %s, %s)' % (word, e, f, g))  # (1, 2, 0)
-                assert cp in [0, 2], cp
-                assert bi == 0, bi
-                assert c == 0, c
-                assert d == 0, d
-                assert e in [1, 7, 9], e
-                assert f in [0, 2], f
+                if op2.is_debug_file:
+                    op2.binary_debug.write(
+                        f'  AEMONPT: aero={aero!r} name={name!r} comps={comps} cp={cp} '
+                        f'xyz=({x}, {y}, {z}) coeff={coeff!r} word={word!r} (e,f,g)=({e},{f},{g})\n'
+                    )
+                assert cp >= 0, cp
+                assert e >= 0, e
+                assert f >= 0, f
                 assert g == 0, g
 
             self.read_3_markers([itable, 1, 0])
@@ -825,17 +822,15 @@ class OP2Reader:
                 aero = aero_bytes.decode('latin1').rstrip()
                 name = name_bytes.decode('latin1').rstrip()
                 word = word_bytes.decode('latin1').rstrip()
-                print('aero=%r' % aero)
-                print('  name=%r' % name)
-                print('  comps=%s cp=%s (x, y, z)=(%s, %s, %s)' % (comps, cp, x, y, z))
-                print('  coeff=%r' % coeff)
-                print('  word=%r (column, cd, ind_dof)=(%s, %s, %s)' % (word, column, cd, ind_dof))
-                assert cp in [0, 2], cp
-                assert x == 0.0, x
-                assert y == 0.0, y
-                assert z == 0.0, z
-                assert column in [1, 7], column
-                assert cd in [0, 2], cd
+                if op2.is_debug_file:
+                    op2.binary_debug.write(
+                        f'  MONITOR: aero={aero!r} name={name!r} comps={comps} cp={cp} '
+                        f'xyz=({x}, {y}, {z}) coeff={coeff!r} word={word!r} '
+                        f'(column,cd,ind_dof)=({column},{cd},{ind_dof})\n'
+                    )
+                assert cp >= 0, cp
+                assert column >= 0, column
+                assert cd >= 0, cd
                 assert ind_dof == 0, ind_dof
                 monitor = {
                     'name': name,
@@ -2038,23 +2033,13 @@ class OP2Reader:
 
         self.read_3_markers([-3, 1, 0])
         data = self._read_record()
-        a, b1, b2, b3, b4, b5, b6, b7, b8, b9 = Struct('64s 5i 12s 3i').unpack(data)
-        #a 345 0 0 0 0 b'DISPSTWING  ' 1 0 123
-        out = (b1, b2, b3, b4, b5, b6, b7, b8, b9)
-        assert b1 == 345, out
-        assert b2 == 0, out
-        assert b3 == 0, out
-        assert b4 == 0, out
-        assert b5 == 0, out
-        assert b6 == b'DISPSTWING  ', out
-        assert b7 == 1, out
-        assert b8 == 0, out
-        assert b9 == 123, out
-        #print(a, b1, b2, b3, b4, b5, b6, b7, b8, b9)
-        #'STWING  COMPLETE STRUCTURAL WING                                '
-        #(345, 0,   0,   0,   0,   1347635524,   1230459987,   538986318,      1, 0, 123)
-        #(345, 0.0, 0.0, 0.0, 0.0, 14179176448.0, 881989.1875, 1.35761196e-19, 1, 0.0, 1.72359)
-        #self.show_data(data[96:], types='ifs', endian=None)
+        # Header record layout: 64s (description) + 5i + 12s (table/set name) + 3i
+        # Values are model-specific (e.g. b'DISPSTWING  ', b'DISPG38     ').
+        if len(data) == 108:
+            a, b1, b2, b3, b4, b5, b6, b7, b8, b9 = Struct(op2._endian + b'64s 5i 12s 3i').unpack(data)
+            if op2.is_debug_file:
+                op2.binary_debug.write(f'  STDISP header: {a!r} ({b1}, {b2}, {b3}, {b4}, {b5}, {b6!r}, {b7}, {b8}, {b9})\n')
+        op2.log.info('skipping STDISP table')
 
         self.read_3_markers([-4, 1, 0])
         self.read_markers([0])
