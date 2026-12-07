@@ -1,4 +1,30 @@
-"""writes the static aeroelastic (SOL 144) result tables"""
+"""
+writes the static aeroelastic (SOL 144) result tables:
+ - OAEROP   : aero box pressures      (op2_results.trim.aero_pressure)
+ - OAEROF   : aero box forces         (op2_results.trim.aero_force)
+ - OAEROTV  : trim variables          (op2_results.trim.variables)
+ - OAERCSHM : control surface position & hinge moment
+              (op2_results.trim.control_surface_position_hinge_moment)
+ - OAEROSCD : stability & control derivatives (op2_results.trim.derivatives)
+ - OAEROHMD : hinge moment derivatives (op2_results.trim.hinge_moment_derivatives)
+
+The layout matches NX 2412 (verified byte-for-byte against
+models/bwb/bwb_saero_trim.op2 and
+models/aero/nastranAero/nastran/nastranaero.test_bdf2.op2, except the
+title/subtitle/label text, which pyNastran normalizes on read)::
+
+  [2] name [-1] [7] (header_code,1,0,0,0,0,0) [-2,1,0] [2] name
+  per subcase (itable = -3, -5, ...):
+    [itable,1,0] [146] table 3 (584 bytes)
+    [itable-1,1,0] [nwords] table 4
+  [itable,1,0] [0]
+
+Each [n] is a 1-word record; the word count precedes every data record.
+Table 3 words (1-based):
+  1 acode=12 (statics), 2 tcode, 3 0, 4 subcase, 5 0, 6 mach, 7 q,
+  8-9 configuration ('AEROSG2D'), 10 numwide, 11-50 table-specific
+  (zero padded), 51-146 title, subtitle, label (128s each)
+"""
 from __future__ import annotations
 from struct import pack, Struct
 from typing import BinaryIO, TextIO, TYPE_CHECKING
@@ -6,7 +32,24 @@ from typing import BinaryIO, TextIO, TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.f06.f06_tables.trim import AeroPressure
+    from pyNastran.f06.f06_tables.trim import (
+        AeroPressure, AeroForce, TrimVariables, TrimDerivatives,
+        ControlSurfacePositionHingeMoment, HingeMomentDerivatives)
+    from pyNastran.op2.result_objects.op2_results import Trim
+
+STRUCT_TABLE3_HEAD = Struct('<5i 2f 8s i')  # words 1-10
+TRIM_TYPE_INT = {
+    'Intercept': 0,
+    'Rigid body': 1,
+    'Control surface': 2,
+    'General control': 3,
+}
+TRIM_STATUS_INT = {
+    'Free': 1,
+    'Fixed': 3,
+    'Scheduled': 4,
+    'Linked': 5,
+}
 
 
 def _write_record(op2_file: BinaryIO, payload: bytes) -> None:
@@ -24,6 +67,89 @@ def _write_int_records(op2_file: BinaryIO, values: list[int]) -> None:
 def _str_bytes(value: str, nbytes: int) -> bytes:
     """left-justifies a string into nbytes of latin1"""
     return value.encode('latin1')[:nbytes].ljust(nbytes)
+
+
+def _name_bytes(name: str) -> bytes:
+    """8-character trim variable name; pyNastran renames INTERCPT on read"""
+    if name == 'INTERCEPT':
+        name = 'INTERCPT'
+    return _str_bytes(name, 8)
+
+
+def _table3(tcode: int, obj, numwide: int, words11: bytes) -> bytes:
+    """
+    Builds the 146-word table 3 header
+
+    Parameters
+    ----------
+    tcode : int
+        the table code (101-106)
+    obj : AeroPressure, AeroForce, ...
+        has subcase, mach, q, configuration, title, subtitle, label
+    numwide : int
+        words per entry in table 4
+    words11 : bytes
+        the packed table-specific words starting at word 11; zero padded
+        to word 50
+    """
+    head = STRUCT_TABLE3_HEAD.pack(
+        12, tcode, 0, obj.subcase, 0, obj.mach, obj.q,
+        _str_bytes(obj.configuration, 8), numwide)
+    nbytes_middle = 40 * 4
+    assert len(words11) <= nbytes_middle, len(words11)
+    middle = words11.ljust(nbytes_middle, b'\x00')
+    titles = (_str_bytes(obj.title, 128) + _str_bytes(obj.subtitle, 128) +
+              _str_bytes(obj.label, 128))
+    table3 = head + middle + titles
+    assert len(table3) == 584, len(table3)
+    return table3
+
+
+def _sym_refs(obj, cref: float, bref: float, sref: float) -> bytes:
+    """words 11-15 for OAEROP/F/TV/CSHM: symxy, symxz, (chord, span, area)"""
+    return pack('<2i 3f', obj.symxy, obj.symxz, cref, bref, sref)
+
+
+def _write_trim_table(op2_file: BinaryIO, fop2_ascii: TextIO,
+                      table_name: bytes, header_code: int,
+                      blocks: list[tuple[bytes, bytes]]) -> int:
+    """
+    Writes one aero trim table
+
+    Parameters
+    ----------
+    table_name : bytes
+        8 characters (e.g., b'OAEROP  ')
+    header_code : int
+        word 1 of the 7-word header record (101 or 102 in NX)
+    blocks : list[(table3, table4)]
+        the packed table 3/4 records for each subcase
+
+    Returns
+    -------
+    nblocks : int
+        the number of table 3/4 pairs written
+    """
+    if len(blocks) == 0:
+        return 0
+    fop2_ascii.write(f'write {table_name.decode("latin1").rstrip()}\n')
+    _write_int_records(op2_file, [2])
+    _write_record(op2_file, table_name)
+    _write_int_records(op2_file, [-1, 7])
+    _write_record(op2_file, pack('<7i', header_code, 1, 0, 0, 0, 0, 0))
+    _write_int_records(op2_file, [-2, 1, 0, 2])
+    _write_record(op2_file, table_name)
+
+    itable = -3
+    for table3, table4 in blocks:
+        assert len(table4) % 4 == 0, len(table4)
+        _write_int_records(op2_file, [itable, 1, 0, len(table3) // 4])
+        _write_record(op2_file, table3)
+        _write_int_records(op2_file, [itable - 1, 1, 0, len(table4) // 4])
+        _write_record(op2_file, table4)
+        itable -= 2
+    _write_int_records(op2_file, [itable, 1, 0, 0])
+    return len(blocks)
 
 
 def write_oaerop(op2_file: BinaryIO, fop2_ascii: TextIO,
@@ -46,58 +172,206 @@ def write_oaerop(op2_file: BinaryIO, fop2_ascii: TextIO,
 
     Notes
     -----
-    The layout matches NX 2412 (verified byte-for-byte against
-    models/bwb/bwb_saero_trim.op2)::
-
-      [2] 'OAEROP  ' [-1] [7] (101,1,0,0,0,0,0) [-2,1,0] [2] 'OAEROP  '
-      per subcase (itable = -3, -5, ...):
-        [itable,1,0] [146] table 3 (584 bytes)
-        [itable-1,1,0] [4*nboxes] table 4 (box_id, label, cp, pressure)
-      [itable,1,0] [0]
-
-    Each [n] is a 1-word record; the word count precedes every data record.
-    Table 3: acode=12 (statics, device 2), tcode=101, method=0, subcase,
-    point_device=0, mach, q, configuration (8s), numwide=4, 0, coord,
-    cref, bref, sref, 35 zeros, title, subtitle, label (128s each).
+    tcode=101, numwide=4; table 4 per box: (box_id, label, cp, pressure)
     """
     assert endian == b'<', endian
-    if len(aero_pressures) == 0:
-        return 0
-    table_name = b'OAEROP  '
-    fop2_ascii.write('write_oaerop\n')
-
-    _write_int_records(op2_file, [2])
-    _write_record(op2_file, table_name)
-    _write_int_records(op2_file, [-1, 7])
-    _write_record(op2_file, pack('<7i', 101, 1, 0, 0, 0, 0, 0))
-    _write_int_records(op2_file, [-2, 1, 0, 2])
-    _write_record(op2_file, table_name)
-
-    struct_table3 = Struct('<5i f f 8s i i i 3f 35i 128s 128s 128s')
-    itable = -3
-    for unused_key, apress in aero_pressures.items():
-        table3 = struct_table3.pack(
-            12, 101, 0, apress.subcase, 0,
-            apress.mach, apress.q, _str_bytes(apress.configuration, 8),
-            4, 0, apress.coord,
-            apress.cref, apress.bref, apress.sref,
-            *([0] * 35),
-            _str_bytes(apress.title, 128),
-            _str_bytes(apress.subtitle, 128),
-            _str_bytes(apress.label, 128))
-        _write_int_records(op2_file, [itable, 1, 0, 146])
-        _write_record(op2_file, table3)
-
-        nboxes = len(apress.nodes)
-        table4 = np.zeros(nboxes, dtype=[('nid', '<i4'), ('label', 'S4'),
-                                         ('cp', '<f4'), ('pressure', '<f4')])
+    blocks = []
+    for apress in aero_pressures.values():
+        table3 = _table3(101, apress, 4,
+                         _sym_refs(apress, apress.cref, apress.bref, apress.sref))
+        table4 = np.zeros(len(apress.nodes), dtype=[
+            ('nid', '<i4'), ('label', 'S4'), ('cp', '<f4'), ('pressure', '<f4')])
         table4['nid'] = apress.nodes
         table4['label'] = [_str_bytes(str(label), 4) for label in apress.box_labels]
         table4['cp'] = apress.cp
         table4['pressure'] = apress.pressure
-        _write_int_records(op2_file, [itable - 1, 1, 0, 4 * nboxes])
-        _write_record(op2_file, table4.tobytes())
-        itable -= 2
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAEROP  ', 101, blocks)
 
-    _write_int_records(op2_file, [itable, 1, 0, 0])
-    return len(aero_pressures)
+
+def write_oaerof(op2_file: BinaryIO, fop2_ascii: TextIO,
+                 aero_forces: dict[int, AeroForce],
+                 endian: bytes=b'<') -> int:
+    """
+    Writes the OAEROF (aero box force) table
+
+    Notes
+    -----
+    tcode=102, numwide=8; table 4 per box: (box_id, label, T1-T3, R1-R3)
+    """
+    assert endian == b'<', endian
+    blocks = []
+    for aforce in aero_forces.values():
+        table3 = _table3(102, aforce, 8,
+                         _sym_refs(aforce, aforce.cref, aforce.bref, aforce.sref))
+        table4 = np.zeros(len(aforce.nodes), dtype=[
+            ('nid', '<i4'), ('label', 'S4'), ('force', '<f4', (6,))])
+        table4['nid'] = aforce.nodes
+        table4['label'] = [_str_bytes(str(label), 4) for label in aforce.force_label]
+        table4['force'] = aforce.force
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAEROF  ', 102, blocks)
+
+
+def _trim_variable_codes(trim_vars: TrimVariables) -> tuple[np.ndarray, np.ndarray]:
+    """gets the raw OAEROTV type/status codes (e.g., for an F06-built object)"""
+    trim_type_int = trim_vars.trim_type_int
+    trim_status_int = trim_vars.trim_status_int
+    if trim_type_int is None:
+        trim_type_int = np.array([TRIM_TYPE_INT[value] for value in trim_vars.trim_type])
+    if trim_status_int is None:
+        trim_status_int = np.array([TRIM_STATUS_INT[value.capitalize()]
+                                    for value in trim_vars.trim_status])
+    return trim_type_int, trim_status_int
+
+
+def write_oaerotv(op2_file: BinaryIO, fop2_ascii: TextIO,
+                  variables: dict[int, TrimVariables],
+                  endian: bytes=b'<') -> int:
+    """
+    Writes the OAEROTV (trim variable) table
+
+    Notes
+    -----
+    tcode=103, numwide=5; table 4 per variable: (name, type, status, value)
+    """
+    assert endian == b'<', endian
+    blocks = []
+    for trim_vars in variables.values():
+        table3 = _table3(103, trim_vars, 5,
+                         _sym_refs(trim_vars, trim_vars.cref, trim_vars.bref, trim_vars.sref))
+        trim_type_int, trim_status_int = _trim_variable_codes(trim_vars)
+        table4 = np.zeros(len(trim_vars.names), dtype=[
+            ('name', 'S8'), ('type', '<i4'), ('status', '<i4'), ('value', '<f4')])
+        table4['name'] = [_name_bytes(name) for name in trim_vars.names]
+        table4['type'] = trim_type_int
+        table4['status'] = trim_status_int
+        table4['value'] = trim_vars.data
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAEROTV ', 101, blocks)
+
+
+def write_oaercshm(op2_file: BinaryIO, fop2_ascii: TextIO,
+                   hinge_moments: dict[int, ControlSurfacePositionHingeMoment],
+                   endian: bytes=b'<') -> int:
+    """
+    Writes the OAERCSHM (control surface position & hinge moment) table
+
+    Notes
+    -----
+    tcode=104, numwide=8; table 4 per surface: (name, position,
+    position lower/upper, hinge moment, hinge moment lower/upper)
+
+    TODO: NX writes a subcase with no hinge moments as a table 3 and an
+    empty table 4; the reader stores nothing for those, so they're not written.
+    """
+    assert endian == b'<', endian
+    blocks = []
+    for cshm in hinge_moments.values():
+        table3 = _table3(104, cshm, 8,
+                         _sym_refs(cshm, cshm.chord, cshm.span, cshm.sref))
+        table4 = np.zeros(len(cshm.names), dtype=[
+            ('name', 'S8'), ('value', '<f4'), ('data', '<f4', (5,))])
+        table4['name'] = [_name_bytes(name) for name in cshm.names]
+        table4['value'] = cshm.trim_values
+        table4['data'] = cshm.data
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAERCSHM', 102, blocks)
+
+
+def write_oaeroscd(op2_file: BinaryIO, fop2_ascii: TextIO,
+                   derivatives: dict[int, TrimDerivatives],
+                   endian: bytes=b'<') -> int:
+    """
+    Writes the OAEROSCD (stability & control derivative) table
+
+    Notes
+    -----
+    tcode=106, numwide=38; words 11-14 are symxy and the chord/span/area
+    truncated to integers (the QRG says floats)
+    table 4 per variable: (name, 6x6 derivatives)
+    """
+    assert endian == b'<', endian
+    blocks = []
+    for derivs in derivatives.values():
+        words11 = pack('<4i', derivs.symxy,
+                       int(derivs.cref), int(derivs.bref), int(derivs.sref))
+        table3 = _table3(106, derivs, 38, words11)
+        table4 = np.zeros(len(derivs.names), dtype=[
+            ('name', 'S8'), ('data', '<f4', (6, 6))])
+        table4['name'] = [_name_bytes(name) for name in derivs.names]
+        table4['data'] = derivs.data
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAEROSCD', 101, blocks)
+
+
+def write_oaerohmd(op2_file: BinaryIO, fop2_ascii: TextIO,
+                   hinge_moment_derivatives: dict[tuple, HingeMomentDerivatives],
+                   endian: bytes=b'<') -> int:
+    """
+    Writes the OAEROHMD (hinge moment derivative) table
+
+    Notes
+    -----
+    tcode=105, numwide=7; one table 3/4 pair per (subcase, control surface)
+    words 11-16: symxy, AEROS REFC (int), control surface name (8s),
+    CREFC (int), CREFS (int)
+    table 4 per variable: (name, rigid, elastic restrained/unrestrained,
+    inertial restrained/unrestrained)
+    """
+    assert endian == b'<', endian
+    blocks = []
+    for hmd in hinge_moment_derivatives.values():
+        words11 = pack('<2i 8s 2i', hmd.symxy, int(hmd.aeros_chord),
+                       _str_bytes(hmd.cs_name, 8), int(hmd.cref), int(hmd.sref))
+        table3 = _table3(105, hmd, 7, words11)
+        table4 = np.zeros(len(hmd.names), dtype=[
+            ('name', 'S8'), ('data', '<f4', (5,))])
+        table4['name'] = [_name_bytes(name) for name in hmd.names]
+        table4['data'] = hmd.data
+        blocks.append((table3, table4.tobytes()))
+    return _write_trim_table(op2_file, fop2_ascii, b'OAEROHMD', 102, blocks)
+
+
+def write_trim_tables(op2_file: BinaryIO, fop2_ascii: TextIO,
+                      trim: Trim, skips: set[str],
+                      endian: bytes=b'<') -> tuple[int, list[str]]:
+    """
+    Writes the SOL 144 aero tables in NX order
+
+    Parameters
+    ----------
+    trim : Trim
+        op2.op2_results.trim
+    skips : set[str]
+        skip a table with 'aero_pressure', 'aero_force', 'trim_variables',
+        'control_surface_position_hinge_moment', 'trim_derivatives',
+        'hinge_moment_derivatives'
+
+    Returns
+    -------
+    ncases : int
+        the number of table 3/4 pairs written
+    table_names : list[str]
+        the tables that were written
+    """
+    writers = [
+        ('aero_pressure', 'OAEROP', write_oaerop, trim.aero_pressure),
+        ('aero_force', 'OAEROF', write_oaerof, trim.aero_force),
+        ('trim_variables', 'OAEROTV', write_oaerotv, trim.variables),
+        ('control_surface_position_hinge_moment', 'OAERCSHM', write_oaercshm,
+         trim.control_surface_position_hinge_moment),
+        ('trim_derivatives', 'OAEROSCD', write_oaeroscd, trim.derivatives),
+        ('hinge_moment_derivatives', 'OAEROHMD', write_oaerohmd,
+         trim.hinge_moment_derivatives),
+    ]
+    ncases = 0
+    table_names = []
+    for skip_name, table_name, writer, results in writers:
+        if skip_name in skips:
+            continue
+        nblocks = writer(op2_file, fop2_ascii, results, endian=endian)
+        if nblocks:
+            ncases += nblocks
+            table_names.append(table_name)
+    return ncases, table_names

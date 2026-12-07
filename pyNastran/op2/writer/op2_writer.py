@@ -22,7 +22,7 @@ from .edt_writer import write_edt
 from .edom_writer import write_edom
 from .dynamic_writer import write_dynamic
 from .dit_writer import write_dit
-from .trim_writer import write_oaerop
+from .trim_writer import write_trim_tables
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -214,7 +214,10 @@ def _set_skips(model: OP2Writer,
 
         all_tables = {
             'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'EDT', 'EDOM', 'DIT', 'DYNAMIC',
-            'params', 'grid_point_weight', 'aero_pressure',
+            'params', 'grid_point_weight',
+            'aero_pressure', 'aero_force', 'trim_variables',
+            'control_surface_position_hinge_moment', 'trim_derivatives',
+            'hinge_moment_derivatives',
             'eigenvalues', 'eigenvalues_fluid',
 
             'displacements', 'mpc_forces', 'spc_forces', 'load_vectors',
@@ -287,16 +290,16 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # but we're lazy so we just hardcode the order
 
     # NX writes the SOL 144 aero tables after OGPWG and before OUGV1
-    naero_pressure = 0
-    if 'aero_pressure' not in skips and hasattr(obj, 'op2_results'):
-        naero_pressure = write_oaerop(op2_file, fop2_ascii,
-                                      obj.op2_results.trim.aero_pressure, endian=endian)
+    naero = 0
+    aero_table_names = []
+    if hasattr(obj, 'op2_results'):
+        naero, aero_table_names = write_trim_tables(
+            op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian)
 
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips)
-    if naero_pressure:
-        case_count += naero_pressure
-        table_names.insert(0, 'OAEROP')
+    case_count += naero
+    table_names = aero_table_names + table_names
     return case_count, table_names
 
 def write_geom(skips: set[str],
@@ -438,7 +441,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     subcases_set = set([])
     res_categories2 = defaultdict(list)
     for table_type in obj.get_table_types():
-        if table_type in skip_results or table_type in skips or table_type.startswith('responses.'):
+        if table_type in skip_results or table_type in skips or table_type.startswith(('responses.', 'trim.')):  # trim: write_trim_tables
             continue
 
         res_dict = obj.get_result(table_type)

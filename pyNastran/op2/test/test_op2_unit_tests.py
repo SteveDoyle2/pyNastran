@@ -4942,51 +4942,72 @@ class TestOP2Main(Tester):
         assert len(eigenvector.modes) == 2, eigenvector.modes
 
     def test_op2_sol144_aero_tables_first(self):
-        """writes OAEROP and reads it back with no result table before it
+        """writes the SOL 144 aero tables and reads them back
 
         The aero readers parse their own table 3; they used to need a data_code
         left over from an earlier result table and raised
         AttributeError: 'OP2' object has no attribute 'data_code'.
         NX SOL 144 runs without PARAM,GRDPNT have no OGPWG before the aero
-        tables; the reference OP2s all have OGPWG, so this writes a copy of
-        bwb_saero_trim.op2 with skips=['grid_point_weight'].
-        A 2nd subcase (cp, pressure x2) checks the multi-subcase records.
+        tables; the reference OP2s all have OGPWG, so bwb_saero_trim.op2 is
+        written with skips=['grid_point_weight'].
+        A 2nd OAEROP subcase (cp, pressure x2) checks the multi-subcase records.
 
-        Tests:
-         - the written file has no grid point weight and reads
-         - nodes, box labels, Cp, pressure, mach, q, configuration, coord
-           round-trip exactly (float32 in the OP2; atol=0)
+        Tests (atol=0; the OP2 values are float32 both ways):
+         - bwb_saero_trim: OAEROP, OAEROF, OAEROTV, OAERCSHM, OAEROSCD,
+           OAEROHMD; no grid point weight in the written file
+         - nastranaero.test_bdf2: OAEROP, OAEROF, OAEROTV, OAEROSCD
+           (its OAERCSHM has no hinge moments, so nothing is stored)
+         - every attribute of every trim object round-trips
+         - (symxy, symxz) match the AEROS card: bwb (0, 1); nastranAero (-1, 0)
         """
         log = SimpleLogger(level='warning')
-        op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim.op2'
-        ref = read_op2(op2_filename, log=log)
-        aero_pressure = ref.op2_results.trim.aero_pressure
-        apress2 = copy.deepcopy(aero_pressure[1])
-        apress2.subcase = 2
-        apress2.cp = apress2.cp * 2
-        apress2.pressure = apress2.pressure * 2
-        aero_pressure[2] = apress2
+        trim_names = ['aero_pressure', 'aero_force', 'variables',
+                      'control_surface_position_hinge_moment', 'derivatives',
+                      'hinge_moment_derivatives']
+        cases = [
+            # op2_filename, skips, expected (symxy, symxz), tables with results
+            (MODEL_PATH / 'bwb' / 'bwb_saero_trim.op2', ['grid_point_weight'], (0, 1),
+             trim_names),
+            (MODEL_PATH / 'aero' / 'nastranAero' / 'nastran' / 'nastranaero.test_bdf2.op2',
+             None, (-1, 0), ['aero_pressure', 'aero_force', 'variables', 'derivatives']),
+        ]
+        for op2_filename, skips, symmetry, expected_names in cases:
+            ref = read_op2(op2_filename, log=log)
+            trim_ref = ref.op2_results.trim
+            aero_pressure = trim_ref.aero_pressure
+            apress2 = copy.deepcopy(aero_pressure[1])
+            apress2.subcase = 2
+            apress2.cp = apress2.cp * 2
+            apress2.pressure = apress2.pressure * 2
+            aero_pressure[2] = apress2
+            assert (aero_pressure[1].symxy, aero_pressure[1].symxz) == symmetry
 
-        with tempfile.TemporaryDirectory() as dirname:
-            op2_filename_out = Path(dirname) / 'tmp_bwb_saero_trim_no_ogpwg.op2'
-            ref.write_op2(op2_filename_out, skips=['grid_point_weight'])
-            model = read_op2(op2_filename_out, log=log)
-        assert not model.grid_point_weight, model.grid_point_weight
+            with tempfile.TemporaryDirectory() as dirname:
+                op2_filename_out = Path(dirname) / 'tmp_aero_tables.op2'
+                ref.write_op2(op2_filename_out, skips=skips)
+                model = read_op2(op2_filename_out, log=log)
+            if skips:
+                assert not model.grid_point_weight, model.grid_point_weight
 
-        aero_pressure2 = model.op2_results.trim.aero_pressure
-        assert sorted(aero_pressure2) == [1, 2], aero_pressure2
-        for subcase in [1, 2]:
-            expected = aero_pressure[subcase]
-            actual = aero_pressure2[subcase]
-            assert actual.subcase == subcase, actual.subcase
-            assert np.array_equal(actual.nodes, expected.nodes)
-            assert np.array_equal(actual.box_labels, expected.box_labels)
-            assert np.array_equal(actual.cp, expected.cp.astype('float32'))
-            assert np.array_equal(actual.pressure, expected.pressure.astype('float32'))
-            assert (actual.mach, actual.q) == (expected.mach, expected.q)
-            assert actual.configuration == expected.configuration == 'AEROSG2D'
-            assert actual.coord == expected.coord
-        model.get_op2_stats(short=True)
+            trim = model.op2_results.trim
+            names = [name for name in trim_names if len(getattr(trim_ref, name))]
+            assert names == expected_names, names
+            for name in trim_names:
+                results_ref = getattr(trim_ref, name)
+                results = getattr(trim, name)
+                assert list(results) == list(results_ref), (name, list(results))
+                for key, expected in results_ref.items():
+                    actual = results[key]
+                    assert type(actual) is type(expected), (name, type(actual))
+                    attrs = vars(expected)
+                    assert sorted(vars(actual)) == sorted(attrs), name
+                    for attr, value in attrs.items():
+                        value2 = getattr(actual, attr)
+                        if isinstance(value, np.ndarray):
+                            assert np.array_equal(value2, value), (name, attr, value2, value)
+                        else:
+                            assert value2 == value, (name, attr, value2, value)
+            model.get_op2_stats(short=True)
 
     def test_aero_cpmopt(self):
         """test optimization with multiple GEOM1 tables and multiple CSTM tables"""
