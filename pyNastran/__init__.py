@@ -9,6 +9,7 @@ import sys
 # See pyNastran/git_version.py for the rules:
 #   HEAD on tag v1.5.0a1 -> 1.5.0a1             (date = commit date)
 #   commits past the tag -> 1.5.0a2.dev20261210+g1a2b3c4d5
+#   uncommitted changes  -> 1.5.0a1+dirty / ...+g1a2b3c4d5.dirty
 # A release is a git tag (e.g., GitHub "Publish release" with tag
 # v1.5.0a1); the same rule sets the wheel version in setup.py.
 #
