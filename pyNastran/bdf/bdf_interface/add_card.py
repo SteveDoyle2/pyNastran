@@ -9723,15 +9723,36 @@ class AddCards(AddCoords, AddContact, AddBolts,
         return dmiax
 
     def add_dmij(self, name: str, form: int,
-                 tin: int,
-                 nrows: int, ncols: int,
+                 tin: int, ncols: int,
                  GCj: np.ndarray, GCi: np.ndarray,
                  Real: np.ndarray, Complex=None,
                  tout: int=0,
                  polar: int=0,
                  comment: str='') -> DMIJ:
-        """Creates a DMIJ card"""
-        dmij = DMIJ(name, form, tin, nrows, ncols,
+        """
+        Creates a DMIJ card (j-set matrix: rows are (aero box id, comp))
+
+        Parameters
+        ----------
+        name : str
+            the name of the matrix (e.g., W2GJ, FA2J, or an AEDW/AEPRESS name)
+        form : int
+            1=square, 2/9=rectangular, 6=symmetric
+        tin : int
+            1/2=real single/double; 3/4=complex single/double
+        ncols : int | None
+            number of columns (used for form=9)
+        GCj / GCi : list[(int, int)]
+            the (column id, comp) / (row box id, comp) per term
+        Real / Complex : list[float]
+            the real / imaginary values per term
+
+        Notes
+        -----
+        The number of rows is always the js-set size, so (unlike DMI) there is
+        no nrows argument.
+        """
+        dmij = DMIJ(name, form, tin, ncols,
                     GCj, GCi,
                     Real, Complex=Complex,
                     tout=tout, polar=polar, comment=comment)

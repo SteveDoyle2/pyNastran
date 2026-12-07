@@ -1546,6 +1546,25 @@ class TestMatrixLineLength(unittest.TestCase):
             card_str = str(model.dmig[f"DMIG{tin}"])
             self._check_line_length(card_str, "DMIG", tin, is_large_field)
 
+    def test_add_dmij(self):
+        """add_dmij builds a j-set W2GJ (IFO=9, NCOL=1) keyed by (box id, comp)
+
+        Tests:
+         - add_dmij doesn't raise (it used to pass an unsupported nrows to DMIJ)
+         - GCi keeps the (box id, 3) row labels; values survive a write/read
+        Tolerances: exact
+        """
+        model = BDF(debug=None)
+        boxes = [1000, 1001, 2000]
+        dmij = model.add_dmij('W2GJ', 9, 1, 1, [(1, 0)] * 3, [(b, 3) for b in boxes],
+                              [0.01, 0.02, 0.03])
+        assert dmij.GCi.tolist() == [[1000, 3], [1001, 3], [2000, 3]], dmij.GCi
+        model2 = save_load_deck(model, run_renumber=False, run_remove_unused=False,
+                                run_mirror=False, run_convert=False)
+        dmij2 = model2.dmij['W2GJ']
+        assert dmij2.matrix_form == 9 and dmij2.ncols == 1
+        assert np.array_equal(dmij2.Real, [0.01, 0.02, 0.03])
+
     def test_dmij_line_length(self):
         """DMIJ write_card must not exceed 72 chars per line for all TIN values."""
         from pyNastran.bdf.cards.dmig import DMIJ

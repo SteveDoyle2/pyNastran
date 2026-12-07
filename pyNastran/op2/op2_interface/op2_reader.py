@@ -4370,6 +4370,26 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     return
 
 
+def _init_data_code(op2_reader: OP2Reader) -> None:
+    """Resets ``op2.data_code`` before a hand-parsed table 3 header.
+
+    Notes
+    -----
+    ``_read_subtable_3_4`` does this for the standard result tables. The aero
+    readers (OAEROP, OAEROTV, OAERCSHM, OAEROHMD) parse their own table 3 and
+    used to rely on a ``data_code`` left over from an earlier result table
+    (e.g., OGPWG from PARAM,GRDPNT).  In an NX SOL 144 run without one, the aero
+    tables are the first result tables, so ``parse_approach_code`` raised
+    ``AttributeError: 'OP2' object has no attribute 'data_code'``.
+    """
+    op2_reader.op2.data_code = {
+        '_encoding': op2_reader._encoding,
+        'load_as_h5': op2_reader.load_as_h5,
+        'h5_file': op2_reader.h5_file,
+        'size': op2_reader.size,
+    }
+
+
 def _skip_table(op2_reader: OP2Reader, itable: int) -> None:
     while 1:
         op2_reader.read_3_markers([itable, 1, 0])
@@ -4519,6 +4539,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             assert tcode == 103, tcode
             assert numwide == 5, numwide
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
             # log.info(
@@ -4877,6 +4898,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
              point_device, mach, q, aerosg2d, numwide, zero, coord,
              cref, bref, sref, *outi,
              title_bytes, subtitle_bytes, subcase_bytes) = out
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
@@ -4944,9 +4966,12 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             apress = AeroPressure(
                 subcase_id,
                 mach, q, cref, bref, sref,
-                nodes, elements, cp, pressure,  # labels,
+                nodes, elements, cp, pressure,
                 title=title, subtitle=subtitle, label=label,
-                symxy=0, symxz=0)
+                symxy=0, symxz=0,
+                box_labels=labels,
+                configuration=aerosg2d.decode('latin1').rstrip(),
+                coord=coord)
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             # log.debug(f'trim.aero_pressure: {subcase_key}')
@@ -5248,6 +5273,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
              cref, bref, sref, *outi,
              title, subtitle, subcase) = out
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
@@ -5448,6 +5474,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         #          f'out={outi}')
         # print(f'cs_name = {cs_name_bytes}')
 
+        _init_data_code(op2_reader)
         op2.subtable_name = ''
         op2.parse_approach_code(data)
 

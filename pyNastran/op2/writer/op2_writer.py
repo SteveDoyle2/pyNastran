@@ -22,6 +22,7 @@ from .edt_writer import write_edt
 from .edom_writer import write_edom
 from .dynamic_writer import write_dynamic
 from .dit_writer import write_dit
+from .trim_writer import write_oaerop
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -213,7 +214,7 @@ def _set_skips(model: OP2Writer,
 
         all_tables = {
             'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'EDT', 'EDOM', 'DIT', 'DYNAMIC',
-            'params', 'grid_point_weight',
+            'params', 'grid_point_weight', 'aero_pressure',
             'eigenvalues', 'eigenvalues_fluid',
 
             'displacements', 'mpc_forces', 'spc_forces', 'load_vectors',
@@ -285,8 +286,17 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # nastran puts the tables in order of the Case Control deck,
     # but we're lazy so we just hardcode the order
 
+    # NX writes the SOL 144 aero tables after OGPWG and before OUGV1
+    naero_pressure = 0
+    if 'aero_pressure' not in skips and hasattr(obj, 'op2_results'):
+        naero_pressure = write_oaerop(op2_file, fop2_ascii,
+                                      obj.op2_results.trim.aero_pressure, endian=endian)
+
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips)
+    if naero_pressure:
+        case_count += naero_pressure
+        table_names.insert(0, 'OAEROP')
     return case_count, table_names
 
 def write_geom(skips: set[str],

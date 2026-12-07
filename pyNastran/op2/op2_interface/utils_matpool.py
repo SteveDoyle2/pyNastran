@@ -8,7 +8,7 @@ import numpy as np
 
 from cpylog import SimpleLogger
 from pyNastran.nptyping_interface import NDArrayNint
-from pyNastran.op2.result_objects.matrix import Matrix
+from pyNastran.op2.result_objects.matrix import Matrix, sparse_symmetric_to_rectangular
 from pyNastran.op2.op2_interface.utils import reshape_bytes_block
 from pyNastran.utils.scipy_sparse_utils import coo_matrix
 
@@ -1260,14 +1260,15 @@ def _cast_matrix_matpool(table_name: str,
                          real_imag_array,
                          col_nids_array, col_dofs_array,
                          row_nids_array, row_dofs_array,
-                         matrix_shape: tuple[int, int],
+                         matrix_shape: int | str,
                          dtype: str, is_symmetric: bool,
                          log: SimpleLogger,
                          apply_symmetry: bool=False) -> Matrix:
     """helper method for _read_matpool_matrix"""
     #op2 = op2_reader.op2
-    import scipy.sparse
-    make_matrix_symmetric = apply_symmetry and matrix_shape == 'symmetric'
+    # matrix_shape is the integer form from the op2 (6=symmetric), so a
+    # comparison against the string 'symmetric' was never True
+    make_matrix_symmetric = apply_symmetry and matrix_shape in {6, 'symmetric'}
 
     # TODO: this is way slower than it should be
     #       because we didn't preallocate the data and the
@@ -1303,7 +1304,6 @@ def _cast_matrix_matpool(table_name: str,
     #print(j1)
     #print(j2)
     #print(mrows, ncols)
-    import scipy
     try:
         matrix = coo_matrix(
             (real_imag_array, (j2, j1)),
@@ -1324,42 +1324,7 @@ def _cast_matrix_matpool(table_name: str,
 
     # enforce symmetry if necessary
     if make_matrix_symmetric:
-        # get the upper and lower triangular matrices
-        upper_tri = scipy.sparse.triu(matrix)
-        lower_tri = scipy.sparse.tril(matrix)
-
-        # extracts a [1, 2, 3, ..., n] off the diagonal of the matrix
-        # and make it a diagonal matrix
-        diagi = scipy.sparse.diags(scipy.sparse.diagional(upper_tri))
-
-        # Check to see which triangle is populated.
-        # If they both are, make sure they're equal
-        # or average them and throw a warning
-        lnnz = (lower_tri - diagi).nnz
-        unnz = (upper_tri - diagi).nnz
-        assert isinstance(lnnz, int), type(lnnz)
-        assert isinstance(unnz, int), type(unnz)
-
-        # both upper and lower triangle are populated
-        if lnnz > 0 and unnz > 0:
-            upper_tri_t = upper_tri.T
-            if lower_tri == upper_tri_t:
-                matrix = upper_tri + upper_tri_t - diagi
-            else:
-                log.warning(
-                    f'Matrix {table_name!r} marked as symmetric does not contain '
-                    'symmetric data.  Data will be symmetrized by averaging.')
-                matrix = (matrix + matrix.T) / 2.
-        elif lnnz > 0:
-            #  lower triangle is populated
-            matrix = lower_tri + lower_tri.T - diagi
-        elif unnz > 0:
-            #  upper triangle is populated
-            matrix = upper_tri + upper_tri.T - diagi
-        else:
-            # matrix is diagonal (or null)
-            matrix = diagi
-        #data = matrix
+        matrix = sparse_symmetric_to_rectangular(table_name, matrix, log)
 
         # matrix is symmetric, but is not stored as symmetric
         matrix_shape = 'rectangular'
@@ -1570,18 +1535,30 @@ def grids_comp_array_to_index(grids1, comps1, grids2, comps2,
     """
     Maps the dofs
 
+    Parameters
+    ----------
+    grids1, comps1 : (n,) np.ndarray
+        the (nid, dof) of each entry's column
+    grids2, comps2 : (n,) np.ndarray
+        the (nid, dof) of each entry's row
+    make_matrix_symmetric : bool
+        True : rows and columns share one (nid, dof) -> index map
+    idtype : str; default='int32'
+        the index dtype
+
     Returns
     -------
-    ja : (nja,) np.ndarray
-        The row indicies
-    jb : (njb,) np.ndarray
-        The column indicies
+    ja : (n,) np.ndarray
+        The column index of each entry
+    jb : (n,) np.ndarray
+        The row index of each entry
     nja : int
-        The number of rows of the matrix
-    njb : int
         The number of columns of the matrix
+    njb : int
+        The number of rows of the matrix
     nj_sym : int
-        Number of ???
+        make_matrix_symmetric=True:  size of the square matrix (nja=njb=nj_sym)
+        make_matrix_symmetric=False: -1
     """
     #from pyNastran.femutils.utils import unique2d
     ai = np.vstack([grids1, comps1]).T
@@ -1607,17 +1584,18 @@ def grids_comp_array_to_index(grids1, comps1, grids2, comps2,
 
     a_keys: set[str] = set()
     if make_matrix_symmetric:
-        nid_comp_to_dof_indexa = {}
-        nid_comp_to_dof_indexb = {}
-        j = grids_comp_array_to_indexi(nid_comp_to_dof_indexa, a_keys, ai, j=0)
-        nj_sym = grids_comp_array_to_indexi(nid_comp_to_dof_indexb, a_keys, bi, j=j)
+        # rows and columns share one (nid, dof) -> index map, so the
+        # matrix is square over the union of the row/column dofs
+        nid_comp_to_dof_index = {}
+        j = grids_comp_array_to_indexi(nid_comp_to_dof_index, a_keys, ai, j=0)
+        nj_sym = grids_comp_array_to_indexi(nid_comp_to_dof_index, a_keys, bi, j=j)
+        assert nj_sym == len(nid_comp_to_dof_index)
 
-        j_index = np.zeros(nj_sym, dtype=idtype)
-        for i, nid_dof in zip(count(), ai):
-            j_index[i] = nid_comp_to_dof_indexa[tuple(nid_dof)]
-        for i, nid_dof in zip(count(), bi):
-            j_index[i] = nid_comp_to_dof_indexb[tuple(nid_dof)]
-        return j_index, j_index, nj_sym, nj_sym, nj_sym
+        ja_index = np.array([nid_comp_to_dof_index[tuple(nid_dof)] for nid_dof in ai.tolist()],
+                            dtype=idtype).reshape(grids1.shape)
+        jb_index = np.array([nid_comp_to_dof_index[tuple(nid_dof)] for nid_dof in bi.tolist()],
+                            dtype=idtype).reshape(grids2.shape)
+        return ja_index, jb_index, nj_sym, nj_sym, nj_sym
     else:
         nid_comp_to_dof_indexa = {}
         nid_comp_to_dof_indexb = {}

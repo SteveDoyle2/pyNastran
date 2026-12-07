@@ -79,7 +79,7 @@ ftp://161.24.15.247/Nastran2011/seminar/SEC04-DMAP_MODULES.pdf
 Datablock	Type	Description
 EFMFSMS	Matrix	6 x 1 Total Effective mass matrix
 EFMASSS	Matrix	6 x 6 Effective mass matrix
-RBMASS	Matrix	6 x 6 Rigid body mass matrix
+RBMASSS	Matrix	6 x 6 Rigid body mass matrix
 EFMFACS	Matrix	6 X N Modal effective mass fraction matrix
 MPFACS	Matrix	6 x N Modal participation factor matrix
 MEFMASS	Matrix	6 x N Modal effective mass matrix
@@ -450,7 +450,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
     @property
     def rigid_body_mass_matrix(self):
         """6x6 matrix"""
-        return self.matrices['RBMASS']
+        return self.matrices['RBMASSS']
 
     @property
     def modal_effective_mass_fraction(self):

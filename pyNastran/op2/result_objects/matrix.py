@@ -2,18 +2,16 @@
 from __future__ import annotations
 from typing import Callable, Optional, TextIO, Any, TYPE_CHECKING
 from itertools import count
-# import scipy.sparse
-#from scipy.sparse import coo_matrix, csr_matrix  # type: ignore
 import numpy as np
 
 from pyNastran.utils import object_attributes, object_methods, object_stats
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.utils.scipy_sparse_utils import coo_matrix, csr_matrix, csc_matrix
+from pyNastran.utils.scipy_sparse_utils import (
+    coo_matrix, csr_matrix, csc_matrix, sparse_types)
 
 from pyNastran.bdf.cards.dmig import DMI, dtype_to_tin_tout_str
 from pyNastran.bdf.field_writer import print_card_8, print_card_16, print_card_double
 
-from pyNastran.utils.scipy_sparse_utils import sparse_types
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
 
@@ -38,7 +36,7 @@ class Matrix:
 
     """
     def __init__(self, name: str, form: int | str,
-                 data: Optional[np.ndarray | scipy.sparse.coo_matrix]=None):
+                 data: Optional[np.ndarray | coo_matrix]=None):
         """
         Initializes a Matrix
 
@@ -86,7 +84,7 @@ class Matrix:
         self.is_matpool = True
         self.data = data
         self.col_nid = col_nid
-        self.col_dof = col_nid
+        self.col_dof = col_dof
         self.row_nid = row_nid
         self.row_dof = row_dof
 
@@ -101,7 +99,7 @@ class Matrix:
         self.data = matrix
 
         # matrix is symmetric, but is not stored as symmetric
-        self.matrix_shape = 'rectangular'
+        self.form = 2  # rectangular
 
     @property
     def shape_str(self) -> str:
@@ -211,7 +209,7 @@ class Matrix:
 
     @property
     def dtype_str(self) -> str:
-        assert isinstance(self.data, (np.ndarray, scipy.sparse.coo_matrix)), type(self.data)
+        assert isinstance(self.data, (np.ndarray, *sparse_types)), type(self.data)
         return self.data.dtype.name
 
     @property
@@ -227,10 +225,11 @@ class Matrix:
         if isinstance(self.data, np.ndarray):
             # same for real/imaginary
             i, j = np.where(self.data != 0.)
-        elif isinstance(self.data, scipy.sparse.coo_matrix):
+        elif isinstance(self.data, sparse_types):
             # same for real/imaginary
-            i = self.data.row
-            j = self.data.col
+            coo = self.data.tocoo(copy=False)
+            i = coo.row
+            j = coo.col
         else:
             raise TypeError(self.data)
         return i, j
@@ -343,7 +342,8 @@ class Matrix:
 
     @property
     def is_sparse(self) -> bool:
-        return scipy.sparse.issparse(self.data)
+        # scipy is optional, so don't use scipy.sparse.issparse
+        return isinstance(self.data, sparse_types)
 
     @property
     def is_dense(self) -> bool:
@@ -440,14 +440,38 @@ class Matrix:
 
 
 def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
-                                    log: SimpleLogger) -> np.ndarray:
+                                    log: SimpleLogger) -> coo_matrix:
+    """
+    Expands a sparse matrix flagged as symmetric (form=6) into the full matrix.
+
+    Parameters
+    ----------
+    name : str
+        the matrix name (used for logging)
+    matrix : coo_matrix / csr_matrix / csc_matrix
+        the matrix; may store only the upper or lower triangle
+    log : SimpleLogger
+        the logger
+
+    Returns
+    -------
+    matrix : coo_matrix
+        the full (rectangular-stored) symmetric matrix
+
+    Notes
+    -----
+    If both triangles are populated and differ, the matrix is averaged
+    with its transpose and a warning is logged.
+    Requires scipy.
+    """
+    import scipy.sparse  # scipy is an optional pyNastran dependency
     # get the upper and lower triangular matrices
     upper_tri = scipy.sparse.triu(matrix)
     lower_tri = scipy.sparse.tril(matrix)
 
     # extracts a [1, 2, 3, ..., n] off the diagonal of the matrix
     # and make it a diagonal matrix
-    diagi = scipy.sparse.diags(scipy.sparse.diagional(upper_tri))
+    diagi = scipy.sparse.diags(upper_tri.diagonal())
 
     # Check to see which triangle is populated.
     # If they both are, make sure they're equal
@@ -460,7 +484,9 @@ def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
     # both upper and lower triangle are populated
     if lnnz > 0 and unnz > 0:
         upper_tri_t = upper_tri.T
-        if lower_tri == upper_tri_t:
+        # sparse == returns a sparse bool matrix (ambiguous truth value);
+        # count the mismatches instead
+        if (lower_tri != upper_tri_t).nnz == 0:
             matrix = upper_tri + upper_tri_t - diagi
         else:
             log.warning(
@@ -476,8 +502,9 @@ def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
     else:
         # matrix is diagonal (or null)
         matrix = diagi
-    #data = matrix
-    return matrix
+    # sparse arithmetic returns csr; keep coo like the rest of the op2 reader
+    # (Matrix.write and build_dataframe only handle coo)
+    return matrix.tocoo()
 
 def form_to_int(form: str) -> int:
     """gets the matrix description"""

@@ -1,5 +1,6 @@
 """various OP2 tests"""
 import os
+import tempfile
 import copy
 import struct
 import unittest
@@ -4939,6 +4940,53 @@ class TestOP2Main(Tester):
         eigenvector = model.eigenvectors[isubcase]
         #print(eigenvector)
         assert len(eigenvector.modes) == 2, eigenvector.modes
+
+    def test_op2_sol144_aero_tables_first(self):
+        """writes OAEROP and reads it back with no result table before it
+
+        The aero readers parse their own table 3; they used to need a data_code
+        left over from an earlier result table and raised
+        AttributeError: 'OP2' object has no attribute 'data_code'.
+        NX SOL 144 runs without PARAM,GRDPNT have no OGPWG before the aero
+        tables; the reference OP2s all have OGPWG, so this writes a copy of
+        bwb_saero_trim.op2 with skips=['grid_point_weight'].
+        A 2nd subcase (cp, pressure x2) checks the multi-subcase records.
+
+        Tests:
+         - the written file has no grid point weight and reads
+         - nodes, box labels, Cp, pressure, mach, q, configuration, coord
+           round-trip exactly (float32 in the OP2; atol=0)
+        """
+        log = SimpleLogger(level='warning')
+        op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero_trim.op2'
+        ref = read_op2(op2_filename, log=log)
+        aero_pressure = ref.op2_results.trim.aero_pressure
+        apress2 = copy.deepcopy(aero_pressure[1])
+        apress2.subcase = 2
+        apress2.cp = apress2.cp * 2
+        apress2.pressure = apress2.pressure * 2
+        aero_pressure[2] = apress2
+
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'tmp_bwb_saero_trim_no_ogpwg.op2'
+            ref.write_op2(op2_filename_out, skips=['grid_point_weight'])
+            model = read_op2(op2_filename_out, log=log)
+        assert not model.grid_point_weight, model.grid_point_weight
+
+        aero_pressure2 = model.op2_results.trim.aero_pressure
+        assert sorted(aero_pressure2) == [1, 2], aero_pressure2
+        for subcase in [1, 2]:
+            expected = aero_pressure[subcase]
+            actual = aero_pressure2[subcase]
+            assert actual.subcase == subcase, actual.subcase
+            assert np.array_equal(actual.nodes, expected.nodes)
+            assert np.array_equal(actual.box_labels, expected.box_labels)
+            assert np.array_equal(actual.cp, expected.cp.astype('float32'))
+            assert np.array_equal(actual.pressure, expected.pressure.astype('float32'))
+            assert (actual.mach, actual.q) == (expected.mach, expected.q)
+            assert actual.configuration == expected.configuration == 'AEROSG2D'
+            assert actual.coord == expected.coord
+        model.get_op2_stats(short=True)
 
     def test_aero_cpmopt(self):
         """test optimization with multiple GEOM1 tables and multiple CSTM tables"""

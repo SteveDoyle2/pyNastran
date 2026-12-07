@@ -74,7 +74,25 @@ class AeroPressure(Statics):
                  elements: np.ndarray,
                  cp: np.ndarray, pressure: np.ndarray,  # labels: np.ndarray,
                  subtitle: str='', title: str='', label: str='',
-                 symxy: int=0, symxz: int=0):
+                 symxy: int=0, symxz: int=0,
+                 box_labels: Optional[np.ndarray]=None,
+                 configuration: str='AEROSG2D',
+                 coord: int=0):
+        """
+        Parameters
+        ----------
+        box_labels : (nboxes, ) str ndarray; default=None -> 'LS'
+            the LABEL column (e.g., 'LS' lifting surface, 'ZS'/'YS' body)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name from the OAEROP header
+        coord : int; default=0
+            the OAEROP header word 11 (written back unchanged)
+
+        Notes
+        -----
+        box_labels, configuration, and coord are only needed to write OAEROP
+        back to an OP2 (``OP2.write_op2``).
+        """
         super().__init__(title, subtitle, label)
         self.subcase = subcase
         assert isinstance(self.subcase, integer_types), self.subcase
@@ -90,7 +108,11 @@ class AeroPressure(Statics):
         self.elements = elements
         self.pressure = pressure
         self.cp = cp
-        # self.labels = labels
+        if box_labels is None:
+            box_labels = np.full(len(nodes), 'LS')
+        self.box_labels = np.asarray(box_labels)
+        self.configuration = configuration
+        self.coord = coord
 
     @classmethod
     def from_f06(cls, subcase: int,
