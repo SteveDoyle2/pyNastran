@@ -993,13 +993,12 @@ def read_orientation(iline: int, line0: str, lines: list[str],
     for key, value in flags.items():
         if key == 'system':
             system = value.lower()
-            #assert system in ('cylindrical'), system
-            assert system in ('r',), system
+            assert system in ('r', 'rectangular'), system
         elif key == 'name':
             name = value.lower()
-        #elif key == 'name':
-            #definition = value
-        else:  # pramga: no cover
+        elif key == 'definition':
+            definition = value.lower()
+        else:  # pragma: no cover
             raise RuntimeError((key, value))
 
     if system in {'rectangular', 'r'}:
@@ -1091,9 +1090,13 @@ def read_transform(iline: int, line0: str, lines: list[str],
         else:  # pragma: no cover
             raise RuntimeError((key, value))
 
-    #params = get_param_map(iline, line0, required_keys=['type', 'nset'])
-    #transform_type = params['type'].upper()
-    #nset = params['nset']
+    transform_type_map = {
+        '': 'R',
+        'RECTANGULAR': 'R',
+        'CYLINDRICAL': 'C',
+        'SPHERICAL': 'S',
+    }
+    transform_type = transform_type_map.get(transform_type, transform_type)
     assert transform_type in ['R', 'C', 'S'], f'transform_type={transform_type!r}'
 
     transform_fields = []

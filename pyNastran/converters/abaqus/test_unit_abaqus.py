@@ -298,6 +298,45 @@ class TestAbaqus(unittest.TestCase):
         keyword, parameters = parse_abaqus_keyword(line)
         #print(keyword, parameters)
 
+    def test_shell_section_orientation_transform(self):
+        """Tests standard *SHELL SECTION (with num_int_pts), *ORIENTATION, and *TRANSFORM."""
+        lines = [
+            '*NODE',
+            '1, 0., 0., 0.',
+            '2, 1., 0., 0.',
+            '3, 1., 1., 0.',
+            '4, 0., 1., 0.',
+            '*NSET, NSET=NALL',
+            '1, 2, 3, 4',
+            '*ELEMENT, TYPE=S4R, ELSET=ESHELL',
+            '1, 1, 2, 3, 4',
+            '*ORIENTATION, NAME=ORI_1, DEFINITION=COORDINATES, SYSTEM=RECTANGULAR',
+            '1., 0., 0., 0., 1., 0.',
+            '*TRANSFORM, TYPE=RECTANGULAR, NSET=NALL',
+            '1., 0., 0., 0., 1., 0.',
+            '*MATERIAL, NAME=STEEL',
+            '*ELASTIC',
+            '210000., 0.3',
+            '*SHELL SECTION, ELSET=ESHELL, MATERIAL=STEEL',
+            '0.3, 5',
+        ]
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
+        model = read_abaqus(lines, log=log, debug=False)
+        assert len(model.shell_sections) == 1
+        assert model.shell_sections[0].thickness == [0.3]
+        assert 'ori_1' in model.orientations
+        assert model.orientations['ori_1'].system == 'rectangular'
+
+        from pyNastran.converters.abaqus.reader import read_transform
+        tlines = [
+            '*TRANSFORM, TYPE=RECTANGULAR, NSET=NALL',
+            '1., 0., 0., 0., 1., 0.',
+            '*END',
+        ]
+        _, _, transform = read_transform(0, tlines[0], tlines, log)
+        assert transform.Type == 'R'
+        assert transform.nset == 'nall'
+
 
 def make_model():
     """makes a test model"""
