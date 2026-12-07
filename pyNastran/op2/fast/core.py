@@ -11,12 +11,14 @@ import numpy as np
 from pyNastran.op2.fast.compat import FastOP2Results
 from pyNastran.op2.fast.descriptions import format_bytes, format_summary, get_block_info
 from pyNastran.op2.fast.geom import (
+    CompositeProperty,
     CoordSystem,
     ElementTopology,
     ShellProperty,
     read_coords,
     read_elements,
     read_nodes,
+    read_pcomp,
     read_properties,
     read_pshell,
 )
@@ -48,6 +50,7 @@ from pyNastran.op2.fast.tables import (
     read_block_identity,
     read_bolt_results,
     read_complex_eigenvalues,
+    read_descyc,
     read_design_variables,
     read_displacements,
     read_eigenvalues,
@@ -319,8 +322,12 @@ class FastOP2:
         return read_geometry_coords(self, table_name=table_name)
 
     def read_design_variables(self, table_name: str = "DBCOPT") -> DesignVariablesTable:
-        """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
+        """Reads SOL 200 optimization design variable history (DBCOPT)."""
         return read_design_variables(self, table_name=table_name)
+
+    def read_descyc(self, table_name: str = "DESCYC") -> int:
+        """Reads the design cycle number from DESCYC."""
+        return read_descyc(self, table_name=table_name)
 
     def read_optimization_responses(self, table_name: str = "R1TABRG") -> OptimizationResponsesTable:
         """Reads SOL 200 optimization design responses table (R1TABRG)."""
@@ -478,6 +485,11 @@ class FastOP2:
     def pshell(self) -> dict[int, ShellProperty]:
         """Returns dictionary of PSHELL properties {pid: ShellProperty} from EPT/EPTS."""
         return read_pshell(self)
+
+    @property
+    def pcomp(self) -> dict[int, CompositeProperty]:
+        """Returns dictionary of PCOMP properties {pid: CompositeProperty} from EPT/EPTS."""
+        return read_pcomp(self)
 
     @property
     def optimization_responses(self) -> Optional[OptimizationResponsesTable]:

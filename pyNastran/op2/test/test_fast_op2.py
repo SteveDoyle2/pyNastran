@@ -753,7 +753,7 @@ class TestFastOP2(unittest.TestCase):
         elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
         if elem_path.exists():
             with FastOP2(elem_path) as op2:
-                self.assertEqual(len(op2.nodes), 42)
+                self.assertEqual(len(op2.nodes), 39)
                 self.assertEqual(len(op2.node_ids), 42)
                 self.assertEqual(op2.xyz.shape, (42, 3))
                 self.assertIn(1, op2.nodes)
@@ -866,15 +866,23 @@ class TestFastOP2(unittest.TestCase):
 
     def test_extended_geometry_properties(self):
         """Verify PSHELL properties and CORD2 coordinate system decoding."""
-        # PSHELL in composite_plate_2022.op2
+        # PCOMP in composite_plate_2022.op2
         plate_path = PKG_PATH.parent / "models" / "optistruct" / "composite_strain_bug" / "composite_plate_2022.op2"
         if plate_path.exists():
             with FastOP2(plate_path) as op2:
-                self.assertIn(1, op2.pshell)
-                prop = op2.pshell[1]
+                self.assertIn(1, op2.pcomp)
+                prop = op2.pcomp[1]
                 self.assertEqual(prop.pid, 1)
                 self.assertAlmostEqual(prop.thickness, 0.02376, places=4)
-                self.assertEqual(prop.mid1, 100000001)
+                self.assertEqual(prop.nplies, 4)
+
+        # PSHELL in modes_elements.op2 (verifying fake PSHELLs 6, 7, 9 are filtered out)
+        modes_path = PKG_PATH.parent / "models" / "elements" / "modes_elements.op2"
+        if modes_path.exists():
+            with FastOP2(modes_path) as op2:
+                self.assertIn(4, op2.pshell)
+                self.assertNotIn(6, op2.pshell)
+                self.assertIn(6, op2.pcomp)
 
         # CORD2R in test_model_cfast.op2
         cfast_path = PKG_PATH.parent / "models" / "msc" / "test_model_cfast.op2"

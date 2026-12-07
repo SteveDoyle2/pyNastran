@@ -46,6 +46,16 @@ ELEMENT_TYPE_TO_NAME: dict[int, str] = {
     233: "CTRIAR_COMPOSITE",
 }
 
+# Legacy pyNastran element name aliases for backward compatibility with downstream converters
+ELEMENT_ALIASES: dict[str, list[str]] = {
+    "CBAR": ["CBAR-34"],
+    "CQUAD4": ["CQUAD144"],
+    "CQUAD4_COMPOSITE": ["QUAD4-nonlinear", "CQUAD4-composite"],
+    "CQUADR_COMPOSITE": ["CQUADR-composite"],
+    "CTRIA3_COMPOSITE": ["TRIA3-nonlinear", "CTRIA3-composite"],
+    "CTRIAR_COMPOSITE": ["CTRIAR-composite"],
+}
+
 
 def polar_to_cartesian(mag: np.ndarray, phase_deg: np.ndarray) -> np.ndarray:
     """Converts Nastran polar (magnitude, phase in degrees) to complex rectangular (real + 1j*imag).
@@ -379,6 +389,7 @@ class VectorDict(dict):
 
     def get_tables(self, subcase: int) -> list[VectorTable]:
         """Returns all distinct VectorTables matching a subcase ID."""
+        subcase = int(subcase)
         matches: list[VectorTable] = []
         seen = set()
         for k, vtab in self.items():
@@ -394,6 +405,8 @@ class VectorDict(dict):
 
     def get_table(self, key: Union[int, tuple]) -> VectorTable:
         """Returns the underlying VectorTable for a subcase, (subcase, table_code), or full tuple key."""
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
         if isinstance(key, tuple) and key in self:
             return super().__getitem__(key)
         for k, vtab in self.items():
@@ -402,7 +415,8 @@ class VectorDict(dict):
         raise KeyError(key)
 
     def __getitem__(self, key: Any) -> Any:
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             if key in self._mode_map:
                 return self._mode_map[key]
             for k, vtab in self.items():
@@ -423,7 +437,8 @@ class VectorDict(dict):
     def __contains__(self, key: Any) -> bool:
         if super().__contains__(key):
             return True
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             if key in self._mode_map:
                 return True
             for k in self.keys():
@@ -445,6 +460,7 @@ class ElementDict(dict):
     """Dictionary holding ElementTable results with fallback lookup by subcase or full key."""
     def get_tables(self, subcase: int) -> list[dict[str, ElementTable]]:
         """Returns all element table dictionaries matching a subcase ID."""
+        subcase = int(subcase)
         matches: list[dict[str, ElementTable]] = []
         seen = set()
         for k, v in self.items():
@@ -455,6 +471,8 @@ class ElementDict(dict):
         return matches
 
     def get_table(self, key: Union[int, tuple]) -> dict[str, ElementTable]:
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
         if key in self:
             return super().__getitem__(key)
         if isinstance(key, int):
@@ -472,7 +490,8 @@ class ElementDict(dict):
             return super().__getitem__(key)
         except KeyError:
             pass
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             for k, v in self.items():
                 if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return v
@@ -485,7 +504,8 @@ class ElementDict(dict):
     def __contains__(self, key: Any) -> bool:
         if super().__contains__(key):
             return True
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             for k in self.keys():
                 if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return True
@@ -494,6 +514,45 @@ class ElementDict(dict):
                 if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
                     return True
         return False
+
+
+class CaseElementDict(dict):
+    """Subcase element table dictionary supporting both canonical and legacy element names."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._aliases: dict[str, str] = {}
+
+    def add_alias(self, alias: str, canonical: str) -> None:
+        self._aliases[alias] = canonical
+
+    def __getitem__(self, key: str) -> ElementTable:
+        if key in self:
+            return super().__getitem__(key)
+        if key in self._aliases:
+            return super().__getitem__(self._aliases[key])
+        if isinstance(key, str):
+            ukey = key.upper()
+            if ukey in self:
+                return super().__getitem__(ukey)
+            if ukey in self._aliases:
+                return super().__getitem__(self._aliases[ukey])
+        raise KeyError(key)
+
+    def __contains__(self, key: Any) -> bool:
+        if super().__contains__(key):
+            return True
+        if key in self._aliases:
+            return True
+        if isinstance(key, str):
+            ukey = key.upper()
+            return super().__contains__(ukey) or ukey in self._aliases
+        return False
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
 
 @dataclass
@@ -641,7 +700,8 @@ class GridPointStressDict(dict):
             return super().__getitem__(key)
         except KeyError:
             pass
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             for k, v in self.items():
                 if isinstance(k, tuple) and k[0] == key:
                     return v
@@ -650,7 +710,8 @@ class GridPointStressDict(dict):
     def __contains__(self, key: Any) -> bool:
         if super().__contains__(key):
             return True
-        if isinstance(key, int):
+        if isinstance(key, (int, np.integer)):
+            key = int(key)
             for k in self.keys():
                 if isinstance(k, tuple) and k[0] == key:
                     return True
@@ -1277,7 +1338,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
     for (subcase, table_code, se_id, design_cycle, ename), grp in grouped.items():
         blk_key = (subcase, table_code, se_id, design_cycle)
         if blk_key not in block_tables:
-            block_tables[blk_key] = {}
+            block_tables[blk_key] = CaseElementDict()
 
         steps_arr = np.array(grp["steps"])
         data_list = grp["data_list"]
@@ -1306,6 +1367,8 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             se_id=se_id,
         )
         block_tables[blk_key][ename] = elem_table
+        for alias in ELEMENT_ALIASES.get(ename, []):
+            block_tables[blk_key].add_alias(alias, ename)
 
     for blk_key, edict in block_tables.items():
         subcase, table_code, se_id, design_cycle = blk_key
@@ -1880,7 +1943,7 @@ def read_geometry_coords(op2: "FastOP2", table_name: str = "BGPDT") -> GeometryC
 
 
 def read_design_variables(op2: "FastOP2", table_name: str = "DBCOPT") -> DesignVariablesTable:
-    """Reads SOL 200 optimization design variable history (DBCOPT / DESCYC)."""
+    """Reads SOL 200 optimization design variable history (DBCOPT)."""
     if table_name not in op2.blocks:
         raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
 
@@ -1889,7 +1952,29 @@ def read_design_variables(op2: "FastOP2", table_name: str = "DBCOPT") -> DesignV
     int_dtype = np.dtype(op2.endian + ("i8" if w == 8 else "i4"))
     flt_dtype = np.dtype(op2.endian + ("f8" if w == 8 else "f4"))
 
-    if len(recs) >= 2:
+    # Standard DBCOPT layout (7 records):
+    # 0: header, 1: obj, 2: approx, 3: constr, 4: desvar_ids, 5: cycle_1_vals, 6: cycle_n_vals
+    if len(recs) >= 6:
+        id_data = op2.read_record_bytes(recs[4])
+        val1_data = op2.read_record_bytes(recs[5])
+        desvar_ids = np.frombuffer(id_data, dtype=int_dtype).copy()
+        nvars = len(desvar_ids)
+        if nvars > 0:
+            val1 = np.frombuffer(val1_data, dtype=flt_dtype).copy()
+            if len(recs) > 6 and recs[6].nbytes > 0:
+                valn_data = op2.read_record_bytes(recs[6])
+                valn = np.frombuffer(valn_data, dtype=flt_dtype)
+                if len(valn) % nvars == 0:
+                    valn_2d = valn.reshape(len(valn) // nvars, nvars)
+                    all_vals = np.vstack([val1.reshape(1, nvars), valn_2d])
+                else:
+                    all_vals = val1
+            else:
+                all_vals = val1
+
+            return DesignVariablesTable(desvar_ids=desvar_ids, values=all_vals)
+
+    elif len(recs) >= 2:
         id_data = op2.read_record_bytes(recs[-2])
         val_data = op2.read_record_bytes(recs[-1])
         if len(id_data) > 0 and len(id_data) == len(val_data):
@@ -1897,7 +1982,21 @@ def read_design_variables(op2: "FastOP2", table_name: str = "DBCOPT") -> DesignV
             values = np.frombuffer(val_data, dtype=flt_dtype).copy()
             return DesignVariablesTable(desvar_ids=desvar_ids, values=values)
 
-    return DesignVariablesTable(desvar_ids=np.array([], dtype=np.int32), values=np.array([], dtype=np.float32))
+    return DesignVariablesTable(desvar_ids=np.array([], dtype=int_dtype), values=np.array([], dtype=flt_dtype))
+
+
+def read_descyc(op2: "FastOP2", table_name: str = "DESCYC") -> int:
+    """Reads the design cycle number from DESCYC."""
+    if table_name not in op2.blocks:
+        raise KeyError(f"Table '{table_name}' not found. Available: {op2.block_names}")
+    w = op2.word_size
+    blocks = op2.get_blocks(table_name)
+    last_block = blocks[-1]
+    recs = op2.records(last_block)
+    if len(recs) > 1 and recs[1].nbytes >= w:
+        data = op2.read_record_bytes(recs[1], 0, w)
+        return int(struct.unpack_from(op2.endian + op2.mmap_io.int_fmt, data, 0)[0])
+    return 0
 
 
 RESPONSE_TYPE_NAMES: dict[int, str] = {
@@ -2219,7 +2318,7 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
 
     # Design history
     "DBCOPT": read_design_variables,
-    "DESCYC": read_design_variables,
+    "DESCYC": read_descyc,
 
     # Random element responses
     "OES1XRM": read_element_table,
