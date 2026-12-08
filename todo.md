@@ -31,3 +31,21 @@ Identified during downstream OP2 -> JSON converter audit across complex frequenc
       `read_op2` expands records into multiple rows per element (e.g., CQUAD4: 10 rows per element = 5 grid points x 2 surfaces; CHEXA: 9 rows per element = 1 center + 8 corners).
       `FastOP2` intentionally stores 1 contiguous row per element (`numwide - 1` columns) for zero-copy memory mapping.
       All numerical values (real and imaginary) are 100% verified present via `_assert_steps_contained`.
+
+## 5. Review notes (downstream converter, 2026-12-08)
+- [ ] **1a alias lookup:** check the same pattern in any overridden `get()` / `pop()` / `setdefault()` of `CaseElementDict`
+      (an overridden `__contains__` used inside them recurses the same way).
+- [ ] **1c von Mises tables:** register all von Mises variants symmetrically with the stress ones, including the SORT2 forms
+      (`OESVM2` / `OSTRVM2` and their `C` variants, if the reader supports them), so the next model does not hit the same KeyError.
+- [ ] **2a/2b polar data:** `format_code == 2` is real/imaginary, `format_code == 3` is magnitude/phase. `re + 1j*im` is only valid for
+      2; for 3 the new paths must reuse the existing `polar_to_cartesian` conversion used by the other stress/force tables, otherwise
+      polar files are silently wrong. Add one test file with format_code 3 if one exists in the set.
+- [ ] **2a layer ids:** the layer id is an integer in the record; take `layer_ids` from the int32 view of the same bytes, not from a
+      float32 cast of the column. Verify the composite `numwide` against the reference files instead of assuming 12.
+- [ ] **2b corner forces:** the bilinear / corner variants (CQUAD4 type 144, CQUAD8 64, CTRIA6 75, ...) have other `numwide` values
+      and stay float32 after this change - either convert them the same way or list them here as open.
+- [ ] **3 subcases:** accept an iterable of numpy integers as well: `{int(s) for s in subcases}`.
+- [ ] **4 row layout:** the one-row-per-element design is right (zero copy). It probably explains the remaining "different at step 4"
+      on OESVM1/OESVM1C in freq_elements2.op2 in the downstream comparison (different row layout, same values). Proposal: an optional,
+      non-copying `expand_rows()` view that yields the read_op2 shape (grid/surface rows), so comparison tools compare like with like
+      while storage stays unchanged.
