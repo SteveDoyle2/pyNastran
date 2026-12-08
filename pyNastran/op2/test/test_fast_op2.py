@@ -897,6 +897,42 @@ class TestFastOP2(unittest.TestCase):
                 R = coord.rotation_matrix
                 np.testing.assert_allclose(R @ R.T, np.eye(3), atol=1e-5)
 
+    def test_complex_element_fixes_and_dispatchers(self):
+        """Verify CBEND, OSTRVM1/OSTRVM1C dispatchers, complex OES1C/OEF1X, and numpy subcases."""
+        # 1. Subcases with numpy int
+        with FastOP2(self.gpsc1_op2, subcases=np.int64(1)) as op2:
+            self.assertEqual(op2.subcases, {1})
+        with FastOP2(self.gpsc1_op2, subcases=[np.int64(1), np.int32(2)]) as op2:
+            self.assertEqual(op2.subcases, {1, 2})
+
+        # 2. CBEND in api3.op2
+        api3_path = PKG_PATH.parent / "models" / "other" / "api3.op2"
+        if api3_path.exists():
+            with FastOP2(api3_path) as op2:
+                self.assertIn("OEF1X", op2)
+                self.assertIn("CBEND", op2["OEF1X"][1])
+                self.assertIn("CBEND", op2["OES1X"][1])
+
+        # 3. OSTRVM1 & OSTRVM1C in freq_elements2.op2
+        freq2_path = PKG_PATH.parent / "models" / "elements" / "freq_elements2.op2"
+        if freq2_path.exists():
+            with FastOP2(freq2_path) as op2:
+                self.assertIn("OSTRVM1", op2)
+                self.assertIn("OSTRVM1C", op2)
+                self.assertEqual(op2["OSTRVM1C"][1]["CTRIA3_COMPOSITE"].data.dtype, np.complex64)
+                # Verify alias lookup
+                self.assertIn("TRIA3-nonlinear", op2["OSTRVM1C"][1])
+                self.assertEqual(op2["OSTRVM1C"][1]["TRIA3-nonlinear"].data.shape, (5, 18, 6))
+
+        # 4. OES1C in ranco07a.op2 (numwide 12 -> 5 complex stresses)
+        ranco_path = PKG_PATH.parent / "models" / "other" / "ranco07a.op2"
+        if ranco_path.exists():
+            with FastOP2(ranco_path) as op2:
+                self.assertIn("OES1C", op2)
+                tbl = op2["OES1C"][1]["CQUAD4_COMPOSITE"]
+                self.assertEqual(tbl.data.dtype, np.complex64)
+                self.assertEqual(tbl.data.shape, (131, 6, 5))
+
 
 class TestFastOP2AgainstReadOp2(unittest.TestCase):
     """FastOP2 results against the classic reader (read_op2) on the pyNastran test models."""

@@ -32,6 +32,7 @@ ELEMENT_TYPE_TO_NAME: dict[int, str] = {
     64: "CQUAD8",
     67: "CHEXA",
     68: "CPENTA",
+    69: "CBEND",
     70: "CTRIAR",
     74: "CTRIA3",
     75: "CTRIA6",
@@ -205,7 +206,7 @@ def convert_element_polar_channels(etype: int, numwide: int, raw_flts: np.ndarra
     elif etype == 69 and numwide == 21 and kind == "S":  # CBEND stresses: 2 ends [grid, angle, 4 mag, 4 phase]
         for base in range(1, numwide, 10):
             _polar_inplace(res, raw_flts, slice(base + 2, base + 6), slice(base + 6, base + 10))
-    elif etype in (95, 97, 232, 233) and numwide == 13 and kind == "V":  # composite shell von Mises (OESVM1C): [eid, layer, 5 mag, 5 phase, vm]
+    elif etype in (95, 97, 232, 233) and numwide in (12, 13):  # composite shell (OES1C, OESVM1C): [eid, layer, 5 mag, 5 phase, (vm)]
         _polar_inplace(res, raw_flts, slice(2, 7), slice(7, 12))
     elif etype in (33, 74) and numwide == 15:
         c1 = polar_to_cartesian(raw_flts[:, [2, 4, 6]], raw_flts[:, [3, 5, 7]])
@@ -536,13 +537,13 @@ class CaseElementDict(dict):
         self._aliases[alias] = canonical
 
     def __getitem__(self, key: str) -> ElementTable:
-        if key in self:
+        if super().__contains__(key):
             return super().__getitem__(key)
         if key in self._aliases:
             return super().__getitem__(self._aliases[key])
         if isinstance(key, str):
             ukey = key.upper()
-            if ukey in self:
+            if super().__contains__(ukey):
                 return super().__getitem__(ukey)
             if ukey in self._aliases:
                 return super().__getitem__(self._aliases[ukey])
@@ -1323,11 +1324,18 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                     if ncols % 2 == 0:
                         half = ncols // 2
                         data_cols = (data_cols[:, :half] + 1j * data_cols[:, half:]).copy()
-                elif etype in (95, 97, 232, 233) and numwide == 13:
-                    # Composite shell von Mises (OESVM1C): [layer, 5 real, 5 imag, von_mises]
-                    c_stresses = data_cols[:, 1:6] + 1j * data_cols[:, 6:11]
-                    vm = (data_cols[:, 11:12] + 0j).astype(c_stresses.dtype)
-                    data_cols = np.concatenate([c_stresses, vm], axis=-1)
+                elif etype in (33, 74) and numwide == 17 and table_name.startswith("OEF"):
+                    # CQUAD4 / CTRIA3 element forces: 8 real, 8 imag -> 8 complex forces
+                    data_cols = (data_cols[:, :8] + 1j * data_cols[:, 8:16]).copy()
+                elif etype in (95, 97, 232, 233):
+                    if numwide == 13:
+                        # Composite shell von Mises (OESVM1C, OSTRVM1C): [layer, 5 real, 5 imag, von_mises]
+                        c_stresses = data_cols[:, 1:6] + 1j * data_cols[:, 6:11]
+                        vm = (data_cols[:, 11:12] + 0j).astype(c_stresses.dtype)
+                        data_cols = np.concatenate([c_stresses, vm], axis=-1)
+                    elif numwide == 12:
+                        # Standard composite stress/strain (OES1C, OSTR1C): [layer, 5 real, 5 imag]
+                        data_cols = (data_cols[:, 1:6] + 1j * data_cols[:, 6:11]).copy()
 
             if analysis_code in (2, 9) and step_val > 0:
                 cand_key = (subcase, table_code, se_id, 0, ename)
@@ -2290,8 +2298,12 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "OES1C": read_element_table,
     "OES1X": read_element_table,
     "OES1X1": read_element_table,
+    "OES2": read_element_table,
+    "OES2C": read_element_table,
     "OESVM1": read_element_table,
     "OESVM1C": read_element_table,
+    "OESVM2": read_element_table,
+    "OESVM2C": read_element_table,
     "RASCONS": read_element_table,
     "RASEATC": read_element_table,
 
@@ -2299,9 +2311,15 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     "OSTR1": read_element_table,
     "OSTR1C": read_element_table,
     "OSTR1X": read_element_table,
+    "OSTR2": read_element_table,
+    "OSTR2C": read_element_table,
     "OSTR1ELC": read_element_table,
     "OSTR1PLC": read_element_table,
     "OSTR1THC": read_element_table,
+    "OSTRVM1": read_element_table,
+    "OSTRVM1C": read_element_table,
+    "OSTRVM2": read_element_table,
+    "OSTRVM2C": read_element_table,
     "RAECONS": read_element_table,
 
     # Element Forces

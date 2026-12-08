@@ -87,10 +87,10 @@ class FastOP2:
         if not self.path.exists():
             raise FileNotFoundError(f"OP2 file not found: {self.path}")
 
-        if isinstance(subcases, int):
-            self.subcases: Optional[set[int]] = {subcases}
+        if isinstance(subcases, (int, np.integer)):
+            self.subcases: Optional[set[int]] = {int(subcases)}
         elif subcases is not None:
-            self.subcases = set(subcases)
+            self.subcases = {int(s) for s in subcases}
         else:
             self.subcases = None
 
