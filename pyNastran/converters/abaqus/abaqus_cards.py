@@ -734,6 +734,7 @@ class Orientation:
     def __init__(self, name: str, system: str,
                  origin: np.ndarray,
                  x_axis=None, xy_plane=None,
+                 z_axis=None,
                  axis=None, alpha=None):
         self.name = name
         self.system = system
@@ -741,6 +742,7 @@ class Orientation:
         self.origin = origin
         self.x_axis = x_axis
         self.xy_plane = xy_plane
+        self.z_axis = z_axis
 
         self.axis = axis
         self.alpha = alpha

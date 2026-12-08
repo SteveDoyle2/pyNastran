@@ -993,7 +993,7 @@ def read_orientation(iline: int, line0: str, lines: list[str],
     for key, value in flags.items():
         if key == 'system':
             system = value.lower()
-            assert system in ('r', 'rectangular'), system
+            assert system in ('r', 'rectangular', 'c', 'cylindrical', 's', 'spherical'), system
         elif key == 'name':
             name = value.lower()
         elif key == 'definition':
@@ -1001,13 +1001,26 @@ def read_orientation(iline: int, line0: str, lines: list[str],
         else:  # pragma: no cover
             raise RuntimeError((key, value))
 
-    if system in {'rectangular', 'r'}:
-        system = 'rectangular'
+    system_map = {
+        'r': 'rectangular',
+        'rectangular': 'rectangular',
+        'c': 'cylindrical',
+        'cylindrical': 'cylindrical',
+        's': 'spherical',
+        'spherical': 'spherical',
+    }
+    system = system_map.get(system, system)
 
     assert definition == 'coordinates', definition
+    x_axis = None
+    xy_plane = None
+    z_axis = None
+    axis = None
+    alpha = None
+
     if system == 'rectangular':
         assert len(lines_out) in {1, 2}, lines_out
-        sline1 = lines_out[0].split(',')
+        sline1 = [val.strip() for val in lines_out[0].split(',') if val.strip()]
         if len(sline1) == 6:
             i1, i2, i3, j1, j2, j3 = [float(val) for val in sline1]
             origin = np.zeros(3)
@@ -1018,23 +1031,28 @@ def read_orientation(iline: int, line0: str, lines: list[str],
             raise RuntimeError(sline1)
         x_axis = np.array([i1, i2, i3])
         xy_plane = np.array([j1, j2, j3])
-
-        axis = None
-        alpha = None
-        if len(lines_out) == 2:
-            sline2 = lines_out[1].split(',')
-            assert len(sline2) == 2, sline2
-            axis, alpha = [float(val) for val in sline2]
+    elif system in {'cylindrical', 'spherical'}:
+        assert len(lines_out) in {1, 2}, lines_out
+        sline1 = [val.strip() for val in lines_out[0].split(',') if val.strip()]
+        if len(sline1) == 6:
+            # Abaqus *ORIENTATION, SYSTEM=CYLINDRICAL/SPHERICAL:
+            # point a = origin/center, point b = second point on polar (+Z) axis
+            a1, a2, a3, b1, b2, b3 = [float(val) for val in sline1]
+            origin = np.array([a1, a2, a3])
+            z_axis = np.array([b1, b2, b3])
+        else:
+            raise RuntimeError(sline1)
     else:
         raise RuntimeError(system)
 
-    #if system == ''
-    #orientation_fields = []
-    #for line in lines_out:
-        #sline = line.split(',')
-        #orientation_fields.append(sline)
+    if len(lines_out) == 2:
+        sline2 = [val.strip() for val in lines_out[1].split(',') if val.strip()]
+        assert len(sline2) == 2, sline2
+        axis, alpha = [float(val) for val in sline2]
+
     orientation = Orientation(name, system, origin,
                               x_axis=x_axis, xy_plane=xy_plane,
+                              z_axis=z_axis,
                               axis=axis, alpha=alpha)
     return iline, line0, orientation
 
