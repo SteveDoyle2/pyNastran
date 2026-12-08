@@ -600,11 +600,19 @@ class ElementTable:
     block_index: int = 0
     design_cycle: int = 0
     se_id: int = 0
+    layer_ids: Optional[np.ndarray] = None
 
     @property
     def element(self) -> np.ndarray:
         """Returns element IDs array matching legacy pyNastran attribute."""
         return self.element_ids
+
+    @property
+    def element_layer(self) -> Optional[np.ndarray]:
+        """Returns (N, 2) array of [eid, layer_id] matching legacy pyNastran composite elements."""
+        if self.layer_ids is not None:
+            return np.column_stack([self.element_ids, self.layer_ids])
+        return None
 
     def build_dataframe(self):
         """Builds a pandas DataFrame from element table data."""
@@ -1305,12 +1313,21 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
             conv_flts = convert_element_polar_channels(etype, numwide, raw_flts, format_code, table_name)
             data_cols = conv_flts[:, 1:].copy()
+            layer_ids = None
+            if etype in (95, 97, 232, 233):
+                layer_ids = raw_ints[:, 1].copy()
+
             if format_code in (2, 3):
                 if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 34, 102):
                     ncols = data_cols.shape[1]
                     if ncols % 2 == 0:
                         half = ncols // 2
                         data_cols = (data_cols[:, :half] + 1j * data_cols[:, half:]).copy()
+                elif etype in (95, 97, 232, 233) and numwide == 13:
+                    # Composite shell von Mises (OESVM1C): [layer, 5 real, 5 imag, von_mises]
+                    c_stresses = data_cols[:, 1:6] + 1j * data_cols[:, 6:11]
+                    vm = (data_cols[:, 11:12] + 0j).astype(c_stresses.dtype)
+                    data_cols = np.concatenate([c_stresses, vm], axis=-1)
 
             if analysis_code in (2, 9) and step_val > 0:
                 cand_key = (subcase, table_code, se_id, 0, ename)
@@ -1328,6 +1345,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                     "element_name": ename,
                     "numwide": numwide,
                     "element_ids": eids,
+                    "layer_ids": layer_ids,
                     "steps": [],
                     "data_list": [],
                     "is_sort1": is_sort1,
@@ -1375,6 +1393,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             block_index=grp["block_index"],
             design_cycle=design_cycle,
             se_id=se_id,
+            layer_ids=grp["layer_ids"],
         )
         block_tables[blk_key][ename] = elem_table
         for alias in ELEMENT_ALIASES.get(ename, []):

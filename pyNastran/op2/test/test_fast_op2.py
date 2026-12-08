@@ -1148,12 +1148,13 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
             for rname, fname in names.items():
                 ref = ref_op2.get_result("modal_contribution." + rname)[1]
                 fast = op2["OESVM1C"][1][fname]
-                self.assertEqual(fast.data.shape[:2], ref.data.shape[:2], fname)
+                self.assertEqual(fast.data.shape, ref.data.shape, fname)
                 np.testing.assert_array_equal(fast.element_ids, ref.element_layer[:, 0])
+                if fast.layer_ids is not None:
+                    np.testing.assert_array_equal(fast.layer_ids, ref.element_layer[:, 1])
+                    np.testing.assert_array_equal(fast.element_layer, ref.element_layer)
                 for step in range(ref.data.shape[0]):
-                    f = fast.data[step]
-                    np.testing.assert_array_equal(f[:, 0].view(np.int32), ref.element_layer[:, 1])
-                    got = np.concatenate([f[:, 1:6] + 1j * f[:, 6:11], f[:, 11:12] + 0j], axis=1)
+                    got = fast.data[step]
                     want = ref.data[step]
                     tol = 1e-6 * np.abs(want) + np.spacing(np.abs(want).astype(np.float32))
                     self.assertTrue(bool(np.all(np.abs(got - want) <= tol)), f"{fname} step {step}")
