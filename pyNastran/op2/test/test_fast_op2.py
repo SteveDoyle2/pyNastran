@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 
 from pyNastran.op2 import FastOP2, read_op2
+from pyNastran.op2.fast.tables import ElementTable
 from pyNastran.op2.result_objects.matrix import Matrix
 
 PKG_PATH = Path(__file__).resolve().parent.parent.parent
@@ -939,7 +940,7 @@ class TestFastOP2(unittest.TestCase):
             with FastOP2(freq2_path) as op2:
                 cquad4_force = op2["OEF1X"][1]["CQUAD4"]
                 self.assertEqual(cquad4_force.data.dtype, np.complex64)
-                self.assertEqual(cquad4_force.data.shape, (5, 5, 45))
+                self.assertEqual(cquad4_force.data.shape, (5, 5, 40))  # 5 points x 8 complex forces; the grid ids are element_node
                 exp_force = cquad4_force.expand_rows()
                 ref_force = leg_ref.get_result("force.cquad4_force")[1]
                 np.testing.assert_allclose(exp_force, ref_force.data, rtol=1e-5, atol=1e-5)
@@ -1212,6 +1213,109 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
                     self.assertTrue(bool(np.all(np.abs(got - want) <= tol)), f"{fname} step {step}")
                     nsteps += 1
         self.assertEqual(nsteps, 20)
+
+
+    def test_corner_force_grid_ids_are_integers(self):
+        """Corner shell forces keep the grid ids as an integer array (element_node), taken from the int32 view."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        names = {"CQUAD4": "cquad4_force", "CQUAD8": "cquad8_force", "CQUADR": "cquadr_force",
+                 "CTRIA6": "ctria6_force", "CTRIAR": "ctriar_force"}
+        with FastOP2(path) as op2:
+            for name, rname in names.items():
+                tbl = op2["OEF1X"][1][name]
+                ref = ref_op2.get_result("force." + rname)[1]
+                self.assertEqual(tbl.element_node.dtype.kind, "i", name)
+                self.assertEqual(tbl.data.dtype, np.complex64, name)
+                self.assertEqual(tbl.data.shape[-1], 8 * tbl.element_node.shape[1], name)
+                eids, nodes = tbl.expand_ids()
+                np.testing.assert_array_equal(eids, ref.element_node[:, 0], name)
+                np.testing.assert_array_equal(nodes, ref.element_node[:, 1], name)
+                self.assertGreater(int(nodes.max()), 1, name)  # real grid ids, not denormals that cast to 0
+                self._assert_close(self, tbl.expand_rows(), ref.data, name)
+
+    def test_expand_rows_real_tables_unchanged(self):
+        """Real tables are never expanded, whatever their width; expand_ids() then returns the element ids only."""
+        eids = np.arange(3)
+        for ename, width in (("CQUAD4", 86), ("CTRIA3", 16), ("CHEXA", 129), ("CQUAD4", 40)):
+            data = np.random.default_rng(1).random((2, 3, width)).astype(np.float32)
+            tbl = ElementTable(subcase=1, element_type=33, element_name=ename, numwide=width + 1, element_ids=eids,
+                               steps=np.array([0., 1.]), data=data, format_code=1)
+            self.assertIs(tbl.expand_rows(), data, ename)
+            self.assertIs(tbl.expand_ids()[0], eids, ename)
+            self.assertIsNone(tbl.expand_ids()[1], ename)
+        path = self._model("elements", "static_elements.op2")
+        with FastOP2(path) as op2:
+            for table in ("OES1X1", "OSTR1X"):
+                if table not in op2:
+                    continue
+                for tbl in op2[table][1].values():
+                    self.assertIs(tbl.expand_rows(), tbl.data, tbl.element_name)
+
+    def test_expand_rows_dtype_follows_the_table_format(self):
+        """A complex table whose imaginary parts are all zero still expands to a complex array."""
+        eids = np.arange(2)
+        solid = np.zeros((1, 2, 129), dtype=np.float32)
+        solid[..., 4:10] = 1.0  # real parts only
+        tbl = ElementTable(subcase=1, element_type=67, element_name="CHEXA", numwide=130, element_ids=eids,
+                           steps=np.array([1.0]), data=solid, format_code=2)
+        out = tbl.expand_rows()
+        self.assertEqual(out.dtype, np.complex64)
+        self.assertEqual(out.shape, (1, 18, 7))
+        self.assertFalse(bool(np.any(out.imag)))
+        nodal = np.zeros((1, 2, 86), dtype=np.float32)
+        tbl = ElementTable(subcase=1, element_type=144, element_name="CQUAD4", numwide=87, element_ids=eids,
+                           steps=np.array([1.0]), data=nodal, format_code=3)
+        self.assertEqual(tbl.expand_rows().dtype, np.complex64)
+        self.assertEqual(tbl.expand_rows().shape, (1, 20, 4))
+
+    def test_expand_rows_corner_case_checks_element_name_and_width(self):
+        """The corner force expansion needs the element name and a matching element_node; a width match alone is not enough."""
+        eids = np.arange(2)
+        data = np.ones((1, 2, 40), dtype=np.complex64)
+        nodes = np.arange(10).reshape(2, 5)
+        ok = ElementTable(subcase=1, element_type=144, element_name="CQUAD4", numwide=87, element_ids=eids,
+                          steps=np.array([1.0]), data=data, format_code=2, element_node=nodes)
+        self.assertEqual(ok.expand_rows().shape, (1, 10, 8))
+        np.testing.assert_array_equal(ok.expand_ids()[1], np.arange(10))
+        np.testing.assert_array_equal(ok.expand_ids()[0], np.repeat(eids, 5))
+        for ename, node in (("CBAR", nodes), ("CQUAD4", None)):
+            other = ElementTable(subcase=1, element_type=34, element_name=ename, numwide=41, element_ids=eids,
+                                 steps=np.array([1.0]), data=data, format_code=2, element_node=node)
+            self.assertIs(other.expand_rows(), data, ename)
+
+    def test_von_mises_tables_freq_elements2_equal_read_op2_after_expand_rows(self):
+        """OESVM1 / OSTRVM1 (shell and solid von Mises, polar): expand_rows() and expand_ids() equal read_op2 row by row."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        elements = {"CQUAD4": "cquad4", "CQUAD8": "cquad8", "CTRIA3": "ctria3", "CTRIA6": "ctria6",
+                    "CHEXA": "chexa", "CPENTA": "cpenta", "CTETRA": "ctetra"}
+        nchecked = 0
+        with FastOP2(path) as op2:
+            for table, kind in (("OESVM1", "stress"), ("OSTRVM1", "strain")):
+                for name, rname in elements.items():
+                    tbl = op2[table][1][name]
+                    ref = ref_op2.get_result("modal_contribution.%s_%s" % (rname, kind))[1]
+                    eids, nodes = tbl.expand_ids()
+                    np.testing.assert_array_equal(eids, ref.element_node[:, 0], name)
+                    if nodes is not None:
+                        np.testing.assert_array_equal(nodes, ref.element_node[:, 1], name)
+                    self._assert_close(self, tbl.expand_rows(), ref.data, "%s %s" % (table, name))
+                    nchecked += 1
+        self.assertEqual(nchecked, 14)
+
+    def test_composite_von_mises_strain_freq_elements2(self):
+        """OSTRVM1C equals read_op2 element by element, ply by ply and step by step (rtol 1e-6)."""
+        path = self._model("elements", "freq_elements2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        names = {"cquad4_composite_strain": "CQUAD4_COMPOSITE", "cquadr_composite_strain": "CQUADR_COMPOSITE",
+                 "ctria3_composite_strain": "CTRIA3_COMPOSITE", "ctriar_composite_strain": "CTRIAR_COMPOSITE"}
+        with FastOP2(path) as op2:
+            for rname, fname in names.items():
+                ref = ref_op2.get_result("modal_contribution." + rname)[1]
+                fast = op2["OSTRVM1C"][1][fname]
+                np.testing.assert_array_equal(fast.element_layer, ref.element_layer)
+                self._assert_close(self, fast.data, ref.data, fname)
 
 
 if __name__ == "__main__":

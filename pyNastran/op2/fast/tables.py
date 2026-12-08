@@ -584,6 +584,23 @@ class FailureIndices:
                 f"elements={len(np.unique(self.element_ids))})")
 
 
+def element_node_ids(etype: int, numwide: int, format_code: int, raw_ints: np.ndarray) -> Optional[np.ndarray]:
+    """Grid ids of complex corner shell forces, solid stresses/strains and nodal shell von Mises, from the int32 view.
+
+    Returns an (N, npoints) integer array (0 for the element centre point: its id word holds the node count, not a grid) or None for any other table. The ids are
+    read from the integer view of the record, never from the float view (that would give denormals).
+    """
+    if format_code not in (2, 3):
+        return None
+    if etype in (64, 70, 75, 82, 144) and numwide in (70, 87):
+        cols = [None] + [2 + i * 17 for i in range(1, (numwide - 2) // 17)]
+    elif etype in (39, 67, 68) and numwide in (74, 102, 130):
+        cols = [None] + [18 + k * 14 for k in range((numwide - 18) // 14)]
+    else:
+        return None
+    return np.stack([np.zeros(len(raw_ints), dtype=raw_ints.dtype) if c is None else raw_ints[:, c] for c in cols], axis=1).copy()
+
+
 @dataclass
 class ElementTable:
     """Container for element stresses, strains, or forces for a specific element type across steps."""
@@ -602,6 +619,12 @@ class ElementTable:
     design_cycle: int = 0
     se_id: int = 0
     layer_ids: Optional[np.ndarray] = None
+    element_node: Optional[np.ndarray] = None  # (N, npoints) integer grid ids of complex corner/solid/nodal-shell tables (0 = element centre)
+
+    @property
+    def is_complex(self) -> bool:
+        """True for complex and polar tables; decided by the table format code, never by the data values."""
+        return self.format_code in (2, 3)
 
     @property
     def element(self) -> np.ndarray:
@@ -625,68 +648,96 @@ class ElementTable:
         idx = pd.MultiIndex.from_product([self.steps, self.element_ids], names=["Step", "ElementID"])
         return pd.DataFrame(self.data.reshape(-1, self.data.shape[-1]), index=idx, columns=cols)
 
-    def expand_rows(self) -> np.ndarray:
-        """Yields an expanded multi-row view matching legacy read_op2 element_node / surface layout.
+    def _expand_kind(self):
+        """Returns (kind, points) of the row expansion that applies to this table, or (None, 0).
 
-        For solid elements (CHEXA, CPENTA, CTETRA) and multi-node shells (CQUAD4, CQUAD8, CTRIA3, CTRIA6)
-        with corner/surface results, expands the one-row-per-element storage into multiple rows per element.
-        For other elements, returns self.data directly.
+        Only complex/polar tables (format code 2 or 3) expand; real tables never do, whatever their width.
+        kinds: "corner" (nodal shell forces, element_node is set), "solid" (CHEXA/CPENTA/CTETRA stresses
+        and strains), "nodal" (CQUAD4/CQUAD8/CQUADR/CTRIA6/CTRIAR nodal von Mises), "tria" (CTRIA3).
+        """
+        if not self.is_complex:
+            return None, 0
+        ename = self.element_name
+        ncols = self.data.shape[-1]
+        if self.element_node is not None and ename in ("CQUAD4", "CQUAD8", "CTRIA6", "CQUADR", "CTRIAR") \
+                and np.iscomplexobj(self.data) and ncols == 8 * self.element_node.shape[1]:
+            return "corner", self.element_node.shape[1]
+        if np.iscomplexobj(self.data):
+            return None, 0
+        if ename in ("CHEXA", "CPENTA", "CTETRA") and ncols in (73, 101, 129):
+            return "solid", 9 if ename == "CHEXA" else (7 if ename == "CPENTA" else 5)
+        if ename in ("CQUAD4", "CQUAD8", "CQUADR") and ncols == 86:
+            return "nodal", 5
+        if ename in ("CTRIA6", "CTRIAR") and ncols == 69:
+            return "nodal", 4
+        if ename == "CTRIA3" and ncols == 16:
+            return "tria", 2
+        return None, 0
+
+    def expand_rows(self) -> np.ndarray:
+        """Returns a COPY of the data with one row per node / layer / point, matching the read_op2 element_node layout.
+
+        Applies to complex and polar tables (format code 2 or 3) only: corner shell forces (8 complex columns per
+        node), solid stresses/strains (CHEXA, CPENTA, CTETRA: 6 complex stresses + von Mises per point),
+        CQUAD4/CQUAD8/CQUADR/CTRIA6/CTRIAR nodal von Mises (3 complex + von Mises per node and surface), CTRIA3
+        von Mises (3 complex + von Mises per surface). The result dtype is complex whenever the table is complex,
+        also when every imaginary part is zero. Real tables and other elements are returned unchanged (not copied).
+        expand_ids() gives the element and grid ids of the rows.
         """
         f = self.data
-        ename = self.element_name
-        ncols = f.shape[-1]
+        kind, npts = self._expand_kind()
+        if kind is None:
+            return f
         nsteps = f.shape[0] if f.ndim == 3 else 1
         nelems = f.shape[1] if f.ndim == 3 else f.shape[0]
-
-        # 1. Complex corner shell forces (numwide 70/87 -> 36/45 complex columns: [grid, 8 complex] per node)
-        if ncols in (36, 45) and np.iscomplexobj(f):
-            nnodes = 5 if ncols == 45 else 4
-            reshaped = f.reshape(nsteps, -1, 9)[..., 1:]
+        if kind == "corner":
+            reshaped = f.reshape(nsteps, nelems * npts, 8)
             return reshaped if f.ndim == 3 else reshaped[0]
-
-        # 2. Solid von Mises / stresses (CHEXA 129, CPENTA 101, CTETRA 73)
-        if ename in ("CHEXA", "CPENTA", "CTETRA") and ncols in (73, 101, 129):
-            npts = 9 if ename == "CHEXA" else (7 if ename == "CPENTA" else 5)
+        if kind == "solid":
             re0 = f[..., 4:10]
             im0 = f[..., 10:16]
-            c0 = re0 + 1j * im0 if np.iscomplexobj(f) or f[..., 10:16].any() else re0
-            vm0 = f[..., 16:17] if not np.iscomplexobj(f) else (f[..., 16:17] + 0j).astype(c0.dtype)
-            pts = [np.concatenate([c0, vm0], axis=-1)]
+            c0 = re0 + 1j * im0
+            pts = [np.concatenate([c0, (f[..., 16:17] + 0j).astype(c0.dtype)], axis=-1)]
             for k in range(1, npts):
                 base = 17 + (k - 1) * 14
-                rek = f[..., base+1:base+7]
-                imk = f[..., base+7:base+13]
-                ck = rek + 1j * imk if np.iscomplexobj(f) or imk.any() else rek
-                vmk = f[..., base+13:base+14] if not np.iscomplexobj(f) else (f[..., base+13:base+14] + 0j).astype(ck.dtype)
-                pts.append(np.concatenate([ck, vmk], axis=-1))
+                ck = f[..., base+1:base+7] + 1j * f[..., base+7:base+13]
+                pts.append(np.concatenate([ck, (f[..., base+13:base+14] + 0j).astype(ck.dtype)], axis=-1))
             stacked = np.stack(pts, axis=2).reshape(nsteps, nelems * npts, 7)
             return stacked if f.ndim == 3 else stacked[0]
-
-        # 3. Nodal shell von Mises (CQUAD4 86, CQUAD8 86, CQUADR 86)
-        if ename in ("CQUAD4", "CQUAD8", "CQUADR") and ncols == 86:
+        if kind == "nodal":
             layers = []
-            for i in range(5):
+            for i in range(npts):
                 base = 1 + i * 17
                 c1 = f[..., base+2:base+7:2] + 1j * f[..., base+3:base+8:2]
-                vm1 = (f[..., base+8:base+9] + 0j).astype(c1.dtype)
-                layers.append(np.concatenate([c1, vm1], axis=-1))
+                layers.append(np.concatenate([c1, (f[..., base+8:base+9] + 0j).astype(c1.dtype)], axis=-1))
                 c2 = f[..., base+10:base+15:2] + 1j * f[..., base+11:base+16:2]
-                vm2 = (f[..., base+16:base+17] + 0j).astype(c2.dtype)
-                layers.append(np.concatenate([c2, vm2], axis=-1))
-            stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 10, 4)
+                layers.append(np.concatenate([c2, (f[..., base+16:base+17] + 0j).astype(c2.dtype)], axis=-1))
+            stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 2 * npts, 4)
             return stacked if f.ndim == 3 else stacked[0]
+        layers = []
+        for lay in (0, 8):
+            c = f[..., lay+1:lay+6:2] + 1j * f[..., lay+2:lay+7:2]
+            layers.append(np.concatenate([c, (f[..., lay+7:lay+8] + 0j).astype(c.dtype)], axis=-1))
+        stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 2, 4)
+        return stacked if f.ndim == 3 else stacked[0]
 
-        # 4. CTRIA3 shell von Mises (ncols == 16)
-        if ename in ("CTRIA3", "CTRIA6", "CTRIAR") and ncols == 16:
-            layers = []
-            for lay in (0, 8):
-                c = f[..., lay+1:lay+6:2] + 1j * f[..., lay+2:lay+7:2]
-                vm = (f[..., lay+7:lay+8] + 0j).astype(c.dtype)
-                layers.append(np.concatenate([c, vm], axis=-1))
-            stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 2, 4)
-            return stacked if f.ndim == 3 else stacked[0]
+    def expand_ids(self):
+        """Returns (element_ids, node_ids) of the rows of expand_rows() (copies).
 
-        return f
+        node_ids is the integer grid id of each row (0 = element centre), None where the table holds none
+        (CTRIA surfaces). For a table that does not expand, returns (element_ids, None).
+        """
+        kind, npts = self._expand_kind()
+        if kind is None:
+            return self.element_ids, None
+        if kind == "tria":
+            return np.repeat(self.element_ids, 2), None
+        nodes = self.element_node
+        if nodes is None:
+            return np.repeat(self.element_ids, 2 * npts if kind == "nodal" else npts), None
+        if kind == "nodal":
+            return np.repeat(self.element_ids, 2 * npts), np.repeat(nodes, 2, axis=1).ravel()
+        return np.repeat(self.element_ids, npts), nodes.ravel()
 
     def __repr__(self) -> str:
         cols = self.data.shape[-1] if self.data.ndim > 1 else 1
@@ -1380,6 +1431,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             layer_ids = None
             if etype in (95, 97, 232, 233):
                 layer_ids = raw_ints[:, 1].copy()
+            element_node = element_node_ids(etype, numwide, format_code, raw_ints)
 
             if format_code in (2, 3):
                 if etype in (1, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24, 34, 102):
@@ -1391,14 +1443,12 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                     # CQUAD4 / CTRIA3 element forces: 8 real, 8 imag -> 8 complex forces
                     data_cols = (data_cols[:, :8] + 1j * data_cols[:, 8:16]).copy()
                 elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and table_name.startswith("OEF"):
-                    # Nodal shell forces: combine per node into [grid, 8 complex]
+                    # Nodal shell forces: 8 complex per node; the grid ids stay an integer array (element_node)
                     nnodes = 5 if numwide == 87 else 4
                     node_blocks = []
                     for i in range(nnodes):
                         base = 1 + i * 17
-                        grid = data_cols[:, base:base+1] + 0j
-                        c = data_cols[:, base+1:base+9] + 1j * data_cols[:, base+9:base+17]
-                        node_blocks.append(np.concatenate([grid, c], axis=-1))
+                        node_blocks.append(data_cols[:, base+1:base+9] + 1j * data_cols[:, base+9:base+17])
                     data_cols = np.concatenate(node_blocks, axis=-1)
                 elif etype in (95, 97, 232, 233):
                     if numwide == 13:
@@ -1427,6 +1477,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                     "numwide": numwide,
                     "element_ids": eids,
                     "layer_ids": layer_ids,
+                    "element_node": element_node,
                     "steps": [],
                     "data_list": [],
                     "is_sort1": is_sort1,
@@ -1475,6 +1526,7 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
             design_cycle=design_cycle,
             se_id=se_id,
             layer_ids=grp["layer_ids"],
+            element_node=grp["element_node"],
         )
         block_tables[blk_key][ename] = elem_table
         for alias in ELEMENT_ALIASES.get(ename, []):
