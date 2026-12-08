@@ -492,10 +492,15 @@ class ElementDict(dict):
             pass
         if isinstance(key, (int, np.integer)):
             key = int(key)
+            if key in self:
+                return super().__getitem__(key)
             for k, v in self.items():
                 if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return v
         elif isinstance(key, tuple):
+            sc = int(key[0]) if isinstance(key[0], (int, np.integer)) else key[0]
+            if sc in self:
+                return super().__getitem__(sc)
             for k, v in self.items():
                 if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
                     return v
@@ -506,10 +511,15 @@ class ElementDict(dict):
             return True
         if isinstance(key, (int, np.integer)):
             key = int(key)
+            if super().__contains__(key):
+                return True
             for k in self.keys():
                 if (isinstance(k, tuple) and k[0] == key) or k == key:
                     return True
         elif isinstance(key, tuple):
+            sc = int(key[0]) if isinstance(key[0], (int, np.integer)) else key[0]
+            if super().__contains__(sc):
+                return True
             for k in self.keys():
                 if isinstance(k, tuple) and len(key) <= len(k) and k[:len(key)] == key:
                     return True
@@ -1042,20 +1052,20 @@ def read_displacements(op2: "FastOP2", table_name: str = "OUGV1") -> VectorDict:
 
         short = (grp["subcase"], grp["table_code"])
         key = short
-        if key in results:
+        if dict.__contains__(results, key):
             key = short + (grp["superelement"],) if grp["superelement"] else short + (ordinal,)
-            if key in results:
+            if dict.__contains__(results, key):
                 key = short + (grp["superelement"], ordinal)
-        results[key] = vtab
+        dict.__setitem__(results, key, vtab)
 
         # Also store under canonical block identity and fallback keys
-        results[(grp["subcase"], grp["table_code"], grp["se_id"], grp["design_cycle"])] = vtab
-        if (grp["subcase"], grp["table_code"], grp["se_id"]) not in results:
-            results[(grp["subcase"], grp["table_code"], grp["se_id"])] = vtab
-        if grp["subcase"] not in results:
-            results[grp["subcase"]] = vtab
-        if grp["superelement"]:
-            results[(grp["subcase"], grp["table_code"], grp["superelement"])] = vtab
+        dict.__setitem__(results, (grp["subcase"], grp["table_code"], grp["se_id"], grp["design_cycle"]), vtab)
+        if not dict.__contains__(results, (grp["subcase"], grp["table_code"], grp["se_id"])):
+            dict.__setitem__(results, (grp["subcase"], grp["table_code"], grp["se_id"]), vtab)
+        if not dict.__contains__(results, grp["subcase"]):
+            dict.__setitem__(results, grp["subcase"], vtab)
+        if grp["superelement"] and not dict.__contains__(results, (grp["subcase"], grp["table_code"], grp["superelement"])):
+            dict.__setitem__(results, (grp["subcase"], grp["table_code"], grp["superelement"]), vtab)
 
         for s_idx, m_id in enumerate(grp["modes"]):
             if m_id > 0:
@@ -1372,13 +1382,8 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
 
     for blk_key, edict in block_tables.items():
         subcase, table_code, se_id, design_cycle = blk_key
-        results[blk_key] = edict
-        if (subcase, table_code, se_id) not in results:
-            results[(subcase, table_code, se_id)] = edict
-        if (subcase, table_code) not in results:
-            results[(subcase, table_code)] = edict
-        if subcase not in results:
-            results[subcase] = edict
+        if not dict.__contains__(results, subcase):
+            dict.__setitem__(results, subcase, edict)
 
     return results
 

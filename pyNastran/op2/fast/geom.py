@@ -139,13 +139,31 @@ def read_elements(op2: "FastOP2") -> dict[int, ElementTopology]:
                 eid = int(raw_ints[j, 0])
                 if ename == "CONROD":
                     pid = 0
-                    nodes = [int(x) for x in raw_ints[j, 1:3] if int(x) > 0]
+                    nodes = [int(raw_ints[j, 1]), int(raw_ints[j, 2])]
                 elif ename in ("CELAS2", "CELAS4", "CDAMP2", "CDAMP4"):
                     pid = 0
-                    nodes = [int(x) for x in raw_ints[j, 2:4] if int(x) > 0]
+                    nodes = [int(raw_ints[j, 2]), int(raw_ints[j, 3])]
+                elif ename == "CHEXA" and words_per_entry >= 22:
+                    pid = int(raw_ints[j, 1])
+                    if any(int(x) > 0 for x in raw_ints[j, 10:22]):
+                        nodes = [int(x) for x in raw_ints[j, 2:22]]
+                    else:
+                        nodes = [int(x) for x in raw_ints[j, 2:10]]
+                elif ename == "CPENTA" and words_per_entry >= 17:
+                    pid = int(raw_ints[j, 1])
+                    if any(int(x) > 0 for x in raw_ints[j, 8:17]):
+                        nodes = [int(x) for x in raw_ints[j, 2:17]]
+                    else:
+                        nodes = [int(x) for x in raw_ints[j, 2:8]]
+                elif ename == "CTETRA" and words_per_entry >= 12:
+                    pid = int(raw_ints[j, 1])
+                    if any(int(x) > 0 for x in raw_ints[j, 6:12]):
+                        nodes = [int(x) for x in raw_ints[j, 2:12]]
+                    else:
+                        nodes = [int(x) for x in raw_ints[j, 2:6]]
                 else:
                     pid = int(raw_ints[j, 1]) if words_per_entry > 1 else 0
-                    nodes = [int(x) for x in raw_ints[j, 2:2 + nnodes] if int(x) > 0]
+                    nodes = [int(x) for x in raw_ints[j, 2:2 + nnodes]]
                 elements[eid] = ElementTopology(
                     element_id=eid,
                     element_name=ename,
