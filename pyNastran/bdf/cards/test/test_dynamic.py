@@ -5,6 +5,7 @@ import numpy as np
 
 import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf, CrossReferenceError
+from pyNastran.bdf.cards.dynamic import TIC, remove_close_frequencies
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.remove_unused import remove_unused
 
@@ -1475,6 +1476,42 @@ def _add_quads(model: BDF, eids: list[int]) -> None:
         model.add_grid(nid + 2, [1., 1., float(eid)])
         model.add_grid(nid + 3, [0., 1., float(eid)])
         model.add_cquad4(eid, 1, [nid, nid + 1, nid + 2, nid + 3])
+
+
+class TestDynamicReviewFixes(unittest.TestCase):
+    def test_freq_tic_review_fixes(self):
+        """
+        Regression tests (exact unless noted) for:
+         - FREQ4 NFM=1 gives fN (was (1-FSPD) fN)
+         - PARAM,DFREQ: FREQ/FREQ3/FREQ4/FREQ5 drop frequencies closer than
+           DFREQ*(fmax-fmin) (QRG FREQ remark 2, FREQ3 remark 5)
+         - FREQ5 accepts a list
+         - TIC with a scalar u0/v0 and several nodes writes every node;
+           an integer u0 works
+        """
+        model = BDF(debug=None)
+        freq4 = model.add_freq4(1, 0., 1e20, 0.1, 1)
+        assert np.array_equal(freq4.get_frequencies(np.array([100., 200.])), [100., 200.])
+        freq4 = model.add_freq4(2, 0., 1e20, 0.1, 2)  # NFM=2 -> 3; rtol=1e-12
+        assert np.allclose(freq4.get_frequencies([100.]), [90., 100., 110.], rtol=1e-12)
+
+        freq = model.add_freq(3, [1., 1. + 1e-9, 2.])
+        assert np.array_equal(freq.get_frequencies(), [1., 2.])
+        assert len(freq.get_frequencies(dfreq=0.)) == 3
+        freq3 = model.add_freq3(4, 20., 200., 'LINEAR', 10)
+        assert len(freq3.get_frequencies(np.array([50., 50. + 1e-6]))) == 19
+        freq5 = model.add_freq5(5, [1.0], f1=0., f2=1e3)
+        assert np.array_equal(freq5.get_frequencies([100.]), [100.])
+        # the lower of two close frequencies is kept
+        assert np.array_equal(remove_close_frequencies([1., 2., 2. + 1e-6, 3.]), [1., 2., 3.])
+
+        tic = model.add_tic(1, [1, 2], [1, 2])
+        assert tic.write_card().count('TIC') == 2, tic.write_card()
+        tic = model.add_tic(2, 5, 1, u0=1, v0=0)
+        assert tic.raw_fields() == ['TIC', 2, 5, 1, 1., 0.], tic.raw_fields()
+        assert TIC._init_from_empty().write_card().count('TIC') == 2
+        with self.assertRaises(AssertionError):
+            TIC(3, [1, 2], [1], u0=0., v0=0.)
 
 
 if __name__ == '__main__':  # pragma: no cover

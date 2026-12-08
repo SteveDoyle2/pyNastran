@@ -7593,7 +7593,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
 
     def add_tload1(self, sid: int, excite_id: int, tid: int | float,
                    delay: int | float=0, Type: str='LOAD',
-                   us0: float=0.0, vs0: float=0.0,
+                   us0: float | None=None, vs0: float | None=None,
                    comment: str='') -> TLOAD1:
         """
         Creates a TLOAD1 card, which defines a load based on a table
@@ -7618,12 +7618,10 @@ class AddCards(AddCoords, AddContact, AddBolts,
             2/VELO
             3/ACCE
             4, 5, 6, 7, 12, 13 - MSC only
-        us0 : float; default=0.
+        us0 : float; default=None (blank != 0.0)
             Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
+        vs0 : float; default=None (blank != 0.0)
             Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
         comment : str; default=''
             a comment for the card
 
@@ -7635,7 +7633,8 @@ class AddCards(AddCoords, AddContact, AddBolts,
 
     def add_tload2(self, sid, excite_id, delay=0, Type='LOAD', T1=0., T2=None,
                    frequency=0., phase=0., c=0., b=0.,
-                   us0=0., vs0=0., comment='') -> TLOAD2:
+                   us0: float | None=None, vs0: float | None=None,
+                   comment: str='') -> TLOAD2:
         """
         Creates a TLOAD2 card, which defines a exponential time load
 
@@ -7670,12 +7669,10 @@ class AddCards(AddCoords, AddContact, AddBolts,
             Exponential coefficient.
         b : float; default=0.
             Growth coefficient.
-        us0 : float; default=0.
+        us0 : float; default=None (blank != 0.0)
             Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
+        vs0 : float; default=None (blank != 0.0)
             Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
         comment : str; default=''
             a comment for the card
 

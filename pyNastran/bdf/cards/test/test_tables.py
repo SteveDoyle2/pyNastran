@@ -578,5 +578,23 @@ class TestTables(unittest.TestCase):
             assert '-5.' in msg and '7.' in msg, msg
 
 
+    def test_table_missing_endt(self):
+        """
+        A table without ENDT keeps its last (x, y) pair (it was dropped);
+        with ENDT and with SKIP the points are unchanged (exact).
+        """
+        header = ['TABLED1', 1] + [None] * 7
+        for tail, x, y in [
+                (['0.', '1.', '1.', '2.'], [0., 1.], [1., 2.]),
+                (['0.', '1.', '1.', '2.', 'ENDT'], [0., 1.], [1., 2.]),
+                (['0.', '1.', 'SKIP', 'SKIP', '1.', '2.', 'ENDT'], [0., 1.], [1., 2.]),
+                (['0.', '1.'], [0.], [1.]), ]:
+            model = BDF(log=SimpleLogger('error'))
+            model.add_card(header + tail, 'TABLED1')
+            table = model.tables_d[1]
+            assert np.array_equal(table.x, x), (tail, table.x)
+            assert np.array_equal(table.y, y), (tail, table.y)
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

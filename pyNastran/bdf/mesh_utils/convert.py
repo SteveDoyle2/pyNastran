@@ -1469,8 +1469,11 @@ def _convert_loads(model: BDF,
                 if isinstance(dload.delay, float):
                     dload.delay *= time_scale
                     scales.add('time')
-                dload.us0 *= xyz_scale
-                dload.vs0 *= velocity_scale
+                # us0/vs0 may be blank (None); blank != 0.0, so leave it blank
+                if dload.us0 is not None:
+                    dload.us0 *= xyz_scale
+                if dload.vs0 is not None:
+                    dload.vs0 *= velocity_scale
                 scales.update(['length', 'velocity'])
                 # {P(t)} = {A} ⋅F(t – τ)
 

@@ -1134,10 +1134,8 @@ class OP2(OP2_Scalar, OP2Writer):
                 self.log.error(f'result_type = {result_type}')
                 raise
 
-            try:
-                case_keys = sorted(case_keys)  # TODO: causes DeprecationWarning
-            except TypeError:
-                self.log.error(f'result.keys() = {case_keys}')
+            # keys mix int subcases (static) and tuples (e.g. STATSUB preload + SOL 112)
+            case_keys = sorted(case_keys, key=lambda key: key if isinstance(key, tuple) else (key,))
 
             if len(result) == 0:
                 continue

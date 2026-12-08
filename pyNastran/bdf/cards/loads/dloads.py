@@ -384,7 +384,8 @@ class DLOAD(LoadCombination):
                     msg = 'Couldnt find dload_id=%i, which is required by %s=%s' % (
                         dload_id, self.type, self.sid)
                     model.log.warning(msg)
-                continue
+                # keep the slot so the scale factors stay with their loads
+                dload_id2 = []
             dload_ids2.append(dload_id2)
         self.load_ids_ref = dload_ids2
 
@@ -582,6 +583,7 @@ class RLOAD1(DynamicLoad):
         self.tc_ref = None
         self.td_ref = None
         self.delay_ref = None
+        self.excite_dofs_ref = None
         self.dphase_ref = None
 
     def get_loads(self) -> list:
@@ -841,6 +843,14 @@ def _cross_reference_excite_id(self, model: BDF, msg: str,
     if valid_lseqs:
         for lseq_sid in valid_lseqs:
             excite_id_ref += lseq_sids[lseq_sid]
+
+    if excite_id_ref and all(ref.type == 'DAREA' for ref in excite_id_ref):
+        # DELAY/DPHASE cards apply per DOF; DOFs they don't list get 0.0
+        self.excite_dofs_ref = {
+            (nid, comp) for darea in excite_id_ref
+            for nid, comp in zip(darea.node_ids, darea.components)}
+    else:
+        self.excite_dofs_ref = None
 
     #  what about SPCD?
     if len(excite_id_ref) == 0 and xref_errors is not None:
@@ -1120,6 +1130,7 @@ class RLOAD2(DynamicLoad):
         self.tb_ref = None
         self.tp_ref = None
         self.delay_ref = None
+        self.excite_dofs_ref = None
         self.dphase_ref = None
 
     def get_loads(self) -> list:
@@ -1216,7 +1227,7 @@ class TLOAD1(DynamicLoad):
     def __init__(self, sid: int, excite_id: int,
                  tid: int | float, delay: int | float=0,
                  Type: str='LOAD',
-                 us0: float=0.0, vs0: float=0.0, comment: str=''):
+                 us0: float | None=None, vs0: float | None=None, comment: str=''):
         """
         Creates a TLOAD1 card, which defines a time-dependent load
         based on a DTABLE.
@@ -1241,12 +1252,14 @@ class TLOAD1(DynamicLoad):
             2/VELO
             3/ACCE
             4, 5, 6, 7, 12, 13 - MSC only
-        us0 : float; default=0.
-            Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
-            Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
+        us0 : float; default=None
+            initial condition of the enforced DOF
+        vs0 : float; default=None
+            initial condition of the enforced DOF
+            Both blank (None) and both 0.0 are different: blank lets
+            Nastran derive the initial conditions (NX QRG TLOAD1/TLOAD2).
+            If only one is given, the other is set to 0.0 (Nastran
+            errors on only one blank).
         comment : str; default=''
             a comment for the card
         """
@@ -1279,11 +1292,15 @@ class TLOAD1(DynamicLoad):
         #: Identification number of TABLEDi entry that gives F(t). (Integer > 0)
         self.tid = tid
 
-        #: Factor for initial displacements of the enforced degrees-of-freedom.
-        #: (Real; Default = 0.0)
+        if (us0 is None) != (vs0 is None):
+            # NX: only one of US0/VS0 blank is an error
+            us0 = 0.0 if us0 is None else us0
+            vs0 = 0.0 if vs0 is None else vs0
+        #: Initial condition of the enforced DOF
+        #: (Real or blank; blank != 0.0)
         self.us0 = us0
-        #: Factor for initial velocities of the enforced degrees-of-freedom.
-        #: (Real; Default = 0.0)
+        #: Initial condition of the enforced DOF
+        #: (Real or blank; blank != 0.0)
         self.vs0 = vs0
 
         self.tid_ref = None
@@ -1311,8 +1328,8 @@ class TLOAD1(DynamicLoad):
         delay = integer_double_or_blank(card, 3, 'delay', default=0)
         Type = integer_string_or_blank(card, 4, 'Type', 'LOAD')
         tid = integer_double_or_blank(card, 5, 'tid', default=0)
-        us0 = double_or_blank(card, 6, 'us0', default=0.0)
-        vs0 = double_or_blank(card, 7, 'vs0', default=0.0)
+        us0 = double_or_blank(card, 6, 'us0', default=None)
+        vs0 = double_or_blank(card, 7, 'vs0', default=None)
 
         assert len(card) <= 8, f'len(TLOAD1 card) = {len(card):d}\ncard={card}'
         return TLOAD1(sid, excite_id, tid, delay=delay, Type=Type, us0=us0, vs0=vs0, comment=comment)
@@ -1353,6 +1370,7 @@ class TLOAD1(DynamicLoad):
         self.delay = self.delay_id
         self.tid_ref = None
         self.delay_ref = None
+        self.excite_dofs_ref = None
 
     def Tid(self) -> int | float:
         if self.tid_ref is not None:
@@ -1424,8 +1442,9 @@ class TLOAD1(DynamicLoad):
         return list_fields
 
     def repr_fields(self) -> list:
-        us0 = set_blank_if_default(self.us0, 0.0)
-        vs0 = set_blank_if_default(self.vs0, 0.0)
+        # blank and 0.0 differ, so 0.0 is written
+        us0 = self.us0
+        vs0 = self.vs0
         list_fields = ['TLOAD1', self.sid, self.excite_id, self.delay_id, self.Type,
                        self.Tid(), us0, vs0]
         return list_fields
@@ -1567,8 +1586,8 @@ class TLOAD2(DynamicLoad):
                  phase: int | float=0.,
                  c: float=0.,
                  b: float=0.,
-                 us0: float=0.,
-                 vs0: float=0., comment: str=''):
+                 us0: float | None=None,
+                 vs0: float | None=None, comment: str=''):
         """
         Creates a TLOAD2 card, which defines a exponential time dependent
         load based on constants.
@@ -1604,12 +1623,14 @@ class TLOAD2(DynamicLoad):
             Exponential coefficient.
         b : float; default=0.
             Growth coefficient.
-        us0 : float; default=0.
-            Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
-            Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
+        us0 : float; default=None
+            initial condition of the enforced DOF
+        vs0 : float; default=None
+            initial condition of the enforced DOF
+            Both blank (None) and both 0.0 are different: blank lets
+            Nastran derive the initial conditions (NX QRG TLOAD1/TLOAD2).
+            If only one is given, the other is set to 0.0
+            (Nastran errors on only one blank).
         comment : str; default=''
             a comment for the card
         """
@@ -1648,12 +1669,16 @@ class TLOAD2(DynamicLoad):
         #: Growth coefficient. (Real; Default = 0.0)
         self.b = b
 
-        #: Factor for initial displacements of the enforced degrees-of-freedom.
-        #: (Real; Default = 0.0)
+        if (us0 is None) != (vs0 is None):
+            # NX: only one of US0/VS0 blank is an error
+            us0 = 0.0 if us0 is None else us0
+            vs0 = 0.0 if vs0 is None else vs0
+        #: Initial condition of the DOF
+        #: (Real or blank; blank != 0.0)
         self.us0 = us0
 
-        #: Factor for initial velocities of the enforced degrees-of-freedom
-        #: (Real; Default = 0.0)
+        #: Initial condition of the enforced DOF.
+        #: (Real or blank; blank != 0.0)
         self.vs0 = vs0
 
         self.delay_ref = None
@@ -1691,8 +1716,8 @@ class TLOAD2(DynamicLoad):
         phase = double_or_blank(card, 8, 'phase', default=0.)
         c = double_or_blank(card, 9, 'c', default=0.)
         b = double_or_blank(card, 10, 'b', default=0.)
-        us0 = double_or_blank(card, 11, 'us0', default=0.)
-        vs0 = double_or_blank(card, 12, 'vs0', default=0.)
+        us0 = double_or_blank(card, 11, 'us0', default=None)
+        vs0 = double_or_blank(card, 12, 'vs0', default=None)
 
         assert len(card) <= 13, f'len(TLOAD2 card) = {len(card):d}\ncard={card}'
         return TLOAD2(sid, excite_id, delay, Type, T1, T2, frequency, phase,
@@ -1788,6 +1813,7 @@ class TLOAD2(DynamicLoad):
         self.delay = self.delay_id
         self.delay_ref = None
         self.dphase_ref = None
+        self.excite_dofs_ref = None
 
     @property
     def delay_id(self) -> int | float:
@@ -1809,8 +1835,9 @@ class TLOAD2(DynamicLoad):
         c = set_blank_if_default(self.c, 0.0)
         b = set_blank_if_default(self.b, 0.0)
 
-        us0 = set_blank_if_default(self.us0, 0.0)
-        vs0 = set_blank_if_default(self.vs0, 0.0)
+        # blank and 0.0 differ, so 0.0 is written
+        us0 = self.us0
+        vs0 = self.vs0
         list_fields = ['TLOAD2', self.sid, self.excite_id, self.delay_id, self.Type,
                        self.T1, self.T2, frequency, phase, c, b, us0, vs0]
         return list_fields
@@ -1889,8 +1916,11 @@ def _dof_card_scalar(card, value: int | float | None,
     of EXCITEID that are not listed on the card get 0.0.  The load helpers
     here return one load history per card (not per DOF), so a card with
     several distinct values raises a NotImplementedError.  A card with a
-    single unique value is applied to all DOFs (TODO: unlisted EXCITEID
-    DOFs should get 0.0; this is not checked).
+    single unique value is applied to all DOFs; if the EXCITEID set is
+    DAREA cards (``card.excite_dofs_ref``) and the card misses one of
+    their DOFs (which gets 0.0), the values differ per DOF and a
+    NotImplementedError is raised.  For a static load set (FORCE...),
+    the DOFs are not checked.
     """
     if value is None:
         return 0.0
@@ -1908,4 +1938,14 @@ def _dof_card_scalar(card, value: int | float | None,
             f'{values.tolist()}; per-DOF {word} is not supported by '
             f'{card.type}.get_load_at_*; use a real {word} value or split the '
             f'EXCITEID set')
+    excite_dofs = getattr(card, 'excite_dofs_ref', None)  # ACSRCE has none
+    if excite_dofs is not None and values[0] != 0.0:
+        listed = set(zip(value_ref.node_ids, value_ref.components))
+        missing = sorted(excite_dofs - listed)
+        if missing:
+            raise NotImplementedError(
+                f'{card.type} sid={card.sid}: {word}={value} does not list the EXCITEID='
+                f'{card.excite_id} DOFs (node, component)={missing}, which get 0.0, while '
+                f'the others get {values[0]:g}; per-DOF {word} is not supported by '
+                f'{card.type}.get_load_at_*; list every DOF or split the EXCITEID set')
     return float(values[0])

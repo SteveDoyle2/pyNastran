@@ -439,6 +439,41 @@ class DPHASE(BaseCard):
         return msg
 
 
+def remove_close_frequencies(freqs: np.ndarray, dfreq: float=1e-5) -> np.ndarray:
+    """
+    Sorts the excitation frequencies and removes the near duplicates
+
+    Parameters
+    ----------
+    freqs : np.ndarray
+        the excitation frequencies
+    dfreq : float; default=1e-5
+        PARAM,DFREQ; two frequencies closer than DFREQ*(fmax-fmin) are
+        duplicates and the lower one is kept
+
+    Returns
+    -------
+    freqs : (nfreq, ) float ndarray
+        the sorted frequencies
+
+    Notes
+    -----
+    Nastran applies this to the combined set of every FREQi entry with
+    the FREQUENCY id (QRG FREQ remark 2, FREQ3 remark 5), so for several
+    entries, call this on the combined frequencies.
+
+    """
+    freqs = np.unique(np.asarray(freqs, dtype='float64'))
+    if len(freqs) < 2:
+        return freqs
+    tol = dfreq * (freqs[-1] - freqs[0])
+    keep = [0]
+    for i in range(1, len(freqs)):
+        if freqs[i] - freqs[keep[-1]] >= tol:
+            keep.append(i)
+    return freqs[keep]
+
+
 class FREQ(BaseCard):
     """
     Defines a set of frequencies to be used in the solution of frequency
@@ -501,7 +536,8 @@ class FREQ(BaseCard):
     def get_freqs(self) -> np.ndarray:
         return self.freqs
 
-    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray | None=None,
+                        dfreq: float=1e-5) -> np.ndarray:
         """
         Gets the excitation frequencies
 
@@ -510,6 +546,9 @@ class FREQ(BaseCard):
         natural_freq : np.ndarray; default=None
             unused; for consistency with FREQ3/FREQ4/FREQ5, which require
             the natural frequencies
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
 
         Returns
         -------
@@ -517,7 +556,7 @@ class FREQ(BaseCard):
             the frequencies
 
         """
-        return self.freqs
+        return remove_close_frequencies(self.freqs, dfreq)
 
     def add_frequencies(self, freqs):
         """
@@ -651,7 +690,8 @@ class FREQ1(BaseCard):
         assert len(card) <= 5, f'len(FREQ card) = {len(card):d}\ncard={card}'
         return FREQ1(sid, f1, df, ndf, comment=comment)
 
-    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray | None=None,
+                        dfreq: float=1e-5) -> np.ndarray:
         """
         Gets the excitation frequencies
 
@@ -660,6 +700,9 @@ class FREQ1(BaseCard):
         natural_freq : np.ndarray; default=None
             unused; for consistency with FREQ3/FREQ4/FREQ5, which require
             the natural frequencies
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
 
         Returns
         -------
@@ -667,7 +710,7 @@ class FREQ1(BaseCard):
             the frequencies
 
         """
-        return self.freqs
+        return remove_close_frequencies(self.freqs, dfreq)
 
     def raw_fields(self):
         list_fields = ['FREQ1', self.sid, self.f1, self.df, self.ndf]
@@ -759,7 +802,8 @@ class FREQ2(BaseCard):
         return FREQ2(sid, f1, f2, nf, comment=comment)
         #return FREQ(sid, freqs, comment=comment)
 
-    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray | None=None,
+                        dfreq: float=1e-5) -> np.ndarray:
         """
         Gets the excitation frequencies
 
@@ -768,6 +812,9 @@ class FREQ2(BaseCard):
         natural_freq : np.ndarray; default=None
             unused; for consistency with FREQ3/FREQ4/FREQ5, which require
             the natural frequencies
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
 
         Returns
         -------
@@ -775,7 +822,7 @@ class FREQ2(BaseCard):
             the frequencies
 
         """
-        return self.freqs
+        return remove_close_frequencies(self.freqs, dfreq)
 
     def raw_fields(self):
         list_fields = ['FREQ2', self.sid, self.f1, self.f2, self.nf]
@@ -845,7 +892,25 @@ class FREQ3(BaseCard):
     def validate(self):
         assert self.freq_type in ['LINEAR', 'LOG'], 'freq_type=%r' % self.freq_type
 
-    def get_frequencies(self, natural_freq: np.ndarray) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray, dfreq: float=1e-5) -> np.ndarray:
+        """
+        Gets the excitation frequencies
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray
+            the natural frequencies (cycles/time)
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
+
+        Returns
+        -------
+        frequencies : (nfreq, ) float ndarray
+            the sorted excitation frequencies
+
+        """
+        natural_freq = np.asarray(natural_freq, dtype='float64').ravel()
         f1 = self.f1
         f2 = self.f2
         freq_type = self.freq_type
@@ -885,7 +950,7 @@ class FREQ3(BaseCard):
         else:  # pragma: no cover
             raise RuntimeError(self.get_stats())
 
-        frequencies = np.unique(np.hstack(frequencies_list))
+        frequencies = remove_close_frequencies(np.hstack(frequencies_list), dfreq)
         return frequencies
 
     @classmethod
@@ -992,7 +1057,7 @@ class FREQ4(BaseCard):
         assert len(card) <= 6, f'len(FREQ card) = {len(card):d}\ncard={card}'
         return FREQ4(sid, f1=f1, f2=f2, fspread=fspread, nfm=nfm, comment=comment)
 
-    def get_frequencies(self, natural_freq: np.ndarray) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray, dfreq: float=1e-5) -> np.ndarray:
         """
         Gets the excitation frequencies
 
@@ -1000,6 +1065,9 @@ class FREQ4(BaseCard):
         ----------
         natural_freq : np.ndarray
             the natural frequencies (cycles/time)
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
 
         Returns
         -------
@@ -1012,7 +1080,8 @@ class FREQ4(BaseCard):
         Per the NX QRG (remark 4), the *excitation* frequencies are
         filtered to [F1, F2], not the natural frequencies, so a mode
         outside the range may still contribute.
-        If NFM is even, NFM+1 is used.
+        If NFM is even, NFM+1 is used, so fN is always one of the points
+        (NFM=1 gives fN only; the spread is symmetric about fN).
 
         """
         num = self.nfm
@@ -1023,8 +1092,13 @@ class FREQ4(BaseCard):
         if len(natural_freq) == 0:
             return np.zeros(0, dtype='float64')
         # (nmode, nfm)
-        spread = np.linspace(1.0 - fspread, 1.0 + fspread, num=num)
-        freqs = np.unique(natural_freq[:, np.newaxis] * spread[np.newaxis, :])
+        if num == 1:
+            # linspace(1-fspd, 1+fspd, num=1) would give 1-fspd
+            spread = np.array([1.0])
+        else:
+            spread = np.linspace(1.0 - fspread, 1.0 + fspread, num=num)
+        freqs = remove_close_frequencies(
+            natural_freq[:, np.newaxis] * spread[np.newaxis, :], dfreq)
         ifreq = (self.f1 <= freqs) & (freqs <= self.f2)
         return freqs[ifreq]
 
@@ -1104,17 +1178,30 @@ class FREQ5(BaseCard):
     def validate(self):
         assert len(self.fractions) > 0, 'FREQ5: fractions=%s' % self.fractions
 
-    def get_frequencies(self, natural_freq: np.ndarray) -> np.ndarray:
+    def get_frequencies(self, natural_freq: np.ndarray, dfreq: float=1e-5) -> np.ndarray:
         """
-        #f1     : 20.0
-        #f2     : 200.0
-        #fractions : [0.6, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2]
+        Gets the excitation frequencies (FRi * fN in [F1, F2])
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray
+            the natural frequencies (cycles/time)
+        dfreq : float; default=1e-5
+            PARAM,DFREQ; frequencies closer than DFREQ*(fmax-fmin) are
+            removed (see ``remove_close_frequencies``)
+
+        Returns
+        -------
+        frequencies : (nfreq, ) float ndarray
+            the sorted excitation frequencies
+
         """
+        natural_freq = np.asarray(natural_freq, dtype='float64').ravel()
         fractions = np.unique(self.fractions)
         freqsi = fractions[:, np.newaxis] * natural_freq[np.newaxis, :]
         freqsi2 = np.unique(freqsi)
         ifreq = (self.f1 <= freqsi2) & (freqsi2 <= self.f2)
-        frequencies = freqsi2[ifreq]
+        frequencies = remove_close_frequencies(freqsi2[ifreq], dfreq)
         return frequencies
 
     @classmethod
@@ -2765,17 +2852,23 @@ class TIC(BaseCard):
             nodes = [nodes]
         if isinstance(components, integer_types):
             components = [components]
-        if isinstance(u0, float):
-            u0 = [u0]
-        if isinstance(v0, float):
-            v0 = [v0]
+        nnodes = len(nodes)
+        if isinstance(u0, (float, integer_types)):
+            # a scalar applies to every node; [u0] would let zip() in
+            # write_card drop all but the first node
+            u0 = [float(u0)] * nnodes
+        if isinstance(v0, (float, integer_types)):
+            v0 = [float(v0)] * nnodes
 
         self.sid = sid
-        self.nodes = nodes
-        self.components = components
-        self.u0 = u0
-        self.v0 = v0
+        self.nodes = list(nodes)
+        self.components = list(components)
+        self.u0 = list(u0)
+        self.v0 = list(v0)
         self.nodes_ref = None
+        assert len(self.components) == nnodes and len(self.u0) == nnodes and len(self.v0) == nnodes, (
+            f'TIC sid={sid}: nodes={self.nodes} components={self.components} '
+            f'u0={self.u0} v0={self.v0} must be the same length')
 
     def validate(self):
         for nid in self.nodes:

@@ -2225,9 +2225,12 @@ def _map_axis(axis: int) -> str:
 def read_table(card: BDFCard, table_id: int, table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2247,9 +2250,12 @@ def read_table_lax(card: BDFCard, table_id: int,
                    require_endt: bool=True) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2271,9 +2277,12 @@ def read_table_lax(card: BDFCard, table_id: int,
 def read_tablest(card: BDFCard, table_id: int, table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
@@ -2293,9 +2302,12 @@ def read_table_float_int(card: BDFCard, table_id: int,
                          table_type: str) -> tuple[np.ndarray, np.ndarray]:
     """common method for reading tables that handles SKIP"""
     nfields = len(card) - 1
-    nterms = (nfields - 9) // 2
-    if nterms < 0:
+    if nfields < 9:
         raise SyntaxError('%r card is too short' % table_type)
+
+    # rounded up, so the last (x, y) pair is kept when there is no ENDT
+    # ((nfields - 9) // 2 silently dropped it)
+    nterms = (nfields - 8) // 2
 
     xy = []
     for i in range(nterms):
