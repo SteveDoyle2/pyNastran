@@ -625,6 +625,69 @@ class ElementTable:
         idx = pd.MultiIndex.from_product([self.steps, self.element_ids], names=["Step", "ElementID"])
         return pd.DataFrame(self.data.reshape(-1, self.data.shape[-1]), index=idx, columns=cols)
 
+    def expand_rows(self) -> np.ndarray:
+        """Yields an expanded multi-row view matching legacy read_op2 element_node / surface layout.
+
+        For solid elements (CHEXA, CPENTA, CTETRA) and multi-node shells (CQUAD4, CQUAD8, CTRIA3, CTRIA6)
+        with corner/surface results, expands the one-row-per-element storage into multiple rows per element.
+        For other elements, returns self.data directly.
+        """
+        f = self.data
+        ename = self.element_name
+        ncols = f.shape[-1]
+        nsteps = f.shape[0] if f.ndim == 3 else 1
+        nelems = f.shape[1] if f.ndim == 3 else f.shape[0]
+
+        # 1. Complex corner shell forces (numwide 70/87 -> 36/45 complex columns: [grid, 8 complex] per node)
+        if ncols in (36, 45) and np.iscomplexobj(f):
+            nnodes = 5 if ncols == 45 else 4
+            reshaped = f.reshape(nsteps, -1, 9)[..., 1:]
+            return reshaped if f.ndim == 3 else reshaped[0]
+
+        # 2. Solid von Mises / stresses (CHEXA 129, CPENTA 101, CTETRA 73)
+        if ename in ("CHEXA", "CPENTA", "CTETRA") and ncols in (73, 101, 129):
+            npts = 9 if ename == "CHEXA" else (7 if ename == "CPENTA" else 5)
+            re0 = f[..., 4:10]
+            im0 = f[..., 10:16]
+            c0 = re0 + 1j * im0 if np.iscomplexobj(f) or f[..., 10:16].any() else re0
+            vm0 = f[..., 16:17] if not np.iscomplexobj(f) else (f[..., 16:17] + 0j).astype(c0.dtype)
+            pts = [np.concatenate([c0, vm0], axis=-1)]
+            for k in range(1, npts):
+                base = 17 + (k - 1) * 14
+                rek = f[..., base+1:base+7]
+                imk = f[..., base+7:base+13]
+                ck = rek + 1j * imk if np.iscomplexobj(f) or imk.any() else rek
+                vmk = f[..., base+13:base+14] if not np.iscomplexobj(f) else (f[..., base+13:base+14] + 0j).astype(ck.dtype)
+                pts.append(np.concatenate([ck, vmk], axis=-1))
+            stacked = np.stack(pts, axis=2).reshape(nsteps, nelems * npts, 7)
+            return stacked if f.ndim == 3 else stacked[0]
+
+        # 3. Nodal shell von Mises (CQUAD4 86, CQUAD8 86, CQUADR 86)
+        if ename in ("CQUAD4", "CQUAD8", "CQUADR") and ncols == 86:
+            layers = []
+            for i in range(5):
+                base = 1 + i * 17
+                c1 = f[..., base+2:base+7:2] + 1j * f[..., base+3:base+8:2]
+                vm1 = (f[..., base+8:base+9] + 0j).astype(c1.dtype)
+                layers.append(np.concatenate([c1, vm1], axis=-1))
+                c2 = f[..., base+10:base+15:2] + 1j * f[..., base+11:base+16:2]
+                vm2 = (f[..., base+16:base+17] + 0j).astype(c2.dtype)
+                layers.append(np.concatenate([c2, vm2], axis=-1))
+            stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 10, 4)
+            return stacked if f.ndim == 3 else stacked[0]
+
+        # 4. CTRIA3 shell von Mises (ncols == 16)
+        if ename in ("CTRIA3", "CTRIA6", "CTRIAR") and ncols == 16:
+            layers = []
+            for lay in (0, 8):
+                c = f[..., lay+1:lay+6:2] + 1j * f[..., lay+2:lay+7:2]
+                vm = (f[..., lay+7:lay+8] + 0j).astype(c.dtype)
+                layers.append(np.concatenate([c, vm], axis=-1))
+            stacked = np.stack(layers, axis=2).reshape(nsteps, nelems * 2, 4)
+            return stacked if f.ndim == 3 else stacked[0]
+
+        return f
+
     def __repr__(self) -> str:
         cols = self.data.shape[-1] if self.data.ndim > 1 else 1
         return (f"ElementTable({self.element_name}, subcase={self.subcase}, "
@@ -1327,6 +1390,16 @@ def read_element_table(op2: "FastOP2", table_name: str) -> dict[int, dict[str, E
                 elif etype in (33, 74) and numwide == 17 and table_name.startswith("OEF"):
                     # CQUAD4 / CTRIA3 element forces: 8 real, 8 imag -> 8 complex forces
                     data_cols = (data_cols[:, :8] + 1j * data_cols[:, 8:16]).copy()
+                elif etype in (64, 70, 75, 82, 144) and numwide in (70, 87) and table_name.startswith("OEF"):
+                    # Nodal shell forces: combine per node into [grid, 8 complex]
+                    nnodes = 5 if numwide == 87 else 4
+                    node_blocks = []
+                    for i in range(nnodes):
+                        base = 1 + i * 17
+                        grid = data_cols[:, base:base+1] + 0j
+                        c = data_cols[:, base+1:base+9] + 1j * data_cols[:, base+9:base+17]
+                        node_blocks.append(np.concatenate([grid, c], axis=-1))
+                    data_cols = np.concatenate(node_blocks, axis=-1)
                 elif etype in (95, 97, 232, 233):
                     if numwide == 13:
                         # Composite shell von Mises (OESVM1C, OSTRVM1C): [layer, 5 real, 5 imag, von_mises]

@@ -933,6 +933,22 @@ class TestFastOP2(unittest.TestCase):
                 self.assertEqual(tbl.data.dtype, np.complex64)
                 self.assertEqual(tbl.data.shape, (131, 6, 5))
 
+        # 5. Corner shell forces and expand_rows() view in freq_elements2.op2
+        if freq2_path.exists():
+            leg_ref = read_op2(freq2_path, debug=False)
+            with FastOP2(freq2_path) as op2:
+                cquad4_force = op2["OEF1X"][1]["CQUAD4"]
+                self.assertEqual(cquad4_force.data.dtype, np.complex64)
+                self.assertEqual(cquad4_force.data.shape, (5, 5, 45))
+                exp_force = cquad4_force.expand_rows()
+                ref_force = leg_ref.get_result("force.cquad4_force")[1]
+                np.testing.assert_allclose(exp_force, ref_force.data, rtol=1e-5, atol=1e-5)
+
+                chexa = op2["OESVM1"][1]["CHEXA"]
+                exp_chexa = chexa.expand_rows()
+                ref_chexa = leg_ref.get_result("modal_contribution.chexa_stress")[1]
+                np.testing.assert_allclose(exp_chexa, ref_chexa.data, rtol=1e-5, atol=1e-5)
+
 
 class TestFastOP2AgainstReadOp2(unittest.TestCase):
     """FastOP2 results against the classic reader (read_op2) on the pyNastran test models."""
