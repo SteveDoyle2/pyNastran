@@ -1630,17 +1630,30 @@ class AddMethods:
             model, key, 'nlparm', nlparm, model.nlparms,
             allow_overwrites=False)
 
-    def add_rotor_object(self, rotor: ROTORD | ROTORG) -> None:
-        """adds a ROTORD/ROTORG object"""
+    def add_rotord_object(self, rotor: ROTORD) -> None:
+        """adds a ROTORD object"""
         key = rotor.sid
-        assert key > 0, 'key=%s; rotor=%s\n' % (key, rotor)
-        if key in self.model.rotors:
-            rotor_old = self.model.rotors[key]
-            assert rotor.type == rotor_old.type
-            self.model.rotors[key].nids += rotor.nids
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        model = self.model
+        add_object_to_dict(
+            model, key, 'rotord', rotor, model.rotors,
+            allow_overwrites=False)
+
+    def add_rotorg_object(self, rotor: ROTORG) -> None:
+        """
+        adds a ROTORG object
+
+        ROTORGs with the same RSETID are merged.  ROTORG RSETIDs are a
+        separate id space from the ROTORD SIDs, so they're stored in
+        model.rotorgs.
+        """
+        key = rotor.sid
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        if key in self.model.rotorgs:
+            self.model.rotorgs[key].nids += rotor.nids
         else:
-            self.model.rotors[key] = rotor
-        self.model._type_to_id_map[rotor.type].append(key)
+            self.model.rotorgs[key] = rotor
+            self.model._type_to_id_map[rotor.type].append(key)
 
     def add_nlpci_object(self, nlpci: NLPCI) -> None:
         """adds an NLPCI object"""

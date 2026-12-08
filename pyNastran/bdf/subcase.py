@@ -723,7 +723,8 @@ class Subcase:
             raise TypeError(msg)
 
     def remove_parameter(self, key: str) -> None:
-        if self.has_parameter(key):
+        # has_parameter returns a list ([False] is truthy), so test the dict directly
+        if key in self.params:
             del self.params[key]
         # TODO: warning?
 

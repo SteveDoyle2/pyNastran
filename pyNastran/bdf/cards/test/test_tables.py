@@ -211,9 +211,11 @@ class TestTables(unittest.TestCase):
         table.write_card_16(is_double=False)
         table.write_card_16(is_double=True)
 
-        interp = table.interpolate(0.)
-        assert np.allclose(interp, [-5.875]), interp
-        interp = table.interpolate([0., 5.])
+        # y = yT(x - X1), X1 = -10.5 (the old code ignored X1 and gave -5.875)
+        interp = table.interpolate(-9.)            # x - X1 = 1.5
+        assert np.isclose(interp, -4.35), interp
+        interp = table.interpolate([0., -8.5])     # 10.5 > xmax: EXTRAP=0 from (7, 6.5), (9, 6.5)
+        assert np.allclose(interp, [6.5, -0.7]), interp  # 2.0 is a jump: (-4.2 + 2.8) / 2
 
         x = [1., 2., 3.]
         y = [10., 20., 30.]
@@ -260,7 +262,9 @@ class TestTables(unittest.TestCase):
         card = model._process_card(lines)
         card = BDFCard(card)
         table = TABLED4.add_card(card)
-        table.write_card(size=8)
+        msg = table.write_card(size=8)
+        # the coefficients must be written (the x/y fast writer used to drop them)
+        assert '2.91' in msg and '-.0329' in msg, msg
         table.write_card_16(is_double=False)
         table.write_card_16(is_double=True)
         table.raw_fields()
@@ -268,8 +272,12 @@ class TestTables(unittest.TestCase):
 
         interp = table.interpolate(5.)
         assert np.allclose(interp, [2.746915]), interp
-        with self.assertRaises(ValueError): # bug...
-            interp = table.interpolate([0., 5.])
+        x = np.array([-1., 5., 200.])
+        interp = table.interpolate(x)                     # clamped to [X3, X4] = [0, 100]
+        a = [2.91, -0.0329, 6.51e-5, 0.0, -3.4e-7]
+        expected = [sum(ai * xi ** i for i, ai in enumerate(a)) for xi in (0., 5., 100.)]
+        assert np.allclose(interp, expected), (interp, expected)
+        assert np.array_equal(x, [-1., 5., 200.]), x      # input not clamped in place
 
     #def test_tableht(self):
         #lines = [
@@ -505,18 +513,69 @@ class TestTables(unittest.TestCase):
                 f'Mismatch at {f} Hz: array={g_arr[i]}, scalar={g_scalar}')
 
     def test_tabdmp1_interpolate_extrapolation(self):
-        """Values outside table range are clamped (np.interp behavior)."""
+        """
+        TABDMP1 per QRG remarks 7-8 (tolerance 1e-12):
+         - outside the table: line through the two end points (not clamped)
+         - a discontinuity: the average of the two values
+         - descending frequencies are allowed
+        """
         freqs = np.array([10.0, 100.0])
         g_vals = np.array([0.02, 0.05])
         card = TABDMP1(tid=14, x=freqs, y=g_vals, Type='G')
+        assert np.isclose(card.interpolate(0.0), 0.02 - 10 * 0.03 / 90)
+        assert np.isclose(card.interpolate(200.0), 0.05 + 100 * 0.03 / 90)
 
-        # Below table: clamps to first value
-        g_below = card.interpolate(0.0)
-        assert np.isclose(g_below, 0.02), f'Below table: {g_below}'
+        jump = TABDMP1(tid=15, x=[0., 10., 10., 20.], y=[0.01, 0.01, 0.03, 0.03], Type='G')
+        assert np.allclose(jump.interpolate_array([5., 10., 15.]), [0.01, 0.02, 0.03])
 
-        # Above table: clamps to last value
-        g_above = card.interpolate(200.0)
-        assert np.isclose(g_above, 0.05), f'Above table: {g_above}'
+        down = TABDMP1(tid=16, x=[20., 10.], y=[0.02, 0.01], Type='CRIT')
+        assert np.isclose(down.interpolate(15.), 2 * 0.015)
+
+    def test_interpolate_tabled(self):
+        """
+        TABLED1/2/3 lookups vs hand values (tolerance 1e-12): in range, a jump
+        (average), below/above the table for EXTRAP 0/1/2/-1, LOG axes, and
+        TABLED3 (x - X1) / X2.
+        """
+        t1 = TABLED1(1, [0., 1., 2.], [0., 10., 20.])
+        assert np.allclose(t1.interpolate([0.5, 3.0, -1.0]), [5., 30., -10.])
+        assert isinstance(t1.interpolate(0.5), float)
+        tri = TABLED1(2, [0., 1., 2.], [0., 10., 0.])
+        assert np.allclose(tri.interpolate([-1., 0.5, 3.]), [-10., 5., -10.])
+        jump = TABLED1(3, [0., 1., 1., 2.], [2., 2., 1., 0.])
+        assert np.allclose(jump.interpolate([0., 1., 1.5, 3.]), [2., 1.5, 0.5, -1.])
+        # a k*dt time that misses the jump by round-off still gets the average
+        assert np.isclose(jump.interpolate(3 * (1 / 3)), 1.5)
+        for extrap, expected in ((1, [0., 20.]), (2, [-7., 7.]), (-1, [0., 0.])):
+            t1x = TABLED1(4, [0., 1., 2.], [0., 10., 20.], extrap=extrap,
+                          low_extrap=-7., high_extrap=7.)
+            assert np.allclose(t1x.interpolate([-1., 3.]), expected), (extrap, t1x.interpolate([-1., 3.]))
+
+        # y = b x^m is exact in log-log; y = b e^(m x) in LINEAR/LOG; y = a + b ln x in LOG/LINEAR
+        loglog = TABLED1(5, [1., 10.], [2., 200.], xaxis='LOG', yaxis='LOG')
+        assert np.allclose(loglog.interpolate([3., 100.]), [2 * 9., 2e4])
+        linlog = TABLED1(6, [0., 1.], [1., np.e], xaxis='LINEAR', yaxis='LOG')
+        assert np.allclose(linlog.interpolate([0.5, 2.]), [np.exp(0.5), np.exp(2.)])
+        loglin = TABLED1(7, [1., 10.], [0., 1.], xaxis='LOG', yaxis='LINEAR')
+        assert np.allclose(loglin.interpolate([np.sqrt(10.), 100.]), [0.5, 2.])
+        with self.assertRaises(ValueError):
+            loglog.interpolate(0.)
+
+        t3 = TABLED3(8, 2.0, 4.0, [0., 1.], [0., 10.])
+        assert np.allclose(t3.interpolate([4., 10.]), [5., 20.])  # u = 0.5, 2.0 (EXTRAP=0)
+
+    def test_tabled23_loext_hiext(self):
+        """TABLED2/TABLED3 keep LOEXT/HIEXT (fields 4-5 / 5-6) through add_card and write."""
+        model = BDF(debug=None)
+        for lines in (['TABLED2, 20, -10.5, 2, -5.0, 7.0', ',0., 0., 1., 1., ENDT'],
+                      ['TABLED3, 21, 0., 1., 2, -5.0, 7.0', ',0., 0., 1., 1., ENDT']):
+            card = BDFCard(model._process_card(lines))
+            cls = TABLED2 if lines[0].startswith('TABLED2') else TABLED3
+            table = cls.add_card(card)
+            assert (table.extrap, table.low_extrap, table.high_extrap) == (2, -5., 7.)
+            assert np.allclose(table.interpolate([-1e3, 1e3]), [-5., 7.])
+            msg = table.write_card(size=8)
+            assert '-5.' in msg and '7.' in msg, msg
 
 
 if __name__ == '__main__':  # pragma: no cover

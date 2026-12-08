@@ -9390,7 +9390,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
                     max_iter=10, conv='PW', eps_u=1.e-2, eps_p=1.e-3,
                     eps_w=1.e-6, max_div=2, max_qn=10, max_ls=2,
                     fstress=0.2, max_bisect=5, adjust=5, mstep=None,
-                    rb=0.6, max_r=32., utol=0.1, rtol_b=20.,
+                    rb=None, max_r=None, utol=0.1, rtol_b=20.,
                     min_iter=None, comment='') -> TSTEPNL:
         """Creates a TSTEPNL card"""
         tstepnl = TSTEPNL(sid, ndt, dt, no, method=method, kstep=kstep,
@@ -9403,8 +9403,8 @@ class AddCards(AddCoords, AddContact, AddBolts,
         return tstepnl
 
     def add_nlparm(self, nlparm_id, ninc=None, dt=0.0, kmethod='AUTO', kstep=5,
-                   max_iter=25, conv='PW', int_out='NO', eps_u=0.01,
-                   eps_p=0.01, eps_w=0.01, max_div=3, max_qn=None, max_ls=4,
+                   max_iter=25, conv='PW', int_out='NO', eps_u=None,
+                   eps_p=None, eps_w=None, max_div=3, max_qn=None, max_ls=4,
                    fstress=0.2, ls_tol=0.5, max_bisect=5, max_r=20., rtol_b=20.,
                    comment='') -> NLPARM:
         """Creates an NLPARM card"""
@@ -9477,7 +9477,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
     def add_rotorg(self, sid, nids, comment='') -> ROTORG:
         """Creates a ROTORG card"""
         rotor = ROTORG(sid, nids, comment=comment)
-        self._add_methods.add_rotor_object(rotor)
+        self._add_methods.add_rotorg_object(rotor)
         return rotor
 
     def add_rotord(self, sid, rstart, rstep, numstep,
@@ -9492,7 +9492,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
                        runit=runit, funit=funit, zstein=zstein, orbeps=orbeps,
                        roprt=roprt, sync=sync, etype=etype, eorder=eorder,
                        threshold=threshold, maxiter=maxiter, comment=comment)
-        self._add_methods.add_rotor_object(rotor)
+        self._add_methods.add_rotord_object(rotor)
         return rotor
 
     def add_bulk_lines(self, lines: list[str]) -> None:

@@ -2982,10 +2982,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             #'SEUSET1': (SEUSET1, add_methods.add_seuset_object),
 
             # BCTSET
-            'ROTORG': (ROTORG, add_methods.add_rotor_object),
-            'ROTORD': (ROTORD, add_methods.add_rotor_object),
+            'ROTORG': (ROTORG, add_methods.add_rotorg_object),
+            'ROTORD': (ROTORD, add_methods.add_rotord_object),
 
-            'DAREA': (DAREA, add_methods.add_darea_object),
             'DPHASE': (DPHASE, add_methods.add_dphase_object),
             'DELAY': (DELAY, add_methods.add_delay_object),
 
@@ -3037,6 +3036,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'NSML': self._prepare_nsml,
             'PVISC': self._prepare_pvisc,
             'PELAS': self._prepare_pelas,
+            'DAREA': self._prepare_darea,
             'PDAMP': self._prepare_pdamp,
 
             'TEMPD': self._prepare_tempd,
@@ -3396,6 +3396,20 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         for elem in elements:
             self._add_methods.add_mass_object(elem)
         return elements
+
+    def _prepare_darea(self, unused_card: list[str], card_obj: BDFCard, comment: str='') -> list[DAREA]:
+        """
+        adds a DAREA
+
+        A DAREA may define 2 (P, C, A) triples; both are added (and merged
+        under the same SID by add_darea_object).
+        """
+        dareas = [DAREA.add_card(card_obj, icard=0, comment=comment)]
+        if card_obj.field(5):
+            dareas.append(DAREA.add_card(card_obj, icard=1))
+        for darea in dareas:
+            self._add_methods.add_darea_object(darea)
+        return dareas
 
     def _prepare_pelas(self, unused_card: list[str], card_obj: BDFCard, comment: str='') -> list[PELAS]:
         """adds a PELAS"""

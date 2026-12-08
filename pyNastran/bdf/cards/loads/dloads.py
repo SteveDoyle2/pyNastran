@@ -11,7 +11,6 @@ All dynamic loads are defined in this file.  This includes:
 
 """
 from __future__ import annotations
-import warnings
 from collections import defaultdict
 from typing import Optional, TYPE_CHECKING
 import numpy as np
@@ -183,23 +182,13 @@ class ACSRCE(BaseCard):
             #raise RuntimeError(msg)
             #print(msg)
 
+        # DELAY/DPHASE are referenced directly (like RLOAD1); NX applies the
+        # values per DOF of EXCITEID (unlisted DOFs get 0.0)
         if isinstance(self.delay, integer_types) and self.delay > 0:
-            delays_ref = {}
-            for sload_key in sload_keys:
-                nid = sload_key[1]
-                delay_key = (self.delay, nid, 0)
-                delays_ref[sload_key] = model.DELAY(self.delay, msg=cmsg)
-            if delays_ref:
-                self.delay_ref = delays_ref
+            self.delay_ref = model.DELAY(self.delay, msg=cmsg)
 
         if isinstance(self.dphase, integer_types) and self.dphase > 0:
-            dphases_ref = {}
-            for sload_key in sload_keys:
-                nid = sload_key[1]
-                dphase_key = (self.dphase, nid, 0)
-                dphases_ref[sload_key] = model.DPHASE(self.dphase, msg=cmsg)
-            if dphases_ref:
-                self.dphase_ref = dphases_ref
+            self.dphase_ref = model.DPHASE(self.dphase, msg=cmsg)
 
         if isinstance(self.power, integer_types) and self.power > 0:
             self.power_ref = model.TableD(self.power, msg=cmsg)
@@ -222,58 +211,91 @@ class ACSRCE(BaseCard):
         self.delay_ref = None
         self.dphase_ref = None
 
-    def safe_cross_reference(self, model: BDF, xref_errors):
-        return self.cross_reference(model)
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        """Cross links the card; missing DELAY/DPHASE/TABLEDi go to xref_errors"""
+        cmsg = f', which is required by ACSRCE={self.sid:d}'
+        if isinstance(self.delay, integer_types) and self.delay > 0:
+            self.delay_ref = _safe_get(model, model.DELAY, self.delay, self.sid,
+                                       xref_errors, 'delay', cmsg)
+        if isinstance(self.dphase, integer_types) and self.dphase > 0:
+            self.dphase_ref = _safe_get(model, model.DPHASE, self.dphase, self.sid,
+                                        xref_errors, 'dphase', cmsg)
+        if isinstance(self.power, integer_types) and self.power > 0:
+            self.power_ref = _safe_get(model, model.TableD, self.power, self.sid,
+                                       xref_errors, 'tabled', cmsg)
 
     #def uncross_reference(self) -> None:
         #self.load_ids = [self.LoadID(load) for load in self.load_ids]
         #del self.load_ids_ref
 
     def Delay(self) -> int | float:
+        """gets the DELAY id or real time delay"""
         if self.delay_ref is not None:
-            return next(self.delay_ref.values()).sid
-        elif self.delay in [0, 0.0]:
+            return self.delay_ref.sid
+        elif self.delay in [0, 0.0, None]:
             return 0
-        else:
-            return self.delay
+        return self.delay
 
     def DPhase(self) -> int | float:
+        """gets the DPHASE id or real phase lead (degrees)"""
         if self.dphase_ref is not None:
-            return next(self.delay_ref.values()).tid
-        elif self.dphase in [0, 0.0]:
+            return self.dphase_ref.sid
+        elif self.dphase in [0, 0.0, None]:
             return 0
-        else:
-            return self.dphase
+        return self.dphase
 
-    def Power(self) -> int:
+    def Power(self) -> int | float:
+        """gets the TABLEDi id (int) or the constant power P (float)"""
+        if isinstance(self.power, float_types):
+            return self.power
         assert isinstance(self.power, integer_types), self.power
         return ftable_id(self.power_ref, self.power)
 
-    def get_load_at_freq(self, freq: float) -> float:
+    def get_load_at_freq(self, freq: np.ndarray, scale: float=1.) -> np.ndarray:
         r"""
-        ..math ::
-          C = \sqrt(B ⁄ ρ)
-          Source_strength = {A} * 1/(2πf)  * \sqrt( 8πC P(f) / ρ) ^ (ei(θ + 2πfτ))
-        """
-        C = np.sqrt(self.b / self.rho)
-        ei = np.exp(1) * 1.j
-        A = 0.0
-        pi = np.pi
-        if self.delay in [0, 0.]:
-            tau = 0.
-        else:
-            #print('delay\n', self.delay_ref)
-            tau = self.delay_ref.value
-        Pf = self.power_ref.interpolate(freq)
-        if self.dphase in [0, 0.]:
-            theta = 0.
-        else:
-            #print('dphase\n', self.dphase_ref)
-            theta = self.dphase_ref.interpolate(freq)
+        Gets the source strength per unit {A}
 
-        omega = 2.* pi * freq
-        strength = A / omega * np.sqrt(8*pi*C*Pf / self.rho) ** (ei*(theta + omega*tau))
-        return 0.0
+        .. math ::
+          C = \sqrt{B / \rho}
+
+          S(f) = \frac{1}{2 \pi f} \sqrt{\frac{8 \pi C P(f)}{\rho}}
+                 e^{i (\theta + 2 \pi f \tau)}
+
+        Parameters
+        ----------
+        freq : (nfreq, ) float ndarray
+            the frequencies
+        scale : float; default=1.0
+            a scale factor (e.g., from DLOAD)
+
+        Returns
+        -------
+        strength : (nfreq, ) complex ndarray
+            the source strength (not including {A})
+
+        Notes
+        -----
+        - theta (DPHASE) is in degrees and is converted to radians.
+        - f = 0.0 gives an infinite strength (1/(2 pi f)).
+        - DELAY/DPHASE ids must have a single unique value over their DOFs
+          (see ``_dof_card_scalar``).
+        - TODO: verify the sign of the 2 pi f tau term against NX
+          (RLOADi use theta - 2 pi f tau); the formula image is missing
+          from the NX QRG text, so the MSC/pyNastran (+) form is kept.
+        """
+        freq = np.atleast_1d(np.asarray(freq, dtype='float64'))
+        C = np.sqrt(self.b / self.rho)
+        if isinstance(self.power, float_types):
+            power = np.full(freq.shape, self.power)
+        else:
+            power = self.power_ref.interpolate(freq)
+        tau = _dof_card_scalar(self, self.delay, self.delay_ref, 'delays', 'DELAY')
+        theta = np.radians(_dof_card_scalar(
+            self, self.dphase, self.dphase_ref, 'phase_leads', 'DPHASE'))
+        omega = 2. * np.pi * freq
+        strength = 1. / omega * np.sqrt(8. * np.pi * C * power / self.rho) * np.exp(
+            1.j * (theta + omega * tau))
+        return strength * scale
 
     def raw_fields(self) -> list:
         list_fields = ['ACSRCE', self.sid, self.excite_id, self.Delay(), self.DPhase(),
@@ -534,17 +556,22 @@ class RLOAD1(DynamicLoad):
         if isinstance(self.dphase, integer_types) and self.dphase > 0:
             self.dphase_ref = model.DPHASE(self.dphase, msg=msg)
 
-    def safe_cross_reference(self, model: BDF, xref_errors, ):
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        """Cross links the card; missing references go to xref_errors"""
         msg = f', which is required by RLOAD1 sid={self.sid}'
-        _cross_reference_excite_id(self, model, msg)
+        _cross_reference_excite_id(self, model, msg, xref_errors=xref_errors)
         if isinstance(self.tc, integer_types) and self.tc:
-            self.tc_ref = model.TableD(self.tc, msg=msg)
+            self.tc_ref = _safe_get(model, model.TableD, self.tc, self.sid,
+                                    xref_errors, 'tabled', msg)
         if isinstance(self.td, integer_types) and self.td:
-            self.td_ref = model.TableD(self.td, msg=msg)
+            self.td_ref = _safe_get(model, model.TableD, self.td, self.sid,
+                                    xref_errors, 'tabled', msg)
         if isinstance(self.delay, integer_types) and self.delay > 0:
-            self.delay_ref = model.DELAY(self.delay_id, msg=msg)
+            self.delay_ref = _safe_get(model, model.DELAY, self.delay, self.sid,
+                                       xref_errors, 'delay', msg)
         if isinstance(self.dphase, integer_types) and self.dphase > 0:
-            self.dphase_ref = model.DPHASE(self.dphase, msg=msg)
+            self.dphase_ref = _safe_get(model, model.DPHASE, self.dphase, self.sid,
+                                        xref_errors, 'dphase', msg)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -592,51 +619,62 @@ class RLOAD1(DynamicLoad):
 
     def get_table_at_freq(self, freq: np.ndarray,
                           table_id: int | float,
-                          tabled_ref: TABLED2):
-        if isinstance(table_id, float):
-            c = table_id
+                          tabled_ref: TABLED2) -> np.ndarray:
+        """gets C(f) or D(f); a real TC/TD is a constant, 0 is 0.0"""
+        if isinstance(table_id, float_types):
+            c = np.full(freq.shape, table_id)
         elif table_id == 0 or table_id is None:
-            c = 0.
+            c = np.zeros(freq.shape)
         else:
             c = tabled_ref.interpolate(freq)
         return c
 
     def get_phase_at_freq(self, freq: np.ndarray) -> float:
-        if isinstance(self.dphase, float):
-            dphase = np.radians(self.dphase)
-        elif self.dphase == 0:
-            dphase = 0.0
-        else:
-            nids, comps, dphases = self.dphase_ref.get_dphase_at_freq(freq)
-            assert len(dphases) == 1, 'dphases=%s\n%s' % (dphases, self.dphase_ref)
-            dphase = dphases[0]
-        return dphase
+        """gets theta in radians (DPHASE is in degrees)"""
+        theta = _dof_card_scalar(self, self.dphase, self.dphase_ref, 'phase_leads', 'DPHASE')
+        return np.radians(theta)
 
-    def get_delay_at_freq(self, freq: np.ndarray) -> np.ndarray:
-        if isinstance(self.delay, float):
-            tau = self.delay
-        elif self.delay == 0:
-            tau = 0.0
-        else:
-            nids, comps, taus = self.delay_ref.get_delay_at_freq(freq)
-            assert len(taus) == 1, 'taus=%s\n%s' % (taus, self.delay_ref)
-            tau = taus[0]
-        return tau
+    def get_delay_at_freq(self, freq: np.ndarray) -> float:
+        """gets tau (real DELAY or a single-valued DELAY card)"""
+        return _dof_card_scalar(self, self.delay, self.delay_ref, 'delays', 'DELAY')
 
     def get_load_at_freq(self, freq: np.ndarray,
                          scale: float=1.,
-                         fdtype: str='float64'):
-        # A = 1. # points to DAREA or SPCD
-        freq = np.asarray(freq, dtype=fdtype)
-        freq = np.atleast_1d(freq)
+                         fdtype: str='float64') -> np.ndarray:
+        """
+        Gets the load per unit {A}
+
+        P(f) = (C(f) + i D(f)) exp(i (theta - 2 pi f tau)) * scale
+
+        Parameters
+        ----------
+        freq : float / (nfreq, ) float ndarray
+            the frequencies
+        scale : float; default=1.0
+            a scale factor (e.g., from DLOAD)
+        fdtype : str; default='float64'
+            the float dtype of freq
+
+        Returns
+        -------
+        load : (nfreq, ) complex ndarray
+            the load
+
+        Notes
+        -----
+        - theta (DPHASE) is in degrees on the card; NX converts it to radians.
+        - an integer DELAY/DPHASE is a DELAY/DPHASE card id; per-DOF values
+          raise a NotImplementedError (see ``_dof_card_scalar``).
+        """
+        freq = np.atleast_1d(np.asarray(freq, dtype=fdtype))
 
         c = self.get_table_at_freq(freq, self.tc, self.tc_ref)
         d = self.get_table_at_freq(freq, self.td, self.td_ref)
-        phase = self.get_phase_at_freq(freq)
+        theta = self.get_phase_at_freq(freq)
         tau = self.get_delay_at_freq(freq)
 
-        out = (c + 1.j * d) * np.exp(phase - 2 * np.pi * freq * tau)
-        return out
+        out = (c + 1.j * d) * np.exp(1.j * (theta - 2 * np.pi * freq * tau))
+        return out * scale
 
     def raw_fields(self) -> list:
         list_fields = ['RLOAD1', self.sid, self.excite_id, self.delay_id, self.dphase_id,
@@ -722,10 +760,27 @@ def get_lseqs_by_excite_id(model: BDF, excite_id: int):
         #print(sid, loads)
     return lseq_sids
 
-def _cross_reference_excite_id(self, model: BDF, msg: str):
+def _cross_reference_excite_id(self, model: BDF, msg: str,
+                               xref_errors: Optional[dict[str, list]]=None) -> None:
     """not quite done...not sure how to handle the very odd xref
 
     EXCITEID may refer to one or more static load entries (FORCE, PLOADi, GRAV, etc.).
+
+    Parameters
+    ----------
+    model : BDF
+        the model
+    msg : str
+        the error message suffix
+    xref_errors : dict[str, list]; default=None
+        None : raise a RuntimeError if EXCITEID is not found
+        dict : append (sid, excite_id) to xref_errors['excite_id']
+               (safe_cross_reference)
+
+    Notes
+    -----
+    All matching sets (loads, DAREA, bcs, dload_entries, load_combinations,
+    LSEQs) are collected; one does not replace another.
     """
     #print('*' * 80)
     lseq_sids = get_lseqs_by_excite_id(model, self.excite_id)
@@ -768,19 +823,19 @@ def _cross_reference_excite_id(self, model: BDF, msg: str):
     if self.excite_id in model.bcs:
         # CONV, TEMPBC
         model.log.debug('excite_id bcs = %s' % self.excite_id)
-        excite_id_ref = model.bcs[self.excite_id]
+        excite_id_ref.extend(model.bcs[self.excite_id])
 
     if self.excite_id in model.dload_entries:  #  this is probably wrong...
         # this is probably wrong...
         # it was added to pass TestLoads.test_loads_nonlinear_thermal1, but
         # I think QVECT should be in self.loads, not self.dload_entries...
         model.log.debug('excite_id dload_entries = %s' % self.excite_id)
-        excite_id_ref += model.dload_entries
+        excite_id_ref.extend(model.dload_entries[self.excite_id])
 
     if self.excite_id in model.load_combinations:  #  this should be right...
         # C:\NASA\m4\formats\git\examples\move_tpl\nlstrs2.op2
         model.log.debug('excite_id load_combinations = %s' % self.excite_id)
-        excite_id_ref = model.load_combinations[self.excite_id]
+        excite_id_ref.extend(model.load_combinations[self.excite_id])
 
     #  handles LSEQ
     if valid_lseqs:
@@ -788,7 +843,10 @@ def _cross_reference_excite_id(self, model: BDF, msg: str):
             excite_id_ref += lseq_sids[lseq_sid]
 
     #  what about SPCD?
-    if len(excite_id_ref) == 0:
+    if len(excite_id_ref) == 0 and xref_errors is not None:
+        xref_errors.setdefault('excite_id', []).append((self.sid, self.excite_id))
+        model.log.warning(f'could not find excite_id={self.excite_id}{msg}')
+    elif len(excite_id_ref) == 0:
         print(model.get_bdf_stats())
         print('excite_id = %s' % self.excite_id)
         print('  loads  =', list(model.loads.keys()))
@@ -943,70 +1001,77 @@ class RLOAD2(DynamicLoad):
         assert len(card) <= 8, f'len(RLOAD2 card) = {len(card):d}\ncard={card}'
         return RLOAD2(sid, excite_id, delay, dphase, tb, tp, Type, comment=comment)
 
-    def get_damping_at_freq(self, freq: np.ndarray) -> float:
-        if isinstance(self.tb, float):
-            b = self.tb
+    def get_damping_at_freq(self, freq: np.ndarray) -> np.ndarray:
+        """gets B(f); a real TB is a constant, 0 is 0.0"""
+        if isinstance(self.tb, float_types):
+            b = np.full(freq.shape, self.tb)
         elif self.tb == 0 or self.tb is None:
-            b = 0.0
+            b = np.zeros(freq.shape)
         else:
             b = self.tb_ref.interpolate(freq)
         return b
 
-    def get_phi_at_freq(self, freq: np.ndarray) -> float:
-        if isinstance(self.tp, float):
-            p = self.tp
+    def get_phi_at_freq(self, freq: np.ndarray) -> np.ndarray:
+        """gets phi(f) in radians (TP table/value is in degrees)"""
+        if isinstance(self.tp, float_types):
+            p = np.full(freq.shape, self.tp)
         elif self.tp == 0 or self.tp is None:
-            p = 0.0
+            p = np.zeros(freq.shape)
         else:
             p = self.tp_ref.interpolate(freq)
-        return p
+        return np.radians(p)
 
     def get_phase_at_freq(self, freq: np.ndarray) -> float:
-        if isinstance(self.dphase, float):
-            dphase = np.radians(self.dphase)
-        elif self.dphase == 0 or self.dphase is None:
-            dphase = 0.0
-        else:
-            warnings.warn('RLOAD2 doesnt support DPHASE...')
-            nids, comps, dphases = self.dphase_ref.get_dphase_at_freq(freq)
-            assert len(dphases) == 1, 'dphases=%s\n%s' % (dphases, self.dphase_ref)
-            dphase = dphases[0]
-        return dphase
+        """gets theta in radians (DPHASE is in degrees)"""
+        theta = _dof_card_scalar(self, self.dphase, self.dphase_ref, 'phase_leads', 'DPHASE')
+        return np.radians(theta)
 
-    def get_delay_at_freq(self, freq: np.ndarray) -> np.ndarray:
-        if isinstance(self.delay, float):
-            tau = self.delay
-        elif self.delay == 0 or self.delay is None:
-            tau = 0.0
-        else:
-            warnings.warn('RLOAD2 doesnt support DELAY...')
-            nids, comps, taus = self.delay_ref.get_delay_at_freq(freq)
-            assert len(taus) == 1, 'taus=%s\n%s' % (taus, self.delay_ref)
-            tau = taus[0]
-        return tau
+    def get_delay_at_freq(self, freq: np.ndarray) -> float:
+        """gets tau (real DELAY or a single-valued DELAY card)"""
+        return _dof_card_scalar(self, self.delay, self.delay_ref, 'delays', 'DELAY')
 
     def get_load_at_freq(self, freq: np.ndarray,
                          scale: float=1.0,
-                         fdtype: str='complex128') -> np.ndarray:
-        # A = 1. # points to DAREA or SPCD
-        freq = np.asarray(freq, dtype=fdtype)
-        freq = np.atleast_1d(freq)
+                         fdtype: str='float64') -> np.ndarray:
+        """
+        Gets the load per unit {A}
+
+        P(f) = B(f) exp(i (phi(f) + theta - 2 pi f tau)) * scale
+
+        Parameters
+        ----------
+        freq : float / (nfreq, ) float ndarray
+            the frequencies
+        scale : float; default=1.0
+            a scale factor (e.g., from DLOAD)
+        fdtype : str; default='float64'
+            the float dtype of freq (a complex dtype is cast to float)
+
+        Returns
+        -------
+        load : (nfreq, ) complex ndarray
+            the load
+
+        Notes
+        -----
+        - phi(f) (TP) and theta (DPHASE) are in degrees on the card; NX
+          converts both to radians (QRG RLOAD2 remark 10).
+        - an integer DELAY/DPHASE is a DELAY/DPHASE card id; per-DOF values
+          raise a NotImplementedError (see ``_dof_card_scalar``).
+        """
+        freq = np.asarray(freq)
+        if np.iscomplexobj(freq) or 'complex' in str(fdtype):
+            # the old default was fdtype='complex128'; frequencies are real
+            freq = freq.real
+            fdtype = 'float64'
+        freq = np.atleast_1d(np.asarray(freq, dtype=fdtype))
 
         b = self.get_damping_at_freq(freq)
-        p = self.get_phi_at_freq(freq)
-        phase = self.get_phase_at_freq(freq)
+        phi = self.get_phi_at_freq(freq)
+        theta = self.get_phase_at_freq(freq)
         tau = self.get_delay_at_freq(freq)
-
-        try:
-            out = b * np.exp(1.j * p + phase - 2 * np.pi * freq * tau)
-        except TypeError:
-            print('b =', b)
-            print('p =', p)
-            print('phase =', phase)
-            print('freq =', freq)
-            print('tau =', tau)
-            raise
-        return out
+        out = b * np.exp(1.j * (phi + theta - 2 * np.pi * freq * tau))
+        return out * scale
 
     def cross_reference(self, model: BDF) -> None:
         """
@@ -1029,17 +1094,22 @@ class RLOAD2(DynamicLoad):
         if isinstance(self.dphase, integer_types) and self.dphase > 0:
             self.dphase_ref = model.DPHASE(self.dphase, msg=msg)
 
-    def safe_cross_reference(self, model: BDF, xref_errors, ):
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        """Cross links the card; missing references go to xref_errors"""
         msg = f', which is required by RLOAD2={self.sid}'
-        _cross_reference_excite_id(self, model, msg)
+        _cross_reference_excite_id(self, model, msg, xref_errors=xref_errors)
         if isinstance(self.tb, integer_types) and self.tb:
-            self.tb_ref = model.TableD(self.tb, msg=msg)
+            self.tb_ref = _safe_get(model, model.TableD, self.tb, self.sid,
+                                    xref_errors, 'tabled', msg)
         if isinstance(self.tp, integer_types) and self.tp:
-            self.tp_ref = model.TableD(self.tp, msg=msg)
+            self.tp_ref = _safe_get(model, model.TableD, self.tp, self.sid,
+                                    xref_errors, 'tabled', msg)
         if isinstance(self.delay, integer_types) and self.delay > 0:
-            self.delay_ref = model.DELAY(self.delay, msg=msg)
+            self.delay_ref = _safe_get(model, model.DELAY, self.delay, self.sid,
+                                       xref_errors, 'delay', msg)
         if isinstance(self.dphase, integer_types) and self.dphase > 0:
-            self.dphase_ref = model.DPHASE(self.dphase, msg=msg)
+            self.dphase_ref = _safe_get(model, model.DPHASE, self.dphase, self.sid,
+                                        xref_errors, 'dphase', msg)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -1266,15 +1336,16 @@ class TLOAD1(DynamicLoad):
         if isinstance(self.delay, integer_types) and self.delay > 0:
             self.delay_ref = model.DELAY(self.delay, msg=msg)
 
-    def safe_cross_reference(self, model: BDF, debug: bool=True):
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        """Cross links the card; missing references go to xref_errors"""
         msg = f', which is required by TLOAD1={self.sid}'
-        _cross_reference_excite_id(self, model, msg)
+        _cross_reference_excite_id(self, model, msg, xref_errors=xref_errors)
         if isinstance(self.tid, integer_types) and self.tid:
-            #try:
-            self.tid_ref = model.TableD(self.tid, msg=msg)
-            #except
+            self.tid_ref = _safe_get(model, model.TableD, self.tid, self.sid,
+                                     xref_errors, 'tabled', msg)
         if isinstance(self.delay, integer_types) and self.delay > 0:
-            self.delay_ref = model.DELAY(self.delay_id, msg=msg)
+            self.delay_ref = _safe_get(model, model.DELAY, self.delay, self.sid,
+                                       xref_errors, 'delay', msg)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -1300,40 +1371,51 @@ class TLOAD1(DynamicLoad):
         return self.delay
 
     def get_delay_at_time(self, time: np.ndarray) -> float:
-        if isinstance(self.delay, float):
-            tau = self.delay
-        elif self.delay == 0 or self.delay is None:
-            tau = 0.0
-        else:
-            warnings.warn('TLOAD1 doesnt support DELAY...')
-            tau = self.delay_ref.get_delay_at_time(time)
-        return tau
+        """gets tau (real DELAY or a single-valued DELAY card)"""
+        return _dof_card_scalar(self, self.delay, self.delay_ref, 'delays', 'DELAY')
 
     def get_load_at_time(self, time: np.ndarray, scale: float=1.,
                          fdtype: str='float64') -> np.ndarray:
-        # A = 1. # points to DAREA or SPCD
-        time = np.asarray(time, dtype=fdtype)
-        time = np.atleast_1d(time)
+        """
+        Gets the load per unit {A}
+
+        P(t) = F(t - tau) * scale
+
+        Parameters
+        ----------
+        time : float / (ntime, ) float ndarray
+            the times
+        scale : float; default=1.0
+            a scale factor (e.g., from DLOAD)
+        fdtype : str; default='float64'
+            the float dtype of time
+
+        Returns
+        -------
+        load : (ntime, ) float ndarray
+            the load
+
+        Notes
+        -----
+        - NX does not zero the load for t < tau; F(t - tau) is evaluated
+          with the TABLEDi extrapolation rules (EXTRAP/LOEXT/HIEXT), so a
+          table that is nonzero at x < x0 gives a load before the delay.
+        - an integer DELAY is a DELAY card id; per-DOF values raise a
+          NotImplementedError (see ``_dof_card_scalar``).
+        - NX requires TID to be an integer TABLEDi id; a real TID is a
+          pyNastran-only constant F(t).
+        - US0/VS0 (enforced-motion initial conditions) are not applied.
+        """
+        time = np.atleast_1d(np.asarray(time, dtype=fdtype))
 
         tau = self.get_delay_at_time(time)
-        i = np.where(time - tau < 0)[0]
-        time2 = time - tau
-        time2[i] = 0.
-
-        response = np.zeros(time.shape, dtype=time.dtype)
-        if isinstance(self.tid, integer_types):
-            response = self.tid_ref.interpolate(time2)
+        if isinstance(self.tid, integer_types) and self.tid > 0:
+            response = np.asarray(self.tid_ref.interpolate(time - tau), dtype=time.dtype)
+            response = np.atleast_1d(response)
         else:
-            # float
-            response += self.tid
-
-        is_spcd = False
-        if self.Type == 'VELO' and is_spcd:
-            response[0] = self.us0
-        if self.Type == 'ACCE' and is_spcd:
-            response[0] = self.vs0
+            # pyNastran extension: a real TID is a constant
+            response = np.full(time.shape, float(self.tid), dtype=time.dtype)
         assert len(response) == len(time)
-        response[i] = 0.
         return response * scale
 
     def raw_fields(self) -> list:
@@ -1577,10 +1659,13 @@ class TLOAD2(DynamicLoad):
         self.delay_ref = None
         self.dphase_ref = None
 
-    def validate(self):
+    def validate(self) -> None:
+        """checks the card (NX QRG: P is Real; T2 is required and T2 > T1)"""
         self.Type = fix_loadtype_tload2(self.Type)
         assert self.sid > 0, self.sid
         assert isinstance(self.phase, float_types), self.phase
+        assert self.T2 is not None, f'TLOAD2 sid={self.sid}: T2 is required\n{self}'
+        assert self.T2 > self.T1, f'TLOAD2 sid={self.sid}: T2={self.T2} must be > T1={self.T1}\n{self}'
 
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
@@ -1600,9 +1685,10 @@ class TLOAD2(DynamicLoad):
         Type = integer_string_or_blank(card, 4, 'Type', default='LOAD')
 
         T1 = double_or_blank(card, 5, 'T1', default=0.0)
-        T2 = double_or_blank(card, 6, 'T2', default=T1)
+        # NX QRG: T2 is required (Real; T2 > T1); P is Real only (no DPHASE id)
+        T2 = double(card, 6, 'T2')
         frequency = double_or_blank(card, 7, 'frequency', default=0.)
-        phase = integer_double_or_blank(card, 8, 'phase', default=0.)
+        phase = double_or_blank(card, 8, 'phase', default=0.)
         c = double_or_blank(card, 9, 'c', default=0.)
         b = double_or_blank(card, 10, 'b', default=0.)
         us0 = double_or_blank(card, 11, 'us0', default=0.)
@@ -1613,71 +1699,61 @@ class TLOAD2(DynamicLoad):
                       c, b, us0, vs0, comment=comment)
 
     def get_delay_at_time(self, time: np.ndarray) -> float:
-        if isinstance(self.delay, float):
-            tau = self.delay
-        elif self.delay == 0 or self.delay is None:
-            tau = 0.0
-        else:
-            delay_ref = self.delay_ref
-            assert delay_ref is not None, self.delay_ref
-            nodes = delay_ref.nodes
-            delays = delay_ref.delays
-            components = delay_ref.components
-            warnings.warn('TLOAD2 doesnt support DELAY; setting tau=0.')
-            tau = 0.
-            #tau = self.delay_ref.get_delay_at_time(time)
-        return tau
+        """gets tau (real DELAY or a single-valued DELAY card)"""
+        return _dof_card_scalar(self, self.delay, self.delay_ref, 'delays', 'DELAY')
 
     def get_phase_at_time(self, time: np.ndarray) -> float:
-        if isinstance(self.phase, integer_types):
-            dphase_ref = self.dphase_ref
-            assert dphase_ref is not None, dphase_ref
-            nodes = dphase_ref.nodes
-            phases = dphase_ref.phase_leads
-            components = dphase_ref.components
-            warnings.warn('TLOAD2 doesnt support DPHASE; setting phase=0.')
-            p = 0.
-            #p = np.radians(dphase_ref.phase)
-        else:
-            p = np.radians(self.phase)
-        return p
+        """gets P in radians (P is a real value in degrees; not a DPHASE id)"""
+        return np.radians(float(self.phase))
 
     def get_load_at_time(self, time: np.ndarray,
                          scale: float=1.,
                          fdtype: str='float64') -> np.ndarray:
-        time = np.asarray(time, dtype=fdtype)
-        time = np.atleast_1d(time)
+        """
+        Gets the load per unit {A}
 
-        # A = 1. # points to DAREA or SPCD
-        #xy = array(self.tid.table.table)
-        #x = xy[:, 0]
-        #y = xy[:, 1]
-        #assert x.shape == y.shape, 'x.shape=%s y.shape=%s' % (str(x.shape), str(y.shape))
-        #f = interp1d(x, y)
+        t~ = t - T1 - tau
+        P(t) = 0                                       t < T1 + tau or t > T2 + tau
+        P(t) = t~^B exp(C t~) cos(2 pi F t~ + P)       T1 + tau <= t <= T2 + tau
 
+        Parameters
+        ----------
+        time : float / (ntime, ) float ndarray
+            the times
+        scale : float; default=1.0
+            a scale factor (e.g., from DLOAD)
+        fdtype : str; default='float64'
+            the float dtype of time
+
+        Returns
+        -------
+        load : (ntime, ) float ndarray
+            the load
+
+        Notes
+        -----
+        - the shifted time t~ (not t) is used in all three terms.
+        - P is in degrees.
+        - T2=None (only possible from the API; NX requires T2) means no upper
+          bound.
+        - an integer DELAY is a DELAY card id; per-DOF values raise a
+          NotImplementedError (see ``_dof_card_scalar``).
+        - US0/VS0 (enforced-motion initial conditions) are not applied.
+        """
+        time = np.atleast_1d(np.asarray(time, dtype=fdtype))
         tau = self.get_delay_at_time(time)
-
         t1 = self.T1 + tau
-        if self.T2 is not None:
-            t2 = self.T2 + tau
+        if self.T2 is None:
             i = np.where(t1 <= time)[0]
-            j = np.where(time[i] <= t2)[0]
-            i = i[j]
         else:
-            i = np.where(t1 <= time)[0]
-        freq = self.frequency
+            t2 = self.T2 + tau
+            i = np.where((t1 <= time) & (time <= t2))[0]
 
-        p = self.get_phase_at_time(time)
+        phase = self.get_phase_at_time(time)
+        tt = time[i] - t1
         f = np.zeros(time.shape, dtype=time.dtype)
-
-        f[i] = scale * time[i] ** self.b * np.exp(self.c * time[i]) * np.cos(2 * np.pi * freq * time[i] + p)
-
-        is_spcd = False
-        #resp = f
-        if self.Type == 'VELO' and is_spcd:
-            f[0] = self.us0
-        if self.Type == 'ACCE' and is_spcd:
-            f[0] = self.vs0
+        f[i] = scale * tt ** self.b * np.exp(self.c * tt) * np.cos(
+            2 * np.pi * self.frequency * tt + phase)
         return f
 
     def get_loads(self) -> list:
@@ -1697,21 +1773,21 @@ class TLOAD2(DynamicLoad):
         _cross_reference_excite_id(self, model, msg)
         if isinstance(self.delay, integer_types) and self.delay > 0:
             self.delay_ref = model.DELAY(self.delay_id, msg=msg)
-        if isinstance(self.phase, integer_types) and self.phase > 0:
-            self.dphase_ref = model.DPHASE(self.phase, msg=msg)
-        # TODO: excite_id
+        # P is a real phase angle (degrees) on NX; it is never a DPHASE id
 
-    def safe_cross_reference(self, model: BDF, xref_errors, debug=True):
+    def safe_cross_reference(self, model: BDF, xref_errors, debug=True) -> None:
+        """Cross links the card; missing references go to xref_errors"""
         msg = f', which is required by TLOAD2 sid={self.sid}'
-        _cross_reference_excite_id(self, model, msg)
+        _cross_reference_excite_id(self, model, msg, xref_errors=xref_errors)
         if isinstance(self.delay, integer_types) and self.delay > 0:
-            self.delay_ref = model.DELAY(self.delay_id, msg=msg)
-        # TODO: excite_id
+            self.delay_ref = _safe_get(model, model.DELAY, self.delay, self.sid,
+                                       xref_errors, 'delay', msg)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
         self.delay = self.delay_id
         self.delay_ref = None
+        self.dphase_ref = None
 
     @property
     def delay_id(self) -> int | float:
@@ -1721,17 +1797,9 @@ class TLOAD2(DynamicLoad):
             return 0
         return self.delay
 
-    @property
-    def dphase_id(self) -> int | float:
-        if self.dphase_ref is not None:
-            return self.dphase_ref.sid
-        elif self.phase == 0 or self.phase is None:
-            return 0
-        return self.phase
-
     def raw_fields(self) -> list:
         list_fields = ['TLOAD2', self.sid, self.excite_id, self.delay_id, self.Type,
-                       self.T1, self.T2, self.frequency, self.dphase_id, self.c, self.b,
+                       self.T1, self.T2, self.frequency, self.phase, self.c, self.b,
                        self.us0, self.vs0]
         return list_fields
 
@@ -1765,3 +1833,79 @@ def update_loadtype(load_type: int | str) -> str:
     elif load_type in [3, 'A', 'AC', 'ACC', 'ACCE']:
         load_type = 'ACCE'
     return load_type
+
+
+def _safe_get(model: BDF, func, idi: int, ref_id: int,
+              xref_errors: dict[str, list], word: str, msg: str):
+    """
+    Safe version of a ``model.TableD``/``model.DELAY``-style getter
+
+    Returns None and appends ``(ref_id, idi)`` to ``xref_errors[word]``
+    (and logs a warning) if ``idi`` is not found.
+    """
+    try:
+        return func(idi, msg=msg)
+    except KeyError:
+        xref_errors.setdefault(word, []).append((ref_id, idi))
+        model.log.warning(f'could not find {word}={idi}{msg}')
+    return None
+
+
+def _dof_card_scalar(card, value: int | float | None,
+                     value_ref, attr: str, word: str) -> float:
+    """
+    Gets a single tau (DELAY) or theta (DPHASE, degrees) value for an
+    RLOADi/TLOADi/ACSRCE card
+
+    Parameters
+    ----------
+    card : RLOAD1 / RLOAD2 / TLOAD1 / TLOAD2 / ACSRCE
+        the dynamic load card (used for error messages)
+    value : int / float / None
+        the DELAY/DPHASE field
+        float : the value for all DOFs of EXCITEID
+        0 / 0.0 / None : 0.0
+        int > 0 : DELAY/DPHASE id (must be cross-referenced)
+    value_ref : DELAY / DPHASE / None
+        the cross-referenced card
+    attr : str
+        'delays' (DELAY) or 'phase_leads' (DPHASE)
+    word : str
+        'DELAY' or 'DPHASE'
+
+    Returns
+    -------
+    value : float
+        tau (time units) or theta (degrees; not converted)
+
+    Raises
+    ------
+    NotImplementedError
+        if the DELAY/DPHASE card has more than one unique value
+
+    Notes
+    -----
+    NX applies DELAY/DPHASE card values per DOF of the EXCITEID set; DOFs
+    of EXCITEID that are not listed on the card get 0.0.  The load helpers
+    here return one load history per card (not per DOF), so a card with
+    several distinct values raises a NotImplementedError.  A card with a
+    single unique value is applied to all DOFs (TODO: unlisted EXCITEID
+    DOFs should get 0.0; this is not checked).
+    """
+    if value is None:
+        return 0.0
+    if isinstance(value, float_types):
+        return float(value)
+    if value == 0:
+        return 0.0
+    if value_ref is None:
+        raise RuntimeError(f'{card.type} sid={card.sid}: {word}={value} is not '
+                           'cross-referenced; call model.cross_reference()')
+    values = np.unique(np.asarray(getattr(value_ref, attr), dtype='float64'))
+    if len(values) != 1:
+        raise NotImplementedError(
+            f'{card.type} sid={card.sid}: {word}={value} has per-DOF values '
+            f'{values.tolist()}; per-DOF {word} is not supported by '
+            f'{card.type}.get_load_at_*; use a real {word} value or split the '
+            f'EXCITEID set')
+    return float(values[0])

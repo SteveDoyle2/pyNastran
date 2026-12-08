@@ -183,6 +183,7 @@ def validate_bdf(model: BDF) -> None:
     _validate_dict(model, model.nlpcis)
     _validate_dict(model, model.nlparms)
     _validate_dict(model, model.rotors)
+    _validate_dict(model, model.rotorgs)
     _validate_dict(model, model.tsteps)
     _validate_dict(model, model.tstepnls)
     _validate_dict_list(model, model.transfer_functions)

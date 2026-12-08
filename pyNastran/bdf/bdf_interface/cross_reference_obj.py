@@ -787,6 +787,12 @@ class CrossReference:
             except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
                 self._store_xref_error(error, dphase)
 
+        for unused_key, delay in model.delays.items():
+            try:
+                delay.cross_reference(model)
+            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
+                self._store_xref_error(error, delay)
+
     def safe_cross_reference_loads(self) -> None:
         """
         Links the loads to nodes, coordinate systems, and other loads.
@@ -820,6 +826,9 @@ class CrossReference:
 
         for unused_key, dphase in model.dphases.items():
             dphase.safe_cross_reference(model, xref_errors)
+
+        for unused_key, delay in model.delays.items():
+            delay.safe_cross_reference(model, xref_errors)
 
         for unused_key, tic in model.tics.items():
             tic.safe_cross_reference(model, xref_errors)

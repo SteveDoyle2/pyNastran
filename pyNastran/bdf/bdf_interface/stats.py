@@ -27,7 +27,7 @@ def get_stats_groups():
         # dynamic cards
         'dareas', 'delays', 'dphases', 'nlparms', 'nlpcis',
         'tsteps', 'tstepnls',
-        'rotors',
+        'rotors', 'rotorgs',
 
         # direct matrix input - DMIG - dict
         'dmi', 'dmig', 'dmij', 'dmiji', 'dmik', 'dmiax',

@@ -349,7 +349,8 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'mfluids': ['MFLUID'],
     'elists': ['ELIST'],
     'delays': ['DELAY'],
-    'rotors': ['ROTORG', 'ROTORD'],
+    'rotors': ['ROTORD'],
+    'rotorgs': ['ROTORG'],
 
     'frequencies': ['FREQ', 'FREQ1', 'FREQ2', 'FREQ3', 'FREQ4', 'FREQ5'],
 
@@ -1043,8 +1044,10 @@ class BDFAttributes:
         #: stores DELAY
         self.delays: dict[int, DELAY] = {}
 
-        #: stores ROTORD, ROTORG
-        self.rotors: dict[int, ROTORD | ROTORG] = {}
+        #: stores ROTORD
+        self.rotors: dict[int, ROTORD] = {}
+        #: stores ROTORG (RSETID is a separate id space from the ROTORD SID)
+        self.rotorgs: dict[int, ROTORG] = {}
 
         self.acplnw: dict[int, ACPLNW] = {}
         self.amlreg: dict[int, AMLREG] = {}

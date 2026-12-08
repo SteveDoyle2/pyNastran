@@ -786,7 +786,7 @@ class Writer:
         model = self.model
         is_dynamic = (model.dareas or model.dphases or model.nlparms or model.frequencies or
                       model.methods or model.cMethods or model.tsteps or model.tstepnls or
-                      model.transfer_functions or model.delays or model.rotors or model.tics or
+                      model.transfer_functions or model.delays or model.rotors or model.rotorgs or model.tics or
                       model.nlpcis or model.acmodl is not None or
                       model.nolins or model.rcrosses or model.mfluids or model.elists or
                       model.acplnw or model.amlreg or model.micpnt)
@@ -815,6 +815,8 @@ class Writer:
                 bdf_file.write(freq.write_card(size, is_double))
         for (unused_id, delay) in sorteddict(model.delays, sort_cards):
             bdf_file.write(delay.write_card(size, is_double))
+        for (unused_id, rotor) in sorteddict(model.rotorgs, sort_cards):
+            bdf_file.write(rotor.write_card(size, is_double))
         for (unused_id, rotor) in sorteddict(model.rotors, sort_cards):
             bdf_file.write(rotor.write_card(size, is_double))
         for (unused_id, tic) in sorteddict(model.tics, sort_cards):
@@ -1613,7 +1615,7 @@ class Writer:
         model = self.model
         is_dynamic = (model.dareas or model.dphases or model.nlparms or model.frequencies or
                       model.methods or model.cMethods or model.tsteps or model.tstepnls or
-                      model.transfer_functions or model.delays or model.rotors or model.tics or
+                      model.transfer_functions or model.delays or model.rotors or model.rotorgs or model.tics or
                       model.nlpcis or model.nolins or model.rcrosses or model.mfluids or
                       model.elists)
         if is_dynamic:
@@ -1630,6 +1632,7 @@ class Writer:
         write_bdfs_dict_list(bdf_files, model.frequencies, size, is_double, is_long_ids)
 
         write_bdfs_dict(bdf_files, model.delays, size, is_double, is_long_ids)
+        write_bdfs_dict(bdf_files, model.rotorgs, size, is_double, is_long_ids)
         write_bdfs_dict(bdf_files, model.rotors, size, is_double, is_long_ids)
         write_bdfs_dict(bdf_files, model.tics, size, is_double, is_long_ids)
 

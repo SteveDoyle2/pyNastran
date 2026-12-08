@@ -39,7 +39,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double, double_or_blank,
     string_or_blank, blank, fields, components_or_blank,
-    integer_string_or_blank, integer_or_double, #parse_components,
+    integer_string_or_blank, integer_double_or_blank, #parse_components,
     modal_components_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double
@@ -200,7 +200,7 @@ class DELAY(BaseCard):
     def get_delay_at_freq(self, freq):
         return self.nodes, self.components, self.delays
 
-    def cross_reference(self, model: BDF, xref_errors):
+    def cross_reference(self, model: BDF) -> None:
         """
         Cross links the card so referenced cards can be extracted directly
 
@@ -210,8 +210,12 @@ class DELAY(BaseCard):
             the BDF object
 
         """
-        msg = ', which is required by DELAY sid=%s' % self.sid
-        self.nodes_ref = model.Node(self.node_ids, msg=msg)
+        msg = f', which is required by DELAY sid={self.sid}'
+        self.nodes_ref = model.Nodes(self.node_ids, msg=msg)
+
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        """Cross links the card (same as cross_reference; matches DPHASE)"""
+        return self.cross_reference(model)
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -231,11 +235,14 @@ class DELAY(BaseCard):
         return self.nodes[1]
 
     @property
-    def node_ids(self):
-        node_ids = [self.node_id1]
-        if len(self.components) == 2:
-            node_ids.append(self.node_id2)
-        return node_ids
+    def node_ids(self) -> list[int]:
+        """
+        Gets all the node ids (DELAYs with the same SID are merged, so
+        there may be more than 2)
+        """
+        if self.nodes_ref is None:
+            return list(self.nodes)
+        return [node.nid for node in self.nodes_ref]
 
     def raw_fields(self):
         list_fields = ['DELAY', self.sid]
@@ -339,12 +346,13 @@ class DPHASE(BaseCard):
         """
         sid = integer(card, 1, 'sid')
         nodes = [integer(card, 2, 'node')]
-        components = [integer(card, 3, 'components')]
+        # blank component is allowed for SPOINTs/EPOINTs (same as DELAY)
+        components = [integer_or_blank(card, 3, 'components', 0)]
         phase_leads = [double_or_blank(card, 4, 'phase_lead')]
         assert components[0] in [0, 1, 2, 3, 4, 5, 6], components
         if card.field(5):
             nodes.append(integer(card, 5, 'node'))
-            components.append(integer(card, 6, 'components'))
+            components.append(integer_or_blank(card, 6, 'components', 0))
             phase_leads.append(double_or_blank(card, 7, 'phase_lead'))
             assert components[1] in [0, 1, 2, 3, 4, 5, 6], components
         return DPHASE(sid, nodes, components, phase_leads, comment=comment)
@@ -399,13 +407,14 @@ class DPHASE(BaseCard):
         return self.nodes[1]
 
     @property
-    def node_ids(self):
+    def node_ids(self) -> list[int]:
+        """
+        Gets all the node ids (DPHASEs with the same SID are merged, so
+        there may be more than 2)
+        """
         if self.nodes_ref is None:
-            return self.nodes
-        node_ids = [self.node_id1]
-        if len(self.components) == 2:
-            node_ids.append(self.node_id2)
-        return node_ids
+            return list(self.nodes)
+        return [node.nid for node in self.nodes_ref]
 
     def raw_fields(self):
         list_fields = ['DPHASE', self.sid]
@@ -489,7 +498,25 @@ class FREQ(BaseCard):
         freqs = fields(double, card, 'freq', i=2, j=len(card))
         return FREQ(sid, freqs, comment=comment)
 
-    def get_freqs(self):
+    def get_freqs(self) -> np.ndarray:
+        return self.freqs
+
+    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+        """
+        Gets the excitation frequencies
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray; default=None
+            unused; for consistency with FREQ3/FREQ4/FREQ5, which require
+            the natural frequencies
+
+        Returns
+        -------
+        freqs : (nfreq, ) float ndarray
+            the frequencies
+
+        """
         return self.freqs
 
     def add_frequencies(self, freqs):
@@ -515,6 +542,7 @@ class FREQ(BaseCard):
         .. seealso:: :func:`addFrequencies`
 
         """
+        assert freq.type in {'FREQ', 'FREQ1', 'FREQ2'}, f'cannot merge a {freq.type} into a FREQ'
         self.add_frequencies(freq.freqs)
 
     def raw_fields(self):
@@ -623,6 +651,24 @@ class FREQ1(BaseCard):
         assert len(card) <= 5, f'len(FREQ card) = {len(card):d}\ncard={card}'
         return FREQ1(sid, f1, df, ndf, comment=comment)
 
+    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+        """
+        Gets the excitation frequencies
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray; default=None
+            unused; for consistency with FREQ3/FREQ4/FREQ5, which require
+            the natural frequencies
+
+        Returns
+        -------
+        freqs : (nfreq, ) float ndarray
+            the frequencies
+
+        """
+        return self.freqs
+
     def raw_fields(self):
         list_fields = ['FREQ1', self.sid, self.f1, self.df, self.ndf]
         return list_fields
@@ -713,6 +759,24 @@ class FREQ2(BaseCard):
         return FREQ2(sid, f1, f2, nf, comment=comment)
         #return FREQ(sid, freqs, comment=comment)
 
+    def get_frequencies(self, natural_freq: np.ndarray | None=None) -> np.ndarray:
+        """
+        Gets the excitation frequencies
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray; default=None
+            unused; for consistency with FREQ3/FREQ4/FREQ5, which require
+            the natural frequencies
+
+        Returns
+        -------
+        freqs : (nfreq, ) float ndarray
+            the frequencies
+
+        """
+        return self.freqs
+
     def raw_fields(self):
         list_fields = ['FREQ2', self.sid, self.f1, self.f2, self.nf]
         return list_fields
@@ -723,7 +787,7 @@ class FREQ2(BaseCard):
             return self.comment + print_card_8(card)
         return self.comment + print_card_16(card)
 
-class FREQ3(FREQ):
+class FREQ3(BaseCard):
     """
     +-------+-----+------+-------+--------+-----+---------+
     |   1   |  2  |   3  |   4   |    5   |  6  |    7    |
@@ -764,6 +828,7 @@ class FREQ3(FREQ):
             a comment for the card
 
         """
+        BaseCard.__init__(self)
         if comment:
             self.comment = comment
         if f2 is None:
@@ -855,7 +920,7 @@ class FREQ3(FREQ):
         return self.comment + print_card_16(card)
 
 
-class FREQ4(FREQ):
+class FREQ4(BaseCard):
     """
     Defines a set of frequencies used in the solution of modal frequency
     response problems by specifying the amount of 'spread' around each natural
@@ -897,6 +962,7 @@ class FREQ4(FREQ):
             a comment for the card
 
         """
+        BaseCard.__init__(self)
         if comment:
             self.comment = comment
         self.sid = sid
@@ -927,20 +993,40 @@ class FREQ4(FREQ):
         return FREQ4(sid, f1=f1, f2=f2, fspread=fspread, nfm=nfm, comment=comment)
 
     def get_frequencies(self, natural_freq: np.ndarray) -> np.ndarray:
-        # 21 equally spaced bands for each mode
+        """
+        Gets the excitation frequencies
+
+        Parameters
+        ----------
+        natural_freq : np.ndarray
+            the natural frequencies (cycles/time)
+
+        Returns
+        -------
+        frequencies : np.ndarray
+            the sorted, unique excitation frequencies in [F1, F2];
+            empty if no excitation frequency is in range
+
+        Notes
+        -----
+        Per the NX QRG (remark 4), the *excitation* frequencies are
+        filtered to [F1, F2], not the natural frequencies, so a mode
+        outside the range may still contribute.
+        If NFM is even, NFM+1 is used.
+
+        """
         num = self.nfm
-        f1 = self.f1
-        f2 = self.f2
+        if num % 2 == 0:
+            num += 1
         fspread = self.fspread
-        frequencies_list = []
-        for natural_freqi in natural_freq:
-            if not(f1 <= natural_freqi <= f2):
-                continue
-            f1i = (1 - fspread) * natural_freqi
-            f2i = (1 + fspread) * natural_freqi
-            freqs = np.linspace(f1i, f2i, num=num)
-            frequencies_list.append(freqs)
-        return np.unique(np.hstack(frequencies_list))
+        natural_freq = np.asarray(natural_freq, dtype='float64').ravel()
+        if len(natural_freq) == 0:
+            return np.zeros(0, dtype='float64')
+        # (nmode, nfm)
+        spread = np.linspace(1.0 - fspread, 1.0 + fspread, num=num)
+        freqs = np.unique(natural_freq[:, np.newaxis] * spread[np.newaxis, :])
+        ifreq = (self.f1 <= freqs) & (freqs <= self.f2)
+        return freqs[ifreq]
 
     def raw_fields(self):
         list_fields = ['FREQ4', self.sid, self.f1, self.f2, self.fspread, self.nfm]
@@ -956,7 +1042,7 @@ class FREQ4(FREQ):
         return self.comment + print_card_16(card)
 
 
-class FREQ5(FREQ):
+class FREQ5(BaseCard):
     """
     Defines a set of frequencies used in the solution of modal
     frequency-response problems by specification of a frequency
@@ -1003,10 +1089,13 @@ class FREQ5(FREQ):
                   direct frequency response solutions.
 
         """
+        BaseCard.__init__(self)
         if comment:
             self.comment = comment
+        if f1 is None:
+            f1 = 0.0
         if f2 is None:
-            f2 = f1
+            f2 = 1e20
         self.sid = sid
         self.f1 = f1
         self.f2 = f2
@@ -1031,16 +1120,16 @@ class FREQ5(FREQ):
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
         sid = integer(card, 1, 'sid')
-        f1 = double(card, 2, 'f1')
-        f2 = double_or_blank(card, 3, 'f2', f1)
+        f1 = double_or_blank(card, 2, 'f1', 0.0)
+        f2 = double_or_blank(card, 3, 'f2', 1e20)
 
         i = 1
         fractions = []
         for ifield in range(4, len(card)):
-            fraction = double(card, ifield, f'FR%{i:d}')
+            fraction = double(card, ifield, f'FR{i:d}')
             fractions.append(fraction)
             i += 1
-        return FREQ5(sid, fractions, f1=f2, f2=f2, comment=comment)
+        return FREQ5(sid, fractions, f1=f1, f2=f2, comment=comment)
 
     def raw_fields(self):
         return ['FREQ5', self.sid, self.f1, self.f2] + list(self.fractions)
@@ -1075,14 +1164,15 @@ class NLPARM(BaseCard):
     def _init_from_empty(cls):
         nlparm_id = 1
         return NLPARM(nlparm_id, ninc=None, dt=0.0, kmethod='AUTO', kstep=5,
-                      max_iter=25, conv='PW', int_out='NO', eps_u=0.01,
-                      eps_p=0.01, eps_w=0.01, max_div=3, max_qn=None,
+                      max_iter=25, conv='PW', int_out='NO', eps_u=None,
+                      eps_p=None, eps_w=None, max_div=3, max_qn=None,
                       max_ls=4, fstress=0.2, ls_tol=0.5, max_bisect=5,
                       max_r=20., rtol_b=20.)
 
     def __init__(self, nlparm_id, ninc=None, dt=0.0, kmethod='AUTO', kstep=5,
                  max_iter=25, conv='PW', int_out='NO',
-                 eps_u=0.01, eps_p=0.01, eps_w=0.01, max_div=3, max_qn=None, max_ls=4,
+                 eps_u: float | None=None, eps_p: float | None=None,
+                 eps_w: float | None=None, max_div=3, max_qn=None, max_ls=4,
                  fstress=0.2, ls_tol=0.5, max_bisect=5, max_r=20., rtol_b=20., comment: str=''):
         """
         Creates an NLPARM card
@@ -1108,12 +1198,21 @@ class NLPARM(BaseCard):
             ???
         int_out : str; default='NO'
             ???
-        eps_u : float; default=0.01
-            ???
-        eps_p : float; default=0.01
-            ???
-        eps_w : float; default=0.01
-            ???
+        eps_u : float; default=None -> blank
+            error tolerance for the displacement (U) criterion
+        eps_p : float; default=None -> blank
+            error tolerance for the load (P) criterion
+        eps_w : float; default=None -> blank
+            error tolerance for the work (W) criterion
+
+        Notes
+        -----
+        EPSU/EPSP/EPSW are None (blank) by default because blank is not
+        the same as an explicit value:
+         - NX 2412: the defaults are 1e-3/1e-3/1e-7 (EPSU/EPSP/EPSW), but
+           if CONV, EPSU, EPSP, and EPSW are all blank (and NINC >= 10),
+           the PARAM,NLTOL tolerance tables are used instead
+         - MSC: the defaults are 0.01/0.01/0.01
         max_div : int; default=3
             ???
         max_qn; default=None -> varies
@@ -1181,9 +1280,9 @@ class NLPARM(BaseCard):
         assert self.int_out in ['YES', 'NO', 'ALL'], self.get_stats()
 
         # line 2
-        assert self.eps_p > 0.0, self.get_stats()
-        assert self.eps_u > 0.0 or self.eps_u < 0.0, self.get_stats()
-        assert self.eps_w > 0.0 or self.eps_w < 0.0, self.get_stats()
+        assert self.eps_p is None or self.eps_p > 0.0, self.get_stats()
+        assert self.eps_u is None or self.eps_u > 0.0 or self.eps_u < 0.0, self.get_stats()
+        assert self.eps_w is None or self.eps_w > 0.0 or self.eps_w < 0.0, self.get_stats()
         assert isinstance(self.max_div, int), self.get_stats()
         assert self.max_qn >= 0, self.get_stats()
         assert self.max_ls >= 0, self.get_stats()
@@ -1225,9 +1324,11 @@ class NLPARM(BaseCard):
         int_out = string_or_blank(card, 8, 'intOut', default='NO')
 
         # line 2
-        eps_u = double_or_blank(card, 9, 'eps_u', default=0.01)
-        eps_p = double_or_blank(card, 10, 'eps_p', default=0.01)
-        eps_w = double_or_blank(card, 11, 'eps_w', default=0.01)
+        # blank -> None; the defaults depend on the solver (and in NX on
+        # PARAM,NLTOL), so blank must round-trip as blank
+        eps_u = double_or_blank(card, 9, 'eps_u')
+        eps_p = double_or_blank(card, 10, 'eps_p')
+        eps_w = double_or_blank(card, 11, 'eps_w')
         max_div = integer_or_blank(card, 12, 'max_div', default=3)
 
         if kmethod == 'PFNT':
@@ -1318,9 +1419,12 @@ class NLPARM(BaseCard):
         max_iter = set_blank_if_default(self.max_iter, 25)
         conv = set_blank_if_default(self.conv, 'PW')
         int_out = set_blank_if_default(self.int_out, 'NO')
-        eps_u = set_blank_if_default(self.eps_u, 0.01)
-        eps_p = set_blank_if_default(self.eps_p, 0.01)
-        eps_w = set_blank_if_default(self.eps_w, 0.01)
+        # blank EPSU/EPSP/EPSW are None and explicit values are always written.
+        # In NX, PARAM,NLTOL tolerance tables are only used if CONV, EPSU,
+        # EPSP, and EPSW are all blank, so blank vs. explicit matters.
+        eps_u = self.eps_u
+        eps_p = self.eps_p
+        eps_w = self.eps_w
         max_div = set_blank_if_default(self.max_div, 3)
         max_qn = set_blank_if_default(self.max_qn, self.max_iter)
         max_ls = set_blank_if_default(self.max_ls, 4)
@@ -1607,8 +1711,8 @@ class ROTORD(BaseCard):
             else:
                 self.rspeeds_ref.append(rspeed)
 
-        for rforce in self.rforces:
-            self.rspeeds_ref.append(model.DLoads(rforce))
+        # RFORCE is a DLOAD/RLOADi/TLOADi id; it's not cross-referenced
+        # (model.DLoads doesn't exist and rspeeds_ref is for RSPEED)
         # ..todo ::  BRGSETi
         # ..todo :: RSETi
 
@@ -1660,7 +1764,8 @@ class ROTORD(BaseCard):
             j = irow * 8 + 17
             rid = integer_or_blank(card, j, 'rid_%i' % (irow + 1), irow + 1)
             rset = integer_or_blank(card, j+1, 'rset_%i' % (irow + 1))
-            rspeed = integer_or_double(card, j+2, 'rspeed_%i' % (irow + 1))
+            # RSPEED: real=relative speed; int=TABLEDi id; blank=1.0 (QRG)
+            rspeed = integer_double_or_blank(card, j+2, 'rspeed_%i' % (irow + 1), 1.0)
             rcord = integer_or_blank(card, j+3, 'rcord_%i' % (irow + 1), 0)
             w3 = double_or_blank(card, j+4, 'w3_%i' % (irow + 1), 0.)
             w4 = double_or_blank(card, j+5, 'w4_%i' % (irow + 1), 0.)
@@ -1705,6 +1810,34 @@ class ROTORD(BaseCard):
         if size == 8:
             return self.comment + print_card_8(card)
         return self.comment + print_card_16(card)
+
+
+def _expand_rotorg_row(row: list[int | str]) -> list[int]:
+    """
+    Expands a single ROTORG row
+
+    Parameters
+    ----------
+    row : list[int | str]
+        the non-blank fields of a row (e.g., [101, 'THRU', 190, 'BY', 5])
+
+    Returns
+    -------
+    nids : list[int]
+        the expanded grid ids (in order)
+
+    """
+    if 'THRU' not in row:
+        for nid in row:
+            assert isinstance(nid, integer_types), f'ROTORG: invalid row={row}'
+        return list(row)
+    nid1, thru, nid2 = row[:3]
+    assert thru == 'THRU', f'ROTORG: invalid row={row}'
+    nid_by = 1
+    if len(row) > 3:
+        assert len(row) == 5 and row[3] == 'BY', f'ROTORG: invalid row={row}'
+        nid_by = row[4]
+    return list(range(nid1, nid2 + 1, nid_by))
 
 
 class ROTORG(BaseCard):
@@ -1759,87 +1892,23 @@ class ROTORG(BaseCard):
             a comment for the card
         """
         sid = integer(card, 1, 'sid')
-        nid1 = integer(card, 2, 'nid1')
-        nid2 = integer_string_or_blank(card, 3, 'nid2')
-        if nid2 is None:
-            nids = [nid1]
-        elif nid2 == 'THRU':
-            nid_thru = integer(card, 4, 'nid_thru')
-            by_flag = string_or_blank(card, 5, 'BY')
-            if by_flag == 'BY':
-                nid_by = integer(card, 6, 'nid_by')
-                nids = [i for i in range(nid1, nid_thru+1, nid_by)]
-            else:
-                assert by_flag is None, by_flag
-                nids = [i for i in range(nid1, nid_thru+1)]
-        elif isinstance(nid2, int):
-            nids = [nid1, nid2]
-            nid = integer_or_blank(card, 4, 'nid3')
-            if nid:
-                nids.append(nid)
 
-            nid = integer_or_blank(card, 5, 'nid4')
-            if nid:
-                nids.append(nid)
-
-            nid = integer_or_blank(card, 6, 'nid5')
-            if nid:
-                nids.append(nid)
-
-            nid = integer_or_blank(card, 7, 'nid6')
-            if nid:
-                nids.append(nid)
-
-            nid = integer_or_blank(card, 8, 'nid7')
-            if nid:
-                nids.append(nid)
-        else:
-            raise NotImplementedError(nid2)
-
-        nfields = len(card) - 9
-        nrows = nfields // 8
-        if nfields % 8 > 0:
-            nrows += 1
-
-        for irow in range(nrows):
-            j = irow * 8 + 9
-            nid1 = integer(card, j, 'grid_%i' % (irow + 1))
-            nid2 = integer_string_or_blank(card, j+1, 'nid2')
-            if nid2 is None:
-                pass
-            elif nid2 == 'THRU':
-                nid_thru = integer(card, j+2, 'nid_thru')
-                by_flag = string_or_blank(card, j+3, 'BY')
-                if by_flag == 'BY':
-                    nid_by = integer(card, j+4, 'nid3')
-                    nids = [i for i in range(nid1, nid_thru+1, nid_by)]
-                else:
-                    assert by_flag is None, by_flag
-                    nids = [i for i in range(nid1, nid_thru+1)]
-
-            elif isinstance(nid2, int):
-                nid = integer_or_blank(card, j+2, 'nid3')
-                if nid:
-                    nids.append(nid)
-
-                nid = integer_or_blank(card, j+3, 'nid4')
-                if nid:
-                    nids.append(nid)
-
-                nid = integer_or_blank(card, j+4, 'nid5')
-                if nid:
-                    nids.append(nid)
-
-                nid = integer_or_blank(card, j+5, 'nid6')
-                if nid:
-                    nids.append(nid)
-
-                nid = integer_or_blank(card, j+6, 'nid7')
-                if nid:
-                    nids.append(nid)
-            else:
-                raise NotImplementedError(nid2)
-
+        # each row is expanded independently; a row is either a list of
+        # grids or "G1 THRU G2 [BY G3]" (row 1: fields 2-8; rows 2+: 8 fields)
+        nids = []
+        nfields = len(card)
+        istarts = [2] + list(range(9, max(nfields, 9), 8))
+        for irow, istart in enumerate(istarts):
+            iend = 9 if irow == 0 else istart + 8
+            row = []
+            for ifield in range(istart, min(iend, nfields)):
+                value = integer_string_or_blank(card, ifield, f'grid_{irow+1}_{ifield-istart+1}')
+                if value is not None:
+                    row.append(value)
+            if len(row) == 0:
+                continue
+            nids.extend(_expand_rotorg_row(row))
+        assert len(nids) > 0, f'ROTORG sid={sid} has no grids\ncard={card}'
         return ROTORG(sid, nids, comment=comment)
 
     def cross_reference(self, model: BDF) -> None:
@@ -2236,12 +2305,20 @@ class TSTEPNL(BaseCard):
     +---------+---------+--------+-------+--------+--------+-------+---------+------+
     |         |  ESPU   |  EPSP  |  EPSW | MAXDIV | MAXQN  | MAXLS | FSTRESS |      |
     +---------+---------+--------+-------+--------+--------+-------+---------+------+
-    |         | MAXBIS  | ADJUST | MSTEP |   RB   |  MAXR  | UTOL  | RTOLB   |      |
+    |         | MAXBIS  | ADJUST | MSTEP |   RB   |  MAXR  | UTOL  | RTOLB   | KDAMP|
     +---------+---------+--------+-------+--------+--------+-------+---------+------+
     |         | KUPDATE |        |       |        |        |       |         |      |
     +---------+---------+--------+-------+--------+--------+-------+---------+------+
 
     method = None for NX, but apparently TSTEP as well, which is not in the QRG
+
+    NX vs MSC gotchas:
+     - line 3, field 9 is KDAMP (YES/NO) in NX 2412, but MINITER (int) in MSC;
+       an integer is read as min_iter and a string as kdamp
+     - line 4, field 1 is KUPDATE (AUTO/FULL) in NX
+     - the RB/MAXR defaults are 0.75/16.0 in NX 2412, but 0.6/32.0 in
+       MSC 2005, so a blank RB/MAXR is stored as None (and written blank)
+       and an explicit value always round-trips
 
     """
     type = 'TSTEPNL'
@@ -2257,15 +2334,17 @@ class TSTEPNL(BaseCard):
         return TSTEPNL(sid, ndt, dt, no, method='ADAPT', kstep=None,
                        max_iter=10, conv='PW', eps_u=1.e-2, eps_p=1.e-3,
                        eps_w=1.e-6, max_div=2, max_qn=10, max_ls=2, fstress=0.2,
-                       max_bisect=5, adjust=5, mstep=None, rb=0.6, max_r=32.,
+                       max_bisect=5, adjust=5, mstep=None, rb=None, max_r=None,
                        utol=0.1, rtol_b=20., min_iter=None, comment='')
 
     def __init__(self, sid, ndt, dt, no, method='ADAPT', kstep=None,
                  max_iter=10, conv='PW', eps_u=1.e-2, eps_p=1.e-3,
                  eps_w=1.e-6, max_div=2, max_qn=10, max_ls=2,
                  fstress=0.2, max_bisect=5, adjust=5, mstep=None,
-                 rb=0.6, max_r=32., utol=0.1, rtol_b=20.,
-                 min_iter=None, comment=''):
+                 rb: float | None=None, max_r: float | None=None,
+                 utol=0.1, rtol_b=20.,
+                 min_iter=None, comment: str='',
+                 kdamp: str | None=None, kupdate: str | None=None):
         """
         Creates a TSTEPNL card
 
@@ -2310,18 +2389,25 @@ class TSTEPNL(BaseCard):
             ???
         mstep : int; default=None
             ???
-        rb : float; default=0.6
-            ???
-        max_r = float; default=32.
-            ???
+        rb : float; default=None
+            bounds for maintaining the same time step
+            None -> blank (NX 2412 default=0.75; MSC 2005 default=0.6)
+        max_r = float; default=None
+            max ratio of adjusted dt relative to DT
+            None -> blank (NX 2412 default=16.0; MSC 2005 default=32.0)
         utol = float; default=0.1
             ???
         rtol_b = float; default=20.
             ???
         min_iter : int; default=None
-            not listed in all QRGs
+            MSC only (line 3, field 9); not listed in all QRGs
         comment : str; default=''
             a comment for the card
+        kdamp : str; default=None -> 'NO'
+            NX only (line 3, field 9); include differential stiffness
+            in structural damping {YES, NO}
+        kupdate : str; default=None -> 'AUTO'
+            NX only (line 4, field 1); stiffness update method {AUTO, FULL}
 
         """
         BaseCard.__init__(self)
@@ -2355,6 +2441,8 @@ class TSTEPNL(BaseCard):
         self.utol = utol
         self.rtol_b = rtol_b
         self.min_iter = min_iter
+        self.kdamp = kdamp
+        self.kupdate = kupdate
         #assert self.ndt >= 3, self
         assert self.dt > 0.
         assert isinstance(self.method, str), f'method={self.method}; type={type(self.method)}'
@@ -2394,10 +2482,13 @@ class TSTEPNL(BaseCard):
         assert self.eps_p > 0.0, self.get_stats()
         assert self.eps_w > 0.0 or self.eps_u < 0, self.get_stats()
         assert self.fstress > 0.0, self.get_stats()
-        assert self.rb > 0.0, self.get_stats()
-        assert self.max_r > 0.0, self.get_stats()
+        assert self.rb is None or self.rb > 0.0, self.get_stats()
+        assert self.max_r is None or self.max_r > 0.0, self.get_stats()
         assert self.utol > 0.0, self.get_stats()
         assert self.rtol_b > 0.0, self.get_stats()
+        assert self.min_iter is None or self.kdamp is None, self.get_stats()
+        assert self.kdamp in {None, 'YES', 'NO'}, self.get_stats()
+        assert self.kupdate in {None, 'AUTO', 'FULL'}, self.get_stats()
 
 
 
@@ -2464,19 +2555,30 @@ class TSTEPNL(BaseCard):
         max_bisect = integer_or_blank(card, 17, 'maxBisect', 5)
         adjust = integer_or_blank(card, 18, 'adjust', 5)
         mstep = integer_or_blank(card, 19, 'mStep')
-        rb = double_or_blank(card, 20, 'rb', 0.6)
-        max_r = double_or_blank(card, 21, 'maxR', 32.)
+        # the defaults differ (NX 2412: rb=0.75, max_r=16.; MSC 2005: rb=0.6,
+        # max_r=32.), so blank is stored as None
+        rb = double_or_blank(card, 20, 'rb')
+        max_r = double_or_blank(card, 21, 'maxR')
         utol = double_or_blank(card, 22, 'uTol', 0.1)
         rtol_b = double_or_blank(card, 23, 'rTolB', 20.)
 
-        # not listed in all QRGs
-        min_iter = integer_or_blank(card, 24, 'minIter')
-        assert len(card) <= 25, f'len(TSTEPNL card) = {len(card):d}\ncard={card}'
+        # line 3, field 9: KDAMP (NX; YES/NO) or MINITER (MSC; integer)
+        min_iter = None
+        kdamp = None
+        min_iter_kdamp = integer_string_or_blank(card, 24, 'minIter/kdamp')
+        if isinstance(min_iter_kdamp, str):
+            kdamp = min_iter_kdamp
+        else:
+            min_iter = min_iter_kdamp
+
+        # line 4 (NX)
+        kupdate = string_or_blank(card, 25, 'kupdate')
+        assert len(card) <= 26, f'len(TSTEPNL card) = {len(card):d}\ncard={card}'
         return TSTEPNL(
             sid, ndt, dt, no, method, kstep, max_iter, conv,
             eps_u, eps_p, eps_w, max_div, max_qn, max_ls, fstress,
             max_bisect, adjust, mstep, rb, max_r, utol, rtol_b, min_iter,
-            comment=comment)
+            comment=comment, kdamp=kdamp, kupdate=kupdate)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -2559,12 +2661,14 @@ class TSTEPNL(BaseCard):
         #self.uTol = uTol
         #self.rTolB = rTolB
 
-    def raw_fields(self):
+    def raw_fields(self) -> list:
+        min_iter_kdamp = self.kdamp if self.min_iter is None else self.min_iter
         list_fields = ['TSTEPNL', self.sid, self.ndt, self.dt, self.no,
                        self.method, self.kstep, self.max_iter, self.conv, self.eps_u,
                        self.eps_p, self.eps_w, self.max_div, self.max_qn, self.max_ls,
                        self.fstress, None, self.max_bisect, self.adjust, self.mstep,
-                       self.rb, self.max_r, self.utol, self.rtol_b, self.min_iter]
+                       self.rb, self.max_r, self.utol, self.rtol_b, min_iter_kdamp,
+                       self.kupdate]
         return list_fields
 
     def repr_fields(self):
@@ -2594,15 +2698,17 @@ class TSTEPNL(BaseCard):
 
         max_bisect = set_blank_if_default(self.max_bisect, 5)
         adjust = set_blank_if_default(self.adjust, 5)
-        rb = set_blank_if_default(self.rb, 0.6)
-        max_r = set_blank_if_default(self.max_r, 32.)
+        # blank is None (NX/MSC defaults differ); explicit values are kept
+        rb = self.rb
+        max_r = self.max_r
         utol = set_blank_if_default(self.utol, 0.1)
         rtol_b = set_blank_if_default(self.rtol_b, 20.)
+        min_iter_kdamp = self.kdamp if self.min_iter is None else self.min_iter
 
         list_fields = ['TSTEPNL', self.sid, self.ndt, self.dt, no, method,
                        kstep, self.max_iter, conv, eps_u, eps_p, eps_w, max_div, max_qn,
                        max_ls, fstress, None, max_bisect, adjust, self.mstep, rb,
-                       max_r, utol, rtol_b, self.min_iter]
+                       max_r, utol, rtol_b, min_iter_kdamp, self.kupdate]
         return list_fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
@@ -2716,13 +2822,21 @@ class TIC(BaseCard):
         return TIC(sid, nid, comp, u0, v0, comment=comment)
 
     @property
-    def node_ids(self):
-        #return _node_ids(self, self.nodes, )
+    def node_ids(self) -> list[int]:
+        """
+        Gets the node ids (or mode numbers for component=-1)
+
+        Notes
+        -----
+        For IC(MODAL), component=-1 and G is a mode number, so the
+        corresponding nodes_ref entry is None.
+
+        """
         if self.nodes_ref is None:
             return self.nodes
         nodes = []
-        for node in self.nodes_ref:
-            nodes.append(node.nid)
+        for nid, node in zip(self.nodes, self.nodes_ref):
+            nodes.append(nid if node is None else node.nid)
         return nodes
 
     def add(self, tic):
@@ -2738,7 +2852,24 @@ class TIC(BaseCard):
         self.v0 += tic.v0
 
     def cross_reference(self, model: BDF) -> None:
-        self.nodes_ref = model.Nodes(self.nodes)
+        """
+        Cross links the card so referenced cards can be extracted directly
+
+        Parameters
+        ----------
+        model : BDF()
+            the BDF object
+
+        Notes
+        -----
+        component=-1 (IC(MODAL)) means G is a mode number, so it's skipped
+
+        """
+        msg = f', which is required by TIC sid={self.sid}'
+        nids = [nid for nid, comp in zip(self.nodes, self.components) if comp != -1]
+        nodes_ref = iter(model.Nodes(nids, msg=msg))
+        self.nodes_ref = [None if comp == -1 else next(nodes_ref)
+                          for comp in self.components]
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         return self.cross_reference(model)
