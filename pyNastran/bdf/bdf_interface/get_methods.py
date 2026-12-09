@@ -1068,6 +1068,8 @@ def _get_tag_no_model() -> str:  # pragma: no cover
     # print(frame.f_locals)
     # sys.exit(0)
 
+    # getouterframes reads source files: ~30 ms per call[3]
+    caller_name = frame.f_back.f_code.co_name
     # call_frame = inspect.getouterframes(frame, 2)[3]
     # from pyNastran.utils import object_stats
     # print(object_stats(call_frame))

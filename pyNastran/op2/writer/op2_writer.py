@@ -9,7 +9,7 @@ from cpylog import get_logger, SimpleLogger
 
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
-from pyNastran.op2.op2_interface.write_utils import _write_markers
+from pyNastran.op2.op2_interface.write_utils import TrashWriter, _write_markers
 #from pyNastran.op2.errors import FatalError
 from .case_writer import write_casecc
 from .geom1_writer import write_geom1
@@ -30,17 +30,6 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
-
-
-class TrashWriter:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def write(self, data):
-        pass
-
-    def close(self):
-        pass
 
 
 def apply_default_keys(op2_flags: dict[str, dict[str, bool]],

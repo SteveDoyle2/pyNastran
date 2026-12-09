@@ -1792,6 +1792,73 @@ class TestOP2Random(Tester):
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
+    def test_nx_random_cquad8_ctria6_corners(self):
+        """
+        NX 2412 SOL 111 RMS stress/strain of shells with corner output (BILIN).
+
+        Model: models/elements/modal_random_elements_nx.bdf (modes_elements.bdf with
+        geom.inc flattened and CQUAD8 60 / CTRIA6 61 given every midside grid, which NX
+        requires); two uncorrelated force PSDs. The CQUAD8/CTRIA6 von Mises tables (OES random,
+        num_wide 57: center + corners, 2 fibers each) once stored fiber 2's
+        oxx/oyy/txy in the fiber 1 row.
+
+        Tested:
+        - run_op2 round trip (read, F06 write, compare)
+        - RMS CQUAD8 60 / CTRIA6 61 stress (oxx, oyy, txy, ovm) and strain
+          (exx, eyy, exy), center + first corner, both fibers, vs the values NX
+          prints in modal_random_elements_nx.f06: rtol 1e-3 (the F06 prints 4
+          significant digits for stresses, 7 for strains)
+        - fiber 1 != fiber 2 in every CQUAD8/CTRIA6 RMS stress row (the old bug)
+        """
+        log = get_logger(level='warning')
+        folder = MODEL_PATH / 'elements'
+        bdf_filename = folder / 'modal_random_elements_nx.bdf'
+        op2_filename = folder / 'modal_random_elements_nx.op2'
+        model = read_bdf(bdf_filename, log=log)
+        assert model.elements[60].type == 'CQUAD8', model.elements[60]
+        assert model.elements[61].type == 'CTRIA6', model.elements[61]
+        op2, unused_is_passed = run_op2(
+            op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
+            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
+            exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
+            binary_debug=False, quiet=True, stop_on_failure=True,
+            dev=False, xref_safe=False, post=None, load_as_h5=False)
+
+        # rows [eid, nid]: center (0) fibers 1, 2, then the first corner fibers 1, 2
+        f06_rms = {
+            'cquad8_stress': ([[60, 0], [60, 0], [60, 4], [60, 4]], [
+                [47620., 40260., 33670., 73300.],
+                [47820., 40900., 32740., 72250.],
+                [84180., 45920., 23850., 83880.],
+                [83250., 52550., 21760., 82080.]]),
+            'ctria6_stress': ([[61, 0], [61, 0], [61, 6], [61, 6]], [
+                [8284., 30530., 14140., 36710.],
+                [9032., 31490., 15170., 38460.],
+                [5770., 17950., 22760., 44870.],
+                [8194., 15910., 17820., 37460.]]),
+            'cquad8_strain': ([[60, 0], [60, 0], [60, 4], [60, 4]], [
+                [1.197824e-03, 8.628375e-04, 3.065444e-03],
+                [1.197495e-03, 8.827583e-04, 2.980877e-03],
+                [2.395900e-03, 6.547618e-04, 2.171273e-03],
+                [2.290688e-03, 8.934772e-04, 1.980913e-03]]),
+            'ctria6_strain': ([[61, 0], [61, 0], [61, 6], [61, 6]], [
+                [5.117381e-05, 9.611786e-04, 1.287682e-03],
+                [3.597643e-05, 9.860527e-04, 1.381369e-03],
+                [3.970708e-04, 6.827562e-04, 2.072011e-03],
+                [4.581300e-04, 6.390641e-04, 1.622112e-03]]),
+        }
+        rms = op2.op2_results.rms
+        for name, (element_node, expected) in f06_rms.items():
+            result = next(iter(getattr(rms, name).values()))   # key: (1, 5, 1, 0, 0, '', '')
+            assert np.array_equal(result.element_node[:4], element_node), result.element_node[:4]
+            np.testing.assert_allclose(result.data[0, :4, :], expected, rtol=1e-3, err_msg=name)
+
+        for name in ('cquad8_stress', 'ctria6_stress'):
+            data = next(iter(getattr(rms, name).values())).data[0]
+            fiber1, fiber2 = data[0::2, :3], data[1::2, :3]
+            assert np.all(np.abs(fiber1 - fiber2).max(axis=1) > 0.), name
+
     def test_bdf_op2_other_01(self):
         """checks ofprand1.bdf which tests nonlinear elements"""
         log = get_logger(level='warning')

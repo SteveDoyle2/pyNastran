@@ -3,6 +3,7 @@ from typing import TextIO
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import BaseElement, get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.f06.f06_formatting import (
@@ -701,11 +702,8 @@ class RealEnergyArray(BaseElement):
                   new_result, date,
                   is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        import inspect
         from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -778,11 +776,8 @@ class RealEnergyArray(BaseElement):
 
     def _write_table_3(self, op2_file, op2_ascii, new_result,
                        itable, itime):
-        import inspect
         from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         #print('new_result=%s itable=%s' % (new_result, itable))
         if new_result and itable != -3:
