@@ -443,6 +443,39 @@ class TestWriteOp2Displacements(unittest.TestCase):
         assert disp.ntimes == 3
         assert self._write(disp) > 100
 
+    def test_eigenvector_modal_round_trip(self):
+        """RealEigenvectorArray.add_modal_case writes table_code=7 and reads back as eigenvectors.
+
+        Data: 2 GRID nodes, 3 modes, 6 DOF columns.
+        Tests: the OUGV1 default table_code (1) read back as displacements.
+        Tolerances: exact (float32 data, int modes).
+        """
+        node_gridtype = np.array([[10, 1], [20, 1]], dtype='int32')
+        modes = np.array([1, 2, 3], dtype='int32')
+        eigns = np.array([100., 400., 900.], dtype='float32')
+        cycles = np.sqrt(eigns) / (2 * np.pi)
+        data = np.random.rand(3, 2, 6).astype('float32')
+        eig = RealEigenvectorArray.add_modal_case(
+            'OUGV1', node_gridtype, data, isubcase=1,
+            modes=modes, eigenvalues=eigns, mode_cycles=cycles, is_msc=False)
+        assert eig.table_code == 7, eig.table_code
+
+        model = OP2(debug=None)
+        model.set_mode('nx')
+        model.eigenvectors[1] = eig
+        fd, out_file = tempfile.mkstemp(suffix='.op2')
+        os.close(fd)
+        try:
+            model.write_op2(out_file)
+            model2 = read_op2(out_file, debug=None)
+            assert len(model2.displacements) == 0
+            eig2 = model2.eigenvectors[1]
+            assert np.array_equal(eig2.modes, modes)
+            assert np.array_equal(eig2.node_gridtype, node_gridtype)
+            assert np.array_equal(eig2.data, data)
+        finally:
+            os.remove(out_file)
+
     def test_complex_displacement_freq(self):
         """ComplexDisplacementArray.add_freq_case + write_op2.
 

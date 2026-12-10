@@ -977,7 +977,8 @@ class RealTableArray(TableArray):
     def add_modal_case(cls, table_name, node_gridtype, data, isubcase,
                        modes, eigenvalues, mode_cycles,
                        is_sort1=True, is_random=False, is_msc=True,
-                       random_code=0, title='', subtitle='', label=''):
+                       table_code=7, random_code=0,
+                       title='', subtitle='', label=''):
 
         #elif self.analysis_code == 2:  # real eigenvalues
             ## mode number
@@ -993,7 +994,7 @@ class RealTableArray(TableArray):
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc, table_code=table_code)
         obj = set_modal_case(cls, is_sort1, isubcase, data_code,
                              set_real_table, (node_gridtype, data),
                              modes, eigenvalues, mode_cycles)
