@@ -366,7 +366,8 @@ SATK_STR_PARAMS1 = {
 STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'PRTMAXIM',
     b'POSTEXT', b'PRTMAXIM', b'AUTOSPC', b'OGEOM', b'PRGPST',
-    b'RESVEC', b'RESVINER', b'RVMASS', b'ALTRED', b'OGPS', b'OIBULK', b'OMACHPR',
+    b'RESVEC', b'RESVINER', b'RVMASS', b'RVMTV', b'ALTRED', b'OGPS', b'OIBULK',
+    b'OMACHPR',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',
@@ -750,6 +751,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'RADCONS': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Constraint Mode'], # Displacement Constraint Mode (OUG)
             b'RADEFFM': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Effective Inertia Mode'], # Displacement Effective Inertia Mode (OUG)
             b'RADEATC': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Equivalent Inertia Attachment mode'], # Displacement Equivalent Inertia Attachment mode (OUG)
+            # TODO: RADNATC (U3 USET + PARAM,RSATT,YES + PARAM,RSOPT,1 in NX 2412 SOL 103) is
+            #       skipped; it needs a RADNATC storage class like RADEATC
+            b'RADNATC': [self._table_passer, self._table_passer, 'Displacement Nodal Attachment Mode'],
 
             # broken - isat_launch_100hz.op2 - wrong numwide
             # ply strains (per NX DMAP: Q = ply strains)

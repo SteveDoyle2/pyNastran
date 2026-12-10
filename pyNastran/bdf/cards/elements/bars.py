@@ -722,12 +722,6 @@ class CBAR(LineElement):
             raise TypeError(msg)
         return j
 
-    def Length(self) -> float:
-        # TODO: consider w1a and w1b in the length formulation
-        L = np.linalg.norm(self.gb_ref.get_position() - self.ga_ref.get_position())
-        assert isinstance(L, float)
-        return L
-
     def Nsm(self) -> float:
         if self.pid_ref is None:
             msg = 'Element eid=%i has not been cross referenced.\n%s' % (self.eid, str(self))
@@ -754,8 +748,15 @@ class CBAR(LineElement):
             raise RuntimeError(msg)
         return (self.ga_ref.get_position() + self.gb_ref.get_position()) / 2.
 
+    def Length(self) -> float:
+        """Length between the offset ends (GA + WA, GB + WB), as Nastran uses it."""
+        p1, p2 = get_bar_end_points(self)
+        return float(np.linalg.norm(p2 - p1))
+
     def center_of_mass(self) -> np.ndarray:
-        return self.Centroid()
+        """Midpoint of the offset ends (Centroid is the midpoint of the grids)."""
+        p1, p2 = get_bar_end_points(self)
+        return (p1 + p2) / 2.
 
     def cross_reference(self, model: BDF) -> None:
         """
@@ -2079,7 +2080,9 @@ def get_bar_vector(model: BDF, elem: CBAR | CBEAM,
             n0 = g0_ref.get_position()
             v = n0 - xyz1
         else:
-            v = cd1_ref.transform_node_to_global(elem.x)
+            # X is in the GA CD frame (OFFT 'G..') or basic (OFFT 'B..');
+            # rotate_v_wa_wb transforms it (transforming here too rotated it twice)
+            v = np.asarray(elem.x, dtype='float64')
 
     else:
         msg = ', which is required by %s=%s' % (elem.type, elem.eid)
@@ -2094,9 +2097,9 @@ def get_bar_vector(model: BDF, elem: CBAR | CBEAM,
             n0 = g0_ref.get_position()
             v = n0 - xyz1
         else:
-            v = cd1_ref.transform_node_to_global(elem.x)
-            cd1_ref = model.Coord(cd1)
-            cd2_ref = model.Coord(cd2)
+            # X is in the GA CD frame (OFFT 'G..') or basic (OFFT 'B..');
+            # rotate_v_wa_wb transforms it (transforming here too rotated it twice)
+            v = np.asarray(elem.x, dtype='float64')
     return v, cd1, cd1_ref, cd2, cd2_ref
 
 
@@ -2177,7 +2180,10 @@ def rotate_v_wa_wb(model: BDF, elem: CBAR | CBEAM,
     offt_vector, offt_end_a, offt_end_b = elem.offt
 
     # rotate v
-    if offt_vector == 'G':
+    if elem.g0:
+        # GA -> G0 is already in the basic frame
+        pass
+    elif offt_vector == 'G':
         # end A
         # global - cid != 0
         if cd1 != 0:
@@ -2334,6 +2340,46 @@ def get_bar_yz_transform(v: np.ndarray, ihat: np.ndarray,
               ' v=%s i=%s n%s=%s n%s=%s' % (
                   eid, Li, np.linalg.norm(yhat), np.linalg.norm(zhat), v, i, nid1, xyz1, nid2, xyz2))
     return yhat, zhat
+
+
+
+def get_bar_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the basic xyz of the ends of a cross-referenced CBAR/CBEAM,
+    including the WA/WB offsets.
+
+    Returns
+    -------
+    p1, p2 : (3, ) float ndarray
+        GA + WA and GB + WB in the basic frame
+
+    Notes
+    -----
+    Nastran's element length (and so the mass, (rho A + nsm) L, and the mass
+    location) is between the offset ends; NX 2412 GRDPNT matches this.
+    The OFFT flag (and the grid CD frames) are respected through
+    :func:`rotate_v_wa_wb`; zero offsets and OFFT='GGG' on CD=0 grids skip the
+    orientation vector. An OFFT that cannot be transformed (e.g., the integer
+    form) uses the offsets as given (basic).
+    """
+    node1, node2 = elem.nodes_ref
+    xyz1 = node1.get_position()
+    xyz2 = node2.get_position()
+    wa = np.zeros(3) if elem.wa is None else np.asarray(elem.wa, dtype='float64')
+    wb = np.zeros(3) if elem.wb is None else np.asarray(elem.wb, dtype='float64')
+    if not (wa.any() or wb.any()):
+        return xyz1, xyz2
+    offt = elem.offt if isinstance(elem.offt, str) else None
+    if offt is None or (offt in ('GGG', 'BGG') and node1.Cd() == 0 and node2.Cd() == 0):
+        return xyz1 + wa, xyz2 + wb
+    i = xyz2 - xyz1
+    length = float(np.linalg.norm(i))
+    unused_v, wa_basic, wb_basic, unused_xform = rotate_v_wa_wb(
+        None, elem, xyz1, xyz2, node1, node2, i / length, i, elem.eid, length, None)
+    if wa_basic is None or wb_basic is None:
+        raise ValueError(f'{elem.type} eid={elem.eid}: cannot transform the offsets; '
+                         f'offt={elem.offt!r}')
+    return xyz1 + wa_basic, xyz2 + wb_basic
 
 
 def check_offt(element):

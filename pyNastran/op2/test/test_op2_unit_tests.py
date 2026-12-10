@@ -66,6 +66,9 @@ from pyNastran.op2.stress_reduction import (
     max_shear,
     von_mises_3d, principal_components_3d)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()
 OP2_TEST_PATH = (PKG_PATH / 'op2' / 'test' / 'examples').resolve()
@@ -399,7 +402,7 @@ class TestOP2Unit(Tester):
         str(weight)
 
     def test_cd_displacement(self):
-        log = get_logger(level='debug')
+        log = get_logger(level=LOG_LEVEL)
         data_code = {
             'device_code': 1,
             'analysis_code': 1,
@@ -677,7 +680,7 @@ class TestAutodeskOP2(Tester):
     def _test_op2_autodesk_1(self):
         """tests an Autodesk Nastran example"""
         op2_filename = OP2_TEST_PATH / 'autodesk' / 'aa8lzviq9.op2'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, write_f06=False,
             is_autodesk=True, log=log, stop_on_failure=True, binary_debug=True, quiet=True,
@@ -702,7 +705,7 @@ class TestAutodeskOP2(Tester):
     def test_op2_autodesk_2(self):
         """tests an Autodesk Nastran example"""
         op2_filename = MODEL_PATH / 'autodesk' / '9zk6b5uuo.op2'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, write_f06=False,
             log=log, stop_on_failure=True, binary_debug=True, quiet=True,
@@ -730,7 +733,7 @@ class TestAutodeskOP2(Tester):
     def test_op2_autodesk_3(self):
         """tests an Autodesk Nastran example"""
         op2_filename = MODEL_PATH / 'autodesk' / 'nonlinear_beam.op2'
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, write_f06=True,
             log=log, stop_on_failure=True, binary_debug=True, quiet=True,
@@ -769,7 +772,7 @@ class TestOptistructOP2(Tester):
         make_geom = True
         write_bdf = False
         write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #debug_file = 'solid_bending.debug.out'
         model = os.path.splitext(op2_filename)[0]
         debug_file = model + '.debug.out'
@@ -821,7 +824,7 @@ class TestOptistructOP2(Tester):
         make_geom = True
         write_bdf = False
         write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #debug_file = 'solid_bending.debug.out'
         model = os.path.splitext(op2_filename)[0]
         debug_file = model + '.debug.out'
@@ -839,7 +842,7 @@ class TestSATKOP2(Tester):
     """various OP2 tests"""
     def test_bdf_op2_satk_1(self):
         """checks pn_mwe_s-solution_1.dat, which tests dynamics matrices"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'satk' / 'pn_mwe_s-solution_1.dat'
         op2_filename = MODEL_PATH / 'satk' / 'pn_mwe_s-solution_1.op2'
 
@@ -854,7 +857,7 @@ class TestSATKOP2(Tester):
         # model.safe_cross_reference()
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -885,7 +888,7 @@ class TestSATKOP2(Tester):
         # model.safe_cross_reference()
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
             write_f06=True, write_op2=False,
@@ -901,7 +904,7 @@ class TestSATKOP2(Tester):
 
     def test_bdf_op2_satk_3(self):
         """checks pn_mwe_s-sol_111.dat, which tests PSD tables"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'cbush_psd_bug' / 'pn_mwe_s-sol_111.dat'
         op2_filename = MODEL_PATH / 'cbush_psd_bug' / 'pn_mwe_s-sol_111.op2'
         op2_filename2 = MODEL_PATH / 'cbush_psd_bug' / 'pn_mwe_s-rd_satk-rbe.op2'
@@ -918,7 +921,7 @@ class TestSATKOP2(Tester):
 
         save_load_deck(model, run_save_load=True, run_renumber=False, run_save_load_hdf5=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
             write_f06=True, write_op2=False,
@@ -1128,7 +1131,7 @@ class TestSATKOP2(Tester):
 class TestNX(Tester):
     def test_nx_grid_point_forces_64(self):
         """tests a 64-bit RealGridPointForcesArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx'
         op2_filename = folder / 'z402cdamp1_04.op2'
         bdf_filename = folder / 'z402cdamp1_04.bdf'
@@ -1141,7 +1144,7 @@ class TestNX(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_nx_rotor_1(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'rotor'
         op2_filename = folder / 'rotor049.op2'
         bdf_filename = folder / 'rotor049.dat'
@@ -1164,7 +1167,7 @@ class TestNX(Tester):
             campbell_data.plot()
 
     def test_nx_normalized_mass_density_1(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'
         op2_filename = folder / 's200tpgdsobj2e.op2'
         bdf_filename = folder / 's200tpgdsobj2e.dat'
@@ -1179,7 +1182,7 @@ class TestNX(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_nx_normalized_mass_density_2(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'
         op2_filename = folder / 's200tpgext1.op2'
         bdf_filename = folder / 's200tpgext1.dat'
@@ -1194,7 +1197,7 @@ class TestNX(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_op2_bwb_trim(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # log = SimpleLogger(level='debug')
         BWB_PATH = MODEL_PATH / 'bwb'
         op2_filename = BWB_PATH / 'bwb_saero_trim.op2'
@@ -1226,7 +1229,15 @@ class TestNX(Tester):
         model.write_f06(f06_filename)
 
     def test_nx_flutter(self):
-        log = get_logger(level='warning')
+        """reads/writes the wing_b1 flutter OP2 (geometry, F06, BDF round trip)
+
+        Notes
+        -----
+        The geometry has ~1000 near-duplicate CORD2x cards, so each one logs a
+        multi-line 'replacing coord' warning (~400 KB of output). Only errors
+        are logged here.
+        """
+        log = SimpleLogger(level='error')
         op2_filename = MODEL_PATH / 'aero' / 'flutter_bug' / 'wing_b1.op2'
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
@@ -1240,7 +1251,7 @@ class TestNX(Tester):
     def test_nx_glue_slide_distance(self):
         """test NX 2020 version"""
         # log = SimpleLogger(level='warning')
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         # log = SimpleLogger(level='debug')
         op2_filename = MODEL_PATH / 'nx' / 'glue' / 'n401gsh01.op2'
         # read_op2(op2_filename)
@@ -1257,7 +1268,7 @@ class TestNX(Tester):
 
     def test_nx_bolt(self):
         """test NX 2020 version"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
@@ -1275,7 +1286,7 @@ class TestNX(Tester):
         checks nx/contact_model.bdf, which tests
         initial/final contact separation distance
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'contact_model.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'contact_model.op2'
 
@@ -1291,7 +1302,7 @@ class TestNX(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1307,7 +1318,7 @@ class TestNX(Tester):
         checks nx/composite_solids/test.bdf, which tests
         centroidal CHEXA composite stress
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'composite_solids' / 'test.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'composite_solids' / 'test.op2'
 
@@ -1323,7 +1334,7 @@ class TestNX(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1336,7 +1347,7 @@ class TestNX(Tester):
 
     def test_nx_thermal_plastic_strain(self):
         """tests thermal and plastic quad4 strain"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'laminate' / 'laminate_elstrn_fiber_center.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'laminate' / 'laminate_elstrn_fiber_center.op2'
 
@@ -1352,7 +1363,7 @@ class TestNX(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1368,7 +1379,7 @@ class TestNX(Tester):
         checks nx/composite_solids/test_nx_corner.bdf, which tests
         corner CHEXA composite stress
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'composite_solids' / 'test_nx_corner.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'composite_solids' / 'test_nx_corner.op2'
 
@@ -1384,7 +1395,7 @@ class TestNX(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1397,7 +1408,7 @@ class TestNX(Tester):
 
     def test_nx_cplstn(self):
         """CPLSTN3, CPLSTN4, CPLSTN6, CPLSTN8"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'conedg01e.bdf'
         op2_filename = MODEL_PATH / 'other' / 'conedg01e.op2'
 
@@ -1412,7 +1423,7 @@ class TestNX(Tester):
         model.safe_cross_reference()
         save_load_deck(model, run_save_load=False, run_renumber=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         exclude_results = None  # ['*cplstn3*']
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False, write_hdf5=False,  # IS_H5PY
@@ -1427,7 +1438,7 @@ class TestNX(Tester):
 
     def test_nx_sol111_solid_stress(self):
         """OESVM1 for solids"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'sol111_solid_stress' / 'nx_sine.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'sol111_solid_stress' / 'nx_sine.op2'
 
@@ -1440,7 +1451,7 @@ class TestNX(Tester):
         #model = read_bdf(bdf_filename, debug=False, log=log, xref=True)
         #save_load_deck(model)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1454,7 +1465,7 @@ class TestNX(Tester):
     def test_nx_sol401_tstep1(self):
         """Test SOL401 simulation with a TSTEP1 card."""
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'sol401' / 'sol401_tstep1.dat'
         op2_filename = MODEL_PATH / 'nx' / 'sol401' / 'sol401_tstep1.op2'
 
@@ -1468,7 +1479,7 @@ class TestNX(Tester):
         model.safe_cross_reference()
         save_load_deck(model, run_save_load=False, run_renumber=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         exclude_results = None  # ['*cplstn3*']
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False, write_hdf5=False,  # IS_H5PY
@@ -1484,7 +1495,7 @@ class TestNX(Tester):
 
 class TestMSC(Tester):
     def test_cantilever_plate_nonlinear_msc_2021(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'bugs' / 'cantilevered_plate'
         op2_filename1 = folder / '3Delements' / 'non_linear' / 'cantilevered_plate_3d.op2'
         unused_op2, unused_is_passed = run_op2(
@@ -1497,7 +1508,7 @@ class TestMSC(Tester):
 
     def test_msc_pcompts(self):
         """per https://github.com/SteveDoyle2/pyNastran/issues/840"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'msc' / 'sol103_test_pcompg_2021.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
@@ -1508,7 +1519,7 @@ class TestMSC(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_msc_force_vector(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'msc' / 'force_vector'
         op2_filename = folder / 'nas102_ws21.op2'
         bdf_filename = folder / 'nas102_ws21.dat'
@@ -1523,7 +1534,7 @@ class TestMSC(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_msc_contact_stress(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'msc' / 'contact'
         op2_filename = folder / 'nsc01a_n.op2'
         bdf_filename = folder / 'nsc01a_n.dat'
@@ -1539,7 +1550,7 @@ class TestMSC(Tester):
 
     def test_msc_2014(self):
         """test MSC 2014 version"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename1 = MODEL_PATH / 'bugs' / 'msc_2014' / 'sdof_crod_2014.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
@@ -1554,7 +1565,7 @@ class TestMSC(Tester):
 
     def test_msc_cfast(self):
         """test MSC 126-CFAST"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'msc' / 'test_model_cfast.bdf'
         op2_filename = MODEL_PATH / 'msc' / 'test_model_cfast.op2'
         model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
@@ -1572,7 +1583,7 @@ class TestMSC(Tester):
 
     def test_msc_dscmcol(self):
         """test MSC 126 DSCMCOL-matrix sensitivites"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bugs' / 'msc_dscmcol' / 'goland_final_test.bdf'
         op2_filename = MODEL_PATH / 'bugs' / 'msc_dscmcol' / 'goland_final_test.op2'
         model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
@@ -1595,7 +1606,7 @@ class TestMSC(Tester):
          - op2_results.failure_indices.cquad4_composite_force[1]
 
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'msc' / 'failure_indices_strength_ratio' / 'TestStressTemp.bdf'
         op2_filename = MODEL_PATH / 'msc' / 'failure_indices_strength_ratio' / 'TestStressTemp.op2'
 
@@ -1610,7 +1621,7 @@ class TestMSC(Tester):
 
         save_load_deck(model, run_save_load=True)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False, write_hdf5=False,
                 is_mag_phase=False,
@@ -1626,7 +1637,7 @@ class TestMSC(Tester):
         checks msc/units_mass_spring_damper/units_mass_spring_damper.op2, which tests
          - UNITS table for MSC 2014
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'msc' / 'units_mass_spring_damper' / 'test_nx_corner.bdf'
         op2_filename = MODEL_PATH / 'msc' / 'units_mass_spring_damper' / 'units_mass_spring_damper.op2'
 
@@ -1641,7 +1652,7 @@ class TestMSC(Tester):
         # model.safe_cross_reference()
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
             write_f06=True, write_op2=False,
@@ -1666,7 +1677,7 @@ class TestMSC(Tester):
         checks msc/cbush_2021/cbush_test.op2, which tests
          - UNITS table for MSC 2021
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'msc' / 'cbush_2021' / 'cbush_test.bdf'
         op2_filename = MODEL_PATH / 'msc' / 'cbush_2021' / 'cbush_test.op2'
 
@@ -1681,7 +1692,7 @@ class TestMSC(Tester):
 
         save_load_deck(model, run_save_load=True)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1697,7 +1708,7 @@ class TestMSC(Tester):
         checks bugs/msc_RBE_tests/rigid_rbe2--v2020.op2, which tests
          - RBE2 alpha for MSC 2020
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bugs' / 'msc_RBE_tests' / 'rigid_rbe2.bdf'
         op2_filename = MODEL_PATH / 'bugs' / 'msc_RBE_tests' / 'rigid_rbe2--v2020.op2'
 
@@ -1727,7 +1738,7 @@ class TestMSC(Tester):
         checks bugs/msc_RBE_tests/rigid_rbe2--v2021.1.op2, which tests
          - RBE2 tref for MSC 2021
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bugs' / 'msc_RBE_tests' / 'rigid_rbe2.bdf'
         op2_filename = MODEL_PATH / 'bugs' / 'msc_RBE_tests' / 'rigid_rbe2--v2021.1.op2'
 
@@ -1742,7 +1753,7 @@ class TestMSC(Tester):
 
         save_load_deck(model, run_save_load=True)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -1755,7 +1766,7 @@ class TestMSC(Tester):
 
     def test_op2_nastran_2005r3b(self):
         """Nastran 2005r3 bug"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'modele_petite_zone'
         op2_filename = folder / 'modele_petite_zone.op2'
         f06_filename = folder / 'modele_petite_zone.test_op2.f06'
@@ -1767,7 +1778,7 @@ class TestMSC(Tester):
 class TestOP2Random(Tester):
 
     def test_nx_cbush_psd(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'bugs' / 'random_cbush_example'
         op2_filename = folder / 'cbush_example.op2'
         bdf_filename = folder / 'cbush_example.bdf'
@@ -1780,7 +1791,7 @@ class TestOP2Random(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_nx_cbeam_psd(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'bugs' / 'random_cbeam_example'
         op2_filename = folder / 'cbeam_example.op2'
         bdf_filename = folder / 'cbeam_example.bdf'
@@ -1810,7 +1821,7 @@ class TestOP2Random(Tester):
           significant digits for stresses, 7 for strains)
         - fiber 1 != fiber 2 in every CQUAD8/CTRIA6 RMS stress row (the old bug)
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'elements'
         bdf_filename = folder / 'modal_random_elements_nx.bdf'
         op2_filename = folder / 'modal_random_elements_nx.op2'
@@ -1861,7 +1872,7 @@ class TestOP2Random(Tester):
 
     def test_bdf_op2_other_01(self):
         """checks ofprand1.bdf which tests nonlinear elements"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.test_op2.f06'
         #op2_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.op2'
@@ -1898,7 +1909,7 @@ class TestOP2Random(Tester):
 
     def test_random_ctria3(self):
         """runs a random test"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'random'
         op2_filename = folder / 'random_test_bar_plus_tri.op2'
         f06_filename = folder / 'random_test_bar_plus_tri.test_op2.f06'
@@ -1963,7 +1974,7 @@ class TestOP2Random(Tester):
 
     def test_random_ctria3_oesrmx1(self):
         """runs a random test"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'random'
         op2_filename = folder / 'rms_tri_oesrmx1.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
@@ -1986,7 +1997,7 @@ class TestOP2Main(Tester):
 
     def test_generalized_tables(self):
         """tests that set_additional_generalized_tables_to_read overwrites the GEOM1S class"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'static_elements.op2'
         model = OP2Geom(log=log)
         model.read_op2(op2_filename=op2_filename, combine=True, build_dataframe=False,
@@ -2009,7 +2020,7 @@ class TestOP2Main(Tester):
 
     def test_ibulk(self):
         """this test will fail if IBULK talble doesn't work"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         unused_bdf_filename = os.path.abspath(
             PKG_PATH / 'op2' / 'test' / 'examples' / 'ibulk' / 'model1_sim1-solution_1.op2')
         f06_filename = os.path.abspath(
@@ -2030,7 +2041,7 @@ class TestOP2Main(Tester):
         CBAR; n=9
         CBEAM; n=1
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         dirname = MODEL_PATH / 'beam_modes'
         f06_filename = dirname / 'model1_sim1-solution_1.test_op2.f06'
         op2_filename_m1 = dirname / 'beam_modes_m1.op2'
@@ -2069,7 +2080,7 @@ class TestOP2Main(Tester):
         CBEAM stress/force in RASCONS/RASEATC/RAFCONS/RAFEATC used to fail
         (RASCONS was not a known OES table; no cbeam slots).
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'beam_modes' / 'beam_modes_rscon.op2'
         op2 = read_op2(op2_filename, debug=False, log=log)
         results = op2.op2_results
@@ -2098,7 +2109,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_01(self):
         """tests a large number of elements and results in SOL 101"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'static_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'static_elements.test_op2.f06'
         op2_filename = MODEL_PATH / 'elements' / 'static_elements.op2'
@@ -2138,7 +2149,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_02(self):
         """tests a large number of elements and results in SOL 103-modes"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'modes_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'modes_elements.test_op2.f06'
         csv_filename = MODEL_PATH / 'elements' / 'modes_elements.csv'
@@ -2164,7 +2175,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_03(self):
         """tests a large number of elements and results in SOL 108-freq"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'freq_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'freq_elements.test_op2.f06'
         csv_filename = MODEL_PATH / 'elements' / 'freq_elements.csv'
@@ -2222,7 +2233,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_04(self):
         """tests a large number of elements and results in SOL 108-freq"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'freq_elements2.bdf'
         csv_filename = MODEL_PATH / 'elements' / 'freq_elements2.csv'
         #f06_filename = MODEL_PATH / 'elements' / 'freq_elements2.test_op2.f06'
@@ -2272,7 +2283,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_05(self):
         """tests a large number of elements and results in SOL 106-loadstep"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'loadstep_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'loadstep_elements.test_op2.f06'
         csv_filename = MODEL_PATH / 'elements' / 'loadstep_elements.csv'
@@ -2298,7 +2309,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_elements_06(self):
         """tests a large number of elements and results in SOL 107-complex modes"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.bdf'
         #f06_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.test_op2.f06'
         #csv_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.csv'
@@ -2324,7 +2335,7 @@ class TestOP2Main(Tester):
 
     def _test_op2_shock_01(self):  # pragma: no cover
         """tests a large number of elements and results in SOL 103-shock analysis"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'shock' / 'shock_analysis.bdf'
         #f06_filename = MODEL_PATH / 'shock' / 'shock_analysis.test_op2.f06'
         csv_filename = MODEL_PATH / 'shock' / 'shock_analysis.csv'
@@ -2350,7 +2361,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_post_minus4(self):
         """tests a large number of elements and results in SOL 107-complex modes"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         unused_bdf_filename = MODEL_PATH / 'elements' / 'modes_elements_post4.op2'
         # f06_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.test_op2.f06'
         csv_filename = MODEL_PATH / 'elements' / 'modes_elements_post4.csv'
@@ -2382,7 +2393,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_thermal_01(self):
         """checks time_thermal_elements.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.bdf'
         #f06_filename = MODEL_PATH, 'elements' / 'modes_complex_elements.test_op2.f06'
         csv_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.csv'
@@ -2408,7 +2419,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_thermal_02(self):
         """checks hd15306.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'hd15306.bdf'
         csv_filename = MODEL_PATH / 'other' / 'hd15306.csv'
         op2_filename = MODEL_PATH / 'other' / 'hd15306.op2'
@@ -2434,7 +2445,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_thermal_03(self):
         """checks time_thermal_elements.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.bdf'
         csv_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.csv'
         op2_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.op2'
@@ -2457,7 +2468,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_thermal_04(self):
         """checks time_thermal_elements.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'thermal' / 'thermal_elements2.bdf'
         csv_filename = MODEL_PATH / 'thermal' / 'thermal_elements2.csv'
         op2_filename = MODEL_PATH / 'thermal' / 'thermal_elements2.op2'
@@ -2483,7 +2494,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_thermal_05(self):
         """checks htflw47.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'thermal' / 'htflw47.bdf'
         csv_filename = MODEL_PATH / 'thermal' / 'htflw47.csv'
         op2_filename = MODEL_PATH / 'thermal' / 'htflw47.op2'
@@ -2510,7 +2521,7 @@ class TestOP2Main(Tester):
 
     def test_cbar100(self):
         """tests a CBAR-100 model"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'unit' / 'bars' / 'pbarl_bar_100.bdf'
         op2_filename = MODEL_PATH / 'unit' / 'bars' / 'pbarl_bar_100.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2538,7 +2549,7 @@ class TestOP2Main(Tester):
          - ComplexSpringForceArray
          - ComplexDamperForceArray
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'ac10707a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ac10707a.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2562,7 +2573,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_03(self):
         """checks ac10901a.bdf, which is an acoustic problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'other' / 'ac10901a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ac10901a.op2'
         #unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2586,7 +2597,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_04(self):
         """checks v10111.bdf, which is a conical problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'other' / 'v10111.bdf'
         op2_filename = MODEL_PATH / 'other' / 'v10111.op2'
         #unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2610,7 +2621,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_05(self):
         """checks ar29sadl.bdf, which is an CBUSH1D problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'ar29sadl.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ar29sadl.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2637,7 +2648,7 @@ class TestOP2Main(Tester):
         checks randvar2.bdf, which is an CTRIAX problem
         CBEND - 2
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'randvar2.bdf'
         op2_filename = MODEL_PATH / 'other' / 'randvar2.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2661,7 +2672,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_07(self):
         """checks randvar2.bdf, which is an CTRIAX problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'v12902.bdf'
         op2_filename = MODEL_PATH / 'other' / 'v12902.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2685,7 +2696,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_08(self):
         """checks mne7a.bdf, which is an ??? problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'mne7a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'mne7a.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2713,7 +2724,7 @@ class TestOP2Main(Tester):
          - RealCShearForceArray
          - ComplexCBushForceArray
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'sdbush10.bdf'
         op2_filename = MODEL_PATH / 'other' / 'sdbush10.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2737,7 +2748,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_10(self):
         """checks v10112.bdf, which is an ??? problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'v10112.bdf'
         op2_filename = MODEL_PATH / 'other' / 'v10112.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2761,7 +2772,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_11(self):
         """checks cbus129.bdf, which is an transient real/oes/cbush problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'other' / 'cbus129.bdf'
         op2_filename = MODEL_PATH / 'other' / 'cbus129.op2'
         #unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2785,7 +2796,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_12(self):
         """checks api3.bdf, which is a ??? problem"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'api3.bdf'
         op2_filename = MODEL_PATH / 'other' / 'api3.op2'
         fem1, unused_fem2, diff_cards = self.run_bdf(
@@ -2820,7 +2831,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_13(self):
         """checks v10601s.bdf, which is a superelement complex cgap_force example"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'v10601s.bdf'
         op2_filename = MODEL_PATH / 'other' / 'v10601s.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2844,7 +2855,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_14(self):
         """checks sbuckl2a.bdf, which is a buckling elgenvalues example"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'sbuckl2a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'sbuckl2a.op2'
         #unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2868,7 +2879,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_15(self):
         """checks dbxdra2.bdf, which is an ComplexTriaxStressArray example"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'dbxdra2.bdf'
         op2_filename = MODEL_PATH / 'other' / 'dbxdra2.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2892,7 +2903,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_16(self):
         """checks phsflux4.bdf, which tests feedge"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'phsflux4.bdf'
         op2_filename = MODEL_PATH / 'other' / 'phsflux4.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2927,7 +2938,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_17(self):
         """checks cc508a.bdf, which tests feface, gmcurv, gmsurf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'cc508a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'cc508a.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2956,7 +2967,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_18(self):
         """checks see101nd.bdf, which tests superelement cards"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'see101nd.bdf'
         op2_filename = MODEL_PATH / 'other' / 'see101nd.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -2980,7 +2991,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_19(self):
         """checks see101ta.bdf, which tests superelement cards"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'see101ta.bdf'
         op2_filename = MODEL_PATH / 'other' / 'see101ta.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -3024,7 +3035,7 @@ class TestOP2Main(Tester):
         # save_load_deck(model, xref=False, run_renumber=False,
         #                run_op2_reader=False, run_op2_writer=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=True,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3052,7 +3063,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3080,7 +3091,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3093,7 +3104,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_23(self):
         """checks ehbus69.bdf, which tests RealBush1DStressArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'ehbus69.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ehbus69.op2'
 
@@ -3125,7 +3136,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_24(self):
         """checks tst1d3.bdf, which tests RealBar10NodesStrainArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'tst1d3.bdf'
         op2_filename = MODEL_PATH / 'other' / 'tst1d3.op2'
 
@@ -3142,7 +3153,7 @@ class TestOP2Main(Tester):
 
         save_load_deck(model, run_test_bdf=False, run_convert=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3155,7 +3166,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_25(self):
         """checks trncomp12.bdf, which tests FailureIndicesArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'trncomp12.bdf'
         op2_filename = MODEL_PATH / 'other' / 'trncomp12.op2'
 
@@ -3172,7 +3183,7 @@ class TestOP2Main(Tester):
 
         save_load_deck(model, run_renumber=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=True,
                 write_f06=False, write_op2=False,
                 is_mag_phase=False,
@@ -3185,7 +3196,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_26(self):
         """checks tr1091x.bdf, which tests RealBendForceArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'tr1091x.bdf'
         op2_filename = MODEL_PATH / 'other' / 'tr1091x.op2'
 
@@ -3209,7 +3220,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_renumber=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         exclude_results = '*cbend_stress'
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=False,
                 write_f06=True, write_op2=False,
@@ -3223,7 +3234,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_27(self):
         """checks ac10804.bdf, which tests ComplexPlateStressArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'ac10804.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ac10804.op2'
 
@@ -3246,7 +3257,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_renumber=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3259,7 +3270,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_28(self):
         """checks sdr11se_s2dc.bdf, which tests ComplexCBushStressArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'sdr11se_s2dclg.bdf'
         op2_filename = MODEL_PATH / 'other' / 'sdr11se_s2dclg.op2'
 
@@ -3275,7 +3286,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3288,7 +3299,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_30(self):
         """checks rot063akd2s_107.bdf, which tests CampbellDiagram"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'other' / 'rot063akd2s_107.bdf'
         op2_filename = MODEL_PATH / 'other' / 'rot063akd2s_107.op2'
 
@@ -3304,7 +3315,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=True,
                 is_mag_phase=False,
@@ -3317,7 +3328,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_31(self):
         """checks htrussx.bdf, which tests getting rid of the Panel"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'htrussx.bdf'
         op2_filename = MODEL_PATH / 'other' / 'htrussx.op2'
 
@@ -3333,7 +3344,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3346,7 +3357,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_32(self):
         """checks 1-elm--pcomp-mat2-pdistb.op2, which tests ComplexLayeredCompositeStressArray12"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / '1-elm--pcomp-mat2-pdistb.bdf'
         op2_filename = MODEL_PATH / 'other' / '1-elm--pcomp-mat2-pdistb.op2'
 
@@ -3362,7 +3373,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3375,7 +3386,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_33(self):
         """checks real_strain_energy_4"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'rs321h.bdf'
         op2_filename = MODEL_PATH / 'other' / 'rs321h.op2'
 
@@ -3391,7 +3402,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3404,7 +3415,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_34(self):
         """checks oes_weldp_msc_real_8"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'swelpt26.bdf'
         op2_filename = MODEL_PATH / 'other' / 'swelpt26.op2'
 
@@ -3420,7 +3431,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3433,7 +3444,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_35(self):
         """checks ??"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'tb5pfstt.bdf'
         op2_filename = MODEL_PATH / 'other' / 'tb5pfstt.op2'
 
@@ -3449,7 +3460,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3462,7 +3473,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_36(self):
         """ComplexStrainEnergyArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'ab4.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ab4.op2'
 
@@ -3478,7 +3489,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3491,7 +3502,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_37(self):
         """tests oes_weldp_msc_complex_15"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'r4_conn_exa.bdf'
         op2_filename = MODEL_PATH / 'other' / 'r4_conn_exa.op2'
 
@@ -3507,7 +3518,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3520,7 +3531,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_38(self):
         """tests oes_csolid_composite_real"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'dmg401ns.bdf'
         op2_filename = MODEL_PATH / 'other' / 'dmg401ns.op2'
 
@@ -3536,7 +3547,7 @@ class TestOP2Main(Tester):
 
         # save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3549,7 +3560,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_other_39(self):
         """tests oef_shells_composite_complex_9 OESRT"""
-        log = get_logger(level='info')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'extfib_fr1.bdf'
         op2_filename = MODEL_PATH / 'other' / 'extfib_fr1.op2'
 
@@ -3581,7 +3592,7 @@ class TestOP2Main(Tester):
         - ComplexLayeredCompositeStressArray12
         - ComplexLayeredCompositeStrainArray12
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'ranco07a.bdf'
         op2_filename = MODEL_PATH / 'other' / 'ranco07a.op2'
 
@@ -3622,7 +3633,7 @@ class TestOP2Main(Tester):
         - no.cquadr_stress
         - crm.cquadr_stress
         """
-        log = get_logger(level='debug')
+        log = get_logger(level=LOG_LEVEL)
         # bdf_filename = MODEL_PATH / 'other' / 'pmultrand.bdf'
         op2_filename = MODEL_PATH / 'other' / 'pmultrand.op2'
 
@@ -3655,7 +3666,7 @@ class TestOP2Main(Tester):
         checks d173.bdf, which tests MSC Nastran 64-bit without the
         op2.is_interlaced flag
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'msc' / '64_bit' / 'd173.bdf'
         op2_filename = MODEL_PATH / 'msc' / '64_bit' / 'd173.op2'
 
@@ -3670,7 +3681,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=False,
                 write_f06=True, write_op2=False,
                 is_mag_phase=False,
@@ -3685,7 +3696,7 @@ class TestOP2Main(Tester):
         """
         checks test_vba.bdf, which tests NX Nastran vibroacoustics
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'test_vba.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'test_vba' / 'test_vba.op2'
 
@@ -3700,7 +3711,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #log = get_logger(level='debug')
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=True,
                 write_f06=True, write_op2=True,
@@ -3717,7 +3728,7 @@ class TestOP2Main(Tester):
         extse04c
         EXTRN
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'superelements' / 'extse04c.bdf'
         op2_filename = MODEL_PATH / 'superelements' / 'extse04c.op2'
 
@@ -3733,7 +3744,7 @@ class TestOP2Main(Tester):
 
         #save_load_deck(model, run_save_load=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
                 write_f06=True, write_op2=True,
                 is_mag_phase=False,
@@ -3746,7 +3757,7 @@ class TestOP2Main(Tester):
 
     def test_set_results(self):
         """tests setting only a subset of results"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
         f06_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.test_op2.f06'
 
@@ -3771,7 +3782,7 @@ class TestOP2Main(Tester):
         os.remove(f06_filename)
 
     def test_op2_solid_bending_skip(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
         model = OP2(log=log)
         model.is_nx = False
@@ -3786,7 +3797,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_bending_01(self):
         # log = SimpleLogger(level='debug')
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'solid_bending'
         op2_filename = folder / 'solid_bending.op2'
         f06_filename = folder / 'solid_bending.test_op2.f06'
@@ -3836,7 +3847,7 @@ class TestOP2Main(Tester):
 
     @unittest.skipIf(not IS_H5PY, "No h5py")
     def test_op2_solid_bending_02(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
         op2 = OP2(debug=False, log=log, debug_file=None, mode=None)
         op2.load_as_h5 = True
@@ -3847,7 +3858,7 @@ class TestOP2Main(Tester):
         del op2
 
     def test_op2_solid_bending_02_geom(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #log = get_logger(level='warning')
         folder = MODEL_PATH / 'solid_bending'
         op2_filename = folder / 'solid_bending.op2'
@@ -3874,7 +3885,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01_geom(self):
         """tests reading op2 geometry"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'static_solid_shell_bar.op2'
         f06_filename = folder / 'static_solid_shell_bar.test_op2.f06'
@@ -3892,7 +3903,7 @@ class TestOP2Main(Tester):
 
     def test_op2_mode_solid_shell_bar_01_geom(self):
         """tests reading op2 geometry"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'mode_solid_shell_bar.op2'
         subcases = [1]
         op2, unused_is_passed = run_op2(
@@ -3909,7 +3920,7 @@ class TestOP2Main(Tester):
 
     def test_op2_buckling_solid_shell_bar_01_geom(self):
         """single subcase buckling"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'buckling_solid_shell_bar.op2'
         subcases = 1
@@ -3934,7 +3945,7 @@ class TestOP2Main(Tester):
 
     def test_op2_buckling_solid_shell_bar_02_geom(self):
         """multi subcase buckling"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'buckling2_solid_shell_bar.op2'
         unused_op2 = read_op2_geom(op2_filename, debug=False, log=log)
         subcases = 1
@@ -3983,7 +3994,7 @@ class TestOP2Main(Tester):
 
     def test_op2_transient_solid_shell_bar_01_geom(self):
         """transient test"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'transient_solid_shell_bar.op2'
         f06_filename = folder / 'transient_solid_shell_bar.test_op2.f06'
@@ -4006,7 +4017,7 @@ class TestOP2Main(Tester):
          - ComplexPlateForceArray
          - ComplexPlate2ForceArray (not enabled)
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'freq_solid_shell_bar.op2'
         f06_filename = folder / 'freq_solid_shell_bar.test_op2.f06'
@@ -4024,7 +4035,7 @@ class TestOP2Main(Tester):
 
     def test_op2_transfer_function_01(self):
         """tests the transfer function cards work"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'transfer_function'
         #bdf_filename = folder / 'actuator_tf_modeling.bdf'
         op2_filename = folder / 'actuator_tf_modeling.op2'
@@ -4062,7 +4073,7 @@ class TestOP2Main(Tester):
 
     def test_monpnt3(self):
         """creates the MONPNT3 table"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'aero' / 'monpnt3'
         op2_filename = folder / 'Monitor_Points_data_LINE5000000_10FREQs.op2'
         f06_filename = folder / 'Monitor_Points_data_LINE5000000_10FREQs.test_op2.f06'
@@ -4077,7 +4088,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01(self):
         """tests sol_101_elements/static_solid_shell_bar.op2"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'static_solid_shell_bar.op2'
         make_geom = False
@@ -4181,7 +4192,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01_straincurvature(self):
         """tests sol_101_elements/static_solid_shell_bar_straincurve.op2"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         # unused_bdf_filename = folder / 'static_solid_shell_bar_straincurve.bdf'
         op2_filename = folder / 'static_solid_shell_bar_straincurve.op2'
@@ -4232,7 +4243,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01_fiberdistance(self):
         """tests sol_101_elements/static_solid_shell_bar_fiberdist.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         #bdf_filename = folder / 'static_solid_shell_bar_fiberdist.bdf'
         op2_filename = folder / 'static_solid_shell_bar_fiberdist.op2'
@@ -4282,7 +4293,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01_straincurvature_shear(self):
         """tests sol_101_elements/static_solid_shell_bar_straincurve_shear.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         #bdf_filename = folder / 'static_solid_shell_bar_straincurve_shear.bdf'
         op2_filename = folder / 'static_solid_shell_bar_straincurve_shear.op2'
@@ -4331,7 +4342,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_01_fiberdistance_shear(self):
         """tests sol_101_elements/static_solid_shell_bar_fiberdist_shear.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         #bdf_filename = folder / 'static_solid_shell_bar_fiberdist_shear.bdf'
         op2_filename = folder / 'static_solid_shell_bar_fiberdist_shear.op2'
@@ -4380,7 +4391,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_mode(self):
         """tests sol_101_elements/mode_solid_shell_bar.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'mode_solid_shell_bar.op2'
         make_geom = False
@@ -4450,7 +4461,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_buckling(self):
         """tests sol_101_elements/buckling_solid_shell_bar.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'buckling_solid_shell_bar.op2'
         make_geom = False
@@ -4528,7 +4539,7 @@ class TestOP2Main(Tester):
 
     def test_op2_solid_shell_bar_freq(self):
         """tests sol_101_elements/freq_solid_shell_bar.op2"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'freq_solid_shell_bar.op2'
         make_geom = False
@@ -4630,7 +4641,7 @@ class TestOP2Main(Tester):
                        DYNAMICS, BGPDTS, EQEXINS, DIT,
                        OQG1, OUGV1, OGPFB1, OEF1X, OES1X1, OSTR1X, OPG1
         """
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'transient_solid_shell_bar.op2'
         make_geom = False
@@ -4736,7 +4747,7 @@ class TestOP2Main(Tester):
         make_geom = False
         write_bdf = False
         write_f06 = False
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'plate_py' / 'plate_py.op2'
 
         argv = ['test_op2', str(op2_filename), '-tgc', '--quiet', '--safe']
@@ -4760,7 +4771,7 @@ class TestOP2Main(Tester):
         make_geom = False
         write_bdf = False
         write_f06 = False
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         read_op2(op2_filename, log=log)
         build_pandas = False  # IS_TRANSIENT_PANDAS
         op2i, unused_is_passed = run_op2(
@@ -4801,7 +4812,7 @@ class TestOP2Main(Tester):
         #make_geom = False
         #write_bdf = False
         #write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf = BDF(log=log)
         bdf.read_bdf(bdf_filename)
 
@@ -4823,7 +4834,7 @@ class TestOP2Main(Tester):
         #make_geom = False
         #write_bdf = False
         #write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf = BDF(log=log)
         bdf._add_disabled_cards()
         bdf.read_bdf(bdf_filename, xref=False)
@@ -4859,7 +4870,7 @@ class TestOP2Main(Tester):
         make_geom = True
         write_bdf = True
         write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #debug_file = 'solid_bending.debug.out'
         model = os.path.splitext(op2_filename)[0]
         debug_file = model + '.debug.out'
@@ -4898,7 +4909,7 @@ class TestOP2Main(Tester):
         make_geom = True
         write_bdf = True
         write_f06 = True
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #debug_file = 'solid_bending.debug.out'
         model = os.path.splitext(op2_filename)[0]
         debug_file = model + '.debug.out'
@@ -4940,7 +4951,7 @@ class TestOP2Main(Tester):
 
     def test_op2_cgap_01(self):
         """checks cc188b.bdf"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'cc188b.bdf'
         op2_filename = MODEL_PATH / 'other' / 'cc188b.op2'
         unused_fem1, unused_fem2, diff_cards = self.run_bdf('', bdf_filename, log=log)
@@ -4963,7 +4974,7 @@ class TestOP2Main(Tester):
 
     def test_bdf_op2_cbush_nonlinear(self):
         """checks tr1091x.bdf, which tests RealBendForceArray"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = OP2_TEST_PATH / 'cbush_nonlinear' / 'cbush_106_large_disp.bdf'
         op2_filename = OP2_TEST_PATH / 'cbush_nonlinear' / 'cbush_106_large_disp.op2'
 
@@ -4978,7 +4989,7 @@ class TestOP2Main(Tester):
 
         save_load_deck(model, run_test_bdf=False)
 
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         run_op2(op2_filename, make_geom=True, write_bdf=True, read_bdf=True,
                 write_f06=True, write_op2=True,
                 is_mag_phase=False,
@@ -4992,7 +5003,7 @@ class TestOP2Main(Tester):
     @unittest.expectedFailure
     def test_set_times_01(self):
         """specify the modes to extract"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = OP2(debug=False, log=log, debug_file=None, mode='msc')
 
         # subcase : times
@@ -5027,7 +5038,7 @@ class TestOP2Main(Tester):
          - every attribute of every trim object round-trips
          - (symxy, symxz) match the AEROS card: bwb (0, 1); nastranAero (-1, 0)
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         trim_names = ['aero_pressure', 'aero_force', 'variables',
                       'control_surface_position_hinge_moment', 'derivatives',
                       'hinge_moment_derivatives']
@@ -5078,7 +5089,7 @@ class TestOP2Main(Tester):
 
     def test_aero_cpmopt(self):
         """test optimization with multiple GEOM1 tables and multiple CSTM tables"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'aero'
         op2_filename = folder / 'cpmopt.op2'
         bdf_filename = folder / 'cpmopt.bdf'
@@ -5095,7 +5106,7 @@ class TestOP2Main(Tester):
 
     def test_ogs(self):
         """test grid_point_stresses"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'ogs' / 'ogs.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
@@ -5110,7 +5121,7 @@ class TestOP2Main(Tester):
 
     def test_ogstr(self):
         """test grid_point_strains"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'ogs' / 'nx_ogstr.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
@@ -5125,7 +5136,7 @@ class TestOP2Main(Tester):
 
     def test_cbeam3_cbend(self):
         """test CBEAM3/CBEND"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'other' / 'b3bend.bdf'
         op2_filename = MODEL_PATH / 'other' / 'b3bend.op2'
         model = read_bdf(bdf_filename, debug=False, log=log)
@@ -5144,7 +5155,7 @@ class TestOP2Main(Tester):
 
     def test_ougv1pat(self):
         """test OUGV1PAT table"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename1 = OP2_TEST_PATH / 'ougv1pat' / 'winkel_2005r3_ougcord_basic.op2'
         op2_filename2 = OP2_TEST_PATH / 'ougv1pat' / 'winkel_2013.1_ougcord_basic.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
@@ -5168,7 +5179,7 @@ class TestOP2Main(Tester):
 
     def test_xsop2dir(self):
         """test NX 2019 XSOP2DIR"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         #bdf_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
         op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
         #model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
@@ -5186,7 +5197,7 @@ class TestOP2Main(Tester):
 
     def test_sol_106(self):
         """tests SOL 106 pandas bug"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         op2_filename1 = MODEL_PATH / 'bugs' / 'sol_106_pandas' / 'test.op2'
         #bdf_filename = folder / 'rms_tri_oesrmx1.bdf'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)

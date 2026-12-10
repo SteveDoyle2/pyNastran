@@ -59,6 +59,8 @@ MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()
 
 from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexSpringForceArray
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 
 class TestComplexBarFixes(unittest.TestCase):
@@ -1980,7 +1982,7 @@ class TestXmcTables(unittest.TestCase):
         """OES1XMC/OSTR1XMC/OEF1XMC are read as their base tables."""
         op2_filename = MODEL_PATH / 'bugs' / 'xmc_tables' / 'xmc_20elem.op2'
         op2_filename_out = MODEL_PATH / 'bugs' / 'xmc_tables' / 'xmc_20elem_out.op2'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, write_f06=True,
             log=log, stop_on_failure=True, binary_debug=False, quiet=True)

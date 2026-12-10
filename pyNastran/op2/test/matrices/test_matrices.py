@@ -17,6 +17,9 @@ from pyNastran.op2.op2_geom import read_op2_geom, FatalError
 from pyNastran.op2.result_objects.utils import modal_kinetic_energy_fraction
 from pyNastran.op2.result_objects.matrix import Matrix, sparse_symmetric_to_rectangular
 from pyNastran.op2.op2_interface.utils_matpool import _cast_matrix_matpool
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = (PKG_PATH / '..' / 'models').absolute()
 
@@ -252,7 +255,7 @@ class TestOP2Matrix(unittest.TestCase):
 
     def test_op2_dmi_01(self):
         """tests DMI matrix style"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = MODEL_PATH / 'matrix' / 'matrix.dat'
         op2_filename = MODEL_PATH / 'matrix' / 'mymatrix.op2'
         matrices = {

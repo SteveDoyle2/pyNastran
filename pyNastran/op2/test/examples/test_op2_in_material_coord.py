@@ -14,6 +14,9 @@ from pyNastran.op2.data_in_material_coord import (
     get_eids_from_op2_vector, force_vectors, stress_vectors,
     strain_vectors, get_eid_to_theta_rad, get_eid_to_theta_rad2)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'op2' / 'test' / 'examples' / 'coord_transform'
 
@@ -90,7 +93,7 @@ class TestMaterialCoordReal(unittest.TestCase):
         x = 1
 
     def test_force(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, subcase in CASES:
             bdf = BDF(debug=False, log=log)
             op2 = OP2(debug=False, log=log)
@@ -127,7 +130,7 @@ class TestMaterialCoordReal(unittest.TestCase):
             #print('OK')
 
     def test_stress(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, subcase in CASES:
             bdf = BDF(debug=False, log=log)
             op2 = OP2(debug=False, log=log)
@@ -156,7 +159,7 @@ class TestMaterialCoordReal(unittest.TestCase):
             #print('OK')
 
     def test_strain(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, subcase in CASES:
             bdf = BDF(debug=False, log=log)
             op2 = OP2(debug=False, log=log)

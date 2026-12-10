@@ -13,6 +13,9 @@ from pyNastran.op2.tools.solution_combination import (
     run_load_case_combinations, run_load_case_multi_combinations)
 from pyNastran.op2.tools.envelope import envelope
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 np.seterr(all='raise')
 DIRNAME = Path(__file__).parent
 PKG_PATH = Path(pyNastran.__path__[0]).parent
@@ -21,7 +24,7 @@ MODEL_PATH = PKG_PATH / 'models'
 
 class TestCombination(unittest.TestCase):
     def test_envelope_solid_shell_bar(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.bdf'
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
         model = read_bdf(bdf_filename, log=log)
@@ -107,7 +110,7 @@ class TestCombination(unittest.TestCase):
             consider_solid_nodes=True)
 
     def test_envelope_solid_bending(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.bdf'
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
         # no solid strain
@@ -145,7 +148,7 @@ class TestCombination(unittest.TestCase):
             consider_solid_nodes=True)
 
     def test_op2_combination_solid_bending(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         lines = """
         # this is line 0. line 1 has the input subcase ids
                  ,     ,       1,
@@ -168,7 +171,7 @@ class TestCombination(unittest.TestCase):
         combination_filename.unlink()
 
     def test_op2_combination_solid_shell_bar(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         lines = """
         # this is line 0. line 1 has the input subcase ids
         Null     , Subcases,  1,    # subcases
@@ -191,7 +194,7 @@ class TestCombination(unittest.TestCase):
         combination_filename.unlink()
 
     def test_op2_multi_combination_solid_shell_bar(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         lines = """
         # this is line 0. line 1 has the input subcase ids
                  , iOP2s,     0,  0 # op2
@@ -228,7 +231,7 @@ class TestCombination(unittest.TestCase):
         combination_filename.unlink()
 
     def test_op2_multi_combination_solid_shell_bar_string(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         lines = """
         # this is line 0. line 1 has the input subcase ids
                  , iOP2s,     bending,  bending # op2

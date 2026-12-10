@@ -28,8 +28,18 @@ SingleCombination = tuple[int, str, np.ndarray]
 
 
 def load_combinations(combination_filenames: list[PathLike],
-                      delimiter: str=',') -> list[tuple[np.ndarray, list[SingleCombination]]]:
+                      delimiter: str=',',
+                      log: Optional[SimpleLogger]=None,
+                      ) -> list[tuple[np.ndarray, list[SingleCombination]]]:
     """
+    Parameters
+    ----------
+    combination_filenames : list[PathLike]
+        the combination files
+    delimiter : str; default=','
+        the delimiter used to separate subcases
+    log : Optional[SimpleLogger]; default=None -> warning level
+        parsing details are logged at the debug level
 
     Combination File
     ----------------
@@ -50,14 +60,16 @@ def load_combinations(combination_filenames: list[PathLike],
     all_combinations = []
     for combination_filename in combination_filenames:
         subcases_input, combinations = _load_combination(
-            combination_filename, delimiter=delimiter)
+            combination_filename, delimiter=delimiter, log=log)
         all_combinations.append((subcases_input, combinations))
     assert len(all_combinations)
     return all_combinations
 
 
 def _load_combination(combination_filename: PathLike,
-                      delimiter: str=',') -> tuple[list[int], list[SingleCombination]]:
+                      delimiter: str=',',
+                      log: Optional[SimpleLogger]=None,
+                      ) -> tuple[list[int], list[SingleCombination]]:
     """
     Parameters
     ----------
@@ -65,6 +77,8 @@ def _load_combination(combination_filename: PathLike,
         the path to the combination file
     delimiter : str; default=','
         the delimiter used to separate subcases
+    log : Optional[SimpleLogger]; default=None -> warning level
+        parsing details are logged at the debug level
 
     Returns
     -------
@@ -81,7 +95,7 @@ def _load_combination(combination_filename: PathLike,
     """
     lines = _get_combination_lines(combination_filename, delimiter)
 
-    log = SimpleLogger(level='debug')
+    log = log if log is not None else SimpleLogger(level='warning')
     log.debug(f'lines[0] = {lines[0]!r}')
     subcases_sline = lines[0].split(delimiter)
     log.debug(f'subcases_sline = {subcases_sline!r}')
@@ -253,7 +267,7 @@ def run_load_case_combinations(op2_filename: PathLike | OP2,
     """
     _check_op2_file(op2_filename)
     combination_filenames, all_combinations = setup_combinations_single(
-        combination_filenames)
+        combination_filenames, log=log)
     op2_filenames_new = [os.path.splitext(filename)[0] + '.op2'
                          for filename in combination_filenames]
     print(f'op2_filenames_new = {op2_filenames_new}')
@@ -355,11 +369,12 @@ def get_subcase_ids(model: OP2) -> list[int]:
     return subcase_ids
 
 def setup_combinations_single(combination_filenames: list[PathLike] | PathLike,
+                              log: Optional[SimpleLogger]=None,
                               ) -> tuple[list[PathLike], list]:
     if not isinstance(combination_filenames, (list, tuple)):
         combination_filenames = [combination_filenames]
 
-    all_combinations = load_combinations(combination_filenames)
+    all_combinations = load_combinations(combination_filenames, log=log)
     return combination_filenames, all_combinations
 
 
@@ -520,7 +535,7 @@ def multi_combine(models: dict[int, OP2],
     if ncombinations == 0:
         ncombinations = len(combinations)
 
-    log = SimpleLogger(level='debug')
+    log = log_op2
     out_model = OP2(log=log_op2, mode=mode)
     if revision:
         out_model.set_revision_from_model(model0, revision)

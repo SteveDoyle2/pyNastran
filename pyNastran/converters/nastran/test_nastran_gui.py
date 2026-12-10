@@ -1830,7 +1830,9 @@ class TestNastranGUI(unittest.TestCase):
         test = NastranGUI()
         test.load_nastran_geometry(bdf_filename)
         total_length = test.model.get_length_breakdown()[100]
-        assert np.allclose(total_length, 100.)
+        # eid 10: 50 between the grids; eid 11: between the offset ends
+        # (0, 0, 0) + (-5, 0, 20) and (50, 0, 0) + (0, 0, 30)
+        assert np.allclose(total_length, 50. + np.hypot(55., 10.)), total_length
 
     def test_gui_thermal_01(self):
         """tests thermal"""

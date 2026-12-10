@@ -853,6 +853,20 @@ class CaseControlTest(unittest.TestCase):
         msg = bdf_file.readlines()
         print(msg)
 
+    def test_case_control_long_key_type(self):
+        """A long KEY-type entry with commas (MEFFMASS with every option) is written wrapped
+        at the commas; each line is short (the whole entry is longer than a line), and the
+        wrapped text reads back and writes the same."""
+        lines = ['SUBCASE 1',
+                 '  MEFFMASS(PLOT,GRID=0,PARTFAC,MEFFM,SUMMARY) = YES']
+        deck = CaseControlDeck(lines, log=None)
+        text = str(deck)
+        assert all(len(line) < 72 for line in text.splitlines()), text
+        for option in ('MEFFMASS(PLOT', 'GRID=0', 'PARTFAC', 'MEFFM', 'SUMMARY) = YES'):
+            assert option in text, (option, text)
+        deck2 = CaseControlDeck(text.splitlines(), log=None)
+        assert str(deck2) == text, (str(deck2), text)
+
 def compare_lines(self, lines, lines_expected, has_endline):
     i = 0
     for line, line_expected in zip(lines, lines_expected):
