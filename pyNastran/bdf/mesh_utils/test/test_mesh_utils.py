@@ -28,7 +28,7 @@ from pyNastran.bdf.mesh_utils.cmd_line.bdf_cmd_line import (
     cmd_line, CMD_MAPS)
 
 from pyNastran.bdf.mesh_utils.mirror_mesh import (
-    write_bdf_symmetric, bdf_mirror, bdf_mirror_plane)
+    write_bdf_symmetric, bdf_mirror, bdf_mirror_plane, _asymmetrically_mirror_coords)
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 from pyNastran.bdf.mesh_utils.make_half_model import make_half_model
@@ -1107,6 +1107,36 @@ class TestMeshUtils(unittest.TestCase):
         assert len(model2.mpcs) == 1, model2.mpcs
         assert len(model2.mpcs[42]) == 4, model2.mpcs[42]
         os.remove(out_filename)
+
+    def test_mirror_canted_coord(self) -> None:
+        """
+        Tests asymmetrically mirroring a canted (non axis-aligned) CORD2R
+        (e.g., an AESURF hinge on a canted vertical tail).
+
+        Checks (atol=1e-12), for plane='xz' and 'xy':
+         - origin, i, j are the reflections of the original
+         - k = i x j = -reflect(k) (right-handed)
+        """
+        log = SimpleLogger(level='error')
+        i = np.array([0.8447, -0.1112, -0.5236])
+        j0 = np.array([0.5353, 0.1755, 0.8263])
+        k = np.cross(i, j0)
+        k /= np.linalg.norm(k)
+        i = i / np.linalg.norm(i)
+        j = np.cross(k, i)
+        origin = np.array([1440., 310.12, 70.])
+        for plane, iplane in [('xz', 1), ('xy', 2)]:
+            model = BDF(log=log)
+            model.add_cord2r(10, origin, origin + k, origin + i)
+            mirror_model = BDF(log=log)
+            _asymmetrically_mirror_coords(model, mirror_model, {10}, 100, plane=plane)
+            coord = mirror_model.coords[110]
+            reflect = np.ones(3)
+            reflect[iplane] = -1.
+            assert np.allclose(coord.origin, origin * reflect, atol=1e-12), (plane, coord.origin)
+            assert np.allclose(coord.i, i * reflect, atol=1e-12), (plane, coord.i)
+            assert np.allclose(coord.j, j * reflect, atol=1e-12), (plane, coord.j)
+            assert np.allclose(coord.k, -k * reflect, atol=1e-12), (plane, coord.k)
 
     def test_mirror_tetra(self):
         """tests mirroring a chexa"""

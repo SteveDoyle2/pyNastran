@@ -1231,6 +1231,35 @@ class TestNastranGUI(unittest.TestCase):
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'acssn108presvar.bdf'
         test.load_nastran_geometry(bdf_filename)
 
+    def test_aero_scaled_node_actors(self):
+        """
+        bah_plane with model units = m and display units = in
+
+        Tests (rtol=1e-5; float32 vtk points):
+         - SPLINE structure points and rigid lines/nodes are scaled to the
+           display units like the main mesh (they used to stay unscaled, so
+           they were drawn 39x too close to the origin and looked hidden)
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')
+        m_to_in = 1.0 / 0.0254
+        test = NastranGUI()
+        other_settings = test.settings.other_settings
+        other_settings.units_model_in = ('m', 'N', 's', 'Pa')
+        other_settings.units_length = 'in'
+        test.load_nastran_geometry(bdf_filename)
+
+        model = read_bdf(bdf_filename, debug=None)
+        names = ['all_spline_points', 'spline2_801_structure_points',
+                 'rigid_dependent', 'rigid_independent', 'rigid_lines']
+        for name in names:
+            grid = test.alt_grids[name]
+            nids = np.unique(test.follower_nodes[name])
+            xyz_expected = np.array([model.nodes[nid].get_position() for nid in nids]) * m_to_in
+            npoints = grid.GetNumberOfPoints()
+            xyz_actual = np.array([grid.GetPoint(i) for i in range(npoints)])
+            assert np.allclose(xyz_actual.min(axis=0), xyz_expected.min(axis=0), rtol=1e-5), name
+            assert np.allclose(xyz_actual.max(axis=0), xyz_expected.max(axis=0), rtol=1e-5), name
+
     def test_aero(self):
         """tests the bah_plane"""
         bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')

@@ -40,6 +40,7 @@ import pyNastran
 
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import OP2, read_op2  # FatalError, FortranMarkerError
+from pyNastran.op2.errors import OverwriteTableError
 from pyNastran.op2.op2_interface.op2_common import get_scode_word
 from pyNastran.op2.op2_geom import OP2Geom, read_op2_geom
 from pyNastran.op2.test.test_op2 import run_op2, main as test_op2
@@ -1247,6 +1248,62 @@ class TestNX(Tester):
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
         # assert len(op2.eigenvalues)
+
+    def test_nx_bougv1_bophig_eigenvectors(self) -> None:
+        """NX BOPHIG and BOUGV1 real modes are read with use_table_name_in_code
+
+        NX SOL 146 (PARAM,LMODES) writes the real modes to both BOPHIG and
+        BOUGV1 (table_code=7, analysis_code=2; BOUGV1 is truncated to LMODES).
+        Both have the same result key, so by default the second table raises
+        OverwriteTableError.  use_table_name_in_code=True adds the table name to
+        the key, so both are stored in eigenvectors.
+
+        The OP2 is synthesized (no Nastran run): the real BOPHIG modes of
+        0012_flutter.op2 are copied into a BOUGV1 (approach_code=21) and written
+        with an NX header.
+
+        Tests (exact; data is unchanged by the round trip):
+        - default read raises OverwriteTableError
+        - use_table_name_in_code=True reads BOPHIG and BOUGV1 into eigenvectors
+        - both hold the same mode shapes
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'aero' / '2_mode_flutter' / '0012_flutter.op2'
+        model = read_op2(op2_filename, include_results=['eigenvectors'], debug=None, log=log)
+        assert model.is_nx
+        key = [key for key, eig in model.eigenvectors.items()
+               if eig.table_name == 'BOPHIG' and eig.analysis_code == 2][0]
+        bophig = model.eigenvectors[key]
+
+        bougv1 = copy.deepcopy(bophig)
+        bougv1.table_name = 'BOUGV1'
+        bougv1.approach_code = 21  # analysis_code=2 (modes), device_code=1
+        bougv1.device_code = 1
+        bougv1.data_code['table_name'] = 'BOUGV1'
+        bougv1.data_code['approach_code'] = 21
+        bougv1.data_code['device_code'] = 1
+        model.eigenvectors = {key + ('BOPHIG',): bophig, key + ('BOUGV1',): bougv1}
+
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'tmp_nx_bougv1_modes.op2'
+            model.write_op2(op2_filename_out, post=-1, nastran_format='nx')
+            with self.assertRaises(OverwriteTableError):
+                read_op2(op2_filename_out, debug=None, log=log)
+
+            model2 = OP2(debug=None, log=log)
+            model2.use_table_name_in_code = True
+            model2.read_op2(op2_filename_out)
+
+        assert len(model2.displacements) == 0, model2.displacements
+        eigs = {eig.table_name: eig for eig in model2.eigenvectors.values()}
+        assert sorted(eigs) == ['BOPHIG', 'BOUGV1'], model2.eigenvectors
+        for keyi, eig in model2.eigenvectors.items():
+            table_name = eig.table_name
+            assert keyi[-1] == table_name, (keyi, table_name)
+            assert type(eig).__name__ == 'RealEigenvectorArray', (table_name, type(eig))
+            assert eig.analysis_code == 2, (table_name, eig.analysis_code)
+            assert np.array_equal(eig.node_gridtype, bophig.node_gridtype), table_name
+            assert np.array_equal(eig.data, bophig.data), table_name
 
     def test_nx_glue_slide_distance(self):
         """test NX 2020 version"""

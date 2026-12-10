@@ -1723,15 +1723,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         gui: MainWindow = self.gui
         gui.follower_nodes[name] = node_ids
 
-        #numpy_to_vtk_points(nodes)
-        points = vtkPoints()
-        #print(name, 'nnodes', nnodes)
-        points.SetNumberOfPoints(nnodes)
-
         j = 0
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
         missing_nodes = []
+        xyzs = []
         for nid in sorted(node_ids):
             try:
                 unused_i = nid_map[nid]
@@ -1747,8 +1743,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             # points.InsertPoint(j, *point)
 
             node = model.nodes[nid]
-            point = node.get_position()
-            points.InsertPoint(j, *point)
+            xyzs.append(node.get_position())
 
             #if 1:
             elem = vtkVertex()
@@ -1767,6 +1762,13 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         out_msg = ''
         if missing_nodes:
             stored_msg = 'nids=[%s] do not exist%s' % (', '.join(missing_nodes), msg)
+
+        # the main mesh is drawn in the display units (Preferences units), so
+        # the raw model xyz must be scaled the same way or the points land in
+        # the wrong spot (e.g., in -> m makes them 39x too close to the origin)
+        xyz = np.zeros((0, 3)) if len(xyzs) == 0 else np.array(xyzs, dtype='float64')
+        xyz = gui.scale_length(xyz)
+        points = numpy_to_vtk_points(xyz, deep=1)
         alt_grid.SetPoints(points)
 
         if stored_msg:
@@ -1832,10 +1834,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             return
         gui: MainWindow = self.gui
         gui.follower_nodes[name] = lines.ravel()
-        points = vtkPoints()
-        points.SetNumberOfPoints(nnodes)
 
         j = 0
+        xyzs = []
         etype = 3 # vtkLine
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
@@ -1853,13 +1854,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
             if nid1 not in model.nodes or nid2 not in model.nodes:
                 continue
-            node = model.nodes[nid1]
-            point = node.get_position()
-            points.InsertPoint(j, *point)
-
-            node = model.nodes[nid2]
-            point = node.get_position()
-            points.InsertPoint(j + 1, *point)
+            xyzs.append(model.nodes[nid1].get_position())
+            xyzs.append(model.nodes[nid2].get_position())
 
             elem = vtkLine()
             point_ids = elem.GetPointIds()
@@ -1867,6 +1863,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             point_ids.SetId(1, j + 1)
             alt_grid.InsertNextCell(etype, point_ids)
             j += 2
+
+        # scale to the display units like the main mesh
+        xyz = np.zeros((0, 3)) if len(xyzs) == 0 else np.array(xyzs, dtype='float64')
+        xyz = gui.scale_length(xyz)
+        points = numpy_to_vtk_points(xyz, deep=1)
         alt_grid.SetPoints(points)
 
     def _fill_suport(self, suport_id: int,

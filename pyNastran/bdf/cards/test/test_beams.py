@@ -5,7 +5,9 @@ tests:
 
 """
 import os
+import tempfile
 import unittest
+from typing import Optional
 from itertools import count
 
 import numpy as np
@@ -20,7 +22,7 @@ if IS_MATPLOTLIB:
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
-from pyNastran.bdf.bdf import BDF, BDFCard, PBEAM, PBEND, PBMSECT, PBRSECT
+from pyNastran.bdf.bdf import BDF, BDFCard, PBEAM, PBEND, PBMSECT, PBRSECT, read_bdf
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.properties.bars import get_beam_sections
@@ -1840,6 +1842,52 @@ class TestBeams(unittest.TestCase):
         assert cbeam.get_field(16) == -9.
         #print(cbeam)
 
+    def test_cbeam_cbar_hdf5_orientation(self):
+        """
+        The hdf5 round trip keeps the CBAR/CBEAM orientation fields.
+
+        Tests (exact): CBEAM offt/bit/x/g0 and CBAR offt/x/g0.  ``x == np.nan``
+        is always False, so the loader used to drop CBEAM offt (-> None, with
+        bit=nan) and keep x=[nan, nan, nan] when g0 was used.
+        """
+        model = BDF(debug=None)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [0., 1., 0.])
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pbeam(10, 1, [0.], ['C'], [1.], [1.], [1.], [0.], [1.], [0.])
+        model.add_pbar(20, 1, A=1., i1=1., i2=1., j=1.)
+        model.add_cbeam(1, 10, [1, 2], [0., 0., 1.], None, offt='GOO')
+        model.add_cbeam(2, 10, [1, 2], None, 3, offt=None, bit=2.5)
+        model.add_cbar(3, 20, [1, 2], [0., 0., 1.], None, offt='BGG')
+        model.add_cbar(4, 20, [1, 2], None, 3)
+        with tempfile.TemporaryDirectory() as dirname:
+            # the hdf5 exporter writes the cards in card_count, which is
+            # filled by reading a deck (not by add_card)
+            bdf_filename = os.path.join(dirname, 'tmp_cbeam_cbar_orientation.bdf')
+            hdf5_filename = os.path.join(dirname, 'tmp_cbeam_cbar_orientation.h5')
+            model.write_bdf(bdf_filename)
+            model1 = read_bdf(bdf_filename, debug=None)
+            model1.export_hdf5_filename(hdf5_filename)
+            model2 = BDF(debug=None)
+            model2.load_hdf5_filename(hdf5_filename)
+
+        def _x(elem) -> Optional[list[float]]:
+            """x=None and x=[None, None, None] both mean g0 is used"""
+            if elem.x is None or all(xi is None for xi in elem.x):
+                return None
+            return list(elem.x)
+
+        for eid in [1, 2, 3, 4]:
+            elem1 = model1.elements[eid]
+            elem2 = model2.elements[eid]
+            assert elem2.offt == elem1.offt, (eid, elem2.offt, elem1.offt)
+            assert elem2.g0 == elem1.g0, (eid, elem2.g0, elem1.g0)
+            assert _x(elem2) == _x(elem1), (eid, elem2.x, elem1.x)
+            if elem1.type == 'CBEAM':
+                assert elem2.bit == elem1.bit, (eid, elem2.bit, elem1.bit)
+        assert model2.elements[1].offt == 'GOO'
+        assert model2.elements[2].bit == 2.5
 
 class TestBend(unittest.TestCase):
     def test_cbend_geom1_plot(self):

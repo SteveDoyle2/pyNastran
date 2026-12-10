@@ -530,6 +530,75 @@ class TestBars(unittest.TestCase):
         assert pbar.MassPerLength() == 21.0, pbar.MassPerLength()
         assert pbar2.MassPerLength() == 21.0, pbar2.MassPerLength()
 
+    def test_section_torsion_constant_vs_nx(self):
+        """
+        PBARL/PBEAML J() vs NX 2412 (J = T L / (G theta) from the twist of a
+        unit-torque cantilever, L=1, G=2.7e10; one CBAR and one CBEAM per
+        section, default PARAM,PBRPROP,NO hard-coded section formulas)
+
+        Tolerances
+        ----------
+        - every section but H/CHAN1: rel 1e-6 (measured <= 7e-8; NX values
+          come from float32 OP2 displacements)
+        - H, CHAN1: rel 2e-4 (measured <= 1e-4; empirical Roark fit)
+        - tapered PBEAML (2 stations): J() = mean of the linear J(x); the NX
+          end-to-end torsional stiffness = 3-point Gauss quadrature of
+          int(dx / J(x)), rel 1e-6 (measured <= 3.5e-8)
+        - HEXA (NX value ~0.70 of the exact J, formula unknown) and DBOX
+          (not in NX 2412): NotImplementedError
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 7e10, 2.7e10, None)
+        nx_j = [
+            ('ROD', [0.05], 9.8174770e-06),
+            ('TUBE', [0.05, 0.04], 5.7962383e-06),
+            ('BAR', [0.05, 0.1], 2.8610027e-06),
+            ('BOX', [0.1, 0.2, 0.01, 0.01], 2.0886428e-05),
+            ('BOX1', [0.1, 0.2, 0.01, 0.012, 0.014, 0.016], 2.5243083e-05),
+            ('I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02], 4.9333331e-07),
+            ('I1', [0.045, 0.01, 0.17, 0.2], 1.8541666e-07),
+            ('CHAN', [0.1, 0.2, 0.01, 0.015], 2.7541665e-07),
+            ('CHAN1', [0.09, 0.01, 0.17, 0.2], 2.4580443e-07),
+            ('CHAN2', [0.01, 0.012, 0.2, 0.1], 1.8117334e-07),
+            ('T', [0.1, 0.2, 0.015, 0.01], 1.7666666e-07),
+            ('T1', [0.2, 0.1, 0.01, 0.015], 1.8479166e-07),
+            ('T2', [0.1, 0.2, 0.015, 0.01], 1.7666666e-07),
+            ('L', [0.1, 0.2, 0.01, 0.012], 1.4365333e-07),
+            ('CROSS', [0.1, 0.02, 0.2, 0.03], 1.4333333e-06),
+            ('H', [0.1, 0.02, 0.2, 0.03], 8.5904500e-07),
+            ('Z', [0.045, 0.01, 0.17, 0.2], 1.8041666e-07),
+            ('HAT', [0.1, 0.01, 0.1, 0.03], 1.1333333e-07),
+            ('HAT1', [0.2, 0.1, 0.1, 0.01, 0.012], 7.8371609e-06),
+            ('H', [.15, .03, .1, .04], 2.8661523e-06),
+            ('CHAN1', [.05, .02, .1, .14], 5.3925311e-07),
+        ]
+        for pid, (beam_type, dim, j_nx) in enumerate(nx_j, start=1):
+            rtol = 2e-4 if beam_type in ('H', 'CHAN1') else 1e-6
+            pbarl = model.add_pbarl(pid, 1, beam_type, dim)
+            pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
+            assert np.allclose(pbarl.J(), j_nx, rtol=rtol, atol=0.), (beam_type, pbarl.J(), j_nx)
+            assert np.allclose(pbeaml.J(), j_nx, rtol=rtol, atol=0.), (beam_type, pbeaml.J(), j_nx)
+
+        nx_tapered = [
+            ('TUBE', [0.05, 0.04], [0.08, 0.07], 1.3704589e-05),
+            ('BOX', [0.1, 0.2, 0.01, 0.01], [0.2, 0.3, 0.02, 0.015], 7.8817133e-05),
+            ('BAR', [0.05, 0.1], [0.1, 0.15], 1.1674881e-05),
+        ]
+        x, w = np.polynomial.legendre.leggauss(3)
+        x = (x + 1.) / 2.
+        w = w / 2.
+        for pid, (beam_type, dim_a, dim_b, j_nx) in enumerate(nx_tapered, start=200):
+            pbeaml = model.add_pbeaml(pid, 1, beam_type, [0., 1.], [dim_a, dim_b], so=['YES', 'YES'])
+            j_a = model.add_pbeaml(pid + 50, 1, beam_type, [0.], [dim_a]).J()
+            j_b = model.add_pbeaml(pid + 60, 1, beam_type, [0.], [dim_b]).J()
+            assert np.allclose(pbeaml.J(), (j_a + j_b) / 2.), beam_type
+            j_stiffness = 1. / np.sum(w / (j_a + (j_b - j_a) * x))
+            assert np.allclose(j_stiffness, j_nx, rtol=1e-6, atol=0.), (beam_type, j_stiffness, j_nx)
+
+        pbarl = model.add_pbarl(300, 1, 'HEXA', [.02, .1, .06])
+        with self.assertRaises(NotImplementedError):
+            pbarl.J()
+
     def test_pbarl_nsm(self):
         model = BDF(debug=False)
         pid = 1

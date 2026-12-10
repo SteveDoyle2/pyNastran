@@ -710,7 +710,8 @@ def load_elements(etypes_filter: set[str],
             npartial = is_partial.sum()
 
             if nfull and npartial:
-                log.warning(f'{etype} nelement={nelement} downcasting midside elements to first order')
+                log.warning(f'{etype} nelement={nelement} npartial={npartial} downcasting '
+                            'elements with missing midside nodes to first order')
 
             #log.debug(f'{etype} nelement={nelement} nfull={nfull} npartial={npartial}')
             if nfull:
@@ -743,18 +744,17 @@ def load_elements(etypes_filter: set[str],
                     cell_type = cell_type_tri3
                     nodes = element.nodes[:, [0, 2, 4]]
                 elif etype == 'CQUAD8':
-                    cell_type = cell_type_quad8
+                    # first order; a 4-noded VTK_QUADRATIC_QUAD crashes VTK
+                    cell_type = cell_type_quad4
                     nodes = element.nodes[:, :4]
                 else:  # pragma: no cover
-                    raise NotImplementedError(f'full {etype}')
-                is_full = np.arange(element.n, dtype='int32')
+                    raise NotImplementedError(f'partial {etype}')
+                # only the partial elements; the full ones were saved above
                 cell_offset0 = _save_element(
-                    is_full, grid_id, cell_type, cell_offset0,
+                    is_partial, grid_id, cell_type, cell_offset0,
                     element_id, property_id, nodes,
                     element_ids, property_ids,
                     n_nodes_, cell_type_, cell_offset_)
-                etypes_.append(np.full(nelement, etype))
-                continue
             nodesi = element.base_nodes
 
         elif etype in solid_elements:
@@ -875,7 +875,7 @@ def _save_element(i: np.ndarray,
     property_idi = property_id[i]
 
     cell_offset0, n_nodesi, cell_typei, cell_offseti = create_offset_arrays(
-        grid_id, nodes,
+        grid_id, nodesi,
         nelement, cell_type, cell_offset0, dnode)
 
     element_ids.append(element_idi)

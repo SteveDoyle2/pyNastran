@@ -17,7 +17,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank # , lax_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default # init_x_g0,
 from pyNastran.bdf.cards.properties.bars import (
-    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options)
+    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
 
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
@@ -1843,13 +1843,11 @@ class PBARL(Property):
             dim = self.dims[idim0:idim1].tolist()
             # from pyNastran.bdf.cards.properties.bars import A_I1_I2_I12
             area_inertia[i, :-1] = _bar_areaL('PBARL', beam_type, dim, self)
-
-        #A = area_inertia[:, 0]
-        i1 = area_inertia[:, 1]
-        i2 = area_inertia[:, 2]
-        #i12 = area_inertia[:, 3]
-        j = i1 + i2
-        area_inertia[:, -1] = j 
+            try:
+                # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
+                area_inertia[i, -1] = section_torsion_constant(beam_type, dim)
+            except NotImplementedError:
+                pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
         return area_inertia
 
     def e_g_nu(self) -> np.ndarray:

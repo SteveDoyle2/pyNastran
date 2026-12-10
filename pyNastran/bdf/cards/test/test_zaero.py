@@ -601,16 +601,10 @@ class TestAeroZaero(unittest.TestCase):
         model.zaero.view_block_diagram()
         model.zaero.uncross_reference()
 
-        # ZAERO models are lax by default: the bad TRIM ids are warnings
-        self.assertFalse(model.is_strict_card_parser)
-        model.cross_reference()
-        model.uncross_reference()
-
-        # strict mode raises on the same deck
-        model.is_strict_card_parser = True
+        # the deck has bad TRIM ids, so the full cross_reference raises
+        # (lax mode only applies to card parsing)
         with self.assertRaises((AssertionError, RuntimeError)):
             model.cross_reference()
-        model.is_strict_card_parser = False
         write_raw_fields(model.zaero)
         model.write_bdf(TRIM_DIR / "zaero.inp")
 
@@ -1485,7 +1479,7 @@ def _warning_logger() -> tuple[SimpleLogger, list[str]]:
 
 
 class TestZaeroLaxMode(unittest.TestCase):
-    """ZAERO models default to lax mode: ZAERO check failures are warnings."""
+    """ZAERO models default to lax mode: ZAERO card parse failures are warnings."""
 
     def test_zaero_lax_mode(self):
         """
@@ -1496,8 +1490,8 @@ class TestZaeroLaxMode(unittest.TestCase):
            an explicit is_strict_card_parser=True survives set_as_zaero()
          - a ZAERO card that fails to parse: lax -> WARNING + kept in
            reject_lines; strict -> raises
-         - BODY7 with no PANLST: lax -> cross_reference WARNING and the body
-           is still fully linked (acoord_ref, segmesh_refs); strict -> raises
+         - lax mode only applies to parsing: cross_reference of a BODY7 with
+           no PANLST raises
         """
         self.assertTrue(BDF(debug=None).is_strict_card_parser)
         self.assertFalse(BDF(mode='zaero', debug=None).is_strict_card_parser)
@@ -1522,24 +1516,15 @@ class TestZaeroLaxMode(unittest.TestCase):
         with self.assertRaises(SyntaxError):
             model.read_bdf(StringIO(bdf), xref=False)
 
-        # BODY7 without any PANLST
-        for is_strict in (False, True):
-            log, msgs = _warning_logger()
-            model = BDF(mode='zaero', log=log)
-            model.is_strict_card_parser = is_strict
-            model.add_aefact(1, [0., 1.])
-            model.zaero.add_segmesh(10, 2, 5, 0.0, 1, [1, 1], [0., 1.], [0., 0.],
-                                    [1., 1.], [1., 1.], [0, 0], [0, 0])
-            body = model.zaero.add_body7(1, 'FUSE', 0, 1, [10])
-            if is_strict:
-                with self.assertRaises(AssertionError):
-                    model.cross_reference()
-                continue
+        # BODY7 without any PANLST: lax mode doesn't change cross-referencing
+        model = BDF(mode='zaero', debug=None)
+        self.assertFalse(model.is_strict_card_parser)
+        model.add_aefact(1, [0., 1.])
+        model.zaero.add_segmesh(10, 2, 5, 0.0, 1, [1, 1], [0., 1.], [0., 0.],
+                                [1., 1.], [1., 1.], [0, 0], [0, 0])
+        model.zaero.add_body7(1, 'FUSE', 0, 1, [10])
+        with self.assertRaises(AssertionError):
             model.cross_reference()
-            self.assertIsNotNone(body.acoord_ref)
-            self.assertEqual(len(body.segmesh_refs), 1)
-            self.assertTrue(any('BODY7 eid=1 cross_reference failed' in msg and
-                                'No PANLSTs defined' in msg for msg in msgs), msgs)
 
 
 if __name__ == "__main__":  # pragma: no cover

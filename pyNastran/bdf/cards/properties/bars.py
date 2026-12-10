@@ -209,6 +209,125 @@ class LineProperty(Property):
         return self.mid_ref.nu
 
 
+def _rectangle_torsion(a: float, b: float, b4_term: bool=True) -> float:
+    """Roark torsion constant of a solid a x b rectangle (a b^3 [1/3 - 0.21 b/a (1 - b^4/12a^4)])."""
+    a, b = max(a, b), min(a, b)
+    factor = (1. - b**4 / (12. * a**4)) if b4_term else 1.
+    return a * b**3 * (1. / 3. - 0.21 * b / a * factor)
+
+
+def section_torsion_constant(beam_type: str, dim: list[float]) -> float:
+    """
+    Saint-Venant torsion constant J of a PBARL/PBEAML cross section.
+
+    Parameters
+    ----------
+    beam_type : str
+        PBARL/PBEAML TYPE (ROD, TUBE, TUBE2, BAR, BOX, BOX1, I, I1, CHAN,
+        CHAN1, CHAN2, T, T1, T2, L, CROSS, H, Z, HAT, HAT1)
+    dim : list[float]
+        the DIMi values of one station
+
+    Returns
+    -------
+    J : float
+        torsion constant
+
+    Notes
+    -----
+    These reproduce NX Nastran 2412's hard-coded (default, PARAM,PBRPROP,NO)
+    beam-library J, measured from the twist of a cantilever under a unit
+    torque (J = T L / (G theta)) for every type NX supports:
+
+    - ROD, TUBE, TUBE2: exact polar moment
+    - BAR: Roark solid rectangle
+    - BOX, BOX1: thin-walled closed cell on the wall midlines, 4 A^2 / (ds/t)
+    - I, I1, CHAN, CHAN2, T, T1, T2, L, CROSS, Z, HAT: thin-walled open
+      section, sum(l t^3 / 3) with NX's segment lengths
+    - HAT1: closed cell (hat + base plate) plus the open plate/flange strips
+    - H, CHAN1: Roark rectangles without the b^4 term (NX agrees to <= 1e-4;
+      the exact NX expression was not identified)
+
+    These are not the polar moment I1 + I2 (the previous PBARL.J()), which is
+    only correct for ROD/TUBE. Thin-wall formulas get less accurate for thick
+    walls (NX's PARAM,PBRPROP,YES mesh-based Pilkey values differ).
+
+    TODO: HEXA (NX's value is ~0.70 of the exact Saint-Venant J and matches no
+    simple formula) and DBOX (not in NX 2412) raise NotImplementedError.
+    """
+    d = [float(value) for value in dim]
+    if beam_type == 'ROD':
+        return np.pi * d[0]**4 / 2.
+    if beam_type == 'TUBE':
+        return np.pi * (d[0]**4 - d[1]**4) / 2.
+    if beam_type == 'TUBE2':
+        return np.pi * (d[0]**4 - (d[0] - d[1])**4) / 2.
+    if beam_type == 'BAR':
+        return _rectangle_torsion(d[0], d[1])
+    if beam_type == 'BOX':
+        b, h, t_horizontal, t_vertical = d
+        bm = b - t_vertical
+        hm = h - t_horizontal
+        return 4. * (bm * hm)**2 / (2. * bm / t_horizontal + 2. * hm / t_vertical)
+    if beam_type == 'BOX1':
+        b, h, t_top, t_bottom, t_left, t_right = d
+        bm = b - (t_left + t_right) / 2.
+        hm = h - (t_top + t_bottom) / 2.
+        circ = bm / t_top + bm / t_bottom + hm / t_left + hm / t_right
+        return 4. * (bm * hm)**2 / circ
+    if beam_type == 'I':
+        h, b_bottom, b_top, t_web, t_bottom, t_top = d
+        h_web = h - (t_bottom + t_top) / 2.
+        return (b_bottom * t_bottom**3 + b_top * t_top**3 + h_web * t_web**3) / 3.
+    if beam_type == 'I1':
+        b_out, t_web, h_inner, h = d
+        t_flange = (h - h_inner) / 2.
+        return (2. * (b_out + t_web) * t_flange**3 + (h_inner + t_flange) * t_web**3) / 3.
+    if beam_type == 'CHAN':
+        b, h, t_web, t_flange = d
+        return (2. * (b - t_web / 2.) * t_flange**3 + (h - t_flange) * t_web**3) / 3.
+    if beam_type == 'CHAN1':
+        b_flange, t_web, h_inner, h = d
+        t_flange = (h - h_inner) / 2.
+        return (2. * _rectangle_torsion(b_flange, t_flange, b4_term=False) +
+                _rectangle_torsion(h, t_web, b4_term=False))
+    if beam_type == 'CHAN2':
+        t_upright, t_base, h, b = d
+        return (2. * (h - t_base / 2.) * t_upright**3 + (b - t_upright) * t_base**3) / 3.
+    if beam_type in ('T', 'T2'):
+        b, h, t_flange, t_web = d
+        return (b * t_flange**3 + (h - t_flange / 2.) * t_web**3) / 3.
+    if beam_type == 'T1':
+        h1, b2, t1, t2 = d
+        return (h1 * t1**3 + (b2 + t1 / 2.) * t2**3) / 3.
+    if beam_type == 'L':
+        b, h, t1, t2 = d
+        return ((b - t2 / 2.) * t1**3 + (h - t1 / 2.) * t2**3) / 3.
+    if beam_type == 'CROSS':
+        w_horizontal, t_vertical, h_vertical, t_horizontal = d
+        return (h_vertical * t_vertical**3 + w_horizontal * t_horizontal**3) / 3.
+    if beam_type == 'H':
+        w_web, t_flanges, h_flange, t_web = d
+        return (2. * _rectangle_torsion(h_flange, t_flanges / 2., b4_term=False) +
+                _rectangle_torsion(w_web, t_web, b4_term=False))
+    if beam_type == 'Z':
+        b_flange, t_web, h_web, h = d
+        t_flange = (h - h_web) / 2.
+        return (2. * (b_flange + t_web) * t_flange**3 + h_web * t_web**3) / 3.
+    if beam_type == 'HAT':
+        h, t, w_top, w_lip = d
+        length = (w_top - t) + 2. * (h - t) + 2. * (w_lip + t / 2.)
+        return length * t**3 / 3.
+    if beam_type == 'HAT1':
+        w_box, h, w_mid, t, h_box = d
+        wm = w_mid - t
+        hm = h - t / 2. - h_box / 2.
+        circ = wm / t + wm / h_box + 2. * hm / t
+        return 4. * (wm * hm)**2 / circ + (w_box - w_mid) * (h_box + t)**3 / 3.
+    msg = f'J for beam_type={beam_type!r} dim={dim} is not supported'
+    raise NotImplementedError(msg)
+
+
 def A_I1_I2_I12(prop, beam_type: str,
                 dim: list[float]) -> tuple[float, float, float, float]:
     r"""
@@ -247,7 +366,9 @@ def A_I1_I2_I12(prop, beam_type: str,
         msg = 'A_I1_I2_I12; beam_type=%s is not supported for %s class...' % (
             beam_type, prop.type)
         raise NotImplementedError(msg)
-    assert A == prop.Area(), prop
+    if len(prop.dim) == 1 or not isinstance(prop.dim[0], (list, tuple, np.ndarray)):
+        # a tapered PBEAML station area differs from the length-averaged Area()
+        assert A == prop.Area(), prop
     return A, I1, I2, I12
 
 
@@ -2069,108 +2190,8 @@ class PBARL(LineProperty):
         return np.array(points), Area
 
     def J(self) -> float:
-        beam_type = self.beam_type
-        if beam_type == 'ROD':
-            A, I1, I2, I12 = rod_section(self.type, beam_type, self.dim, self)
-        elif beam_type == 'TUBE':
-            A, I1, I2, I12 = tube_section(self.type, beam_type, self.dim, self)
-        elif beam_type == 'TUBE2':
-            A, I1, I2, I12 = tube2_section(self.type, beam_type, self.dim, self)
-        elif beam_type == 'BOX':
-            A, I1, I2, I12 = box_section(self.type, beam_type, self.dim, self)
-
-        #elif beam_type in ['BAR']:
-            #assert len(self.dim) == 2, 'dim=%r' % self.dim
-            #b, h = self.dim
-            #(A, Ix, Iy, Ixy) = self.A_I1_I2_I12()
-            #J = Ix + Iy
-        elif beam_type in ['BAR', 'CROSS', 'HEXA', 'T2', 'H']:
-            points, unused_Area = self._points(beam_type, self.dim)
-            yi = points[0, :-1]
-            yip1 = points[0, 1:]
-
-            xi = points[1, :-1]
-            xip1 = points[1, 1:]
-
-            #: .. seealso:: http://en.wikipedia.org/wiki/Area_moment_of_inertia
-            ai = xi*yip1 - xip1*yi
-            I1 = 1/12 * sum((yi**2 + yi*yip1+yip1**2)*ai)
-            I2 = 1/12 * sum((xi**2 + xi*xip1+xip1**2)*ai)
-            #I12 = 1/24*sum((xi*yip1 + 2*xi*yi + 2*xip1*yip1 + xip1*yi)*ai)
-        elif beam_type == 'I':
-            # http://www.efunda.com/designstandards/beams/SquareIBeam.cfm
-            # d - outside height
-            # h - inside height
-            # b - base
-            # t - l thickness
-            # s - web thickness
-            #(b, d, t, s) = self.dim
-            #h = d - 2 * s
-            #cx = b / 2.
-            #cy = d / 2.
-            (d, b1, b2, t, s1, s2) = self.dim
-            if b1 != b2:
-                msg = 'J for beam_type=%r dim=%r on PBARL b1 != b2 is not supported' % (
-                    beam_type, self.dim)
-                raise NotImplementedError(msg)
-            if s1 != s2:
-                msg = 'J for beam_type=%r dim=%r on PBARL s1 != s2 is not supported' % (
-                    beam_type, self.dim)
-                raise NotImplementedError(msg)
-            h = d - b1 - b2
-            s = s1
-            b = b1
-            I1 = (b*d**3-h**3*(b-t)) / 12.
-            I2 = (2.*s*b**3 + h*t**3) / 12.
-        #elif beam_type == 'T': # test
-            # http://www.amesweb.info/SectionalPropertiesTabs/SectionalPropertiesTbeam.aspx
-            # http://www.amesweb.info/SectionalPropertiesTabs/SectionalPropertiesTbeam.aspx
-            # d - outside height
-            # h - inside height
-            # b - base
-            # t - l thickness
-            # s - web thickness
-            #(b, d, t, s) = self.dim
-            #h = d - 2 * s
-            #(b, d, s, t) = self.dim
-            #if b1 != b2:
-                #msg = 'J for beam_type=%r dim=%r on PBARL b1 != b2 is not supported' % (
-                    #beam_type, self.dim)
-                #raise NotImplementedError(msg)
-            #if s1 != s2:
-                #msg = 'J for beam_type=%r dim=%r on PBARL s1 != s2 is not supported' % (
-                    #beam_type, self.dim)
-                #raise NotImplementedError(msg)
-            #h = d - b1 - b2
-            #s = s1
-            #b = b1
-
-            # http://www.engineersedge.com/material_science/moment-inertia-gyration-6.htm
-            #y = d**2*t+s**2*(b-t)/(2*(b*s+h*t))
-            #I1 = (t*y**3 + b*(d-y)**3 - (b-t)*(d-y-s)**3)/3.
-            #I2 = t**3*(h-s)/12. + b**3*s/12.
-            #A = b*s + h*t
-
-        elif beam_type == 'C':
-            # http://www.efunda.com/math/areas/squarechannel.cfm
-            # d - outside height
-            # h - inside height
-            # b - base
-            # t - l thickness
-            # s - web thickness
-            (b, d, t, s) = self.dim
-            h = d - 2 * s
-            #cx = (2.*b**2*s + h*t**2)/(2*b*d - 2*h*(b-t))
-            #cy = d / 2.
-            I1 = (b * d**3 - h **3 * (b-t)) / 12.
-            #I12 = (2.*s*b**3 + h*t**3)/3 - A*cx**2
-        else:  # pragma: no cover
-            msg = 'J for beam_type=%r dim=%r on PBARL is not supported' % (beam_type, self.dim)
-            raise NotImplementedError(msg)
-
-        #: .. seealso:: http://en.wikipedia.org/wiki/Perpendicular_axis_theorem
-        J = I1 + I2
-        return J
+        """Saint-Venant torsion constant (see section_torsion_constant)"""
+        return section_torsion_constant(self.beam_type, self.dim)
 
     def raw_fields(self):
         list_fields = ['PBARL', self.pid, self.Mid(), self.group, self.beam_type,
