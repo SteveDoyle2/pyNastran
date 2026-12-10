@@ -3188,6 +3188,16 @@ class TestAero(unittest.TestCase):
         gust2 = GUST.add_card(BDFCard(['GUST', sid, dload, wg, x0, V]), comment='gust load')
         gust2.validate()
         gust2.write_card()
+
+        # large field keeps WG = 1/V to ~12 digits (small field: 5)
+        gust3 = model.add_gust(sid + 1, dload, 1.0 / 6000., x0, V=6000.)
+        assert gust3.write_card(size=16).startswith('GUST*'), gust3.write_card(size=16)
+        assert gust3.write_card(size=8).startswith('GUST '), gust3.write_card(size=8)
+        bdf_file = StringIO()
+        model.write_bdf(bdf_file, size=16, close=False)
+        bdf_file.seek(0)
+        model2 = read_bdf(bdf_file, punch=True, log=log)
+        assert abs(model2.gusts[sid + 1].wg * 6000. - 1.0) < 1e-11, model2.gusts[sid + 1].wg
         save_load_deck(model)
 
     def test_csschd(self):

@@ -195,10 +195,10 @@ def validate_bdf(model: BDF) -> None:
 
     #------------------------------------------------
     if model.aeros is not None:
-        model.aeros.validate()
-    _validate_dict(model, model.caeros)
-    _validate_dict(model, model.paeros)
-    _validate_dict(model, model.splines)
+        zaero_lax_call(model, model.aeros, model.aeros.validate)
+    _validate_dict(model, model.caeros, zaero_cards=True)
+    _validate_dict(model, model.paeros, zaero_cards=True)
+    _validate_dict(model, model.splines, zaero_cards=True)
     _validate_dict(model, model.aecomps)
     _validate_dict(model, model.aefacts)
     #_validate_dict(model, model.panlists)
@@ -209,7 +209,7 @@ def validate_bdf(model: BDF) -> None:
     _validate_dict(model, model.aesurf)
     _validate_dict(model, model.aesurfs)
     _validate_dict(model, model.aestats)
-    _validate_dict(model, model.trims)
+    _validate_dict(model, model.trims, zaero_cards=True)
 
     _validate_dict(model, model.divergs)
     _validate_dict(model, model.csschds)
@@ -221,7 +221,7 @@ def validate_bdf(model: BDF) -> None:
         model.aero.validate()
 
     _validate_dict(model, model.flfacts)
-    _validate_dict(model, model.flutters)
+    _validate_dict(model, model.flutters, zaero_cards=True)
     _validate_dict(model, model.gusts)
 
     #------------------------------------------------
@@ -296,10 +296,10 @@ def validate_bdf(model: BDF) -> None:
     _validate_list(model, model.se_qsets)
     #------------------------------------------------
     _validate_dict(model, model.tables)
-    _validate_dict(model, model.tables_d)
+    _validate_dict(model, model.tables_d, zaero_cards=True)
     _validate_dict(model, model.tables_m)
     _validate_dict(model, model.random_tables)
-    _validate_dict(model, model.tables_sdamping)
+    _validate_dict(model, model.tables_sdamping, zaero_cards=True)
     _validate_dict(model, model.sets)
 
     #------------------------------------------------
@@ -353,12 +353,21 @@ def _validate_dict_list(model: BDF, objects_dict: dict[Any, Any]) -> None:
             raise
 
 
-def _validate_dict(model: BDF, objects: dict[Any, Any]) -> None:
-    """helper method for validate_bdf"""
+def _validate_dict(model: BDF, objects: dict[Any, Any], zaero_cards: bool=False) -> None:
+    """
+    helper method for validate_bdf
+
+    zaero_cards=True: the dict may hold ZAERO cards; in lax ZAERO mode
+    a failure is a warning (see zaero_lax_call)
+    """
     assert isinstance(objects, dict), type(objects)
     ifailed = 0
     nmax_failed = 0
+    is_lax_zaero = zaero_cards and model.is_zaero and not model.is_strict_card_parser
     for unused_id, obj in sorted(objects.items()):
+        if is_lax_zaero:
+            zaero_lax_call(model, obj, obj.validate)
+            continue
         try:
             obj.validate()
         except (ValueError, AssertionError, RuntimeError, IndexError) as error:

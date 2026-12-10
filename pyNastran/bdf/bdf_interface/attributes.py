@@ -520,6 +520,11 @@ class BDFAttributes:
         self.is_zaero = False
 
     def set_as_zaero(self):
+        if not getattr(self, 'is_zaero', False):
+            # ZONA's own example decks break ZAERO's rules, so ZAERO starts in
+            # lax mode (checks warn instead of raise; see zaero_lax_call).
+            # Only on entry, so a later is_strict_card_parser=True sticks.
+            self.is_strict_card_parser = False
         self._nastran_format = 'zaero'
         self.is_nx = False
         self.is_msc = False

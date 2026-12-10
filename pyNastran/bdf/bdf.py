@@ -34,7 +34,7 @@ from pyNastran.utils import PathLike, object_attributes, check_path, deprecated 
 from .utils import parse_patran_syntax
 from .bdf_interface.add_methods import _get_add_tag
 from .bdf_interface.utils import (
-    _parse_pynastran_header, to_fields, to_fields_line0,
+    _parse_pynastran_header, to_fields, to_fields_line0, wrap_free_field_lines,
     parse_executive_control_deck,
     fill_dmigs, _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
@@ -2325,7 +2325,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         card_name = _get_card_name(card_lines, self.active_filename)
-        fields = to_fields(card_lines, card_name)
+        fields = self._to_fields(card_lines, card_name)
         if self._is_dynamic_syntax:
             fields = [
                 print_field_16(_parse_dynamic_syntax(field, self.dict_of_vars, self.log))
@@ -2374,7 +2374,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             if is_list:
                 fields = card_lines
             else:
-                fields = to_fields(card_lines, card_name)
+                fields = self._to_fields(card_lines, card_name)
 
             # apply OPENMDAO syntax
             if self._is_dynamic_syntax:
@@ -2392,6 +2392,28 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 card = wipe_empty_fields(fields)
             card_obj = BDFCard(card, has_none=False)
         return card_obj, card
+
+    def _to_fields(self, card_lines: list[str], card_name: str) -> list[str]:
+        """
+        ``to_fields`` that follows ``is_strict_card_parser``
+
+        Strict: an overlong free-field line raises CardParseSyntaxError.
+        Lax: the line is split into continuation lines the way NX Nastran
+        does (see ``wrap_free_field_lines``) and a warning is logged.
+        """
+        try:
+            return to_fields(card_lines, card_name)
+        except CardParseSyntaxError:
+            if self.is_strict_card_parser:
+                raise
+            wrapped_lines = wrap_free_field_lines(card_lines)
+            if wrapped_lines == card_lines:
+                raise  # not an overlong free-field line
+            self.log.warning(
+                f'lax: {card_name} has an overlong free-field line; split it into '
+                f'continuation lines like NX Nastran:\n'
+                f'  {card_lines}\n  -> {wrapped_lines}')
+            return to_fields(wrapped_lines, card_name)
 
     def _parse_dynamic_syntax(self, key: str) -> dict[str, Any]:
         return _parse_dynamic_syntax(key, self.dict_of_vars, self.log)
@@ -3603,14 +3625,36 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
     def add_card_lax(self, card_lines: list[str], card_name: str,
                      comment: str='', ifile=None, is_list: bool=True, has_none: bool=True) -> Any:
-        """see ``add_card``"""
+        """
+        see ``add_card``
+
+        For ZAERO models, a card that fails to parse is logged as a warning
+        and kept as a rejected card (written back verbatim) instead of
+        stopping the read; ZONA's own examples break ZAERO's rules.
+        """
         card_name: str = card_name.upper()
         #if card_name not in self.card_count:
-        card_obj, unused_card = self.create_card_object(
-            card_lines, card_name,
-            is_list=is_list, has_none=has_none)
-        self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
-                                  comment=comment)
+        if not self.is_zaero:
+            card_obj, unused_card = self.create_card_object(
+                card_lines, card_name,
+                is_list=is_list, has_none=has_none)
+            self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
+                                      comment=comment)
+            return card_obj
+
+        try:
+            card_obj, unused_card = self.create_card_object(
+                card_lines, card_name,
+                is_list=is_list, has_none=has_none)
+            self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
+                                      comment=comment)
+        except Exception as error:  # lax ZAERO: a bad card is a warning + rejected card, not a crash
+            self.log.warning(
+                f'lax ZAERO: rejecting {card_name}; {type(error).__name__}: {error}\n'
+                f'  {card_lines}')
+            if not is_list:
+                self.reject_lines.append([_format_comment(comment)] + card_lines)
+            return None
         return card_obj
 
     def add_card_fields(self, card_lines: list[str], card_name: str,
@@ -5221,8 +5265,9 @@ def save_traceback_file(model: BDF, card_obj: BDFCard, card: list[str],
                         ifile: int, exception) -> None:
     var_list = traceback.format_exception_only(type(exception), exception)
     model.log.error(card_obj)
-    if ifile is not None:
-        assert isinstance(ifile, int), f'ifile={ifile} type={type(ifile)}'
+    # a StringIO deck has no active_filenames entry
+    if ifile is not None and ifile < len(model.active_filenames):
+        assert isinstance(ifile, (int, np.integer)), f'ifile={ifile} type={type(ifile)}'
         filename = model.active_filenames[ifile]
         model.log.error(f' - {filename}')
         # print(f'var_listA: {var_list}')

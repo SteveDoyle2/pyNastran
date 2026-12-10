@@ -377,8 +377,13 @@ DMI         W2GJ       1       1 1.54685.1353939.1312423.0986108.0621382
         """
         # column 1: rows 1-5=1.0, rows 6-8=0.0, rows 9-10=2.0, row 11=3.0
         # use "0." (float) not "0" (int) for zero values
+        # rows 6-7 are on their own continuation; a free-field line holds at
+        # most 10 fields (see TestNastranFreeFieldDifferences in test_utils.py)
         data = (
-            "DMI,ZRO,0,2,1,0,,11,1\nDMI,ZRO,1,1,1.0,1.0,1.0,1.0,1.0,0.,0.\n,0.,9,2.0,2.0,11,3.0\n"
+            "DMI,ZRO,0,2,1,0,,11,1\n"
+            "DMI,ZRO,1,1,1.0,1.0,1.0,1.0,1.0\n"
+            ",0.,0.\n"
+            ",0.,9,2.0,2.0,11,3.0\n"
         )
         import tempfile
 

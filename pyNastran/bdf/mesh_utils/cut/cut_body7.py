@@ -338,7 +338,8 @@ def cut_and_generate_body7(
 
     if pbody7_id:
         zaero_model.zaero.add_pbody7(
-            pbody7_id, 1, [-0.2, 1.3, 1.1, 0.0, 0.0, 0])
+            pbody7_id, wake=1, inlet=0, idps=[], flowrates=[],
+            cp_base=-0.2, xs_wake=1.3, xd_wake=1.1, yoffset=0.0, zoffset=0.0)
 
     if output_filename:
         zaero_model.write_bdf(output_filename)
