@@ -164,7 +164,7 @@ from pyNastran.bdf.cards.bdf_tables import (TABLED1, TABLED2, TABLED3, TABLED4,
 from pyNastran.bdf.cards.contact.msc import BCBODY
 from pyNastran.bdf.cards.contact.contact_common import BCONP, BCPARA
 from pyNastran.bdf.cards.contact.nx_contact import (
-    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG, BFRIC,
+    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG, BFRIC,
     BCTPARM, )
 from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
 from pyNastran.bdf.cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
@@ -692,6 +692,7 @@ CARD_MAP = {
     'BCRPARA': BCRPARA,
     'BSURF': BSURF,
     'BSURFS': BSURFS,
+    'BCPROP': BCPROP,
 
     # nx contact
     'BCTADD': BCTADD,
@@ -4102,6 +4103,26 @@ class AddContact:
         bsurf = BSURF(sid, eids, comment=comment)
         self._add_methods.add_bsurf_object(bsurf)
         return bsurf
+
+    def add_bcprop(self, contact_id: int, pids: list[int],
+                   comment: str='') -> BCPROP:
+        """
+        Creates a BCPROP card, a contact/glue region of all shells that
+        use the given PSHELL/PCOMP/PCOMPG ids
+
+        Parameters
+        ----------
+        contact_id : int
+            contact/glue region id (unique among BSURF/BSURFS/BCPROP/...)
+        pids : list[int]
+            shell property ids
+        comment : str; default=''
+            a comment for the card
+
+        """
+        bcprop = BCPROP(contact_id, pids, comment=comment)
+        self._add_methods.add_bcprop_object(bcprop)
+        return bcprop
 
     def add_bctset(self, csid, sids, tids, frictions, min_distances,
                    max_distances, comment='', sol=101) -> BCTSET:

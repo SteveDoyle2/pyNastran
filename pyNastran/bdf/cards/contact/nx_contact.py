@@ -10,6 +10,7 @@ nx contact:
  - BCTADD
  - BCTSET
  - BSURF
+ - BCPROP
  - BSURFS
  - BFRIC
 
@@ -19,6 +20,7 @@ import warnings
 from itertools import zip_longest
 from typing import Optional, Any, TYPE_CHECKING
 
+from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru_by, _node_ids
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, integer_string_or_blank, double_or_blank,
@@ -263,6 +265,135 @@ class BSURF(BaseCard):
         return self.comment + print_card_8(card)
 
 
+class BCPROP(BaseCard):
+    """
+    Surface-to-Surface Contact or Glue Region Definition by Property ID
+
+    Defines a surface-to-surface contact or glue region by the property ids
+    of shell elements.
+
+    +--------+-----+-----+-----+-----+------+-----+-----+-----+
+    |    1   |  2  |  3  |  4  |  5  |   6  |  7  |  8  |  9  |
+    +========+=====+=====+=====+=====+======+=====+=====+=====+
+    | BCPROP |  ID | IP1 | IP2 | IP3 |  IP4 | IP5 | IP6 | IP7 |
+    +--------+-----+-----+-----+-----+------+-----+-----+-----+
+    |        | IP8 | IP9 | IP10| etc.|      |     |     |     |
+    +--------+-----+-----+-----+-----+------+-----+-----+-----+
+    | BCPROP |  5  |  2  |  3  |  10 |   7  |     |     |     |
+    +--------+-----+-----+-----+-----+------+-----+-----+-----+
+
+    Notes
+    -----
+    - NX QRG: IPi is the id of a PSHELL, PCOMP or PCOMPG.  The region is
+      every shell element (CTRIA3/6, CTRIAR, CQUAD4/8, CQUADR) that
+      references one of the properties.
+    - ID must be unique across BCPROP, BCPROPS, BSURF, BSURFS, BEDGE and
+      BLSEG.
+    - THRU/BY is not in the NX QRG for BCPROP, but is accepted on read
+      (as for BSURF) and written expanded.
+    - The contact side of each shell is set by SURF=TOP/BOT on BCRPARA
+      (TOP = shell normal side); verified in NX 2412 SOL 101 that the wrong
+      side silently creates no contact elements.
+
+    """
+    type = 'BCPROP'
+
+    @classmethod
+    def _init_from_empty(cls):
+        contact_id = 1
+        pids = [1]
+        return BCPROP(contact_id, pids)
+
+    def __init__(self, contact_id: int, pids: list[int], comment: str=''):
+        """
+        Creates a BCPROP card
+
+        Parameters
+        ----------
+        contact_id : int
+            contact/glue region id (unique among BSURF/BSURFS/BCPROP/...)
+        pids : list[int]
+            shell property ids (PSHELL/PCOMP/PCOMPG)
+        comment : str; default=''
+            a comment for the card
+
+        """
+        if comment:
+            self.comment = comment
+        #: Contact region identification number. (Integer > 0)
+        self.contact_id = contact_id
+        #: Shell property identification numbers. (Integer > 0)
+        if isinstance(pids, integer_types):
+            pids = [pids]
+        self.pids = list(pids)
+        self.pids_ref = None
+
+    @classmethod
+    def add_card(cls, card: BDFCard, comment: str=''):
+        """
+        Adds a BCPROP card from ``BDF.add_card(...)``
+
+        Parameters
+        ----------
+        card : BDFCard()
+            a BDFCard object
+        comment : str; default=''
+            a comment for the card
+
+        """
+        contact_id = integer(card, 1, 'contact_id')
+        pid_data = []
+        for i in range(2, card.nfields):
+            pid = integer_string_or_blank(card, i, f'pid_{i}')
+            if pid is not None:
+                pid_data.append(pid)
+        pids = expand_thru_by(pid_data)
+        return BCPROP(contact_id, pids, comment=comment)
+
+    def validate(self) -> None:
+        assert self.contact_id > 0, f'contact_id={self.contact_id}\n{self}'
+        assert len(self.pids) > 0, f'pids={self.pids}\n{self}'
+        for pid in self.pids:
+            assert pid > 0, f'pids={self.pids}\n{self}'
+
+    @property
+    def Pids(self) -> list[int]:
+        """the property ids"""
+        if self.pids_ref is None:
+            return self.pids
+        return [prop.pid for prop in self.pids_ref]
+
+    def cross_reference(self, model: BDF) -> None:
+        msg = f', which is required for BCPROP={self.contact_id:d}'
+        self.pids_ref = [model.Property(pid, msg=msg) for pid in self.pids]
+
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        msg = f', which is required for BCPROP={self.contact_id:d}'
+        pids_ref = []
+        for pid in self.pids:
+            try:
+                pids_ref.append(model.Property(pid, msg=msg))
+            except KeyError:
+                model.log.warning(f'cannot find PID={pid}{msg}')
+                pids_ref = None
+                break
+        self.pids_ref = pids_ref
+
+    def uncross_reference(self) -> None:
+        """Removes cross-reference links"""
+        self.pids = self.Pids
+        self.pids_ref = None
+
+    def raw_fields(self) -> list:
+        return ['BCPROP', self.contact_id] + list(self.Pids)
+
+    def write_card(self, size: int=8, is_double: bool=False) -> str:
+        card = self.repr_fields()
+        if size == 8:
+            return self.comment + print_card_8(card)
+        return self.comment + print_card_16(card)
+
+
 class BSURFS(BaseCard):
     """
     Defines a 3D contact region by the faces of the CHEXA, CPENTA or CTETRA
@@ -465,27 +596,15 @@ class BCTSET(BaseCard):
                       sol=sol)
 
     def cross_reference(self, model: BDF) -> None:
-        # msg = f', which is required for BSURF={self.csid:d}'
-        model.log.warning(f'cross-reference not supported for {self.type}')
-        #: SIDi Source region (contactor) identification number for contact pair i.
-        #: (Integer > 0)
-
-        sids_ref = []
-        tids_ref = []
+        """
+        Checks that the source/target regions exist (BSURF, BSURFS, BCPROP,
+        BLSEG); a missing region is logged, not raised.  The references are
+        not stored, so the card always writes from the raw ids.
+        """
         for sid in self.sids:
-            # BCPROP, BCPROPS, BSURF, or BSURFS
-            sid_ref = contact_surface(model, self, self.csid, msg='target contact surface')
-            if sid_ref is None:
-                continue
-            sids_ref.append(sid_ref)
-
-        #: TIDi Target region identification number for contact pair i. (Integer > 0)
+            contact_surface(model, self, sid, msg='source contact surface')
         for tid in self.tids:
-            # BCPROP, BCPROPS, BSURF, or BSURFS
-            tid_ref = contact_surface(model, self, self.csid, msg='target contact surface')
-            if tid_ref is None:
-                continue
-            tids_ref.append(sid_ref)
+            contact_surface(model, self, tid, msg='target contact surface')
 
     def raw_fields(self):
         fields = ['BCTSET', self.csid]
@@ -1062,8 +1181,8 @@ def contact_surface(model: BDF, card, sid: int, msg: str=''):
     #     sid_ref = model.bedge[sid]
     elif sid in model.blseg:
         sid_ref = model.blseg[sid]
-    # elif sid in model.bcprop:
-    #     sid_ref = model.bcprop[sid]
+    elif sid in model.bcprop:
+        sid_ref = model.bcprop[sid]
     # elif sid in model.bcprops:
     #     sid_ref = model.bcprops[sid]
     else:
@@ -1072,8 +1191,10 @@ def contact_surface(model: BDF, card, sid: int, msg: str=''):
         bsurfs = list(model.bsurfs)
         bedge = [] # list(model.bedge)
         blseg = list(model.blseg)
+        bcprop = list(model.bcprop)
         model.log.error(f'missing {msg} for {card.type}={sid}\n'
                         f'bsurf: {bsurf}\nbsurfs: {bsurfs}\n'
+                        f'bcprop: {bcprop}\n'
                         f'bedge: {bedge}\nblseg: {blseg}\n{card}')
         # raise RuntimeError(f'missing source contact surface {sid}\nbsurf: {bsurf}\nbsurfs: {bsurfs}\n{self}')
         sid_ref = None

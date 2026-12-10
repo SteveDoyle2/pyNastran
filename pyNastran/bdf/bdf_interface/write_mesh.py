@@ -1015,7 +1015,7 @@ class Writer:
         model = self.model
         contact_dicts = [
             model.bcrparas, model.bctadds, model.bctparas,
-            model.bctsets, model.bsurf, model.bsurfs,
+            model.bctsets, model.bsurf, model.bsurfs, model.bcprop,
             model.bconp, model.blseg, model.bfric,
             model.bgadds, model.bgsets, model.bctparms,
             model.bcbodys, model.bcparas, model.bgparm,]

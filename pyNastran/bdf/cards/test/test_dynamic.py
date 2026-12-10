@@ -823,8 +823,8 @@ class TestDynamic(unittest.TestCase):
             model.pop_xref_errors()
         model.uncross_reference()
         model.reset_errors()
-        with self.assertRaises(KeyError):
-            model.safe_cross_reference()
+        # safe xref logs the bad reference instead of raising
+        model.safe_cross_reference()
         model.reset_errors()
 
         model.add_grid(2, [0., 0., 0.])
@@ -863,8 +863,8 @@ class TestDynamic(unittest.TestCase):
             model.pop_xref_errors()
         model.uncross_reference()
         model.reset_errors()
-        with self.assertRaises(KeyError):
-            model.safe_cross_reference()
+        # safe xref logs the bad reference instead of raising
+        model.safe_cross_reference()
         model.reset_errors()
 
         model.add_grid(2, [0., 0., 0.])

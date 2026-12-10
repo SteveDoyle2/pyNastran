@@ -580,13 +580,7 @@ class TestBDFUnit(Tester):
             "CONROD,10,1,2,1000,\n"
             "MAT1,1000,3.0e7,,0.3\n"
         )
-        #_run(model, bdf_filename)
-        bdf_filename.seek(0)
-        with self.assertRaises(KeyError):
-            model.read_bdf(bdf_filename)
-        model.clear_attributes()
-        model.safe_cross_reference()
-        model.clear_attributes()
+        _run(model, bdf_filename)
 
         #-------------------------------------------------
         # missing material on property

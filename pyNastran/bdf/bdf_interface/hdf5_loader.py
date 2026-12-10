@@ -1873,7 +1873,9 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                 if g0i == -1:
                     g0i = None
                 if np.isnan(xi[0]):
-                    xi = [None, None, None]
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
                 model.add_cbar(eid, pid, nids, xi, g0i, offt=offti.decode(encoding),
                                pa=pai, pb=pbi, wa=wai, wb=wbi, comment='')
 
@@ -1896,7 +1898,9 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                 if g0i == -1:
                     g0i = None
                 if np.isnan(xi[0]):
-                    xi = [None, None, None]
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
                 # x == np.nan is always False, so use np.isnan
                 if np.isnan(biti):
                     offti = offti.decode(encoding)

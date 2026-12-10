@@ -297,6 +297,7 @@ BULK_DATA_CARDS = {
     'BCTADD',  ## bctadds
     'BCTSET',  ## bctsets
     'BSURF',  ## bsurf
+    'BCPROP',  ## bcprop
     'BSURFS',  ## bsurfs
     'BCONP', ## bconp
     'BLSEG', ## blseg

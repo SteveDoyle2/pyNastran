@@ -676,6 +676,9 @@ def remove_unused(bdf_filename: PathLike,
                     if conv.type != 'CONV':
                         continue
                     pconv_used.add(conv.pconid)
+        elif card_type == 'BCPROP':
+            for idi in ids:
+                pids_used.update(model.bcprop[idi].Pids)
         elif card_type == 'BLSEG':
             for idi in ids:
                 blseg = model.blseg[idi]

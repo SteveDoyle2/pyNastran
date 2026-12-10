@@ -21,6 +21,7 @@ from pyNastran.bdf.bdf_interface.test.test_case_control_deck import *
 from pyNastran.bdf.bdf_interface.test.test_executive import *
 from pyNastran.bdf.bdf_interface.test.test_include_file import *
 from pyNastran.bdf.bdf_interface.test.test_utils import *
+from pyNastran.bdf.bdf_interface.test.test_xref_errors import *
 
 
 if __name__ == "__main__":  # pragma: no cover

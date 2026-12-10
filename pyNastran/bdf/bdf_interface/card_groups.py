@@ -352,6 +352,7 @@ cards_to_read = [
     'BCTADD',  ## bctadds
     'BCTSET',  ## bctsets
     'BSURF',  ## bsurf
+    'BCPROP',  ## bcprop
     'BSURFS',  ## bsurfs
     'BCONP', ## bconp
     'BLSEG', ## blseg

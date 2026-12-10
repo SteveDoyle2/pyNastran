@@ -299,3 +299,5 @@ class UnXrefMesh(SafeXrefMesh):
             blseg.uncross_reference()
         for bconp in model.bconp.values():
             bconp.uncross_reference()
+        for bcprop in model.bcprop.values():
+            bcprop.uncross_reference()

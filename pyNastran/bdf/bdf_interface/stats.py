@@ -66,7 +66,7 @@ def get_stats_groups():
         'convection_properties',
 
         # contact
-        'bsurf', 'bsurfs',
+        'bsurf', 'bsurfs', 'bcprop',
         'blseg', 'bfric',
         'bconp', 'bcrparas',
         'bctadds', 'bctparas', 'bctparms', 'bctsets',

@@ -192,7 +192,7 @@ from .cards.bdf_tables import (TABLED1, TABLED2, TABLED3, TABLED4,
 from .cards.contact.contact_common import BCONP, BCPARA
 from .cards.contact.msc import BCBODY
 from .cards.contact.nx_contact import (
-    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG, BFRIC,
+    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG, BFRIC,
     BCTPARM)
 from .cards.contact.nx_glue import BGPARM, BGADD, BGSET
 from .cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
@@ -477,7 +477,7 @@ MISSING_CARDS = {
     'DAMPING', 'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
-    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROP', 'BCPROPS', 'BCBMRAD',
+    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROPS', 'BCBMRAD',
     'BGPARM', 'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
     'DELETE', 'RENAME',
     'ITER', 'GROUP', 'LIST',
@@ -986,6 +986,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCTSET',  # bctsets
             'BSURF',    ## bsurf   - source/target_id to shell eid
             'BSURFS',   ## bsurfs  - source/target_id to solid eid
+            'BCPROP',   ## bcprop  - source/target_id to shell pid
             'BCONP',  # bconp
             'BLSEG',  # blseg
             'BFRIC',  # bfric
@@ -1292,18 +1293,18 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        nparse_errors : int
+        nparse_errors : int; default=100
             how many parse errors should be stored
-            (default=0; all=None; no storage=0)
-        stop_on_parsing_error : bool
+        stop_on_parsing_error : bool; default=True
             should an error be raised if there
-            are parsing errors (default=True)
-        nxref_errors : int
-            how many cross-reference errors
-            should be stored (default=0; all=None; no storage=0)
-        stop_on_xref_error : bool
+            are parsing errors
+        nxref_errors : int; default=100
+            how many cross-reference errors are stored before a
+            CrossReferenceError (listing all of them) is raised;
+            0 raises the first error itself
+        stop_on_xref_error : bool; default=True
             should an error be raised if there
-            are cross-reference errors (default=True)
+            are cross-reference errors
 
         """
         assert isinstance(nparse_errors, int), type(nparse_errors)
@@ -2953,6 +2954,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCTPARA': (BCTPARA, add_methods.add_bctpara_object),
             'BSURF': (BSURF, add_methods.add_bsurf_object),
             'BSURFS': (BSURFS, add_methods.add_bsurfs_object),
+            'BCPROP': (BCPROP, add_methods.add_bcprop_object),
 
             'RADCAV': (RADCAV, add_methods.add_radcav_object),
             #'RADLST': (RADLST, add_methods.add_radcav_object), # TestOP2.test_bdf_op2_thermal_02
@@ -3616,10 +3618,10 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         card_name: str = card_name.upper()
-        card_obj, unused_card = self.create_card_object(
+        card_obj, card = self.create_card_object(
             card_lines, card_name,
             is_list=is_list, has_none=has_none)
-        self._add_card_helper(card_obj, card_name, card_name, ifile,
+        self._add_card_helper(card_obj, card, card_name, ifile,
                               comment=comment)
         return card_obj
 
@@ -3683,7 +3685,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         card_name = card_name.upper()
         card_obj, card = self.create_card_object(card_lines, card_name,
                                                  is_list=True, has_none=has_none)
-        self._add_card_helper(card_obj, card, card_name, comment)
+        self._add_card_helper(card_obj, card, card_name, None, comment=comment)
 
     def add_card_lines(self, card_lines: list[str], card_name: str,
                        comment: str='', has_none: bool=True):
@@ -3706,7 +3708,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         card_name = card_name.upper()
         card_obj, card = self.create_card_object(card_lines, card_name,
                                                  is_list=False, has_none=has_none)
-        self._add_card_helper(card_obj, card, card_name, comment)
+        self._add_card_helper(card_obj, card, card_name, None, comment=comment)
 
     def get_xyz_in_coord_no_xref(self, cid: int=0, fdtype: str='float64',
                                  sort_ids: bool=True) -> tuple[np.ndarray, np.ndarray]:
@@ -3851,13 +3853,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 print(card)
                 print(card_obj)
                 raise RuntimeError(f'_prepare_{card_name.lower()} needs to implement obj')
-            elif isinstance(obj, list):
-                for obji in obj:
-                    obji.ifile = ifile
-            elif obj == -1:
-                pass
             else:
-                obj.ifile = ifile
+                _set_ifile(obj, ifile)
 
         else:
             self.reject_cards.append(card_obj)
@@ -3929,6 +3926,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             card_class, add_card_function = self._card_parser[card_name]
             try:
                 class_instance = card_class.add_card(card_obj, comment=comment)
+                # source file, so xref/parse errors can name the INCLUDE
+                class_instance.ifile = ifile
                 add_card_function(class_instance)
             except TypeError:
                 # this should never be turned on, but is useful for testing
@@ -3953,7 +3952,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
             try:
-                add_card_function(card, card_obj, comment=comment)
+                obj = add_card_function(card, card_obj, comment=comment)
+                _set_ifile(obj, ifile)
             except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
                 #raise
                 # WARNING: Don't catch RuntimeErrors or a massive memory leak can occur
@@ -5037,6 +5037,22 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
     def _add_disabled_cards(self) -> None:
         self._remove_disabled_cards = False
         self.cards_to_read.update(REMOVED_CARDS)  # add
+
+
+def _set_ifile(obj: Any, ifile: int | None) -> None:
+    """
+    Records the source file index on the card(s) a ``_prepare_*`` parser made.
+
+    Notes
+    -----
+    The prepare parsers return a card, a list of cards (e.g. SPOINTs), -1
+    (nothing to tag), or None (they added the card themselves).
+    """
+    if obj is None or (isinstance(obj, int) and obj == -1):
+        return
+    objs = obj if isinstance(obj, list) else [obj]
+    for obji in objs:
+        obji.ifile = ifile
 
 
 def _echo_card(card, card_obj):

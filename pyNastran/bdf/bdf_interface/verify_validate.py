@@ -236,6 +236,7 @@ def validate_bdf(model: BDF) -> None:
     _validate_dict(model, model.bctsets)
     _validate_dict(model, model.bsurf)
     _validate_dict(model, model.bsurfs)
+    _validate_dict(model, model.bcprop)
 
     #------------------------------------------------
     _validate_dict(model, model.suport1)

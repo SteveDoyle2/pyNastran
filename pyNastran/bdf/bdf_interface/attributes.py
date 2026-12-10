@@ -85,7 +85,7 @@ if TYPE_CHECKING:  # pragma: no cover
         DMNCON, GROUP,
         # contact
         BCPARA, BCBODY,
-        BSURF, BSURFS, BCONP, BLSEG, BFRIC,
+        BSURF, BSURFS, BCPROP, BCONP, BLSEG, BFRIC,
         BCRPARA,
         BCTPARM, BCTSET, BCTADD, BCTPARA,
         BGPARM, BGSET, BGADD,
@@ -451,6 +451,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'bgsets': ['BGSET'],
     'bsurf': ['BSURF'],
     'bsurfs': ['BSURFS'],
+    'bcprop': ['BCPROP'],
     'bconp': ['BCONP'],
     'blseg': ['BLSEG'],
     'bfric': ['BFRIC'],
@@ -1169,6 +1170,7 @@ class BDFAttributes:
         self.bctsets: dict[int, BCTSET] = {}
         self.bsurf: dict[int, BSURF] = {}
         self.bsurfs: dict[int, BSURFS] = {}
+        self.bcprop: dict[int, BCPROP] = {}
         self.bconp: dict[int, BCONP] = {}
         self.blseg: dict[int, BLSEG] = {}
         self.bfric: dict[int, BFRIC] = {}

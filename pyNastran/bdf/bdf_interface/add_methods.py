@@ -152,7 +152,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.contact.msc import BCBODY
     from pyNastran.bdf.cards.contact.contact_common import BCPARA, BCONP
     from pyNastran.bdf.cards.contact.nx_contact import (
-        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG,
+        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG,
         BFRIC, BCTPARM)
     from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
     from pyNastran.bdf.cards.parametric.geometry import (
@@ -718,6 +718,17 @@ class AddMethods:
         """adds an BSURF object"""
         key = card.sid
         self.model.bsurf[key] = card
+        self.model._type_to_id_map[card.type].append(key)
+
+    def add_bcprop_object(self, card: BCPROP, allow_overwrites: bool=False) -> None:
+        """adds an BCPROP object"""
+        key = card.contact_id
+        if key in self.model.bcprop and not allow_overwrites:
+            if not card == self.model.bcprop[key]:
+                raise RuntimeError(f'BCPROP={key} is a duplicate\n'
+                                   f'old:\n{self.model.bcprop[key]}'
+                                   f'new:\n{card}')
+        self.model.bcprop[key] = card
         self.model._type_to_id_map[card.type].append(key)
 
     def add_bsurfs_object(self, card: BSURFS, allow_overwrites: bool=False) -> None:
