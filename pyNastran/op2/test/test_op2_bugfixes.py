@@ -2027,6 +2027,24 @@ class TestXmcTables(unittest.TestCase):
         assert cweld_force.nelements == 4
 
 
+class TestOp2Doptprm44Words(unittest.TestCase):
+    """Tests for 44-word DOPTPRM and STABDER/FLUTTER DRESP1 in EDOM table."""
+
+    def test_aerobeam_doptprm_and_dresp1(self):
+        """OP2Geom reads aero/aerobeam.op2 (44-word DOPTPRM + STABDER/FLUTTER DRESP1)."""
+        from pyNastran.op2.op2_geom import read_op2_geom
+        op2_filename = MODEL_PATH / 'aero' / 'aerobeam.op2'
+        model = read_op2_geom(op2_filename, debug=False)
+        assert model.doptprm is not None
+        assert model.doptprm.params.get('DESMAX') == 25
+        assert model.doptprm.params.get('P1') == 2
+        assert model.doptprm.params.get('P2') == 15
+        assert 1401 in model.dresps and model.dresps[1401].response_type == 'STABDER'
+        assert 16 in model.dresps and model.dresps[16].response_type == 'FLUTTER'
+        assert len(model.nodes) == 14
+        assert len(model.elements) == 7
+
+
 class TestOp2PElementCardSkip(unittest.TestCase):
     """Tests that unsupported p-element geometry cards are skipped cleanly."""
 
