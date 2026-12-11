@@ -2027,6 +2027,24 @@ class TestXmcTables(unittest.TestCase):
         assert cweld_force.nelements == 4
 
 
+class TestOp2Doptprm44Words(unittest.TestCase):
+    """Tests for 44-word DOPTPRM and STABDER/FLUTTER DRESP1 in EDOM table."""
+
+    def test_aerobeam_doptprm_and_dresp1(self):
+        """OP2Geom reads aero/aerobeam.op2 (44-word DOPTPRM + STABDER/FLUTTER DRESP1)."""
+        from pyNastran.op2.op2_geom import read_op2_geom
+        op2_filename = MODEL_PATH / 'aero' / 'aerobeam.op2'
+        model = read_op2_geom(op2_filename, debug=False)
+        assert model.doptprm is not None
+        assert model.doptprm.params.get('DESMAX') == 25
+        assert model.doptprm.params.get('P1') == 2
+        assert model.doptprm.params.get('P2') == 15
+        assert 1401 in model.dresps and model.dresps[1401].response_type == 'STABDER'
+        assert 16 in model.dresps and model.dresps[16].response_type == 'FLUTTER'
+        assert len(model.nodes) == 14
+        assert len(model.elements) == 7
+
+
 class TestOp2PElementCardSkip(unittest.TestCase):
     """Tests that unsupported p-element geometry cards are skipped cleanly."""
 
@@ -2053,6 +2071,28 @@ class TestOp2StdispAndMonitor(unittest.TestCase):
         assert len(model.monitor_data) == 5
         assert 'SDT' in model.matrices
         assert 'ADSPT' in model.matrices
+class TestGridPointForcesKaaxWhitelist(unittest.TestCase):
+    """Tests for KAAX DMIG element name support in GridPointForces."""
+
+    def test_check_element_names_allows_kaax(self):
+        """_check_element_names accepts padded and stripped KAAX names."""
+        from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import (
+            _check_element_names, RealGridPointForcesArray)
+
+        _check_element_names(np.array(['KAAX    ', 'KAAX'], dtype='U8'))
+
+        node_element = np.array([[1, 0], [1, 0]], dtype='int32')
+        element_names = np.array(['KAAX    ', '*TOTALS*'], dtype='U8')
+        data = np.zeros((1, 2, 6), dtype='float32')
+        obj = RealGridPointForcesArray.add_static_case(
+            'OGPFB1', node_element, element_names, data, isubcase=1)
+        obj.finalize()
+        f06 = StringIO()
+        obj.write_f06(f06, header=['', ''])
+        assert 'KAAX' in f06.getvalue()
+
+        with self.assertRaises(ValueError):
+            _check_element_names(np.array(['UNKNOWN '], dtype='U8'))
 
 
 if __name__ == '__main__':  # pragma: no cover

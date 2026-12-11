@@ -416,6 +416,20 @@ def write_dresp1(model: BDF | OP2Geom, name: str,
 
         #elif response_type in {'FORCE', }:
             #continue
+        elif response_type == 'STABDER':
+            # RTYPE=83 Static aeroelastic stability derivative
+            # 5 UNDEF(2)   None
+            # 7 REGION     I Region identifier for constraint screening
+            # 8 ATTA       I Response attribute
+            # 9 ATTB       I Response attribute
+            # 10 ATTi      I Response component IDs
+            assert property_type is None, property_type
+            attb_i = 0 if attb is None else attb
+            fmt = endian + b'8s 3i ' + f'{natti+1}i'.encode('ascii')
+            data = (b'        ', region, atta, attb_i, *atti, -1)
+            structi = Struct(fmt)
+            nvaluesi = 10 + natti
+
         elif response_type == 'FLUTTER':
             # RTYPE=84 Aeroelastic flutter damping
             # 5 METHOD CHAR4 Analysis type: PK or PKNL
