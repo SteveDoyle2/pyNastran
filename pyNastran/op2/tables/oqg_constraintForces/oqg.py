@@ -776,11 +776,11 @@ class OQG:
 
     def _read_oqg_mpc_rms(self, data: bytes, ndata: int) -> int:
         """
-        table_code = ???
+        table_code = 39 / 803 (NX 2412 SOL 111 OQMRMS1)
         """
         op2 = self.op2
         if op2.thermal == 0:
-            if op2.table_code in [39]:
+            if op2.table_code in [39, 803]:
                 assert op2.table_name in [b'OQMRMS1', b'OQMRMS2'], 'op2.table_name=%r' % op2.table_name
                 result_name = 'rms.mpc_forces'
                 obj = RealMPCForcesArray
@@ -804,11 +804,11 @@ class OQG:
 
     def _read_oqg_mpc_no(self, data: bytes, ndata: int) -> int:
         """
-        table_code = ???
+        table_code = 39 / 903 (NX 2412 SOL 111 OQMNO1)
         """
         op2 = self.op2
         if op2.thermal == 0:
-            if op2.table_code in [39]:
+            if op2.table_code in [39, 903]:
                 assert op2.table_name in [b'OQMNO1', b'OQMNO2'], 'op2.table_name=%r' % op2.table_name
                 result_name = 'no.mpc_forces'
                 obj = RealMPCForcesArray

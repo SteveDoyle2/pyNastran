@@ -121,7 +121,7 @@ from .cards.deqatn import DEQATN
 from .cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5, FREQs,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
 from .cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from .cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -435,7 +435,7 @@ MISSING_CARDS = {
 
     # loads
     'FORCDST', 'PLOADX', 'PLOADB3', 'PLOADG', 'QBDY4', 'SLOADN1',
-    'TEMPP1', 'TTEMP', 'RGYRO', 'PLOADE1', 'RCROSSC', 'LOADCYT',
+    'TEMPP1', 'TTEMP', 'RGYRO', 'PLOADE1', 'LOADCYT',
     'TEMPN1',
 
     # boundaries
@@ -885,7 +885,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'TSTEPNL', 'TSTEP1',  # tstepnls
             'TF',  # transfer_functions
             'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',  # nolins
-            'RCROSS',  # rcrosses
+            'RCROSS', 'RCROSSC',  # rcrosses
             'MFLUID',  # mfluids
             'ELIST',  # elists
             'TIC',  # initial conditions - sid (set ID)
@@ -2893,6 +2893,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'NOLIN3': (NOLIN3, add_methods.add_nolin_object),
             'NOLIN4': (NOLIN4, add_methods.add_nolin_object),
             'RCROSS': (RCROSS, add_methods.add_rcross_object),
+            'RCROSSC': (RCROSSC, add_methods.add_rcross_object),
             'MFLUID': (MFLUID, add_methods.add_mfluid_object),
             'ELIST': (ELIST, add_methods.add_elist_object),
             'TIC': (TIC, add_methods.add_tic_object),

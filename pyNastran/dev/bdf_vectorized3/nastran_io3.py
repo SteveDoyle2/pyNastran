@@ -276,7 +276,7 @@ class Nastran3:
 
             if len(subcase_form):
                 form.append((f'Subcase {subcase}', None, subcase_form))
-                print(form)
+                #print(form)
             #('Geometry', None, geometry_form),
 
             #e = ('Subcase 1', None,
@@ -1055,7 +1055,6 @@ def gui_material_ids(model: BDF,
                 #if base_flag == 'Shell':
                     #del material_id
             del material_dicti
-            log.debug(f'finished {etype} {flag}')
 
     #materials_dict2 = {}
     #for flag, material_dict in materials_dict.items():
@@ -1466,9 +1465,7 @@ def _load_stress_strain(element_cards: list,
                     stressi[irange, 5],   # omax
                     stressi[irange, 12],  # omax
                 ]) #.max(axis=1)
-                print(omaxi.shape)
                 omaxi = omaxi.max(axis=1)
-                print(omaxi.shape)
                 assert len(omaxi) == len(ielement0), f'len(omaxi)={len(omaxi)}; len(ielement0)={len(ielement0)}'
                 omini = np.column_stack([
                     stressi[irange, 6],   # omin

@@ -85,7 +85,7 @@ from pyNastran.bdf.cards.deqatn import DEQATN
 from pyNastran.bdf.cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
 from pyNastran.bdf.cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from pyNastran.bdf.cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -625,6 +625,7 @@ CARD_MAP = {
     'NOLIN3': NOLIN3,
     'NOLIN4': NOLIN4,
     'RCROSS': RCROSS,
+    'RCROSSC': RCROSSC,
     'MFLUID': MFLUID,
     'ELIST': ELIST,
     'TIC': TIC,
@@ -10056,6 +10057,38 @@ class AddCards(AddCoords, AddContact, AddBolts,
                         curid=curid, comment=comment)
         self._add_methods.add_rcross_object(rcross)
         return rcross
+
+    def add_rcrossc(self, sid: int, rtype1: str | None, id1: int, comp1: int,
+                    ply1: int | None, rtype2: str | None, id2: int, comp2: int,
+                    ply2: int | None, curid: int | None=None,
+                    comment: str='') -> RCROSSC:
+        """
+        Creates an RCROSSC card (composite ply cross-PSD / cross-correlation
+        output pair).
+
+        Parameters
+        ----------
+        sid : int
+            case control RCROSS id
+        rtype1 / rtype2 : str or None
+            DISP, VELO, ACCEL, OLOAD, SPCF, MPCF, STRESS, STRAIN, FORCE,
+            PRESS; None takes the other one
+        id1 / id2 : int
+            element, grid, or scalar point id
+        comp1 / comp2 : int
+            component/item code
+        ply1 / ply2 : int or None
+            ply number (None/0 = not a ply response; not both)
+        curid : int; default=None
+            optional curve id
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rcrossc = RCROSSC(sid, rtype1, id1, comp1, ply1, rtype2, id2, comp2, ply2,
+                          curid=curid, comment=comment)
+        self._add_methods.add_rcross_object(rcrossc)
+        return rcrossc
 
 #----------------------------------------------------------------------------------
     # parametric

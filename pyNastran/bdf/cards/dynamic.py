@@ -3521,6 +3521,155 @@ class RCROSS(BaseCard):
         return self.comment + print_card_16(card)
 
 
+class RCROSSC(BaseCard):
+    """
+    Defines a pair of response quantities, with ply numbers, for the
+    cross-power spectral density and cross-correlation functions of
+    composite elements (PCOMP/PCOMPG shells, PCOMPS solids) in random
+    analysis.
+
+    +---------+-----+--------+-----+-------+------+---+---+-------+
+    |    1    |  2  |    3   |  4  |   5   |   6  | 7 | 8 |   9   |
+    +=========+=====+========+=====+=======+======+===+===+=======+
+    | RCROSSC | SID | RTYPE1 | ID1 | COMP1 | PLY1 |   |   |       |
+    +---------+-----+--------+-----+-------+------+---+---+-------+
+    |         |     | RTYPE2 | ID2 | COMP2 | PLY2 |   |   | CURID |
+    +---------+-----+--------+-----+-------+------+---+---+-------+
+    | RCROSSC |  20 |  DISP  |  50 |   2   |      |   |   |       |
+    +---------+-----+--------+-----+-------+------+---+---+-------+
+    |         |     | STRESS | 150 |   8   |   2  |   |   |   4   |
+    +---------+-----+--------+-----+-------+------+---+---+-------+
+
+    Notes
+    -----
+    Selected by the same RCROSS=SID case control command as RCROSS (both
+    are stored in ``model.rcrosses``).  PLY1 and PLY2 cannot both be
+    zero/blank (use RCROSS); a ply number on a non-composite element, a
+    grid, or a scalar point is ignored by Nastran.
+
+    """
+    type = 'RCROSSC'
+
+    @classmethod
+    def _init_from_empty(cls):
+        return RCROSSC(1, 'STRESS', 2, 3, 1, 'STRESS', 4, 5, 1)
+
+    def __init__(self, sid: int, rtype1: str | None, id1: int, comp1: int,
+                 ply1: int | None, rtype2: str | None, id2: int, comp2: int,
+                 ply2: int | None, curid: int | None=None, comment: str=''):
+        """
+        Creates an RCROSSC card
+
+        Parameters
+        ----------
+        sid : int
+            case control RCROSS id
+        rtype1 / rtype2 : str or None
+            response type (DISP, VELO, ACCEL, OLOAD, SPCF, MPCF,
+            STRESS, STRAIN, FORCE, PRESS); None takes the other one
+        id1 / id2 : int
+            element, grid, or scalar point id
+        comp1 / comp2 : int
+            component/item code (1-6 for grids; 1 for scalar/PRESS)
+        ply1 / ply2 : int or None
+            ply number (None/0 = not a ply response)
+        curid : int; default=None
+            optional curve id
+        comment : str; default=''
+            a comment for the card
+
+        """
+        BaseCard.__init__(self)
+        if comment:
+            self.comment = comment
+        self.sid = sid
+        self.rtype1 = rtype1
+        self.id1 = id1
+        self.comp1 = comp1
+        self.ply1 = ply1
+        self.rtype2 = rtype2
+        self.id2 = id2
+        self.comp2 = comp2
+        self.ply2 = ply2
+        self.curid = None if curid == 0 else curid
+
+    @classmethod
+    def add_card(cls, card: BDFCard, comment: str=''):
+        """
+        Adds an RCROSSC card from ``BDF.add_card(...)``
+
+        Parameters
+        ----------
+        card : BDFCard()
+            a BDFCard object
+        comment : str; default=''
+            a comment for the card
+
+        """
+        sid = integer(card, 1, 'sid')
+        rtype1 = string_or_blank(card, 2, 'rtype1')
+        id1 = integer(card, 3, 'id1')
+        comp1 = integer(card, 4, 'comp1')
+        ply1 = integer_or_blank(card, 5, 'ply1')
+        # NX layout: the second response is on the continuation (fields 3-6),
+        # CURID in its field 9; fields 7-8 of both lines and field 2 of the
+        # continuation are blank
+        rtype2 = string_or_blank(card, 10, 'rtype2')
+        id2 = integer(card, 11, 'id2')
+        comp2 = integer(card, 12, 'comp2')
+        ply2 = integer_or_blank(card, 13, 'ply2')
+        curid = integer_or_blank(card, 16, 'curid')
+        assert len(card) <= 17, f'len(RCROSSC card) = {len(card):d}\ncard={card}'
+        return RCROSSC(sid, rtype1, id1, comp1, ply1, rtype2, id2, comp2, ply2,
+                       curid=curid, comment=comment)
+
+    def validate(self) -> None:
+        assert self.sid > 0, f'sid={self.sid}'
+        assert self.rtype1 is not None or self.rtype2 is not None, \
+            'at least one of rtype1/rtype2 must be defined'
+        for rtype in (self.rtype1, self.rtype2):
+            assert rtype is None or rtype in RCROSS_RTYPES, \
+                f'rtype={rtype!r} not in {sorted(RCROSS_RTYPES)}'
+        assert self.id1 > 0 and self.id2 > 0, f'id1={self.id1} id2={self.id2}'
+        assert self.comp1 > 0 and self.comp2 > 0, \
+            f'comp1={self.comp1} comp2={self.comp2}'
+        for ply in (self.ply1, self.ply2):
+            assert ply is None or ply >= 0, f'ply1={self.ply1} ply2={self.ply2}'
+        assert bool(self.ply1) or bool(self.ply2), \
+            f'ply1={self.ply1} and ply2={self.ply2} are both blank/0 (use RCROSS)'
+        assert self.curid is None or self.curid > 0, f'curid={self.curid}'
+
+    def cross_reference(self, model: BDF) -> None:
+        pass
+
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        pass
+
+    def uncross_reference(self) -> None:
+        """Removes cross-reference links"""
+        pass
+
+    def response_types_ids(self) -> list[tuple[str, int]]:
+        """
+        Gets the effective (rtype, id) pairs; a blank RTYPE takes the
+        value of the other one.
+        """
+        rtype1 = self.rtype1 if self.rtype1 is not None else self.rtype2
+        rtype2 = self.rtype2 if self.rtype2 is not None else self.rtype1
+        return [(rtype1, self.id1), (rtype2, self.id2)]
+
+    def raw_fields(self) -> list:
+        return ['RCROSSC', self.sid, self.rtype1, self.id1, self.comp1, self.ply1,
+                None, None, None,
+                None, self.rtype2, self.id2, self.comp2, self.ply2, None, None, self.curid]
+
+    def write_card(self, size: int=8, is_double: bool=False) -> str:
+        card = self.repr_fields()
+        if size == 8:
+            return self.comment + print_card_8(card)
+        return self.comment + print_card_16(card)
+
+
 class MFLUID(BaseCard):
     """
     Defines the properties of an incompressible fluid volume for the

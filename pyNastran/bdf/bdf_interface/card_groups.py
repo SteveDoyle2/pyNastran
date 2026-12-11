@@ -166,7 +166,7 @@ dynamic_loads = {
     'DPHASE',  ## dphases
     'TF',  ## transfer_functions
     'TIC', ## initial conditions - sid (set ID)
-    'RCROSS',  ## rcrosses
+    'RCROSS', 'RCROSSC',  ## rcrosses
     'MFLUID',  ## mfluids
     'ELIST',  ## elists
 }

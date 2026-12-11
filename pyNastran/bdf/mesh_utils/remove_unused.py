@@ -442,7 +442,7 @@ def remove_unused(bdf_filename: PathLike,
             for mfluids in model.mfluids.values():
                 for mfluid in mfluids:
                     cids_used.add(mfluid.Cid())
-        elif card_type == 'RCROSS':
+        elif card_type in {'RCROSS', 'RCROSSC'}:
             for rcrosses in model.rcrosses.values():
                 for rcross in rcrosses:
                     for rtype, idi in rcross.response_types_ids():

@@ -41,7 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
         TABLEMs,  # TABLEM1, TABLEM2, TABLEM3, TABLEM4,
         TABDMP1,
         TF, DELAY,  # DPHASE,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST,
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST,
         # axisymmetric
         # RINGAX, AXIF, RINGFL, AXIC,  # removed
         CYJOIN, CYAX,
@@ -345,7 +345,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'tstepnls': ['TSTEPNL'],
     'transfer_functions': ['TF'],
     'nolins': ['NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'],
-    'rcrosses': ['RCROSS'],
+    'rcrosses': ['RCROSS', 'RCROSSC'],
     'mfluids': ['MFLUID'],
     'elists': ['ELIST'],
     'delays': ['DELAY'],
@@ -1041,8 +1041,8 @@ class BDFAttributes:
         self.transfer_functions: dict[int, list[TF]] = {}
         #: stores NOLIN1-4 (NONLINEAR=SID)
         self.nolins: dict[int, list[NOLIN1 | NOLIN2 | NOLIN3 | NOLIN4]] = {}
-        #: stores RCROSS (RCROSS=SID)
-        self.rcrosses: dict[int, list[RCROSS]] = {}
+        #: stores RCROSS and RCROSSC (RCROSS=SID)
+        self.rcrosses: dict[int, list[RCROSS | RCROSSC]] = {}
         #: stores MFLUID (MFLUID=SID)
         self.mfluids: dict[int, list[MFLUID]] = {}
         #: stores ELIST (used by MFLUID)

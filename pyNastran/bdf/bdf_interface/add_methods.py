@@ -68,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.dynamic import (
         DELAY, DPHASE,  # FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
         TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
     from pyNastran.bdf.cards.loads.loads import (
         LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM,
         LOADCYN, LOADCYH)
@@ -838,8 +838,8 @@ class AddMethods:
         """adds a NOLIN1/NOLIN2/NOLIN3/NOLIN4 object"""
         self._add_dict_list_object('nolins', nolin.sid, nolin)
 
-    def add_rcross_object(self, rcross: RCROSS) -> None:
-        """adds an RCROSS object"""
+    def add_rcross_object(self, rcross: RCROSS | RCROSSC) -> None:
+        """adds an RCROSS/RCROSSC object"""
         self._add_dict_list_object('rcrosses', rcross.sid, rcross)
 
     def add_mfluid_object(self, mfluid: MFLUID) -> None:

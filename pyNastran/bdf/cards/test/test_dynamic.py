@@ -1124,6 +1124,62 @@ TABLED1, 29, LINEAR, LINEAR
         remove_unused(model2)
         self.assertEqual(sorted(model2.nodes), [50, 51, 52, 101])
 
+    def test_rcrossc(self) -> None:
+        """
+        Tests the RCROSSC card (composite ply pairs).
+
+        Tests:
+         - parsing the two NX QRG examples (RTYPE2-PLY2 in fields 3-6 and CURID in
+           field 9 of the continuation)
+         - the written card puts them there (accepted by NX 2412)
+         - add_rcrossc; RCROSSC shares model.rcrosses with RCROSS (same SID)
+         - validate rejects PLY1 = PLY2 = blank and a negative ply
+         - write (8/16) and write/read round trip (save_load_deck)
+         - remove_unused keeps the DISP/PRESS grids, not the STRESS ids
+        Tolerances: exact (ids/strings)
+        """
+        model = BDF(debug=None)
+        for nid in [50, 101, 150, 999]:
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_card(['RCROSSC', 20, 'DISP', 50, 2, None, None, None, None,
+                        None, 'STRESS', 150, 8, 2, None, None, 4],
+                       'RCROSSC', comment='rcrossc')
+        model.add_card(['RCROSSC', 200, 'PRESS', 101, 1, None, None, None, None,
+                        None, 'STRESS', 150, 8, 2, None, None, 4],
+                       'RCROSSC')
+        model.add_rcross(20, 'DISP', 50, 2, None, 50, 3)
+        rcrossc = model.add_rcrossc(20, 'STRESS', 150, 3, 1, None, 150, 4, 3, curid=0)
+        self.assertIsNone(rcrossc.curid)
+        self.assertEqual([card.type for card in model.rcrosses[20]],
+                         ['RCROSSC', 'RCROSS', 'RCROSSC'])
+        card = model.rcrosses[20][0]
+        self.assertEqual((card.ply1, card.rtype2, card.ply2, card.curid),
+                         (None, 'STRESS', 2, 4))
+        self.assertEqual(rcrossc.response_types_ids(), [('STRESS', 150), ('STRESS', 150)])
+
+        model.validate()
+        lines = model.rcrosses[20][0].write_card(size=8).rstrip().split('\n')
+        self.assertEqual(lines[-2].split(), ['RCROSSC', '20', 'DISP', '50', '2'])
+        self.assertEqual(lines[-1][16:48].split(), ['STRESS', '150', '8', '2'])
+        self.assertEqual(lines[-1][64:72].strip(), '4')
+        for cards in model.rcrosses.values():
+            for card in cards:
+                card.write_card(size=8)
+                card.write_card(size=16)
+        for ply1, ply2 in ((None, 0), (1, -1)):
+            bad = card.__class__(1, 'STRESS', 1, 3, ply1, 'STRESS', 2, 3, ply2)
+            with self.assertRaises(AssertionError):
+                bad.validate()
+
+        model2 = save_load_deck(model, run_remove_unused=False)
+        self.assertEqual([card.type for card in model2.rcrosses[20]],
+                         ['RCROSSC', 'RCROSS', 'RCROSSC'])
+        card2 = model2.rcrosses[20][2]
+        self.assertEqual((card2.ply1, card2.rtype2, card2.comp2, card2.ply2),
+                         (1, None, 4, 3))
+        remove_unused(model2)
+        self.assertEqual(sorted(model2.nodes), [50, 101])
+
     def test_elist(self) -> None:
         """
         Tests the ELIST card.
