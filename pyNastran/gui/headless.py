@@ -36,16 +36,18 @@ from __future__ import annotations
 import os
 import sys
 import argparse
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonCore import vtkPoints, vtkIdList
 from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray
-from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+from vtkmodules.vtkFiltersExtraction import vtkExtractCells
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkDataSetMapper, vtkProp
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.arg_handling import determine_format, get_inputs
+from pyNastran.gui.utils.colormaps import colormap_keys
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -122,6 +124,108 @@ def get_case_titles(gui: MainWindow) -> dict[int, str]:
             annotation = ''
         titles[icase] = f'{title}; {annotation}' if annotation and annotation != title else str(title)
     return titles
+
+
+def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
+    """
+    Gets metadata for each result case.
+
+    Returns
+    -------
+    info : dict[int, dict]
+        {icase: {title, subcase_id, subtitle, label, location, vector_size,
+        is_displacement, is_vector}}
+        - location : 'node', 'centroid', or None (e.g., normals)
+        - is_displacement : a nodal vector that deflects the model
+          (usable as ``icase_disp``)
+        - is_vector : a 3-component result that can be drawn as arrows
+          (usable as ``icase_vector``)
+    """
+    info = {}
+    for icase, title in get_case_titles(gui).items():
+        obj, (i, resname) = gui.result_cases[icase]
+        vector_size = int(obj.get_vector_size(i, resname))
+        location = obj.get_location(i, resname)
+        is_vector = vector_size == 3 and location in {'node', 'centroid'}
+        is_displacement = is_vector and location == 'node' and bool(obj.deflects(i, resname))
+        subtitle, label = gui.get_subtitle_label(obj.subcase_id)
+        info[icase] = {
+            'title': title,
+            'subcase_id': int(obj.subcase_id),
+            'subtitle': subtitle,
+            'label': label,
+            'location': location,
+            'vector_size': vector_size,
+            'is_displacement': is_displacement,
+            'is_vector': is_vector,
+        }
+    return info
+
+
+def find_case(gui: MainWindow, case: int | str) -> int:
+    """
+    Gets the icase of a result case from its number or text.
+
+    Parameters
+    ----------
+    case : int or str
+        int : the icase (checked)
+        str : ';' separated, case-insensitive pieces that must all appear in
+              '<title>; <subtitle>; <label>' (e.g., 'von Mises; Subcase 2');
+              an exact title match wins; 'Subcase N' matches subcase N exactly
+
+    Returns
+    -------
+    icase : int
+        the result case
+
+    Notes
+    -----
+    Raises ValueError (listing the candidates) when nothing or more than one
+    case matches, so a picture never silently shows the wrong result.
+    """
+    if isinstance(case, (int, np.integer)):
+        icase = int(case)
+        if icase not in gui.result_cases:
+            raise ValueError(f'icase={icase} not in {sorted(gui.result_cases)}')
+        return icase
+    if not isinstance(case, str):
+        raise TypeError(f'case={case!r} must be an int or str')
+
+    info = get_case_info(gui)
+    text = case.strip().lower()
+    exact = [icase for icase, infoi in info.items() if infoi['title'].lower() == text]
+    if len(exact) == 1:
+        return exact[0]
+
+    subcase_id = None
+    parts = []
+    for part in text.split(';'):
+        part = part.strip()
+        words = part.split()
+        if len(words) == 2 and words[0] == 'subcase' and words[1].isdigit():
+            subcase_id = int(words[1])
+        elif part:
+            parts.append(part)
+
+    matches = []
+    for icase, infoi in info.items():
+        if subcase_id is not None and infoi['subcase_id'] != subcase_id:
+            continue
+        searchable = f"{infoi['title']}; {infoi['subtitle']}; {infoi['label']}".lower()
+        if all(part in searchable for part in parts):
+            matches.append(icase)
+    if len(matches) == 1:
+        return matches[0]
+
+    candidates = matches if matches else list(info)
+    listing = '\n'.join(f"  {icase}: {info[icase]['title']} (subcase {info[icase]['subcase_id']})"
+                        for icase in candidates[:30])
+    more = f'\n  ... ({len(candidates)} total)' if len(candidates) > 30 else ''
+    if matches:
+        raise ValueError(f'case={case!r} matches {len(matches)} result cases; '
+                         f'add text or use the icase:\n{listing}{more}')
+    raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
 
 
 def set_view(gui: MainWindow, view: str, zoom: float=1.0,
@@ -294,7 +398,6 @@ def mark_min_max(gui: MainWindow, icase: int,
     imax = ivalid[np.nanargmax(values)]
 
     actors = []
-    points = vtkPoints()
     for name, index, color in (('Min', imin, (0., 0., 1.)), ('Max', imax, (1., 0., 0.))):
         if location == 'node':
             xyz = xyz_grid[index, :]
@@ -302,38 +405,178 @@ def mark_min_max(gui: MainWindow, icase: int,
             xyz = xyz_grid[_cell_point_ids(gui, [index]), :].mean(axis=0)
         value_str = data_format % fringe[index]
         text = f'{name}: {value_str}\n{label} {ids[index]}'
-        annotation = gui.create_annotation(text, *xyz)
-        # put the label above the marker instead of on top of it
-        annotation.SetDisplayOffset(0, 20)
-        prop = annotation.GetTextProperty()
-        prop.SetColor(*color)
-        # a box keeps the label readable on top of a same-colored fringe
-        prop.ShadowOff()
-        prop.SetBackgroundColor(1., 1., 1.)
-        prop.SetBackgroundOpacity(0.75)
-        actors.append(annotation)
-        points.InsertNextPoint(*xyz)
-
-        marker_points = vtkPoints()
-        marker_points.InsertNextPoint(*xyz)
-        verts = vtkCellArray()
-        verts.InsertNextCell(1)
-        verts.InsertCellPoint(0)
-        poly = vtkPolyData()
-        poly.SetPoints(marker_points)
-        poly.SetVerts(verts)
-        mapper = vtkPolyDataMapper()
-        mapper.SetInputData(poly)
-        mapper.ScalarVisibilityOff()
-        actor = vtkActor()
-        actor.SetMapper(mapper)
-        marker_prop = actor.GetProperty()
-        marker_prop.SetColor(*color)
-        marker_prop.SetPointSize(12)
-        marker_prop.SetRenderPointsAsSpheres(True)
-        gui.rend.AddActor(actor)
-        actors.append(actor)
+        actors.append(_create_label(gui, text, xyz, color))
+        actors.append(_create_point_actor(gui, xyz.reshape(1, 3), color, point_size=12))
     return actors
+
+
+def _create_label(gui: MainWindow, text: str, xyz: np.ndarray,
+                  color: tuple[float, float, float]) -> vtkProp:
+    """adds a 3d text label (with a white box) just above xyz"""
+    annotation = gui.create_annotation(text, *xyz)
+    # put the label above the marker instead of on top of it
+    annotation.SetDisplayOffset(0, 20)
+    prop = annotation.GetTextProperty()
+    prop.SetColor(*color)
+    # a box keeps the label readable on top of a same-colored fringe
+    prop.ShadowOff()
+    prop.SetBackgroundColor(1., 1., 1.)
+    prop.SetBackgroundOpacity(0.75)
+    return annotation
+
+
+def _create_point_actor(gui: MainWindow, xyz: np.ndarray,
+                        color: tuple[float, float, float],
+                        point_size: float) -> vtkActor:
+    """adds (npoints, 3) xyz as spheres drawn at a fixed pixel size"""
+    points = vtkPoints()
+    verts = vtkCellArray()
+    for ipoint, xyzi in enumerate(xyz):
+        points.InsertNextPoint(*xyzi)
+        verts.InsertNextCell(1)
+        verts.InsertCellPoint(ipoint)
+    poly = vtkPolyData()
+    poly.SetPoints(points)
+    poly.SetVerts(verts)
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputData(poly)
+    mapper.ScalarVisibilityOff()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*color)
+    prop.SetPointSize(point_size)
+    prop.SetRenderPointsAsSpheres(True)
+    gui.rend.AddActor(actor)
+    return actor
+
+
+def _fringe_value(gui: MainWindow, icase: int, location: str,
+                  index: int) -> Optional[str]:
+    """the formatted fringe value of icase at a node/cell index, if icase has that location"""
+    obj, (i, resname) = gui.result_cases[icase]
+    if obj.get_location(i, resname) != location:
+        return None
+    fringe = obj.get_fringe_result(i, resname)
+    if fringe is None:
+        return None
+    data_format = obj.get_data_format(i, resname) or '%g'
+    return data_format % fringe[index]
+
+
+def highlight_ids(gui: MainWindow,
+                  node_ids: Optional[np.ndarray]=None,
+                  element_ids: Optional[np.ndarray]=None,
+                  color: tuple[float, float, float]=(1., 0., 1.),
+                  representation: str='wire',
+                  label: bool=True,
+                  icase: Optional[int]=None,
+                  max_labels: int=50) -> list[vtkProp]:
+    """
+    Highlights (and labels) nodes and/or elements.
+
+    Parameters
+    ----------
+    node_ids : (nnodes, ) int ndarray; default=None
+        nodes drawn as spheres
+    element_ids : (nelements, ) int ndarray; default=None
+        elements drawn with thick edges ('wire') or filled ('surface')
+    color : (r, g, b) floats in [0, 1]; default=magenta
+        the highlight/label color
+    representation : str; default='wire'
+        'wire' keeps the fringe visible under the elements; 'surface' fills them
+    label : bool; default=True
+        add a 'Node <id>' / 'Element <id>' label at each id
+    icase : int; default=None
+        adds the fringe value of icase to the label when the result is at
+        that location (nodal result for nodes, centroidal for elements)
+    max_labels : int; default=50
+        at most this many labels (per nodes/elements); the rest are only
+        highlighted
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the highlight/label actors (remove them with ``gui.rend.RemoveActor``)
+
+    Notes
+    -----
+    - Ids that aren't in the model are skipped with a warning.
+    - The highlight is placed on the current (possibly displaced) grid.
+    - ``gui.highlight_elements`` isn't implemented in the GUI, so the cells
+      are extracted here with ``vtkExtractCells``.
+    """
+    if representation not in {'wire', 'surface'}:
+        raise ValueError(f"representation={representation!r} not in ['wire', 'surface']")
+    xyz_grid = vtk_to_numpy(gui.grid.GetPoints().GetData())
+    actors: list[vtkProp] = []
+    if node_ids is not None and len(node_ids):
+        node_ids = np.unique(np.asarray(node_ids, dtype='int64'))
+        inodes = np.where(np.isin(gui.node_ids, node_ids))[0]
+        _warn_missing(gui, 'node', node_ids, gui.node_ids[inodes])
+        if len(inodes):
+            actors.append(_create_point_actor(gui, xyz_grid[inodes, :], color, point_size=10))
+            if label:
+                for inode in inodes[:max_labels]:
+                    text = f'Node {gui.node_ids[inode]}'
+                    value = None if icase is None else _fringe_value(gui, icase, 'node', inode)
+                    if value is not None:
+                        text += f'\n{value}'
+                    actors.append(_create_label(gui, text, xyz_grid[inode, :], color))
+
+    if element_ids is not None and len(element_ids):
+        element_ids = np.unique(np.asarray(element_ids, dtype='int64'))
+        icells = get_group_cells(gui, element_ids)
+        _warn_missing(gui, 'element', element_ids, gui.element_ids[icells])
+        if len(icells):
+            actors.append(_create_cells_actor(gui, icells, color, representation))
+            if label:
+                for icell in icells[:max_labels]:
+                    text = f'Element {gui.element_ids[icell]}'
+                    value = None if icase is None else _fringe_value(gui, icase, 'centroid', icell)
+                    if value is not None:
+                        text += f'\n{value}'
+                    xyz = xyz_grid[_cell_point_ids(gui, [icell]), :].mean(axis=0)
+                    actors.append(_create_label(gui, text, xyz, color))
+    return actors
+
+
+def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.ndarray) -> None:
+    """logs the ids that aren't in the model"""
+    missing = np.setdiff1d(ids, found_ids)
+    if len(missing):
+        gui.log.warning(f'{len(missing)} {name} ids are not in the model; '
+                        f'skipping {missing[:20].tolist()}')
+
+
+def _create_cells_actor(gui: MainWindow, icells: np.ndarray,
+                        color: tuple[float, float, float],
+                        representation: str) -> vtkActor:
+    """adds the cells of the main grid as a colored wireframe or surface"""
+    id_list = vtkIdList()
+    for icell in icells:
+        id_list.InsertNextId(int(icell))
+    extract = vtkExtractCells()
+    extract.SetInputData(gui.grid)
+    extract.SetCellList(id_list)
+    extract.Update()
+    mapper = vtkDataSetMapper()
+    mapper.SetInputData(extract.GetOutput())
+    mapper.ScalarVisibilityOff()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*color)
+    if representation == 'wire':
+        prop.SetRepresentationToWireframe()
+        prop.SetLineWidth(3.0)
+    else:
+        prop.SetRepresentationToSurface()
+        prop.EdgeVisibilityOn()
+        prop.SetEdgeColor(0., 0., 0.)
+    prop.LightingOff()
+    gui.rend.AddActor(actor)
+    return actor
 
 
 def _sanitize(name: str) -> str:
@@ -448,7 +691,7 @@ def _set_actor_state(gui: MainWindow,
 def save_views(gui: MainWindow,
                png_filename: str,
                views: Optional[list[str]]=None,
-               icase: Optional[int]=None,
+               icase: Optional[int | str]=None,
                zoom: float=1.0,
                width: Optional[int]=None, height: Optional[int]=None,
                magnify: int=1,
@@ -459,7 +702,22 @@ def save_views(gui: MainWindow,
                groups: Optional[dict[str, np.ndarray]]=None,
                groups_by_property: bool=False,
                group_property_ids: Optional[dict[str, np.ndarray]]=None,
-               hidden_actors: Optional[list[str]]=None) -> list[str]:
+               hidden_actors: Optional[list[str]]=None,
+               min_value: Optional[float]=None,
+               max_value: Optional[float]=None,
+               colormap: Optional[str]=None,
+               nlabels: Optional[int]=None,
+               ncolors: Optional[int]=None,
+               labelsize: Optional[int]=None,
+               data_format: Optional[str]=None,
+               icase_disp: Optional[int | str]=None,
+               deflection_scale: Optional[float]=None,
+               icase_vector: Optional[int | str]=None,
+               arrow_scale: Optional[float]=None,
+               highlight_node_ids: Optional[np.ndarray]=None,
+               highlight_element_ids: Optional[np.ndarray]=None,
+               highlight_labels: bool=True,
+               highlight_color: tuple[float, float, float]=(1., 0., 1.)) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -522,6 +780,10 @@ def save_views(gui: MainWindow,
             raise ValueError(f'view={view!r} not in {list(VIEWS)}')
     if show_min_max and icase is None:
         raise ValueError('show_min_max=True requires icase')
+    # check everything before changing the GUI, so a bad input leaves it usable
+    icase, icase_disp, icase_vector = _check_result_inputs(
+        gui, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
+        min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
     if width is not None or height is not None:
         width0, height0 = gui.render_window.GetSize()
         gui.render_window.SetSize(width0 if width is None else width,
@@ -532,14 +794,12 @@ def save_views(gui: MainWindow,
         gui.settings.set_background_color(tuple(background), render=False, quiet=True)
     _set_legend_text_contrast(gui)
 
+    # resets the deflection/arrows of an earlier call
+    gui.on_clear_results(show_msg=False)
     if icase is None:
-        gui.on_clear_results(show_msg=False)
         gui.hide_legend()
         gui.turn_corner_text_off()
     else:
-        titles = get_case_titles(gui)
-        if icase not in titles:
-            raise ValueError(f'icase={icase} not in {list(titles)}')
         gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
         gui.show_legend()
         if show_text:
@@ -547,19 +807,31 @@ def save_views(gui: MainWindow,
         else:
             gui.turn_corner_text_off()
 
-    groups2: dict[str, np.ndarray] = {}
-    if groups is not None:
-        groups2.update(groups)
-    if group_property_ids is not None:
-        for name, property_ids in group_property_ids.items():
-            groups2[name] = get_property_element_ids(gui, property_ids)
-    if groups_by_property:
-        pids = gui.find_result_by_name('PropertyID', restype='fringe')
-        for pid in np.unique(pids):
-            groups2[f'property {pid}'] = gui.element_ids[pids == pid]
-
+    # the legend/scale settings are stored on the result objects; they're
+    # restored at the end, so they only apply to this call
+    restore: list[tuple[Any, ...]] = []
+    highlight_actors: list[vtkProp] = []
     actor_state = _get_actor_state(gui)
+    groups2: dict[str, np.ndarray] = {}
     try:
+        _apply_result_settings(
+            gui, restore, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
+            min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+        if highlight_node_ids is not None or highlight_element_ids is not None:
+            highlight_actors = highlight_ids(
+                gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
+                color=highlight_color, label=highlight_labels, icase=icase)
+
+        if groups is not None:
+            groups2.update(groups)
+        if group_property_ids is not None:
+            for name, property_ids in group_property_ids.items():
+                groups2[name] = get_property_element_ids(gui, property_ids)
+        if groups_by_property:
+            pids = gui.find_result_by_name('PropertyID', restype='fringe')
+            for pid in np.unique(pids):
+                groups2[f'property {pid}'] = gui.element_ids[pids == pid]
+
         if opacity is not None:
             set_opacity(gui, opacity)
         if hidden_actors:
@@ -568,10 +840,150 @@ def save_views(gui: MainWindow,
                                           zoom, magnify, show_min_max)
     finally:
         # leave the GUI reusable
+        for actor in highlight_actors:
+            gui.rend.RemoveActor(actor)
+        for setter, *args in reversed(restore):
+            setter(*args)
         _set_actor_state(gui, actor_state)
         if groups2:
             gui.show_eids(gui.element_ids)
     return png_filenames
+
+
+def _check_result_inputs(gui: MainWindow,
+                         icase: Optional[int | str],
+                         icase_disp: Optional[int | str],
+                         deflection_scale: Optional[float],
+                         icase_vector: Optional[int | str],
+                         arrow_scale: Optional[float],
+                         min_value: Optional[float], max_value: Optional[float],
+                         colormap: Optional[str],
+                         nlabels: Optional[int], ncolors: Optional[int],
+                         labelsize: Optional[int],
+                         data_format: Optional[str],
+                         ) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """
+    Resolves the case text to icase numbers and checks the legend/scale inputs.
+
+    Returns
+    -------
+    icase, icase_disp, icase_vector : int or None
+        the resolved result cases
+    """
+    icase = None if icase is None else find_case(gui, icase)
+    icase_disp = None if icase_disp is None else find_case(gui, icase_disp)
+    icase_vector = None if icase_vector is None else find_case(gui, icase_vector)
+    if icase_disp is not None or icase_vector is not None or deflection_scale is not None:
+        info = get_case_info(gui)
+    if icase_disp is not None and not info[icase_disp]['is_displacement']:
+        raise ValueError(f'icase_disp={icase_disp} ({info[icase_disp]["title"]!r}) '
+                         'is not a displacement-like (deflecting nodal vector) result')
+    if icase_vector is not None and not info[icase_vector]['is_vector']:
+        raise ValueError(f'icase_vector={icase_vector} ({info[icase_vector]["title"]!r}) '
+                         'is not a 3-component vector result')
+    if deflection_scale is not None:
+        if icase_disp is None and (icase is None or not info[icase]['is_displacement']):
+            raise ValueError('deflection_scale requires icase_disp or a displacement icase')
+        if not np.isfinite(deflection_scale):
+            raise ValueError(f'deflection_scale={deflection_scale} must be finite')
+    if arrow_scale is not None:
+        if icase_vector is None:
+            raise ValueError('arrow_scale requires icase_vector')
+        if not np.isfinite(arrow_scale) or arrow_scale <= 0.:
+            raise ValueError(f'arrow_scale={arrow_scale} must be > 0')
+
+    legend = {'min_value': min_value, 'max_value': max_value, 'colormap': colormap,
+              'nlabels': nlabels, 'ncolors': ncolors, 'labelsize': labelsize,
+              'data_format': data_format}
+    used = [name for name, value in legend.items() if value is not None]
+    if used and icase is None:
+        raise ValueError(f'{used} require icase (the fringe result)')
+    if min_value is not None and max_value is not None and min_value > max_value:
+        raise ValueError(f'min_value={min_value} > max_value={max_value}')
+    if colormap is not None and colormap not in colormap_keys:
+        raise ValueError(f'colormap={colormap!r} not in {colormap_keys}')
+    for name, value in (('nlabels', nlabels), ('ncolors', ncolors), ('labelsize', labelsize)):
+        if value is not None and value < 1:
+            raise ValueError(f'{name}={value} must be >= 1')
+    if data_format is not None:
+        try:
+            data_format % 1.0
+        except (TypeError, ValueError):
+            raise ValueError(f'data_format={data_format!r} is not a %-format (e.g., %.3f)')
+    return icase, icase_disp, icase_vector
+
+
+def _apply_result_settings(gui: MainWindow,
+                           restore: list[tuple[Any, ...]],
+                           icase: Optional[int],
+                           icase_disp: Optional[int],
+                           deflection_scale: Optional[float],
+                           icase_vector: Optional[int],
+                           arrow_scale: Optional[float],
+                           min_value: Optional[float], max_value: Optional[float],
+                           colormap: Optional[str],
+                           nlabels: Optional[int], ncolors: Optional[int],
+                           labelsize: Optional[int],
+                           data_format: Optional[str]) -> None:
+    """
+    Applies the legend, deflection, and arrow settings to the shown results.
+
+    Parameters
+    ----------
+    restore : list[(setter, *args)]
+        appended to with the calls that undo the changes (run in reverse)
+    other parameters
+        see ``save_views`` (already checked by ``_check_result_inputs``)
+
+    Notes
+    -----
+    - The settings live on the result objects (the legend menu changes the
+      same values), so ``on_fringe``/``on_disp``/``on_vector`` pick them up.
+    - Some result classes (e.g., DisplacementResults2) share
+      nlabels/ncolors/colormap across all of their cases, so those are
+      restored too.
+    """
+    legend_values = (min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+    if icase is not None and any(value is not None for value in legend_values):
+        obj, (i, resname) = gui.result_cases[icase]
+        min0, max0 = obj.get_min_max(i, resname)
+        format0 = obj.get_data_format(i, resname)
+        colors0 = obj.get_nlabels_labelsize_ncolors_colormap(i, resname)
+        restore.append((obj.set_min_max, i, resname, min0, max0))
+        restore.append((obj.set_data_format, i, resname, format0))
+        restore.append((obj.set_nlabels_labelsize_ncolors_colormap, i, resname, *colors0))
+
+        nlabels0, labelsize0, ncolors0, colormap0 = colors0
+        obj.set_min_max(i, resname,
+                        min0 if min_value is None else min_value,
+                        max0 if max_value is None else max_value)
+        if data_format is not None:
+            obj.set_data_format(i, resname, data_format)
+        obj.set_nlabels_labelsize_ncolors_colormap(
+            i, resname,
+            nlabels0 if nlabels is None else nlabels,
+            labelsize0 if labelsize is None else labelsize,
+            ncolors0 if ncolors is None else ncolors,
+            colormap0 if colormap is None else colormap)
+        gui.on_fringe(icase, update_legend_window=False, show_msg=False)
+
+    if icase_disp is None and deflection_scale is not None:
+        icase_disp = icase  # the fringe case deflects (checked)
+    if icase_disp is not None:
+        if deflection_scale is not None:
+            objd, (i, resname) = gui.result_cases[icase_disp]
+            restore.append((objd.set_scale, i, resname, objd.get_scale(i, resname)))
+            objd.set_scale(i, resname, float(deflection_scale))
+        gui.on_disp(icase_disp, apply_fringe=False, update_legend_window=False,
+                    show_msg=False, stop_on_failure=True)
+
+    if icase_vector is not None:
+        if arrow_scale is not None:
+            objv, (i, resname) = gui.result_cases[icase_vector]
+            restore.append((objv.set_scale, i, resname, objv.get_scale(i, resname)))
+            objv.set_scale(i, resname, float(arrow_scale))
+        gui.on_vector(icase_vector, apply_fringe=False, update_legend_window=False,
+                      show_msg=False, stop_on_failure=True)
 
 
 def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
