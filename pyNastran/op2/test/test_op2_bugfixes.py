@@ -2043,6 +2043,30 @@ class TestOp2PElementCardSkip(unittest.TestCase):
             assert len(model.nodes) >= min_nodes
 
 
+class TestGridPointForcesKaaxWhitelist(unittest.TestCase):
+    """Tests for KAAX DMIG element name support in GridPointForces."""
+
+    def test_check_element_names_allows_kaax(self):
+        """_check_element_names accepts padded and stripped KAAX names."""
+        from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import (
+            _check_element_names, RealGridPointForcesArray)
+
+        _check_element_names(np.array(['KAAX    ', 'KAAX'], dtype='U8'))
+
+        node_element = np.array([[1, 0], [1, 0]], dtype='int32')
+        element_names = np.array(['KAAX    ', '*TOTALS*'], dtype='U8')
+        data = np.zeros((1, 2, 6), dtype='float32')
+        obj = RealGridPointForcesArray.add_static_case(
+            'OGPFB1', node_element, element_names, data, isubcase=1)
+        obj.finalize()
+        f06 = StringIO()
+        obj.write_f06(f06, header=['', ''])
+        assert 'KAAX' in f06.getvalue()
+
+        with self.assertRaises(ValueError):
+            _check_element_names(np.array(['UNKNOWN '], dtype='U8'))
+
+
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
         unittest.main()
