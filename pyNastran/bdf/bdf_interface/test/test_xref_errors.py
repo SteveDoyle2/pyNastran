@@ -24,7 +24,16 @@ import os
 import tempfile
 import unittest
 
-from cpylog import SimpleLogger, capture_log
+from cpylog import SimpleLogger
+try:
+    from cpylog import capture_log
+except ImportError:
+    # TODO: remove once cpylog>1.6.0 (with capture_log) is released and required
+    def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        msgs = []
+        log = SimpleLogger(level=level,
+                           log_func=lambda typ, filename, lineno, msg: msgs.append(msg))
+        return log, msgs
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.errors import CrossReferenceError
 

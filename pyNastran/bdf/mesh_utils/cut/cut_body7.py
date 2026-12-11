@@ -9,9 +9,6 @@ from pathlib import Path
 from itertools import count
 from typing import Any, Optional, TYPE_CHECKING
 
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 import numpy as np
 
 from cpylog import SimpleLogger

@@ -5,13 +5,14 @@ except ImportError:
     IS_SCIPY = False
 from pyNastran.bdf.mesh_utils.cut.test_cutting_plane import *
 from pyNastran.bdf.mesh_utils.cut.test_stiffness_plot import *
-from pyNastran.bdf.mesh_utils.cut.test_cut_body7 import *
 from pyNastran.bdf.mesh_utils.cut.test_shear_center import *
 
 from pyNastran.bdf.mesh_utils.aero.test_flutter import *
 from pyNastran.bdf.mesh_utils.aero.test_aero_utils import *
 
 if IS_SCIPY:
+    # concave_hull uses scipy.spatial.Delaunay
+    from pyNastran.bdf.mesh_utils.cut.test_cut_body7 import *
     from pyNastran.bdf.mesh_utils.test.test_equivalence import *
     from pyNastran.bdf.mesh_utils.test.test_extract_bodies import *
     from pyNastran.bdf.mesh_utils.test.test_mesh_utils import *
