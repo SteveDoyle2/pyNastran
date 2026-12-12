@@ -226,6 +226,8 @@ class TestGuiApi(unittest.TestCase):
          - opacity < 1 uses the sampled vtkLookupTable (same colors as the
            color function at the ends, NaN alpha = the opacity);
            opacity 1 goes back to the color function
+         - with opacity < 1, a NaN-free fringe keeps the color function, so
+           the model isn't drawn translucent (the NaN fringe is)
         """
         gui = self.gui
         values = np.array([1., 2., np.nan, 4., 5., 6.])
@@ -260,14 +262,15 @@ class TestGuiApi(unittest.TestCase):
         # a NaN-free fringe stays opaque with NaN opacity < 1 (a translucent
         # NaN color would otherwise make VTK draw the whole model translucent)
         settings.set_nan_color((1., 0., 1.), 0.3, quiet=True)
-        self.assertTrue(gui.geometry_actors["main"].HasTranslucentPolygonalGeometry())
+        main_actor = gui.geometry_actors['main']
+        gui.cycle_results_explicit(icase)
+        self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkLookupTable)
+        self.assertTrue(main_actor.HasTranslucentPolygonalGeometry())
         icase_finite = gui.add_results([('v2', GuiResult(0, 'v2', 'v2', 'centroid',
                                                          np.arange(1., 7.)))])[0]
         gui.cycle_results_explicit(icase_finite)
         self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkColorTransferFunction)
-        self.assertFalse(gui.geometry_actors["main"].HasTranslucentPolygonalGeometry())
-        gui.cycle_results_explicit(icase)
-        self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkLookupTable)
+        self.assertFalse(main_actor.HasTranslucentPolygonalGeometry())
         settings.set_nan_color((1., 1., 1.), 1.0, quiet=True)
 
     def test_alt_grid_cell_scalars(self) -> None:

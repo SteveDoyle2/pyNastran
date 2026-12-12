@@ -34,6 +34,8 @@ Command line::
     python -m pyNastran.gui.headless model.h5 -f nastran     # pyNastran BDF h5 (not MSC h5)
     python -m pyNastran.gui.headless bwb_saero.bdf --view=-y --save_camera cam.json
     python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --camera cam.json --clip "y>0" --clip "z<50"
+    python -m pyNastran.gui.headless solid.bdf --clip_box 0,10,-5,5,0,2 --clip_box_rotate 0,0,1,30 --clip_mode elements
+    python -m pyNastran.gui.headless solid.bdf --clip_box 0,10,-5,5,0,2 --clip_box_angles 0,0,30 --clip_box_pivot model
     python -m pyNastran.gui.headless bwb_saero.bdf --highlight_elements 100:110 --highlight_color 0 1 0
     python -m pyNastran.gui.headless bwb_saero.bdf --view=1:-2:0.5                      # a direction to the camera
     python -m pyNastran.gui.headless bwb_saero.bdf --camera cam.json --fit_camera --groups_by_property
@@ -48,12 +50,12 @@ import os
 import sys
 import argparse
 import json
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkPoints
-from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray, vtkPlane
+from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkProp
 
 from pyNastran.bdf.bdf import BDF
@@ -62,7 +64,7 @@ from pyNastran.gui.arg_handling import determine_format, get_inputs
 from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
 from pyNastran.gui.utils.colormaps import colormap_keys
 from pyNastran.gui.menus.clipping.clip_utils import (
-    parse_clip, keep_mask, get_clippable_mappers, add_mapper_planes, remove_mapper_planes)
+    CLIP_MODES, parse_clip, keep_mask, box_clips, check_box, rotate_box, euler_rotations)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -498,29 +500,6 @@ def load_camera(gui: MainWindow, camera: str | os.PathLike | dict[str, Any],
         vtk_camera.Zoom(zoom)
     gui.rend.ResetCameraClippingRange()
     vtk_camera.Modified()
-
-
-def set_clip_planes(gui: MainWindow, clips: list[str]) -> list[tuple[Any, vtkPlane]]:
-    """
-    Cuts the geometry actors (main model, caero, ...) with section planes
-
-    Parameters
-    ----------
-    clips : list[str]
-        the planes (see ``parse_clip``); the parts on all the kept sides show
-
-    Returns
-    -------
-    mapper_planes : list[(mapper, vtkPlane)]
-        remove them with ``remove_mapper_planes``
-
-    Notes
-    -----
-    The mappers clip on the GPU, so the model is only cut in the picture
-    (results, groups, and min/max are unchanged).  The edges, arrows, and
-    contour lines are cut too; highlights and labels aren't.
-    """
-    return add_mapper_planes(get_clippable_mappers(gui), clips)
 
 
 def _clipped_bounds(xyz: np.ndarray, clips: Optional[list[str]]) -> Optional[tuple[float, ...]]:
@@ -987,7 +966,14 @@ def save_views(gui: MainWindow,
                camera: Optional[str | dict[str, Any]]=None,
                fit_camera: bool=False,
                save_camera_filename: Optional[str]=None,
-               clip: Optional[list[str]]=None) -> list[str]:
+               clip: Optional[list[str]]=None,
+               clip_box: Optional[list[float] | np.ndarray]=None,
+               clip_box_axes: Optional[np.ndarray]=None,
+               clip_box_origin: Optional[np.ndarray]=None,
+               clip_box_rotations: Optional[list[tuple[list[float], float]]]=None,
+               clip_box_pivot: str | list[float] | np.ndarray='box',
+               clip_mode: str='cut',
+               show_clip_outlines: bool=True) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -1084,6 +1070,29 @@ def save_views(gui: MainWindow,
     clip : list[str]; default=None
         section planes, e.g. ['x>100'] or ['0,0,0,0,1,0'] (see ``parse_clip``);
         the view fits what's left
+    clip_box : (xmin, xmax, ymin, ymax, zmin, zmax); default=None
+        keep the inside of this box (in the box frame); its outline is drawn
+    clip_box_axes : (3, 3) float ndarray; default=None -> global axes
+        the columns are the box x, y, z axes (a rotation matrix; see
+        ``clip_utils.rotation_matrix`` / ``clip_utils.rotate_box``)
+    clip_box_origin : (3, ) float ndarray; default=None -> (0, 0, 0)
+        the box frame origin
+    clip_box_rotations : list[(axis, angle)]; default=None
+        an easier way to rotate clip_box (global bounds): rotations in
+        degrees about global axes through clip_box_pivot, applied in order;
+        the Clipping menu's Rotate X/Y/Z are ``euler_rotations([rx, ry, rz])``;
+        can't be combined with clip_box_axes/clip_box_origin
+    clip_box_pivot : str / (3, ) float ndarray; default='box'
+        what clip_box_rotations turn about (like the menu's Rotate About):
+        'box' : the box center (it turns in place)
+        'model' : the middle of the model bounds (the box orbits it)
+        (x, y, z) : a point
+    clip_mode : str; default='cut'
+        'cut' : slice through the elements
+        'elements' : show the main model's elements with a centroid on the
+        kept sides (whole elements, so solid faces inside the model show)
+    show_clip_outlines : bool; default=True
+        draw the orange outlines of the clip planes and box (they clip either way)
 
     Returns
     -------
@@ -1110,6 +1119,23 @@ def save_views(gui: MainWindow,
         raise ValueError('fit_camera=True requires camera')
     for clipi in clip or []:
         parse_clip(clipi)
+    if clip_mode not in CLIP_MODES:
+        raise ValueError(f'clip_mode={clip_mode!r} must be in {CLIP_MODES}')
+    # the planes that cut the model (for fitting the view)
+    all_clips = list(clip or [])
+    if clip_box_rotations:
+        if clip_box is None:
+            raise ValueError('clip_box_rotations requires clip_box')
+        if clip_box_axes is not None or clip_box_origin is not None:
+            raise ValueError('use clip_box_rotations or clip_box_axes/clip_box_origin, not both')
+        pivot = _clip_box_pivot(gui, clip_box_pivot)
+        clip_box, clip_box_axes, clip_box_origin = rotate_box(
+            clip_box, clip_box_rotations, pivot=pivot)
+    if clip_box is not None:
+        clip_box, clip_box_axes, clip_box_origin = check_box(
+            clip_box, clip_box_axes, clip_box_origin)
+        all_clips.extend(box_clips(clip_box, clip_box_axes, clip_box_origin))
+    is_clipped = bool(clip) or clip_box is not None
     if isinstance(icase, str) and icase == CURRENT_CASE:
         icase = get_current_fringe_case(gui)
     if show_min_max and icase is None:
@@ -1151,7 +1177,11 @@ def save_views(gui: MainWindow,
     # the legend/scale settings are stored on the result objects; they're
     # restored at the end, so they only apply to this call
     restore: list[tuple[Any, ...]] = []
-    mapper_planes: list[tuple[Any, vtkPlane]] = []
+    clipping_obj = gui.clipping_obj
+    # the GUI's own clipping (replaced by clip/clip_box for these images)
+    clip_state0 = (clipping_obj.clips, clipping_obj.enabled, clipping_obj.mode,
+                   clipping_obj.box, clipping_obj.box_axes, clipping_obj.box_origin,
+                   clipping_obj.show_outlines)
     actor_state = _get_actor_state(gui)
     groups2: dict[str, np.ndarray] = {}
     try:
@@ -1164,8 +1194,13 @@ def save_views(gui: MainWindow,
                 gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
                 color=highlight_color, label=highlight_labels, icase=icase,
                 name=HIGHLIGHT_NAME)
-        if clip:
-            mapper_planes = set_clip_planes(gui, clip)
+        if is_clipped:
+            clipping_obj.set_outline_visibility(
+                show_clip_outlines, render=False, show_log=False)
+            clipping_obj.set_clip_planes(
+                list(clip or []), mode=clip_mode, box=clip_box,
+                box_axes=clip_box_axes, box_origin=clip_box_origin,
+                render=False, show_log=False)
 
         if groups is not None:
             groups2.update(groups)
@@ -1183,18 +1218,40 @@ def save_views(gui: MainWindow,
             hide_actors(gui, hidden_actors)
         png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
                                           zoom, magnify, show_min_max,
-                                          camera=camera, fit_camera=fit_camera, clips=clip,
+                                          camera=camera, fit_camera=fit_camera, clips=all_clips,
                                           save_camera_filename=save_camera_filename)
     finally:
         # leave the GUI reusable
         gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
-        remove_mapper_planes(mapper_planes)
+        if is_clipped:
+            clips0, enabled0, mode0, box0, box_axes0, box_origin0, show_outline0 = clip_state0
+            clipping_obj.set_outline_visibility(show_outline0, render=False, show_log=False)
+            clipping_obj.set_clip_planes(
+                clips0, mode=mode0, enabled=enabled0, box=box0,
+                box_axes=box_axes0, box_origin=box_origin0,
+                render=False, show_log=False)
         for setter, *args in reversed(restore):
             setter(*args)
         _set_actor_state(gui, actor_state)
         if groups2:
             gui.show_eids(gui.element_ids)
     return png_filenames
+
+
+def _clip_box_pivot(gui: MainWindow,
+                    pivot: str | list[float] | np.ndarray) -> Optional[np.ndarray]:
+    """the clip box rotation point (None: the box center)"""
+    if isinstance(pivot, str):
+        if pivot == 'box':
+            return None
+        if pivot == 'model':
+            bounds = gui.clipping_obj.get_model_bounds()
+            return (bounds[0::2] + bounds[1::2]) / 2
+        raise ValueError(f"clip_box_pivot={pivot!r} must be 'box', 'model', or (x, y, z)")
+    pivot = np.asarray(pivot, dtype='float64').ravel()
+    if pivot.shape != (3, ):
+        raise ValueError(f"clip_box_pivot={pivot.tolist()} must be 'box', 'model', or (x, y, z)")
+    return pivot
 
 
 def _check_result_inputs(gui: MainWindow,
@@ -1449,7 +1506,9 @@ def take_screenshots(input_filename: str | Any,
         reuse an existing (headless) GUI; the model is reloaded
     kwargs : dict
         more ``save_views`` arguments (legend range/colormap, icase_disp,
-        deflection_scale, icase_vector, arrow_scale, highlights)
+        deflection_scale, icase_vector, arrow_scale, highlights, camera,
+        clip, clip_box, clip_box_axes, clip_box_origin, clip_box_rotations,
+        clip_box_pivot, clip_mode, show_clip_outlines)
     other parameters
         see ``save_views``
 
@@ -1477,6 +1536,43 @@ def take_screenshots(input_filename: str | Any,
         groups=groups, groups_by_property=groups_by_property,
         group_property_ids=group_property_ids, hidden_actors=hidden_actors,
         **kwargs)
+
+
+def _float_list(nvalues: int) -> Callable[[str], list[float]]:
+    """an argparse type for 'a,b,c' with nvalues floats"""
+    def parse(text: str) -> list[float]:
+        try:
+            values = [float(value) for value in text.split(',')]
+        except ValueError:
+            raise argparse.ArgumentTypeError(f'{text!r} must be {nvalues} comma-separated floats')
+        if len(values) != nvalues:
+            raise argparse.ArgumentTypeError(f'{text!r} must be {nvalues} comma-separated floats')
+        return values
+    return parse
+
+
+def _clip_box_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    """
+    the save_views clip box arguments from --clip_box, --clip_box_angles,
+    --clip_box_rotate, and --clip_box_pivot
+    """
+    is_rotated = bool(args.clip_box_rotate) or args.clip_box_angles is not None
+    if args.clip_box is None:
+        if is_rotated or args.clip_box_pivot != 'box':
+            raise ValueError('--clip_box_angles/--clip_box_rotate/--clip_box_pivot '
+                             'require --clip_box')
+        return {}
+    if args.clip_box_rotate and args.clip_box_angles is not None:
+        raise ValueError('use --clip_box_angles or --clip_box_rotate, not both')
+    if args.clip_box_angles is not None:
+        rotations = euler_rotations(args.clip_box_angles)
+    else:
+        rotations = [(values[:3], values[3]) for values in args.clip_box_rotate or []]
+    pivot: str | list[float] = args.clip_box_pivot
+    if pivot not in ('box', 'model'):
+        pivot = _float_list(3)(pivot)
+    return {'clip_box': args.clip_box, 'clip_box_rotations': rotations,
+            'clip_box_pivot': pivot}
 
 
 def _parse_opacity(opacity_strs: Optional[list[str]]) -> Optional[dict[str, float]]:
@@ -1580,6 +1676,26 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     parser.add_argument('--clip', action='append', default=None,
                         help="section plane; keep 'x>100', 'z<0', or 'ox,oy,oz,nx,ny,nz' "
                         '(the normal side) (repeatable)')
+    parser.add_argument('--clip_box', type=_float_list(6), default=None,
+                        metavar='XMIN,XMAX,YMIN,YMAX,ZMIN,ZMAX',
+                        help='keep the inside of a box (global frame; its outline is drawn)')
+    parser.add_argument('--clip_box_angles', type=_float_list(3), default=None,
+                        metavar='RX,RY,RZ',
+                        help="rotate --clip_box like the Clipping menu's Rotate X/Y/Z: "
+                        'absolute angles (deg) about the global X, then Y, then Z axes '
+                        'through --clip_box_pivot')
+    parser.add_argument('--clip_box_pivot', default='box', metavar='box|model|X,Y,Z',
+                        help="what the box rotations turn about: 'box' (its center; "
+                        "default), 'model' (the middle of the model bounds), or a point")
+    parser.add_argument('--clip_box_rotate', type=_float_list(4), action='append', default=None,
+                        metavar='AX,AY,AZ,ANGLE',
+                        help='rotate --clip_box about --clip_box_pivot by ANGLE (deg) about the '
+                        '(AX,AY,AZ) axis (repeatable; applied in order)')
+    parser.add_argument('--no_clip_outlines', action='store_true',
+                        help="don't draw the --clip/--clip_box outlines (they still clip)")
+    parser.add_argument('--clip_mode', choices=CLIP_MODES, default='cut',
+                        help="'cut' slices through the elements; 'elements' shows whole "
+                        'elements by centroid (shows solid faces inside the model) (default=cut)')
     parser.add_argument('--zoom', type=float, default=1.0,
                         help='zoom after fitting the model; >1 is closer (default=1.0)')
     parser.add_argument('--list_cases', action='store_true',
@@ -1643,7 +1759,9 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
         highlight_labels=not args.no_highlight_labels,
         highlight_color=tuple(args.highlight_color),
         camera=args.camera, fit_camera=args.fit_camera,
-        save_camera_filename=args.save_camera, clip=args.clip)
+        save_camera_filename=args.save_camera, clip=args.clip,
+        clip_mode=args.clip_mode, show_clip_outlines=not args.no_clip_outlines,
+        **_clip_box_kwargs(args))
     if not quiet:
         for fname in png_filenames:
             print(f'wrote {fname}')

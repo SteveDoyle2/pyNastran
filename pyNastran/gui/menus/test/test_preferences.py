@@ -128,7 +128,8 @@ class TestPreferences(UsesQApplication):
 
         window.nan_opacity_edit.setValue(0.4)
         self.assertEqual(settings.nan_opacity, 0.4)
-        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.scalar_bar.lookup_table)
+        # no NaN in the fringe -> the color function (stays opaque)
+        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.color_function)
         window.nan_opacity_button.click()
         self.assertEqual(settings.nan_opacity, NAN_OPACITY)
         self.assertIs(gui.grid_mapper.GetLookupTable(), gui.color_function)

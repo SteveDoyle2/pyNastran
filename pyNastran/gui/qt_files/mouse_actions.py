@@ -987,15 +987,17 @@ class MouseActions:
         -----
         With a group, the main mapper draws the group's extracted cells, so
         vtkCellPicker returns a cell of that subset;
-        vtkOriginalCellIds maps it back.  Other actors (e.g., caero) are
-        returned as-is.
+        vtkOriginalCellIds maps it back.  The Clipping menu's CPU cut (more
+        than 6 planes) also draws new cells with vtkOriginalCellIds.  Other
+        actors (e.g., caero) are returned as-is.
         """
         cell_id = picker.GetCellId()
         if cell_id < 0:
             return cell_id
         gui = self.gui
         dataset = picker.GetDataSet()
-        if dataset is None or dataset is gui.grid or dataset is not gui.grid_selected:
+        is_main = dataset is gui.grid_selected or dataset is gui.grid_mapper.GetInput()
+        if dataset is None or dataset is gui.grid or not is_main:
             return cell_id
         original_ids = dataset.GetCellData().GetArray('vtkOriginalCellIds')
         if original_ids is None:

@@ -1252,6 +1252,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self._connect_edges(is_all)
         self._mask_point_ids = None if is_all else self._get_cell_point_ids(ids_to_show)
         self._update_glyph_points(is_all)
+        # the Clipping menu's CPU cut (>6 planes) sits in front of the mappers
+        self.clipping_obj.on_mapper_inputs_changed()
         self.Render()
 
     def _get_cell_point_ids(self, icells: np.ndarray) -> np.ndarray:
@@ -1266,7 +1268,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
     def _connect_edges(self, is_all: bool) -> None:
         """points the (result colored) edge filter at the shown cells"""
-        edge_filter = self.edge_mapper.GetInputAlgorithm()
+        # not GetInputAlgorithm(): the Clipping menu's CPU cut may sit in front
+        edge_filter = self.clipping_obj.get_input_algorithm(self.edge_mapper)
         if edge_filter is None:
             return
         if is_all:

@@ -587,7 +587,9 @@ class TestHeadless(unittest.TestCase):
                     parse_clip(bad)
 
             clipped = os.path.join(tmp, 'clip.png')
-            save_views(gui, clipped, icase=None, background=black, camera=cam, clip=['x>1'])
+            # no outline, so the right plate is pixel-identical
+            save_views(gui, clipped, icase=None, background=black, camera=cam, clip=['x>1'],
+                       show_clip_outlines=False)
             left0, right0 = _lit_halves(full)
             left, right = _lit_halves(clipped)
             self.assertGreater(left0, 1000)
@@ -621,6 +623,141 @@ class TestHeadless(unittest.TestCase):
                             '--size', '200', '150'], quiet=True)
             self.assertEqual(len(out), 1)
             self.assertTrue(os.path.exists(out[0]))
+
+    def test_headless_clip_box(self):
+        """
+        Tests the save_views clip box/mode on two plates (eid 1 x=0-1, eid 2 x=1-2):
+         - clip_box x=1.2-5 (with the same camera) blanks the left plate
+           (< 1/20 of its pixels); the right plate stays lit
+         - a box around the whole model draws its orange outline (> 20 pixels)
+         - show_clip_outlines=False: no orange pixels; the box still clips
+         - clip_mode='elements' with 'x>0.8' drops all of eid 1 (centroid
+           x=0.5), while 'cut' keeps its x>0.8 strip: fewer left pixels
+         - the GUI's own clipping (y>0.5) is restored after each call; the
+           box outline is hidden again
+         - 7 planes ('x>1' + a big box) still blank the left plate (CPU cut;
+           OpenGL ignores more than 6 planes)
+         - a bad clip_mode/clip_box raises ValueError
+         - clip_box_rotations 180 deg about z with clip_box_pivot='model'
+           orbits a box around the right plate to the left plate; about the
+           box center (default) it stays on the right plate; rotations
+           without a box, with clip_box_axes, or a bad pivot raise ValueError
+         - the command line --clip_box/--clip_box_rotate/--clip_mode and
+           --clip_box_angles/--clip_box_pivot (model, x,y,z); a rotation or
+           pivot without a box, or --clip_box_angles with --clip_box_rotate,
+           raises ValueError
+        """
+        black = (0., 0., 0.)
+        with tempfile.TemporaryDirectory() as tmp:
+            gui = create_headless_gui(400, 300)
+            load_model(gui, _two_plates())
+            cam = os.path.join(tmp, 'cam.json')
+            full = os.path.join(tmp, 'full.png')
+            save_views(gui, full, views=['+z'], icase=None, background=black,
+                       save_camera_filename=cam)
+            left0, right0 = _lit_halves(full)
+
+            clip_obj = gui.clipping_obj
+            clip_obj.set_clip_planes(['y>0.5'], enabled=[False])
+            boxed = os.path.join(tmp, 'box.png')
+            save_views(gui, boxed, icase=None, background=black, camera=cam,
+                       clip_box=[1.2, 5., -1., 2., -1., 1.])
+            left, right = _lit_halves(boxed)
+            self.assertLess(left, left0 // 20)
+            self.assertGreater(right, right0 // 2)
+            self.assertEqual(clip_obj.clips, ['y>0.5'])
+            self.assertEqual(clip_obj.enabled, [False])
+            self.assertIsNone(clip_obj.box)
+            self.assertFalse(clip_obj._box_actor.GetVisibility())
+
+            outline = os.path.join(tmp, 'outline.png')
+            save_views(gui, outline, icase=None, background=black, camera=cam,
+                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5])
+            rgb = _png_rgb(outline).astype('int32')
+            is_orange = (rgb[:, 0] > 200) & (rgb[:, 1] > 100) & (rgb[:, 1] < 210) & (rgb[:, 2] < 80)
+            self.assertGreater(int(is_orange.sum()), 20)
+            hidden = os.path.join(tmp, 'hidden.png')
+            save_views(gui, hidden, icase=None, background=black, camera=cam,
+                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5], show_clip_outlines=False)
+            rgb = _png_rgb(hidden).astype('int32')
+            is_orange = (rgb[:, 0] > 200) & (rgb[:, 1] > 100) & (rgb[:, 1] < 210) & (rgb[:, 2] < 80)
+            self.assertEqual(int(is_orange.sum()), 0)
+            self.assertTrue(clip_obj.show_outlines)
+
+            cut = os.path.join(tmp, 'cut.png')
+            elements = os.path.join(tmp, 'elements.png')
+            save_views(gui, cut, icase=None, background=black, camera=cam, clip=['x>0.8'])
+            save_views(gui, elements, icase=None, background=black, camera=cam,
+                       clip=['x>0.8'], clip_mode='elements')
+            left_cut = _lit_halves(cut)[0]
+            left_elements = _lit_halves(elements)[0]
+            self.assertLess(left_elements, left_cut)
+            self.assertIsNone(clip_obj.ielement_visible)
+            self.assertEqual(gui.grid_selected.GetNumberOfCells(), 2)
+
+            # 7 planes: OpenGL ignores them all, so they're cut on the CPU
+            seven = os.path.join(tmp, 'seven.png')
+            save_views(gui, seven, icase=None, background=black, camera=cam,
+                       clip=['x>1'], clip_box=[-5., 5., -5., 5., -5., 5.],
+                       show_clip_outlines=False)
+            left7, right7 = _lit_halves(seven)
+            self.assertLess(left7, left0 // 20)
+            self.assertGreater(right7, right0 // 2)
+            self.assertFalse(clip_obj.is_cpu_cut)
+
+            # a box around the right plate orbits the model center (1, 0.5, 0)
+            # by 180 deg about z, so it keeps the left plate instead
+            orbit = os.path.join(tmp, 'orbit.png')
+            save_views(gui, orbit, icase=None, background=black, camera=cam,
+                       clip_box=[1.2, 5., -1., 2., -1., 1.],
+                       clip_box_rotations=[([0., 0., 1.], 180.)], clip_box_pivot='model',
+                       show_clip_outlines=False)
+            left_orbit, right_orbit = _lit_halves(orbit)
+            self.assertGreater(left_orbit, left0 // 2)
+            self.assertLess(right_orbit, right0 // 20)
+            # about the box center it turns in place (keeps the right plate)
+            spin = os.path.join(tmp, 'spin.png')
+            save_views(gui, spin, icase=None, background=black, camera=cam,
+                       clip_box=[1.2, 5., -1., 2., -1., 1.],
+                       clip_box_rotations=[([0., 0., 1.], 180.)],
+                       show_clip_outlines=False)
+            left_spin, right_spin = _lit_halves(spin)
+            self.assertLess(left_spin, left0 // 20)
+            self.assertGreater(right_spin, right0 // 2)
+            for kwargs in ({'clip_box_rotations': [([0., 0., 1.], 10.)]},
+                           {'clip_box': [0., 1., 0., 1., 0., 1.],
+                            'clip_box_rotations': [([0., 0., 1.], 10.)], 'clip_box_axes': np.eye(3)},
+                           {'clip_box': [0., 1., 0., 1., 0., 1.],
+                            'clip_box_rotations': [([0., 0., 1.], 10.)], 'clip_box_pivot': 'bad'}):
+                with self.assertRaises(ValueError):
+                    save_views(gui, cut, icase=None, **kwargs)
+
+            with self.assertRaises(ValueError):
+                save_views(gui, cut, icase=None, clip=['x>1'], clip_mode='bad')
+            with self.assertRaises(ValueError):
+                save_views(gui, cut, icase=None, clip_box=[0., 1.])
+
+            bdf = os.path.join(tmp, 'plates.bdf')
+            _two_plates().write_bdf(bdf)
+            out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd.png'),
+                            '--clip_box', '0,2,0,1,-1,1', '--clip_box_rotate', '0,0,1,90',
+                            '--clip_box_rotate', '1,0,0,10', '--clip_mode', 'elements',
+                            '--no_clip_outlines',
+                            '--size', '200', '150'], quiet=True)
+            self.assertEqual(len(out), 1)
+            self.assertTrue(os.path.exists(out[0]))
+            for pivot in ('model', '1,0.5,0'):
+                out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd_angles.png'),
+                                '--clip_box', '1.2,5,-1,2,-1,1', '--clip_box_angles', '0,0,180',
+                                '--clip_box_pivot', pivot, '--size', '200', '150'], quiet=True)
+                self.assertTrue(os.path.exists(out[0]))
+            for bad_args in (['--clip_box_rotate', '0,0,1,90'],
+                             ['--clip_box_pivot', 'model'],
+                             ['--clip_box', '0,1,0,1,0,1', '--clip_box_angles', '0,0,1',
+                              '--clip_box_rotate', '0,0,1,90']):
+                with self.assertRaises(ValueError):
+                    cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd2.png')] + bad_args,
+                             quiet=True)
 
     def test_headless_camera_options(self):
         """
