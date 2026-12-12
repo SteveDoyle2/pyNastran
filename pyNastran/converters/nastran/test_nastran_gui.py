@@ -7,6 +7,7 @@ from copy import deepcopy
 import getpass
 import types
 from collections import defaultdict
+from typing import Any
 import unittest
 
 import numpy as np
@@ -1397,52 +1398,16 @@ class TestNastranGUI(unittest.TestCase):
 
     def test_auto_groups_wingbox(self):
         """
-        Tests the groups created when a Femap deck is loaded:
-         - one per property with its Femap title ('PID 2 PSHELL: skin')
-         - one per material with its Femap title ('MID 1 MAT1: Al_7075_T73')
-         - one per ``$ group:`` comment (elements and nodes)
-         - loading again doesn't duplicate them; the menu action still works
-
-        Exact: group names, element ids (vs. the BDF), node ids
+        Tests the groups created when a Femap deck is loaded (BDF loader);
+        see ``check_wingbox_groups``.  Also: loading again doesn't duplicate
+        them and the menu action still works.
         """
-        bdf_filename = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
         test = NastranGUI()
-        test.load_nastran_geometry(bdf_filename)
-        model = read_bdf(bdf_filename, debug=None)
+        test.load_nastran_geometry(WINGBOX_BDF_FILENAME)
+        model = check_wingbox_groups(test.groups)
 
-        groups = test.groups
-        assert 'PID 2 PSHELL: skin' in groups, list(groups)
-        assert 'PID 5 PBUSH: grounding_bush' in groups, list(groups)
-        assert 'MID 1 MAT1: Al_7075_T73' in groups, list(groups)
-        assert 'MID 2 MAT1: Al_7050' in groups, list(groups)
-        for name in ['Skin, pid=2', 'spar1', 'test', 'CBUSH-gnd,pid=5']:
-            assert name in groups, (name, list(groups))
-
-        pid_to_eids = model.get_property_id_to_element_ids_map()
-        for pid, eids in pid_to_eids.items():
-            name = [namei for namei in groups if namei.startswith(f'PID {pid} ')]
-            assert len(name) == 1, (pid, name)
-            assert np.array_equal(groups[name[0]].element_ids, np.sort(eids)), pid
-
-        skin = groups['Skin, pid=2']
-        assert np.array_equal(skin.element_ids, np.arange(1, 1633)), skin.element_ids
-        assert np.array_equal(skin.node_ids, model.get_node_ids_with_elements(
-            skin.element_ids, return_array=True))
-        assert np.array_equal(groups['test'].element_ids, [1633])
-
-        # the PSHELL group matches the comment group for the same elements
-        assert np.array_equal(groups['PID 2 PSHELL: skin'].element_ids, skin.element_ids)
-
-        # each material group holds all elements of its properties
-        mid_to_pids = model.get_material_id_to_property_ids_map()
-        for mid, pids in mid_to_pids.items():
-            name = [namei for namei in groups if namei.startswith(f'MID {mid} ')]
-            assert len(name) == 1, (mid, name)
-            expected = np.unique(np.hstack([pid_to_eids[pid] for pid in pids]))
-            assert np.array_equal(groups[name[0]].element_ids, expected), mid
-
-        ngroups = len(groups)
-        test.load_nastran_geometry(bdf_filename)
+        ngroups = len(test.groups)
+        test.load_nastran_geometry(WINGBOX_BDF_FILENAME)
         assert len(test.groups) == ngroups, (len(test.groups), ngroups)
         assert test.create_groups_by_model_group() == len(model.model_groups)
         test.post_group_by_name('PID 2 PSHELL: skin')
@@ -2389,6 +2354,55 @@ class TestZaeroGui(unittest.TestCase):
 
     #keys = test.result_cases.keys()
     #assert (1, 'Stress1', 1, 'centroid', '%.3f') in keys, keys
+
+
+WINGBOX_BDF_FILENAME = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
+
+
+def check_wingbox_groups(groups: dict[str, Any]) -> BDF:
+    """
+    Checks the groups the GUI made for the wingbox (shared with the
+    vectorized BDF loader test):
+     - one per property with its Femap title ('PID 2 PSHELL: skin')
+     - one per material with its Femap title ('MID 1 MAT1: Al_7075_T73')
+     - one per ``$ group:`` comment (elements and nodes)
+
+    Exact: group names, element ids and node ids vs. the BDF
+
+    Returns
+    -------
+    model : BDF
+        the reference model
+    """
+    model = read_bdf(WINGBOX_BDF_FILENAME, debug=None)
+    for name in ['PID 2 PSHELL: skin', 'PID 5 PBUSH: grounding_bush',
+                 'MID 1 MAT1: Al_7075_T73', 'MID 2 MAT1: Al_7050',
+                 'Skin, pid=2', 'spar1', 'test', 'CBUSH-gnd,pid=5']:
+        assert name in groups, (name, list(groups))
+
+    pid_to_eids = model.get_property_id_to_element_ids_map()
+    for pid, eids in pid_to_eids.items():
+        name = [namei for namei in groups if namei.startswith(f'PID {pid} ')]
+        assert len(name) == 1, (pid, name)
+        assert np.array_equal(groups[name[0]].element_ids, np.sort(eids)), pid
+
+    skin = groups['Skin, pid=2']
+    assert np.array_equal(skin.element_ids, np.arange(1, 1633)), skin.element_ids
+    assert np.array_equal(skin.node_ids, model.get_node_ids_with_elements(
+        skin.element_ids, return_array=True))
+    assert np.array_equal(groups['test'].element_ids, [1633])
+
+    # the PSHELL group matches the comment group for the same elements
+    assert np.array_equal(groups['PID 2 PSHELL: skin'].element_ids, skin.element_ids)
+
+    # each material group holds all elements of its properties
+    mid_to_pids = model.get_material_id_to_property_ids_map()
+    for mid, pids in mid_to_pids.items():
+        name = [namei for namei in groups if namei.startswith(f'MID {mid} ')]
+        assert len(name) == 1, (mid, name)
+        expected = np.unique(np.hstack([pid_to_eids[pid] for pid in pids]))
+        assert np.array_equal(groups[name[0]].element_ids, expected), mid
+    return model
 
 
 def assert_result_cases(test: NastranGUI, ncases: int,

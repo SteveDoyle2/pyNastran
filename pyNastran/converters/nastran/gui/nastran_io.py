@@ -114,6 +114,8 @@ from pyNastran.gui.gui_objects.force_results import ForceResults2
 
 from pyNastran.converters.nastran.gui.types import CasesDict
 from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGroups
+from pyNastran.converters.nastran.gui.element_groups import (
+    get_bdf_property_names, get_bdf_material_names)
 from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import NastranGeometryHelper, get_material_arrays, get_suport_node_ids
@@ -865,7 +867,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         if plot:
             gui._finish_results_io2(model_name, [form], cases, reset_labels=reset_labels)
             try:
-                gui.group_actions.create_groups_by_nastran_model(model)
+                gui.group_actions.create_groups_by_nastran_model(
+                    get_bdf_property_names(model), get_bdf_material_names(model),
+                    model.model_groups)
             except Exception as error:
                 # the groups are a convenience; a bad group must not stop the model from loading
                 gui.log_error(f'cannot create the property/material/model groups: {error}')

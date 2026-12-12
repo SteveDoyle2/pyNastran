@@ -22,6 +22,8 @@ import vtkmodules
 #from cpylog import SimpleLogger
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.dev.bdf_vectorized3.nastran_io3 import Nastran3
+from pyNastran.converters.nastran.test_nastran_gui import (
+    WINGBOX_BDF_FILENAME, check_wingbox_groups)
 
 class NastranGUI(Nastran3, FakeGUIMethods):
     def __init__(self, debug: Optional[bool], inputs=None):
@@ -61,6 +63,16 @@ def run_nastran_gui_results(input_filename: PathLike,
 
 
 class TestGuiModels(unittest.TestCase):
+    def test_auto_groups_wingbox(self):
+        """
+        Tests the property/material/'$ group:' groups made by the vectorized
+        loader match the BDF loader's (``check_wingbox_groups``; exact ids)
+        """
+        test = NastranGUI(debug=False)
+        test.stop_on_failure = True
+        test.load_nastran3_geometry(str(WINGBOX_BDF_FILENAME))
+        check_wingbox_groups(test.groups)
+
     def test_h5_freq(self):
         h5_filename = MODEL_PATH / 'elements' / 'freq_elements.h5'
         run_nastran_gui(h5_filename, debug=False)

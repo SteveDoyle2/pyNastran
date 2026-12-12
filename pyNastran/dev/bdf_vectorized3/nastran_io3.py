@@ -42,6 +42,8 @@ from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.gui.gui_objects.force_results import ForceResults2
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
+from pyNastran.converters.nastran.gui.element_groups import type_title
+from pyNastran.bdf.utils import get_femap_title
 
 IS_TABLES = True
 if IS_TABLES:
@@ -203,6 +205,7 @@ class Nastran3:
                                       form, cases, icase,
                                       name, plot)
         self.gui._finish_results_io2(name, form, cases)
+        self._create_groups(model)
         return ugrid
 
     def _load_results_from_model(self, model: OP2,
@@ -303,6 +306,7 @@ class Nastran3:
                                       form, cases, icase,
                                       name, plot)
         self.gui._finish_results_io2(name, form, cases)
+        self._create_groups(model)
         return ugrid
 
     def load_bdf_geometry(self, bdf_filename: PathLike,
@@ -313,7 +317,22 @@ class Nastran3:
         ugrid, form, cases, unused_icase = self._load_geometry_from_model(
             model, name, plot)
         self.gui._finish_results_io2(name, form, cases)
+        self._create_groups(model)
         return ugrid
+
+    def _create_groups(self, model: BDF) -> None:
+        """creates the property/material/'$ group:' groups from the loaded results"""
+        gui = self.gui
+        try:
+            gui.group_actions.create_groups_by_nastran_model(
+                _get_card_names(model.property_cards, 'property_id', 'Femap Property'),
+                _get_card_names(model.material_cards, 'material_id', 'Femap Material'),
+                getattr(model, 'model_groups', {}))
+        except Exception as error:
+            # the groups are a convenience; a bad group must not stop the model from loading
+            gui.log.error(f'cannot create the property/material/model groups: {error}')
+            if self.stop_on_failure:
+                raise
 
     def get_bdf_geometry(self, bdf_filename: PathLike | BDF,
                          log=None) -> BDF:
@@ -2102,3 +2121,26 @@ def load_nastran():  # pragma: no cover
 
 if __name__ == '__main__':  # pragma: no cover
     load_nastran()
+
+
+def _get_card_names(cards: list[Any], id_name: str, femap_word: str) -> dict[int, str]:
+    """
+    Gets id -> 'PSHELL: skin' (card type and Femap title) for the groups.
+
+    Parameters
+    ----------
+    cards : list[VectorizedBaseCard]
+        model.property_cards / model.material_cards
+    id_name : str
+        'property_id' / 'material_id'
+    femap_word : str
+        'Femap Property' / 'Femap Material'
+    """
+    names = {}
+    for card in cards:
+        if card.n == 0 or not hasattr(card, id_name):
+            continue
+        for idi in getattr(card, id_name).tolist():
+            title = get_femap_title(card.comment.get(idi, ''), femap_word)
+            names[idi] = type_title(card.type, title)
+    return names

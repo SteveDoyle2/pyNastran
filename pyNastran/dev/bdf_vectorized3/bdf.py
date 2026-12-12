@@ -34,6 +34,7 @@ from pyNastran.utils import object_attributes, check_path, PathLike
 from pyNastran.utils.numpy_utils import (
     integer_types)
 from pyNastran.bdf.utils import parse_patran_syntax
+from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from pyNastran.bdf.bdf_interface.utils import (
     _parse_pynastran_header, to_fields,
     parse_executive_control_deck,
@@ -539,6 +540,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         assert isinstance(debug, str) or debug in [True, False, None], f'debug={debug!r}'
         self.echo = False
         self.read_includes = True
+
+        # the '$ group: name=...; elements=...' comments (see _store_group)
+        self.model_groups: dict[str, ModelGroup] = {}
 
         # path to include as written in deck...TODO: what does that mean?
         # dynamically update INCLUDE files in traced bdf with other files
@@ -1677,6 +1681,28 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 print('%s' % msg)
                 raise DuplicateIDsError(msg.rstrip())
 
+    def _store_group(self, strip_comment: str) -> bool:
+        """
+        Stores a '$ group:' comment in ``model_groups`` (same as the BDF).
+
+        'group: name="ULFuseCanardAtch MainFuseStruct Fixed Gridpoints"; nodes=1'
+
+        Returns
+        -------
+        continue_flag : bool
+            should a continue be called
+        """
+        strip_comment2 = strip_comment.split(':', 1)[1].strip()
+        if ';' not in strip_comment2:
+            self.log.warning(f'unknown group={strip_comment}')
+            return True
+        group = ModelGroup.create_from_line(strip_comment2)
+        if group.name in self.model_groups:
+            self.model_groups[group.name].union(group)
+        else:
+            self.model_groups[group.name] = group
+        return True
+
     def get_bdf_cards(self, bulk_data_lines: list[str],
                       bulk_data_ilines: Optional[Any]=None,
                       use_dict: bool=True) -> tuple[Any, Any, Any]:
@@ -1831,6 +1857,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             comment = ''
             if '$' in line:
                 line, comment = line.split('$', 1)
+                if comment.strip().lower().startswith('group:'):
+                    self._store_group(comment.strip())
+                    continue
 
             card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
             if card_name and card_name[0] not in ['+', '*']:

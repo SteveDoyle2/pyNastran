@@ -206,17 +206,33 @@ def get_femap_material_comments_dict(data_dict):
 
 
 def _get_femap_comments_dict(data_dict, word: str):
-    word = word.lower()
     comment_dict = {}
     for pid, prop in data_dict.items():
-        lines = prop.comment.split('\n')
-        commenti = ''
-        for line in lines:
-            if word in line.lower():
-                base, commenti = line.split(':', 1)
-                break
-        comment_dict[pid] = commenti.strip()
+        comment_dict[pid] = get_femap_title(prop.comment, word)
     return comment_dict
+
+
+def get_femap_title(comment: str, word: str) -> str:
+    """
+    Gets the Femap title from a card comment.
+
+    Parameters
+    ----------
+    comment : str
+        the card comment (e.g., '$ Femap Property 2 : skin\\n')
+    word : str
+        'Femap Property', 'Femap Material', ...
+
+    Returns
+    -------
+    title : str
+        'skin'; '' if there isn't one
+    """
+    word = word.lower()
+    for line in comment.split('\n'):
+        if word in line.lower() and ':' in line:
+            return line.split(':', 1)[1].strip()
+    return ''
 
 
 def Position(xyz: NDArray3float, cid: int, model: BDF) -> np.ndarray:
