@@ -678,6 +678,37 @@ class TestOP2Functions(unittest.TestCase):
         #     [0.0, 2.0, 4.0],
         # ]))
 
+    @unittest.skipIf(not IS_PANDAS, 'requires pandas')
+    def test_build_pandas_transient_element_node_from_array(self):
+        """
+        tests the MultiIndex of a transient dataframe built from arrays
+        (e.g., a transient plate stress); see #845
+        """
+        from pyNastran.op2.result_objects.utils_pandas import build_pandas_transient_element_node
+        headers = ['fiber_distance', 'oxx', 'oyy']
+        eids = np.array([1, 1, 2, 2])
+        nids = np.array(['CEN', 'CEN', 'CEN', 'CEN'], dtype=object)
+        locations = np.array(['Top', 'Bottom', 'Top', 'Bottom'])
+        ntimes = 2
+        nrows = len(eids)
+        nheaders = len(headers)
+        data = np.arange(ntimes * nrows * nheaders, dtype='float64').reshape(
+            ntimes, nrows, nheaders)
+        column_names = ['Time']
+        column_values = [np.array([0.0, 0.1])]
+        names = ['ElementID', 'NodeID', 'Location', 'Item']
+        data_frame = build_pandas_transient_element_node(
+            None, column_values, column_names,
+            headers, [eids, nids, locations], data,
+            names=names, from_tuples=False, from_array=True)
+
+        assert data_frame.shape == (nrows * nheaders, ntimes), data_frame.shape
+        assert data_frame.index.is_unique
+        for irow, (eid, nid, location) in enumerate(zip(eids, nids, locations)):
+            for iheader, header in enumerate(headers):
+                values = data_frame.loc[(eid, nid, location, header)].to_numpy()
+                assert np.array_equal(values, data[:, irow, iheader]), (eid, location, header, values)
+
 
 class TestAutodeskOP2(Tester):
     """various OP2 tests"""
@@ -4692,6 +4723,35 @@ class TestOP2Main(Tester):
 
         assert os.path.exists(debug_file), os.listdir(folder)
         os.remove(debug_file)
+
+    @unittest.skipIf(not IS_PANDAS, 'requires pandas')
+    def test_op2_solid_shell_bar_transient_dataframe(self):
+        """checks the transient plate dataframe index lines up with the data; see #845"""
+        log = get_logger(level='warning')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'transient_solid_shell_bar.op2'
+        op2 = read_op2(op2_filename, build_dataframe=True, debug=None, log=log)
+        stress = op2.op2_results.stress
+        for res_dict in [stress.cquad4_stress, stress.ctria3_stress]:
+            res = res_dict[1]
+            data_frame = res.data_frame
+            headers = res.get_headers()
+            ntimes, nrows, nheaders = res.data.shape
+            assert data_frame.shape == (nrows * nheaders, ntimes), data_frame.shape
+            assert data_frame.index.is_unique
+
+            eids = data_frame.index.get_level_values('ElementID').to_numpy()
+            items = data_frame.index.get_level_values('Item').to_numpy()
+            assert np.array_equal(eids, np.repeat(res.element_node[:, 0], nheaders))
+            assert np.array_equal(items, np.tile(headers, nrows))
+
+            # bottom layer of the last element
+            irow = nrows - 1
+            eid, nid = res.element_node[irow, :]
+            nid = 'CEN' if nid == 0 else nid
+            location = 'Bottom' if res.is_fiber_distance else 'Curvature'
+            for iheader, header in enumerate(headers):
+                values = data_frame.loc[(eid, nid, location, header)].to_numpy()
+                assert np.array_equal(values, res.data[:, irow, iheader]), (eid, header)
 
     def test_op2_solid_shell_bar_transient(self):
         """

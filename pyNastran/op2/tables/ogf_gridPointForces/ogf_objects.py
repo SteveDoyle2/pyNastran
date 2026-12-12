@@ -2655,6 +2655,7 @@ def _check_element_names(element_names: np.ndarray) -> None:
         #--------
         'GENEL   ', 'MATK    ',
         'K11X    ', 'K22X    ', 'K33X    ', 'K44X    ',
+        'KAAX    ',
         'SEAMP   ',
         'FASTP   ',  # 'FASTC   ',
        #'WELDP   ',  # 'WELDC   ',

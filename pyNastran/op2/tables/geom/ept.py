@@ -3889,7 +3889,8 @@ class EPT:
                      number with this p-value specification.
         Words 1 through 7 repeat until End of Record
         """
-        raise UnsupportedCard('PVAL')
+        self.op2.log.info('geom skipping PVAL in EPT')
+        return len(data)
         op2: OP2Geom = self.op2
         #op2.show_data(data[n:])
         if self.size == 4:
