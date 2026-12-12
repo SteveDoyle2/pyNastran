@@ -10,6 +10,7 @@ from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran.bdf.cards.properties.bars import section_shear_center
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
 from pyNastran import IS_CI
 
@@ -735,6 +736,117 @@ class TestBars(unittest.TestCase):
         pbarl = model.add_pbarl(300, 1, 'HEXA', [.02, .1, .06])
         with self.assertRaises(NotImplementedError):
             pbarl.J()
+
+    def test_section_shear_center_vs_nx(self):
+        """
+        PBARL/PBEAML shear_center() (shear center minus centroid, element y/z)
+        vs NX 2412.  NX puts the CBEAM axis on the PBEAML shear center, so
+        under unit tip moments My and Mz on a cantilever (L=1) the axial
+        displacement of the axis is u = -e_y theta_z + e_z theta_y; two
+        subcases give e = (e_y, e_z) with no dependence on I1/I2/I12.
+
+        Tolerances (absolute, relative to the largest DIM)
+        ----------
+        - method='nx', every section but HAT1: 1e-7 (measured <= 2.5e-8;
+          float32 OP2 displacements)
+        - HAT1: 2e-3 (measured <= 1.4e-3; NX's printed formula is garbled)
+        - method='thin_wall': same as 'nx' except BOX1 (closed-cell shear
+          flow; NX ignores it) and T2 (NX is thick wall), which must differ
+        - textbook thin-wall checks (CHAN, unequal-flange I, L corner):
+          rel 1e-12
+        - tapered PBEAML: one row per station
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 7e10, 2.7e10, None)
+        nx_shear_center = [
+            ('ROD', [0.05], [0., 0.]),
+            ('TUBE', [0.05, 0.04], [0., 0.]),
+            ('BAR', [0.05, 0.1], [0., 0.]),
+            ('BOX', [0.1, 0.2, 0.01, 0.01], [0., 0.]),
+            ('BOX1', [0.1, 0.2, 0.01, 0.012, 0.014, 0.016], [-6.4383895e-03, -6.8081348e-04]),
+            ('BOX1', [0.15, 0.1, 0.02, 0.01, 0.008, 0.016], [4.5307442e-03, -1.5291262e-02]),
+            ('I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02], [2.1588247e-02, 0.]),
+            ('I1', [0.045, 0.01, 0.17, 0.2], [0., 0.]),
+            ('CHAN', [0.1, 0.2, 0.01, 0.015], [0., -6.7773883e-02]),
+            ('CHAN', [0.08, 0.15, 0.012, 0.006], [0., -3.4919687e-02]),
+            ('CHAN1', [0.09, 0.01, 0.17, 0.2], [0., -6.7773883e-02]),
+            ('CHAN1', [0.05, 0.004, 0.12, 0.14], [0., -3.9593407e-02]),
+            ('CHAN2', [0.01, 0.012, 0.2, 0.1], [-1.6457060e-01, 0.]),
+            ('CHAN2', [0.006, 0.01, 0.08, 0.15], [-3.8815497e-02, 0.]),
+            ('T', [0.1, 0.2, 0.015, 0.01], [5.5223881e-02, 0.]),
+            ('T1', [0.2, 0.1, 0.01, 0.015], [0., 2.3571427e-02]),
+            ('T2', [0.1, 0.2, 0.015, 0.01], [-4.7086469e-02, 0.]),
+            ('T2', [0.05, 0.03, 0.01, 0.008], [-1.8432602e-03, 0.]),
+            ('L', [0.1, 0.2, 0.01, 0.012], [-6.9512199e-02, -1.3414634e-02]),
+            ('L', [0.15, 0.08, 0.006, 0.01], [-1.8048780e-02, -3.8414634e-02]),
+            ('CROSS', [0.1, 0.02, 0.2, 0.03], [0., 0.]),
+            ('H', [0.1, 0.02, 0.2, 0.03], [0., 0.]),
+            ('Z', [0.045, 0.01, 0.17, 0.2], [0., 0.]),
+            ('HEXA', [0.02, 0.1, 0.06], [0., 0.]),
+            ('HAT', [0.1, 0.01, 0.1, 0.03], [8.0021180e-02, 0.]),
+            ('HAT', [0.06, 0.004, 0.08, 0.02], [4.9287328e-02, 0.]),
+            ('HAT1', [0.2, 0.1, 0.1, 0.01, 0.012], [5.2084954e-04, 0.]),
+            ('HAT1', [0.3, 0.08, 0.12, 0.004, 0.006], [2.8888145e-03, 0.]),
+        ]
+        for pid, (beam_type, dim, sc_nx) in enumerate(nx_shear_center, start=1):
+            atol = (2e-3 if beam_type == 'HAT1' else 1e-7) * max(dim)
+            pbarl = model.add_pbarl(pid, 1, beam_type, dim)
+            pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
+            sc = pbarl.shear_center()
+            assert sc.shape == (2,), sc.shape
+            assert np.allclose(sc, sc_nx, rtol=0., atol=atol), (beam_type, dim, sc, sc_nx)
+            assert np.allclose(pbeaml.shear_center(), [sc_nx], rtol=0., atol=atol), beam_type
+
+            sc_thin = pbarl.shear_center(method='thin_wall')
+            is_close = np.allclose(sc_thin, sc_nx, rtol=0., atol=atol)
+            assert is_close == (beam_type not in ('BOX1', 'T2')), (beam_type, sc_thin, sc_nx)
+
+        # textbook thin-wall shear centers
+        # CHAN: e = 3 b^2 tf / (6 b tf + h tw) from the web midline
+        b1, h1, tw, tf = 0.08, 0.15, 0.012, 0.006
+        b = b1 - tw / 2.
+        h = h1 - tf
+        area = 2. * (b1 - tw) * tf + h1 * tw
+        zc = (b1 - tw) * tf * b1 / area  # from the web center
+        e = 3. * b**2 * tf / (6. * b * tf + h * tw)
+        assert np.allclose(section_shear_center('CHAN', [b1, h1, tw, tf]), [0., -e - zc],
+                           rtol=1e-12, atol=0.)
+
+        # I: tb b^3 hf / (tb b^3 + ta a^3) above the bottom flange midline
+        h, a, b, tw, ta, tb = 0.2, 0.1, 0.12, 0.01, 0.015, 0.02
+        hw = h - ta - tb
+        hf = h - (ta + tb) / 2.
+        area = ta * a + hw * tw + b * tb
+        yc = (a * ta**2 / 2. + hw * tw * (ta + hw / 2.) + b * tb * (h - tb / 2.)) / area
+        ys = tb * b**3 * hf / (tb * b**3 + ta * a**3)
+        assert np.allclose(section_shear_center('I', [h, a, b, tw, ta, tb]),
+                           [ys + ta / 2. - yc, 0.], rtol=1e-12, atol=0.)
+
+        # L: corner of the leg midlines; centroid from the NX L formulas
+        b1, h1, t1, t2 = 0.1, 0.2, 0.01, 0.012
+        area = (b1 - t2) * t1 + h1 * t2
+        yc = (b1 * t1**2 / 2. + (h1 - t1) * t2 * (h1 + t1) / 2.) / area
+        zc = (h1 * t2**2 / 2. + (b1 - t2) * t1 * (b1 + t2) / 2.) / area
+        assert np.allclose(section_shear_center('L', [b1, h1, t1, t2]),
+                           [t1 / 2. - yc, t2 / 2. - zc], rtol=1e-12, atol=0.)
+
+        # symmetric two-cell DBOX: shear center at the centroid
+        dbox = [0.3, 0.1, 0.15, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+        assert np.array_equal(section_shear_center('DBOX', dbox), [0., 0.])
+        # stiffer right cell pulls the shear center right (+z)
+        dbox = [0.3, 0.1, 0.15, 0.01, 0.01, 0.03, 0.01, 0.01, 0.03, 0.03]
+        assert section_shear_center('DBOX', dbox)[1] > 0.
+
+        dim_a = [0.1, 0.2, 0.01, 0.015]
+        dim_b = [0.08, 0.15, 0.012, 0.006]
+        pbeaml = model.add_pbeaml(200, 1, 'CHAN', [0., 1.], [dim_a, dim_b], so=['YES', 'YES'])
+        sc = pbeaml.shear_center()
+        assert sc.shape == (2, 2), sc.shape
+        assert np.allclose(sc[0], section_shear_center('CHAN', dim_a))
+        assert np.allclose(sc[1], section_shear_center('CHAN', dim_b))
+
+        with self.assertRaises(ValueError):
+            section_shear_center('CHAN', dim_a, method='bad')
 
     def test_pbarl_nsm(self):
         model = BDF(debug=False)

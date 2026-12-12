@@ -186,6 +186,40 @@ def _vectorized_shell_normals(model: BDF, eid_map: dict[int, int],
         normals[quad_ieids] = (v / norms).astype('float32')
 
 
+def shell_midsurface_offset(element: Any) -> float:
+    """
+    Gets the distance from the grid points to the shell midsurface along
+    the element normal (the 'Offset' result)
+
+    PSHELL: ZOFFS
+    PCOMP/PCOMPG: ZOFFS + Z0 + t/2 (Z0 moves the laminate's bottom surface;
+                  the default Z0=-t/2 doesn't offset it)
+    PLPLANE: 0
+    no offset (nan): no property, axisymmetric/plane/shear elements, PSHEAR, ...
+
+    Notes
+    -----
+    PSHELL Z1/Z2 are the stress recovery fiber distances (-t/2 and t/2 by
+    default), not offsets; this used to show Z1 (PCOMP: Z0) as the offset.
+    """
+    prop = element.pid_ref
+    zoffset = getattr(element, 'zoffset', None)
+    if prop is None:
+        # F:\work\pyNastran\examples\Dropbox\move_tpl\ehbus69.op2
+        # CTRIAX
+        return np.nan
+    ptype = prop.type
+    if ptype == 'PLPLANE':
+        return 0.
+    if ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'} or zoffset is None:
+        return np.nan
+    if ptype == 'PSHELL':
+        return zoffset
+    if ptype in {'PCOMP', 'PCOMPG'}:
+        return zoffset + prop.z0 + 0.5 * prop.Thickness()
+    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
+
+
 def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
                                      normals: np.ndarray,
                                      element_dim: np.ndarray,
@@ -254,38 +288,7 @@ def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
                 handled_eids.add(eid)
                 continue
 
-            # extract z0
-            prop = element.pid_ref
-            if prop is None:
-                z0 = np.nan
-            else:
-                ptype = prop.type
-                if ptype == 'PSHELL':
-                    z0 = prop.z1
-                elif ptype in {'PCOMP', 'PCOMPG'}:
-                    z0 = prop.z0
-                elif ptype == 'PLPLANE':
-                    z0 = 0.
-                elif ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'}:
-                    z0 = np.nan
-                else:
-                    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
-
-            if z0 is None:
-                if etype in {'CTRIA3', 'CTRIAR'}:
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                elif etype == 'CTRIA6':
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                elif etype in {'CQUAD4', 'CQUADR'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                elif etype in {'CQUAD8', 'CQUAD'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                elif etype in {'CTRAX3', 'CTRAX6', 'CTRIAX', 'CTRIAX6',
-                               'CQUADX', 'CQUADX4', 'CQUADX8', 'CSHEAR'}:
-                    z0 = np.nan
-                else:  # pragma: no cover
-                    raise NotImplementedError(element)
-
+            z0 = shell_midsurface_offset(element)
             shell_ieids.append(ieid)
             shell_z0s.append(z0)
             handled_eids.add(eid)
@@ -400,49 +403,8 @@ def build_offset_normals_dims(model: BDF, eid_map: dict[int, int],
                     log.error(msg)
                     normali = np.ones(3) * np.nan
 
-            prop = element.pid_ref
-            if prop is None:
-                # F:\work\pyNastran\examples\Dropbox\move_tpl\ehbus69.op2
-                # CTRIAX
-                z0 = np.nan
-            else:
-                ptype = prop.type
-                if ptype == 'PSHELL':
-                    z0 = prop.z1
-                elif ptype in {'PCOMP', 'PCOMPG'}:
-                    z0 = prop.z0
-                elif ptype in {'PLPLANE'}:  #, 'PTRSHL', 'PQUAD1'}:  # ? PTRSHL, PQUAD1
-                    z0 = 0.
-                elif ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'}:
-                    z0 = np.nan
-                else:
-                    # PCOMPG
-                    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
-
-            if z0 is None:
-                if etype in {'CTRIA3', 'CTRIAR'}:
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                    nnodesi = 3
-                elif etype == 'CTRIA6':
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                    nnodesi = 6
-                elif etype in {'CQUAD4', 'CQUADR'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 4
-                elif etype == 'CQUAD8':
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 8
-                elif etype == 'CQUAD':
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 9
-                elif etype in {'CTRAX3', 'CTRAX6', 'CTRIAX', 'CTRIAX6',
-                               'CQUADX', 'CQUADX4', 'CQUADX8'}:
-                    z0 = np.nan
-                    nnodesi = etype_to_nnodes_map[etype]
-                else:  # pragma: no cover
-                    raise NotImplementedError(element)
-            else:
-                nnodesi = etype_to_nnodes_map[etype]
+            z0 = shell_midsurface_offset(element)
+            nnodesi = etype_to_nnodes_map[etype]
 
             normals[ieid, :] = normali
             if element.type in {'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8'}:

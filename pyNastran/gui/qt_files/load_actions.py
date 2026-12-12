@@ -47,8 +47,11 @@ class LoadActions(BaseGui):
 
         Parameters
         ----------
-        infile_name : str; default=None -> popup
+        infile_name : str / model object; default=None -> popup
             path to the filename
+            model object : an in-memory model the format's loader accepts
+                (e.g., a ``BDF`` with geometry_format='nastran'); nothing is
+                written to disk and the recent files aren't changed
         geometry_format : str; default=None
             the geometry format for programmatic loading
         name : str; default='main'
@@ -66,6 +69,13 @@ class LoadActions(BaseGui):
 
         """
         assert isinstance(name, str), f'name={name!r} type={type(name)}; infile_name={infile_name} geometry_format={geometry_format!r}; plot={plot}; stop_on_failure={stop_on_failure}'
+        is_model = infile_name is not None and not isinstance(infile_name, (str, os.PathLike))
+        if is_model and not geometry_format:
+            self.gui.log_error('a model object needs a geometry_format (e.g., nastran)')
+            return True
+        # what the log / window title show
+        display_name = (f'<{type(infile_name).__name__} object>' if is_model
+                        else infile_name)
         is_failed, out = self._load_geometry_filename(
             geometry_format, infile_name)
         print("is_failed =", is_failed)
@@ -83,7 +93,8 @@ class LoadActions(BaseGui):
             #if settings.use_startup_directory and os.path.exists(settings.startup_directory):
                 #last_dir = settings.startup_directory
             #else:
-            self._set_last_dir(infile_name)
+            if not is_model:
+                self._set_last_dir(infile_name)
 
             if gui.name == '':
                 name = 'main'
@@ -104,7 +115,7 @@ class LoadActions(BaseGui):
                 gui.alt_grids[name].Reset()
                 gui.alt_grids[name].Modified()
 
-            if not os.path.exists(infile_name) and geometry_format:
+            if not is_model and not os.path.exists(infile_name) and geometry_format:
                 msg = f'input file={infile_name!r} does not exist'
                 gui.log_error(msg)
                 gui.log_error(print_bad_path(infile_name))
@@ -121,7 +132,7 @@ class LoadActions(BaseGui):
                     dy_method()
                 except Exception:
                     self.gui.log_error("method %r does not exist" % clear_name)
-            gui.log_info(f'reading {geometry_format} file {infile_name!r}')
+            gui.log_info(f'reading {geometry_format} file {display_name!r}')
 
             try:
                 time0 = time_module.time()
@@ -184,16 +195,19 @@ class LoadActions(BaseGui):
             #msg = '%s - %s - %s' % (self.format, self.infile_name, self.out_filename)
 
         if name == 'main':
-            msg = '%s - %s' % (geometry_format_out, gui.infile_name)
+            msg = '%s - %s' % (geometry_format_out, display_name)
             gui.window_title = msg
             gui.update_menu_bar()
             main_str = ''
         else:
             main_str = ', name=%r' % name
-        self._add_recent_file(infile_name, geometry_format_out)
-
-        gui.log_command("self.on_load_geometry(infile_name=%r, geometry_format=%r%s)" % (
-            infile_name, geometry_format_out, main_str))
+        if is_model:
+            # can't be replayed from the log
+            gui.log_info(f'loaded {geometry_format_out} model {display_name}')
+        else:
+            self._add_recent_file(infile_name, geometry_format_out)
+            gui.log_command("self.on_load_geometry(infile_name=%r, geometry_format=%r%s)" % (
+                infile_name, geometry_format_out, main_str))
         is_failed = False
         return is_failed
 
@@ -958,9 +972,7 @@ class LoadActions(BaseGui):
         # A['f1']
         """
         gui: MainWindow = self.gui
-        formi: list[tuple[str, Any, Any]]= []
-        form = gui.get_form()
-        icase = len(gui.case_keys)
+        formi: list[tuple[str, Any]] = []
         islot = 0
         for case_key in gui.case_keys:
             if isinstance(case_key, tuple):
@@ -980,24 +992,72 @@ class LoadActions(BaseGui):
                                      dim_max=settings.dim_max, xyz_cid0=gui.xyz_cid0,
                                      colormap=settings.colormap)
             res_obj, title = out
+            formi.append((header, res_obj, title))
+        self.add_results([(out_filename_short, formi)], update=update)
 
-            #cases[icase] = (stress_res, (subcase_id, 'Stress - isElementOn'))
-            #form_dict[(key, itime)].append(('Stress - IsElementOn', icase, []))
-            #key = (res_obj, (0, title))
+    def add_results(self, form: list[tuple[Any, ...]],
+                    update: bool=True) -> list[int]:
+        """
+        Adds results to the Results sidebar (appended to the current form).
+
+        Parameters
+        ----------
+        form : list[tuple]
+            nested (label, item) pairs
+            (label, [pairs]) : a folder
+            (label, result) : a result case, result is a GuiResult-like object
+                (e.g., ``GuiResult(0, 'Stress', 'Stress', 'centroid', values)``
+                with one value per node / element in the GUI's
+                ``node_ids`` / ``element_ids`` order)
+            (label, result, title) : the same with the legend title
+                (default: the label)
+        update : bool; default=True
+            update the sidebar; use False when adding several forms in a row
+            and call ``gui.res_widget.update_results(gui.get_form(), 'main')``
+
+        Returns
+        -------
+        icases : list[int]
+            the new result case ids, in the order of the form's results
+            (depth first); use with ``gui.cycle_results_explicit(icase)``
+
+        Examples
+        --------
+        >>> res = GuiResult(0, 'Thickness', 'Thickness', 'centroid', thickness)
+        >>> folder = [(f'{f} Hz', GuiResult(0, 'ASD', f'ASD {f} Hz', 'centroid', asd[i]))
+        ...           for i, f in enumerate(freqs)]
+        >>> icases = gui.add_results([('My tool', [('Thickness', res), ('ASD', folder)])])
+        """
+        gui: MainWindow = self.gui
+        icases: list[int] = []
+        sidebar_form = self._register_form(form, icases)
+        gui.get_form().extend(sidebar_form)
+        if update:
+            gui.res_widget.update_results(gui.get_form(), 'main')
+        return icases
+
+    def _register_form(self, form: list[tuple[Any, ...]],
+                       icases: list[int]) -> list[tuple[str, Optional[int], list]]:
+        """registers the results of a form; returns the sidebar form"""
+        gui: MainWindow = self.gui
+        sidebar_form = []
+        for item in form:
+            label, value = item[0], item[1]
+            if isinstance(value, (list, tuple)):
+                sidebar_form.append((label, None, self._register_form(value, icases)))
+                continue
+            title = item[2] if len(item) > 2 else label
+            # deleted cases leave holes in case_keys, so don't reuse len(case_keys)
+            icase = max(max(gui.result_cases, default=-1) + 1, len(gui.case_keys))
+            islot = getattr(value, 'subcase_id', 0)
             gui.case_keys.append(icase)
-            gui.result_cases[icase] = (res_obj, (islot, title))
-            formi.append((header, icase, []))
-
-            # TODO: double check this should be a string instead of an int
+            gui.result_cases[icase] = (value, (islot, title))
             gui.label_actors[icase] = []
             gui.label_ids[icase] = set()
-            icase += 1
-        form.append((out_filename_short, None, formi))
-
-        self.gui.ncases += len(headers)
-        #cases[(ID, 2, 'Region', 1, 'centroid', '%i')] = regions
-        if update:
-            gui.res_widget.update_results(form, 'main')
+            gui.ncases += 1
+            icases.append(icase)
+            sidebar_form.append((label, icase, []))
+        return sidebar_form
 
     #---------------------------------------------------------------------------
     def create_load_file_dialog(self, qt_wildcard: str, title: str,

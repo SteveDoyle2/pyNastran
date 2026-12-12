@@ -722,8 +722,7 @@ class TestNastranGUI(unittest.TestCase):
             eids, icase_result, icase_to_apply, stop_on_failure=True, )
 
         #eids = [1, 2]
-        with self.assertRaises(NotImplementedError):
-            test.mark_actions.highlight_elements(eids, model_name='main')
+        test.mark_actions.highlight_elements(eids, model_name='main')
 
         nids = [1, 2]
         icase = 1

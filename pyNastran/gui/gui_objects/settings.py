@@ -59,6 +59,9 @@ HIGHLIGHT_COLOR = ORANGE_FLOAT
 ABOVE_RANGE_COLOR = HOT_PINK_FLOAT
 BELOW_RANGE_COLOR = (0.3, 0.3, 0.3)  # dark grey; NaN is white
 HIGHLIGHT_OPACITY = 0.9
+# fringe color of cells/nodes without a value (NaN); opacity 0 hides them
+NAN_COLOR = (1., 1., 1.)  # white
+NAN_OPACITY = 1.0
 HIGHLIGHT_POINT_SIZE = 12.0
 HIGHLIGHT_LINE_WIDTH = 5.0
 
@@ -609,6 +612,8 @@ class Settings:
 
         self.highlight_color = HIGHLIGHT_COLOR            # rgb floats
         self.highlight_opacity = HIGHLIGHT_OPACITY        # float
+        self.nan_color = NAN_COLOR                        # rgb floats
+        self.nan_opacity = NAN_OPACITY                    # float in [0, 1]
         self.highlight_point_size = HIGHLIGHT_POINT_SIZE  # int
         self.highlight_line_width = HIGHLIGHT_LINE_WIDTH  # float
 
@@ -665,6 +670,7 @@ class Settings:
         self.nastran_settings = NastranSettings(self.parent)
 
     def finish_startup(self):
+        self.set_nan_color(self.nan_color, self.nan_opacity, render=False, quiet=True)
         self.set_background_color(self.background_color, render=False, quiet=True)
         self.set_background_color2(self.background_color2, render=False, quiet=True)
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
@@ -691,6 +697,8 @@ class Settings:
 
             'highlight_color': self.highlight_color,
             'highlight_opacity': self.highlight_opacity,
+            'nan_color': self.nan_color,
+            'nan_opacity': self.nan_opacity,
             'highlight_point_size': self.highlight_point_size,
             'highlight_line_width': self.highlight_line_width,
 
@@ -897,6 +905,14 @@ class Settings:
         self.highlight_color = force_color_ranged(self.highlight_color, HIGHLIGHT_COLOR)
         self.highlight_opacity = force_ranged(
             self.highlight_opacity, min_value=OPACITY_MIN, max_value=OPACITY_MAX)
+
+        # fringe color of NaN values
+        _set_setting(self, settings, setting_keys, ['nan_color'],
+                     default=NAN_COLOR, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['nan_opacity'],
+                     default=NAN_OPACITY, save=True, auto_type=float)
+        self.nan_color = force_color_ranged(self.nan_color, NAN_COLOR)
+        self.nan_opacity = force_ranged(self.nan_opacity, min_value=0.0, max_value=1.0)
 
         _set_setting(self, settings, setting_keys, ['highlight_point_size'],
                      default=HIGHLIGHT_POINT_SIZE, save=True, auto_type=float)
@@ -1365,6 +1381,48 @@ class Settings:
         if render:
             self.parent.vtk_interactor.Render()
         self.parent.log_command('self.settings.set_highlight_color(%s, %s, %s)' % color)
+
+    def set_nan_color(self, color: ColorFloat,
+                      opacity: Optional[float]=None,
+                      render: bool=True, quiet: bool=False) -> None:
+        """
+        Sets the fringe color of cells/nodes without a value (NaN)
+
+        Parameters
+        ----------
+        color : ColorFloat
+            RGB values as floats in [0, 1]
+        opacity : float; default=None -> keep the current one
+            0.0 : NaN cells are hidden
+            1.0 : solid
+        """
+        color = tuple(float(value) for value in color)
+        if len(color) != 3 or min(color) < 0. or max(color) > 1.:
+            raise ValueError(f'nan_color={color!r} must be 3 floats in [0, 1]')
+        if opacity is None:
+            opacity = self.nan_opacity
+        opacity = float(opacity)
+        if not 0.0 <= opacity <= 1.0:
+            raise ValueError(f'nan_opacity={opacity!r} must be in [0, 1]')
+        self.nan_color = color
+        self.nan_opacity = opacity
+        parent = self.parent
+        if hasattr(parent, 'scalar_bar'):
+            parent.scalar_bar.set_nan_color(color, opacity)
+            # opacity < 1 needs the sampled vtkLookupTable (see ScalarBar.model_lookup_table)
+            grid_mapper = getattr(parent, 'grid_mapper', None)
+            if grid_mapper is not None:
+                parent.scalar_bar.apply_to_mapper(grid_mapper)
+        for lookup_table in getattr(parent, 'alt_grid_lookup_tables', {}).values():
+            lookup_table.SetNanColor(*color, opacity)
+        if render and hasattr(parent, 'vtk_interactor'):
+            parent.vtk_interactor.Render()
+        if not quiet:
+            parent.log_command(f'self.settings.set_nan_color({color}, {opacity})')
+
+    def set_nan_opacity(self, opacity: float, render: bool=True) -> None:
+        """Sets the opacity of NaN fringe values (0: hidden, 1: solid)"""
+        self.set_nan_color(self.nan_color, opacity, render=render)
 
     def set_highlight_opacity(self, opacity: float) -> None:
         """

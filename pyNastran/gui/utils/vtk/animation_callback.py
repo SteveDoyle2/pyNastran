@@ -53,7 +53,8 @@ class AnimationCallback:
         icase_vector = self.icases_vector[i]
         scale = self.scales[i]
         phase = self.phases[i]
-        normalized_fringe_scale = scale / self.scale_max
+        # no deflection (e.g., a fringe-only time animation): full fringe
+        normalized_fringe_scale = scale / self.scale_max if self.scale_max > 0. else 1.
         is_valid = self.parent.animation_update(
             self.icase_fringe0, self.icase_disp0, self.icase_vector0,
             icase_fringe, icase_disp, icase_vector,

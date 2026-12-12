@@ -18,7 +18,7 @@ the GUI or reloading the model:
 >>> from pyNastran.gui.headless import create_headless_gui, load_model, save_views
 >>> gui = create_headless_gui()
 >>> load_model(gui, 'bwb_saero.bdf', 'bwb_saero.op2')
->>> save_views(gui, 'geom.png', views=['iso', '+z'])
+>>> save_views(gui, 'geom.png', views=['iso', '+z'], icase=None)  # no fringe
 >>> save_views(gui, 'disp.png', icase=12, show_min_max=True, opacity={'caero': 0.3})
 
 Command line::
@@ -32,22 +32,32 @@ Command line::
     python -m pyNastran.gui.headless bwb_saero.bdf --group skin=1:5000 --group_pid spar=10,11
     python -m pyNastran.gui.headless bwb_saero.bdf --groups_by_property
     python -m pyNastran.gui.headless model.h5 -f nastran     # pyNastran BDF h5 (not MSC h5)
+    python -m pyNastran.gui.headless bwb_saero.bdf --view=-y --save_camera cam.json
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --camera cam.json --clip "y>0" --clip "z<50"
+    python -m pyNastran.gui.headless bwb_saero.bdf --highlight_elements 100:110 --highlight_color 0 1 0
+    python -m pyNastran.gui.headless bwb_saero.bdf --view=1:-2:0.5                      # a direction to the camera
+    python -m pyNastran.gui.headless bwb_saero.bdf --camera cam.json --fit_camera --groups_by_property
+
+In-memory models (no file) work too:
+
+>>> load_model(gui, model)  # BDF -> 'nastran'; vectorized BDF -> 'nastran3'
 
 """
 from __future__ import annotations
 import os
 import sys
 import argparse
+import json
+import re
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkPoints, vtkIdTypeArray
-from vtkmodules.vtkCommonDataModel import (
-    vtkPolyData, vtkCellArray, vtkSelection, vtkSelectionNode)
-from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
-from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkDataSetMapper, vtkProp
+from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray, vtkPlane
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkProp
 
+from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.arg_handling import determine_format, get_inputs
 from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
@@ -58,6 +68,11 @@ if TYPE_CHECKING:  # pragma: no cover
 
 # camera position (looking at the origin), view up
 # the GUI convention is +x aft, +y right wing, +z up
+# save_views(icase=CURRENT_CASE): keep the fringe the GUI shows
+CURRENT_CASE = 'current'
+# the named highlight set of save_views (see MarkActions.clear_highlight)
+HIGHLIGHT_NAME = 'headless_highlight'
+
 VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
     '+x': ((1., 0., 0.), (0., 0., 1.)),
     '-x': ((-1., 0., 0.), (0., 0., 1.)),
@@ -289,23 +304,63 @@ def find_case(gui: MainWindow, case: int | str) -> int:
     raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
 
 
-def set_view(gui: MainWindow, view: str, zoom: float=1.0,
-             bounds: Optional[tuple[float, ...]]=None) -> None:
+def parse_view(view: str | tuple[float, float, float]
+               ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     """
-    Sets the camera to a named view (see ``VIEWS``), fits the model, and zooms.
+    Parses a view into the camera (direction, view_up)
 
     Parameters
     ----------
-    view : str
-        the view name
+    view : str or (dx, dy, dz)
+        str : a name in ``VIEWS`` (e.g., 'iso', '-y') or 'dx:dy:dz'
+        (dx, dy, dz) / 'dx:dy:dz' : the direction from the model to the
+        camera (e.g., '-1:-1:1' is 'iso'); +z is up, unless the direction
+        is (nearly) vertical, then +y is up
+
+    Returns
+    -------
+    direction : (3, ) float tuple
+        the camera position relative to the focal point (not unit)
+    view_up : (3, ) float tuple
+        up on the screen
+    """
+    if isinstance(view, str):
+        if view in VIEWS:
+            return VIEWS[view]
+        sview = view.split(':')
+        if len(sview) != 3:
+            raise ValueError(f'view={view!r} is not in {list(VIEWS)} or dx:dy:dz (e.g., -1:-1:1)')
+        try:
+            direction = np.array([float(value) for value in sview])
+        except ValueError:
+            raise ValueError(f'view={view!r} is not in {list(VIEWS)} or dx:dy:dz (e.g., -1:-1:1)') from None
+    else:
+        direction = np.asarray(view, dtype='float64')
+        if direction.shape != (3,):
+            raise ValueError(f'view={view!r} must be a name or 3 floats')
+    length = np.linalg.norm(direction)
+    if not np.isfinite(length) or length == 0.:
+        raise ValueError(f'view={view!r} has no direction')
+    # +z up, unless looking (nearly) along z
+    view_up = (0., 0., 1.) if abs(direction[2]) < 0.999 * length else (0., 1., 0.)
+    return tuple(float(value) for value in direction), view_up
+
+
+def set_view(gui: MainWindow, view: str | tuple[float, float, float], zoom: float=1.0,
+             bounds: Optional[tuple[float, ...]]=None) -> None:
+    """
+    Sets the camera to a view, fits the model, and zooms.
+
+    Parameters
+    ----------
+    view : str or (dx, dy, dz)
+        a name in ``VIEWS`` or a direction (see ``parse_view``)
     zoom : float; default=1.0
         >1 is closer
     bounds : (xmin, xmax, ymin, ymax, zmin, zmax); default=None -> main model
         the region to fit (e.g., the shown group)
     """
-    if view not in VIEWS:
-        raise ValueError(f'view={view!r} not in {list(VIEWS)}')
-    position, view_up = VIEWS[view]
+    position, view_up = parse_view(view)
     camera = gui.rend.GetActiveCamera()
     camera.SetFocalPoint(0., 0., 0.)
     camera.SetPosition(*position)
@@ -369,6 +424,169 @@ def hide_actors(gui: MainWindow, names: list[str]) -> None:
         gui.geometry_actors[name].VisibilityOff()
 
 
+def get_camera(gui: MainWindow) -> dict[str, Any]:
+    """
+    Gets the camera as a json-able dict (see ``load_camera``)
+
+    Keys: position, focal_point, view_up, view_angle, clip_range,
+    parallel_scale, parallel_proj, distance (``gui.get_camera_data``)
+    """
+    data = gui.get_camera_data()
+    return {key: (list(value) if isinstance(value, tuple) else value)
+            for key, value in data.items()}
+
+
+def save_camera(gui: MainWindow, json_filename: str) -> dict[str, Any]:
+    """writes the current camera to a json file (see ``load_camera``)"""
+    data = get_camera(gui)
+    with open(json_filename, 'w') as json_file:
+        json.dump(data, json_file, indent=4)
+    return data
+
+
+def read_camera(camera: str | os.PathLike | dict[str, Any]) -> dict[str, Any]:
+    """
+    Reads/checks a camera: a ``save_camera`` json file or its dict
+
+    A hand-written camera only needs position, focal_point, and view_up
+    (see ``CameraObject.on_set_camera_data`` for the optional keys).
+    """
+    if isinstance(camera, (str, os.PathLike)):
+        if not os.path.exists(camera):
+            raise FileNotFoundError(camera)
+        with open(camera, 'r') as json_file:
+            camera = json.load(json_file)
+    if not isinstance(camera, dict):
+        raise TypeError(f'camera={camera!r} must be a json filename or dict')
+    for key in ('position', 'focal_point', 'view_up'):
+        if key not in camera:
+            raise KeyError(f'camera is missing {key!r}; keys={list(camera)}')
+        if len(camera[key]) != 3:
+            raise ValueError(f'camera[{key!r}]={camera[key]!r} must be 3 floats')
+    return camera
+
+
+def load_camera(gui: MainWindow, camera: str | os.PathLike | dict[str, Any],
+                bounds: Optional[tuple[float, ...]]=None,
+                zoom: float=1.0) -> None:
+    """
+    Sets the camera from a ``save_camera`` json file (or its dict)
+
+    Parameters
+    ----------
+    camera : str / PathLike / dict
+        the camera (see ``read_camera``)
+    bounds : (xmin, xmax, ymin, ymax, zmin, zmax); default=None
+        None : use the saved position/zoom as is
+        bounds : keep the saved direction, view up, and projection, but
+        fit the region (e.g., a group; like ``set_view``)
+    zoom : float; default=1.0
+        zoom after setting the camera (>1 is closer)
+
+    Notes
+    -----
+    The clipping range is reset to the model, so a camera saved on another
+    model (or with other actors) doesn't cut the model off.
+    """
+    camera = read_camera(camera)
+    gui.on_set_camera_data(camera, show_log=False)
+    if bounds is not None:
+        gui.rend.ResetCamera(bounds)
+    vtk_camera = gui.rend.GetActiveCamera()
+    if zoom != 1.0:
+        vtk_camera.Zoom(zoom)
+    gui.rend.ResetCameraClippingRange()
+    vtk_camera.Modified()
+
+
+def parse_clip(clip: str) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Parses a section (clipping) plane into the (origin, normal) of the kept side
+
+    Parameters
+    ----------
+    clip : str
+        'x>100', 'y<0', 'z>=-5' : keep that side of an axis plane
+        'ox,oy,oz,nx,ny,nz' : keep the side the normal points to
+
+    Returns
+    -------
+    origin, normal : (3, ) float ndarray
+        the kept points have (xyz - origin) @ normal >= 0
+    """
+    text = clip.replace(' ', '')
+    match = re.fullmatch(r'([xyzXYZ])(>=?|<=?)([-+0-9.eE]+)', text)
+    if match:
+        axis, sign, value = match.groups()
+        origin = np.zeros(3)
+        normal = np.zeros(3)
+        iaxis = 'xyz'.index(axis.lower())
+        origin[iaxis] = float(value)
+        normal[iaxis] = 1. if sign.startswith('>') else -1.
+        return origin, normal
+    values = text.split(',')
+    if len(values) != 6:
+        raise ValueError(f"clip={clip!r} must be like 'x>100' or 'ox,oy,oz,nx,ny,nz'")
+    origin = np.array(values[:3], dtype='float64')
+    normal = np.array(values[3:], dtype='float64')
+    length = np.linalg.norm(normal)
+    if length == 0.:
+        raise ValueError(f'clip={clip!r} has a zero normal')
+    return origin, normal / length
+
+
+def set_clip_planes(gui: MainWindow, clips: list[str]) -> list[tuple[Any, vtkPlane]]:
+    """
+    Cuts the geometry actors (main model, caero, ...) with section planes
+
+    Parameters
+    ----------
+    clips : list[str]
+        the planes (see ``parse_clip``); the parts on all the kept sides show
+
+    Returns
+    -------
+    mapper_planes : list[(mapper, vtkPlane)]
+        remove them with ``mapper.RemoveClippingPlane(plane)``
+
+    Notes
+    -----
+    The mappers clip on the GPU, so the model is only cut in the picture
+    (results, groups, and min/max are unchanged).  Highlights and labels
+    aren't clipped.
+    """
+    planes = []
+    for clip in clips:
+        origin, normal = parse_clip(clip)
+        plane = vtkPlane()
+        plane.SetOrigin(*origin)
+        plane.SetNormal(*normal)
+        planes.append(plane)
+    mapper_planes = []
+    for actor in gui.geometry_actors.values():
+        # coordinate system axes (vtkAxesActor) have no mapper and aren't cut
+        mapper = actor.GetMapper() if hasattr(actor, 'GetMapper') else None
+        if mapper is None:
+            continue
+        for plane in planes:
+            mapper.AddClippingPlane(plane)
+            mapper_planes.append((mapper, plane))
+    return mapper_planes
+
+
+def _clipped_bounds(xyz: np.ndarray, clips: Optional[list[str]]) -> Optional[tuple[float, ...]]:
+    """the bounds of the points on the kept sides of the clip planes (None: all clipped)"""
+    keep = np.ones(len(xyz), dtype='bool')
+    for clip in clips or []:
+        origin, normal = parse_clip(clip)
+        keep &= (xyz - origin) @ normal >= 0.
+    if not keep.any():
+        return None
+    xyz_min = xyz[keep].min(axis=0)
+    xyz_max = xyz[keep].max(axis=0)
+    return (xyz_min[0], xyz_max[0], xyz_min[1], xyz_max[1], xyz_min[2], xyz_max[2])
+
+
 def _cell_point_ids(gui: MainWindow, icells: np.ndarray) -> np.ndarray:
     """gets the unique grid point indices used by a set of cells"""
     cells = gui.grid.GetCells()
@@ -380,13 +598,27 @@ def _cell_point_ids(gui: MainWindow, icells: np.ndarray) -> np.ndarray:
     return np.unique(np.hstack(ipoints))
 
 
-def get_group_bounds(gui: MainWindow, icells: np.ndarray) -> tuple[float, ...]:
-    """gets (xmin, xmax, ymin, ymax, zmin, zmax) of the (displaced) cells"""
-    ipoints = _cell_point_ids(gui, icells)
-    xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())[ipoints, :]
-    xyz_min = xyz.min(axis=0)
-    xyz_max = xyz.max(axis=0)
-    return (xyz_min[0], xyz_max[0], xyz_min[1], xyz_max[1], xyz_min[2], xyz_max[2])
+def get_group_bounds(gui: MainWindow, icells: Optional[np.ndarray],
+                     clips: Optional[list[str]]=None) -> Optional[tuple[float, ...]]:
+    """
+    gets (xmin, xmax, ymin, ymax, zmin, zmax) of the (displaced) cells
+
+    Parameters
+    ----------
+    icells : (ncells, ) int ndarray; None -> all of the main model
+        the cells to fit
+    clips : list[str]; default=None
+        only fit the points on the kept sides of these planes (see ``parse_clip``)
+
+    Returns
+    -------
+    bounds : tuple[float, ...] or None
+        None if every point is clipped
+    """
+    xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())
+    if icells is not None:
+        xyz = xyz[_cell_point_ids(gui, icells), :]
+    return _clipped_bounds(xyz, clips)
 
 
 def get_group_cells(gui: MainWindow, element_ids: np.ndarray) -> np.ndarray:
@@ -532,7 +764,8 @@ def highlight_ids(gui: MainWindow,
                   representation: str='wire',
                   label: bool=True,
                   icase: Optional[int]=None,
-                  max_labels: int=50) -> list[vtkProp]:
+                  max_labels: int=50,
+                  name: Optional[str]=None) -> list[vtkProp]:
     """
     Highlights (and labels) nodes and/or elements.
 
@@ -554,18 +787,21 @@ def highlight_ids(gui: MainWindow,
     max_labels : int; default=50
         at most this many labels (per nodes/elements); the rest are only
         highlighted
+    name : str; default=None
+        adds the highlight/label actors to a named highlight set, so
+        ``gui.mark_actions.clear_highlight(name)`` removes them
 
     Returns
     -------
     actors : list[vtkProp]
-        the highlight/label actors (remove them with ``gui.rend.RemoveActor``)
+        the highlight/label actors (remove them with ``gui.rend.RemoveActor``
+        or, with ``name``, ``gui.mark_actions.clear_highlight``)
 
     Notes
     -----
     - Ids that aren't in the model are skipped with a warning.
     - The highlight is placed on the current (possibly displaced) grid.
-    - ``gui.highlight_elements`` isn't implemented in the GUI, so the cells
-      are extracted here with ``vtkExtractSelection``.
+    - The elements use ``gui.mark_actions.highlight_elements``.
     """
     if representation not in {'wire', 'surface'}:
         raise ValueError(f"representation={representation!r} not in ['wire', 'surface']")
@@ -590,7 +826,15 @@ def highlight_ids(gui: MainWindow,
         icells = get_group_cells(gui, element_ids)
         _warn_missing(gui, 'element', element_ids, gui.element_ids[icells])
         if len(icells):
-            actors.append(_create_cells_actor(gui, icells, color, representation))
+            actor = gui.mark_actions.highlight_elements(
+                gui.element_ids[icells], color=color, representation=representation,
+                opacity=1.0, line_width=3.0, add_actor=True)
+            if representation == 'surface':
+                prop = actor.GetProperty()
+                prop.EdgeVisibilityOn()
+                prop.SetEdgeColor(0., 0., 0.)
+                prop.LightingOff()
+            actors.append(actor)
             if label:
                 for icell in icells[:max_labels]:
                     text = f'Element {gui.element_ids[icell]}'
@@ -599,6 +843,7 @@ def highlight_ids(gui: MainWindow,
                         text += f'\n{value}'
                     xyz = xyz_grid[_cell_point_ids(gui, [icell]), :].mean(axis=0)
                     actors.append(_create_label(gui, text, xyz, color))
+    gui.mark_actions.add_highlight(name, actors)
     return actors
 
 
@@ -610,41 +855,11 @@ def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.nda
                         f'skipping {missing[:20].tolist()}')
 
 
-def _create_cells_actor(gui: MainWindow, icells: np.ndarray,
-                        color: tuple[float, float, float],
-                        representation: str) -> vtkActor:
-    """adds the cells of the main grid as a colored wireframe or surface"""
-    ids = vtkIdTypeArray()
-    ids.SetNumberOfComponents(1)
-    for icell in icells:
-        ids.InsertNextValue(int(icell))
-    selection_node = vtkSelectionNode()
-    selection_node.SetFieldType(vtkSelectionNode.CELL)
-    selection_node.SetContentType(vtkSelectionNode.INDICES)
-    selection_node.SetSelectionList(ids)
-    selection = vtkSelection()
-    selection.AddNode(selection_node)
-    extract = vtkExtractSelection()
-    extract.SetInputData(0, gui.grid)
-    extract.SetInputData(1, selection)
-    extract.Update()
-    mapper = vtkDataSetMapper()
-    mapper.SetInputData(extract.GetOutput())
-    mapper.ScalarVisibilityOff()
-    actor = vtkActor()
-    actor.SetMapper(mapper)
-    prop = actor.GetProperty()
-    prop.SetColor(*color)
-    if representation == 'wire':
-        prop.SetRepresentationToWireframe()
-        prop.SetLineWidth(3.0)
-    else:
-        prop.SetRepresentationToSurface()
-        prop.EdgeVisibilityOn()
-        prop.SetEdgeColor(0., 0., 0.)
-    prop.LightingOff()
-    gui.rend.AddActor(actor)
-    return actor
+def _view_name(view: str | tuple[float, float, float]) -> str:
+    """the filename suffix of a view: 'iso', '1:-2:0.5' -> '1_-2_0.5'"""
+    if not isinstance(view, str):
+        view = ':'.join(f'{float(value):g}' for value in view)
+    return _sanitize(view)
 
 
 def _sanitize(name: str) -> str:
@@ -671,7 +886,7 @@ def _set_legend_text_contrast(gui: MainWindow) -> None:
         prop.SetShadow(not is_light)
 
 
-def load_model(gui: MainWindow, input_filename: str,
+def load_model(gui: MainWindow, input_filename: str | Any,
                output_filename: Optional[str]=None,
                input_format: Optional[str]=None) -> str:
     """
@@ -681,8 +896,12 @@ def load_model(gui: MainWindow, input_filename: str,
     ----------
     gui : MainWindow
         from ``create_headless_gui``
-    input_filename : str
-        the geometry file (e.g., a bdf)
+    input_filename : str or model object
+        str : the geometry file (e.g., a bdf)
+        model : an in-memory model, so nothing is written to disk; e.g., a
+            ``pyNastran.bdf.bdf.BDF`` (format 'nastran') or a vectorized
+            ``pyNastran.dev.bdf_vectorized3.bdf.BDF`` (format 'nastran3',
+            call ``model.setup()`` first); other formats need input_format
     output_filename : str; default=None
         the results file (e.g., an op2)
     input_format : str; default=None
@@ -702,14 +921,19 @@ def load_model(gui: MainWindow, input_filename: str,
     want afterwards (different views, cases, groups, opacity) without
     reloading.
     """
-    if not os.path.exists(input_filename):
+    is_file = isinstance(input_filename, (str, os.PathLike))
+    if is_file and not os.path.exists(input_filename):
         raise FileNotFoundError(input_filename)
     if output_filename is not None and not os.path.exists(output_filename):
         raise FileNotFoundError(output_filename)
 
-    if input_format is None:
+    if input_format is None and is_file:
         output_filenames = [] if output_filename is None else [output_filename]
-        input_format = determine_format(input_filename, output_filenames)
+        input_format = determine_format(str(input_filename), output_filenames)
+    elif input_format is None:
+        input_format = _model_format(input_filename)
+    if is_file:
+        input_filename = str(input_filename)
 
     is_failed = gui.on_load_geometry(input_filename, geometry_format=input_format,
                                      stop_on_failure=True)
@@ -718,6 +942,22 @@ def load_model(gui: MainWindow, input_filename: str,
     if output_filename is not None:
         gui.on_load_results(output_filename)
     return input_format
+
+
+def _model_format(model: Any) -> str:
+    """
+    Gets the GUI format of an in-memory model ('nastran' or 'nastran3')
+
+    Notes
+    -----
+    The vectorized BDF is identified by its module, so the GUI doesn't
+    import the dev package.
+    """
+    if isinstance(model, BDF):
+        return 'nastran'
+    if type(model).__module__.startswith('pyNastran.dev.bdf_vectorized3') and hasattr(model, 'grid'):
+        return 'nastran3'
+    raise ValueError(f'input_format is required for a {type(model).__name__} object')
 
 
 def _get_actor_state(gui: MainWindow) -> dict[str, tuple[Optional[float], bool]]:
@@ -756,10 +996,20 @@ def _set_actor_state(gui: MainWindow,
             geometry_property.opacity = opacity
 
 
+def get_current_fringe_case(gui: MainWindow) -> Optional[int]:
+    """the result case the GUI shows as a fringe (None: plain geometry)"""
+    icase = gui.icase_fringe
+    if icase is None or icase not in gui.result_cases:
+        return None
+    if not gui.grid_mapper.GetScalarVisibility():
+        return None
+    return icase
+
+
 def save_views(gui: MainWindow,
                png_filename: str,
                views: Optional[list[str]]=None,
-               icase: Optional[int | str]=None,
+               icase: Optional[int | str]=CURRENT_CASE,
                zoom: float=1.0,
                width: Optional[int]=None, height: Optional[int]=None,
                magnify: int=1,
@@ -787,7 +1037,11 @@ def save_views(gui: MainWindow,
                highlight_labels: bool=True,
                highlight_color: tuple[float, float, float]=(1., 0., 1.),
                above_color: Optional[tuple[float, float, float]]=None,
-               below_color: Optional[tuple[float, float, float]]=None) -> list[str]:
+               below_color: Optional[tuple[float, float, float]]=None,
+               camera: Optional[str | dict[str, Any]]=None,
+               fit_camera: bool=False,
+               save_camera_filename: Optional[str]=None,
+               clip: Optional[list[str]]=None) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -798,14 +1052,17 @@ def save_views(gui: MainWindow,
     png_filename : str
         the output image (.png, .jpg, .tif, .bmp, .ps); for multiple views,
         the view is appended (e.g., model.png -> model_iso.png, model_+z.png)
-    views : list[str]; default=None -> ['iso']
-        the camera views (see ``VIEWS``)
-    icase : int or str; default=None
+    views : list[str or (dx, dy, dz)]; default=None -> ['iso']
+        the camera views: names in ``VIEWS`` or directions from the model
+        to the camera, e.g. '1:-2:0.5' (see ``parse_view``)
+    icase : int or str; default='current'
+        'current' : the fringe the GUI shows (plain geometry if none)
         None : plain geometry (no fringe, legend, or text)
         int : the result case to plot (see ``get_case_titles``)
         str : the case text, e.g. 'von Mises; Subcase 2' (see ``find_case``)
     zoom : float; default=1.0
-        zoom after fitting the model (>1 is closer; the fit is conservative)
+        zoom after fitting the model (>1 is closer; the fit is conservative);
+        also applies to ``camera``
     width / height : int; default=None -> current size
         the image size in pixels (before magnification)
     magnify : int; default=1
@@ -867,6 +1124,20 @@ def save_views(gui: MainWindow,
         added to the legend), e.g. above_color=(1, 0, 1) with
         max_value=allowable shows what exceeds it; None clips to the end
         color.  Requires icase.
+    camera : str or dict; default=None
+        a ``save_camera`` json file (or its dict) used instead of views
+        (one image per group), so pictures of different runs line up
+        exactly; a hand-written dict only needs position, focal_point,
+        and view_up (see ``read_camera``)
+    fit_camera : bool; default=False
+        False : use the camera as saved (the same framing for every group)
+        True : keep the camera's direction/view up/projection, but fit each
+        group (or what's left after clip), like ``views`` do
+    save_camera_filename : str; default=None
+        writes the camera of the first image to a json file (see ``camera``)
+    clip : list[str]; default=None
+        section planes, e.g. ['x>100'] or ['0,0,0,0,1,0'] (see ``parse_clip``);
+        the view fits what's left
 
     Returns
     -------
@@ -883,8 +1154,18 @@ def save_views(gui: MainWindow,
     if views is None:
         views = ['iso']
     for view in views:
-        if view not in VIEWS:
-            raise ValueError(f'view={view!r} not in {list(VIEWS)}')
+        parse_view(view)
+    if camera is not None:
+        if views != ['iso']:
+            raise ValueError(f'use camera or views={views}, not both')
+        # read once, so a bad camera fails before the GUI changes
+        camera = read_camera(camera)
+    elif fit_camera:
+        raise ValueError('fit_camera=True requires camera')
+    for clipi in clip or []:
+        parse_clip(clipi)
+    if isinstance(icase, str) and icase == CURRENT_CASE:
+        icase = get_current_fringe_case(gui)
     if show_min_max and icase is None:
         raise ValueError('show_min_max=True requires icase')
     # check everything before changing the GUI, so a bad input leaves it usable
@@ -924,7 +1205,7 @@ def save_views(gui: MainWindow,
     # the legend/scale settings are stored on the result objects; they're
     # restored at the end, so they only apply to this call
     restore: list[tuple[Any, ...]] = []
-    highlight_actors: list[vtkProp] = []
+    mapper_planes: list[tuple[Any, vtkPlane]] = []
     actor_state = _get_actor_state(gui)
     groups2: dict[str, np.ndarray] = {}
     try:
@@ -933,9 +1214,12 @@ def save_views(gui: MainWindow,
             min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
         _set_out_of_range_colors(gui, restore, above_color, below_color)
         if highlight_node_ids is not None or highlight_element_ids is not None:
-            highlight_actors = highlight_ids(
+            highlight_ids(
                 gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
-                color=highlight_color, label=highlight_labels, icase=icase)
+                color=highlight_color, label=highlight_labels, icase=icase,
+                name=HIGHLIGHT_NAME)
+        if clip:
+            mapper_planes = set_clip_planes(gui, clip)
 
         if groups is not None:
             groups2.update(groups)
@@ -952,11 +1236,14 @@ def save_views(gui: MainWindow,
         if hidden_actors:
             hide_actors(gui, hidden_actors)
         png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
-                                          zoom, magnify, show_min_max)
+                                          zoom, magnify, show_min_max,
+                                          camera=camera, fit_camera=fit_camera, clips=clip,
+                                          save_camera_filename=save_camera_filename)
     finally:
         # leave the GUI reusable
-        for actor in highlight_actors:
-            gui.rend.RemoveActor(actor)
+        gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
+        for mapper, plane in mapper_planes:
+            mapper.RemoveClippingPlane(plane)
         for setter, *args in reversed(restore):
             setter(*args)
         _set_actor_state(gui, actor_state)
@@ -1127,10 +1414,20 @@ def _set_out_of_range_colors(gui: MainWindow, restore: list[tuple[Any, ...]],
         render=False, quiet=True)
 
 
-def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
+def _save_group_views(gui: MainWindow, png_filename: str,
+                      views: list[str | tuple[float, float, float]],
                       groups: dict[str, np.ndarray], icase: Optional[int],
-                      zoom: float, magnify: int, show_min_max: bool) -> list[str]:
-    """writes one image per group (None is the full model) and view"""
+                      zoom: float, magnify: int, show_min_max: bool,
+                      camera: Optional[dict[str, Any]]=None,
+                      fit_camera: bool=False,
+                      clips: Optional[list[str]]=None,
+                      save_camera_filename: Optional[str]=None) -> list[str]:
+    """
+    writes one image per group (None is the full model) and view
+    (camera: one image per group with that camera)
+    """
+    if camera is not None:
+        views = ['camera']
     group_names: list[Optional[str]] = list(groups) if groups else [None]
     base, ext = os.path.splitext(png_filename)
     if not ext:
@@ -1139,7 +1436,9 @@ def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
     for group_name in group_names:
         if group_name is None:
             icells = None
-            bounds = None
+            bounds = get_group_bounds(gui, None, clips) if clips else None
+            if bounds is None and fit_camera:
+                bounds = gui.grid.GetBounds()
             group_base = base
         else:
             icells = get_group_cells(gui, groups[group_name])
@@ -1147,14 +1446,20 @@ def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
                 gui.log.warning(f'group={group_name!r} has no elements in the model; skipping')
                 continue
             gui.show_eids(gui.element_ids[icells])
-            bounds = get_group_bounds(gui, icells)
+            bounds = get_group_bounds(gui, icells, clips)
             group_base = f'{base}_{_sanitize(group_name)}'
 
         marker_actors = mark_min_max(gui, icase, icells=icells) if show_min_max else []
         try:
             for view in views:
-                set_view(gui, view, zoom=zoom, bounds=bounds)
-                png_filenamei = f'{group_base}{ext}' if len(views) == 1 else f'{group_base}_{view}{ext}'
+                if camera is not None:
+                    load_camera(gui, camera, bounds=bounds if fit_camera else None, zoom=zoom)
+                else:
+                    set_view(gui, view, zoom=zoom, bounds=bounds)
+                if save_camera_filename is not None and not png_filenames:
+                    save_camera(gui, save_camera_filename)
+                png_filenamei = (f'{group_base}{ext}' if len(views) == 1 else
+                                 f'{group_base}_{_view_name(view)}{ext}')
                 gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False)
                 png_filenames.append(png_filenamei)
         finally:
@@ -1163,7 +1468,7 @@ def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
     return png_filenames
 
 
-def take_screenshots(input_filename: str,
+def take_screenshots(input_filename: str | Any,
                      png_filename: str,
                      output_filename: Optional[str]=None,
                      input_format: Optional[str]=None,
@@ -1192,7 +1497,7 @@ def take_screenshots(input_filename: str,
     Parameters
     ----------
     input_filename / output_filename / input_format
-        see ``load_model``
+        see ``load_model`` (input_filename may be a model object)
     width / height : int; default=1600/1000
         the image size in pixels (before magnification)
     gui : MainWindow; default=None
@@ -1212,8 +1517,7 @@ def take_screenshots(input_filename: str,
     if views is None:
         views = ['iso']
     for view in views:
-        if view not in VIEWS:
-            raise ValueError(f'view={view!r} not in {list(VIEWS)}')
+        parse_view(view)
     if show_min_max and icase is None:
         raise ValueError('show_min_max=True requires icase')
 
@@ -1283,7 +1587,9 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
                         '(default: guess like pyNastranGUI; .bdf/.op2 -> nastran)')
     # comma separated because argparse treats '-y' as a flag
     parser.add_argument('--view', default='iso',
-                        help=f"comma separated camera views {list(VIEWS)}; use --view=-y for a leading '-' (default=iso)")
+                        help=f"comma separated camera views {list(VIEWS)} or directions from the "
+                        "model to the camera (dx:dy:dz, e.g. 1:-2:0.5); use --view=-y for a leading '-' "
+                        '(default=iso)')
     parser.add_argument('--case', type=_case_type, default=None,
                         help="result case to fringe: icase or text, e.g. 'von Mises; Subcase 2' "
                         '(default=geometry only)')
@@ -1317,6 +1623,18 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
                         help="elements to highlight/label using Patran syntax; e.g., '100:110'")
     parser.add_argument('--no_highlight_labels', action='store_true',
                         help='highlight without the id labels')
+    parser.add_argument('--highlight_color', nargs=3, type=float, default=[1., 0., 1.],
+                        metavar=('R', 'G', 'B'),
+                        help='highlight/label color in [0, 1] (default=1 0 1, magenta)')
+    parser.add_argument('--camera', default=None, metavar='JSON',
+                        help='use a saved camera (see --save_camera) instead of --view')
+    parser.add_argument('--fit_camera', action='store_true',
+                        help="keep --camera's direction, but fit each group/clipped region")
+    parser.add_argument('--save_camera', default=None, metavar='JSON',
+                        help='write the camera of the first image to a json file')
+    parser.add_argument('--clip', action='append', default=None,
+                        help="section plane; keep 'x>100', 'z<0', or 'ox,oy,oz,nx,ny,nz' "
+                        '(the normal side) (repeatable)')
     parser.add_argument('--zoom', type=float, default=1.0,
                         help='zoom after fitting the model; >1 is closer (default=1.0)')
     parser.add_argument('--list_cases', action='store_true',
@@ -1361,7 +1679,8 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     width, height = args.size
     png_filenames = take_screenshots(
         args.input, png_filename, output_filename=args.results,
-        input_format=args.format, views=args.view.split(','), icase=args.case, zoom=args.zoom,
+        input_format=args.format, views=None if args.camera else args.view.split(','),
+        icase=args.case, zoom=args.zoom,
         width=width, height=height, magnify=args.magnify,
         background=args.background, show_text=args.text,
         opacity=opacity, show_min_max=args.min_max,
@@ -1376,7 +1695,10 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
         icase_vector=args.vector_case, arrow_scale=args.arrow_scale,
         highlight_node_ids=_parse_ids(args.highlight_nodes),
         highlight_element_ids=_parse_ids(args.highlight_elements),
-        highlight_labels=not args.no_highlight_labels)
+        highlight_labels=not args.no_highlight_labels,
+        highlight_color=tuple(args.highlight_color),
+        camera=args.camera, fit_camera=args.fit_camera,
+        save_camera_filename=args.save_camera, clip=args.clip)
     if not quiet:
         for fname in png_filenames:
             print(f'wrote {fname}')

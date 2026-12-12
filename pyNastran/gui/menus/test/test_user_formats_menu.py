@@ -49,7 +49,12 @@ class TestUserFormatsMenu(UsesQApplication):
             self.assertEqual(user_cart3d.__module__, 'pynastrangui_user_format_cart3d')
             self.assertIs(CLASS_MAP['cart3d'], built_in_cart3d)
             self.assertIn('cart3d', gui.supported_formats)
-            self.assertIn('user_formats', gui.actions)
+            # User Formats... is on the Preferences "Formats" tab, not the File menu
+            self.assertNotIn('user_formats', gui.actions)
+            preferences = PreferencesWindow(gui.preferences_obj.get_preferences_data(),
+                                            win_parent=gui)
+            self.assertTrue(preferences.user_formats_button.isEnabled())
+            preferences.user_formats_button.click()
 
             gui.on_load_geometry(infile_name=TRI_FILENAME, geometry_format='cart3d',
                                  stop_on_failure=True)
@@ -98,6 +103,8 @@ class TestUserFormatsMenu(UsesQApplication):
          - disabling stl removes it from supported_formats; only overrides are stored
          - Reset Defaults restores the defaults
          - format_enabled round trips through the json settings file
+         - Reload Formats adds a checkbox for a new user format and keeps
+           unapplied checkbox states
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
             json_filename = os.path.join(tmp_dir, 'pynastrangui_formats.json')
@@ -148,6 +155,29 @@ class TestUserFormatsMenu(UsesQApplication):
             self.assertTrue(window.on_apply())
             self.assertEqual(gui.settings.format_enabled, {})
             self.assertIn('stl', gui.supported_formats)
+
+            # Reload Formats: a new user format gets a checkbox;
+            # unapplied checkbox states are kept
+            window.format_checkboxes['stl'].setChecked(False)
+            my_tri_path = os.path.join(tmp_dir, 'my_tri_io.py')
+            with open(my_tri_path, 'w') as py_file:
+                py_file.write(
+                    'from pyNastran.converters.cart3d.cart3d_io import Cart3dIO\n'
+                    'class MyTriIO(Cart3dIO):\n'
+                    '    def get_my_cart3d_wildcard_geometry_results_functions(self):\n'
+                    '        return self.get_cart3d_wildcard_geometry_results_functions()\n')
+            write_user_formats({
+                'my_cart3d': {'path': my_tri_path, 'class': 'MyTriIO', 'extensions': []},
+            }, json_filename)
+            self.assertNotIn('my_cart3d', window.format_checkboxes)
+            self.assertTrue(window.reload_formats_button.isEnabled())
+            window.reload_formats_button.click()
+            self.assertIn('my_cart3d', window.format_checkboxes)
+            self.assertTrue(window.format_checkboxes['my_cart3d'].isChecked())
+            self.assertIn('my_cart3d', gui.supported_formats)
+            self.assertFalse(window.format_checkboxes['stl'].isChecked())
+            self.assertEqual(list(window.format_checkboxes), gui.all_fmt_order)
+            self.assertEqual(window.formats_grid.count(), len(gui.all_fmt_order))
 
 
 if __name__ == '__main__':  # pragma: no cover

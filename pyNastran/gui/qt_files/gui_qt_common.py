@@ -17,7 +17,9 @@ from numpy.linalg import norm  # type: ignore
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonCore import vtkTypeFloat32Array, vtkPoints
 from vtkmodules.vtkRenderingCore import (
-    vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper)
+    vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper,
+    vtkColorTransferFunction)
+from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
@@ -30,6 +32,7 @@ from pyNastran.gui.qt_files.gui_attributes import GuiAttributes
 from pyNastran.gui.qt_files.colors import RED_FLOAT, WHITE_FLOAT, BLUE_FLOAT
 #from pyNastran.gui.vtk_common_core import VTK_VERSION
 from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, VTK_VERSION_SPLIT
+from pyNastran.gui.qt_files.scalar_bar import fill_color_function, color_function_to_lookup_table
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.gui.utils.vtk.gui_utils import numpy_array_to_vtk_array
 from pyNastran.gui.utils.utils import is_blank
@@ -1859,6 +1862,83 @@ class GuiQtCommon(GuiAttributes):
             self.follower_nodes[name] = follower_nodes
         if follower_function is not None:
             self.follower_functions[name] = follower_function
+
+    def set_alt_grid_cell_scalars(self, name: str, values: np.ndarray,
+                                  min_value: Optional[float]=None,
+                                  max_value: Optional[float]=None,
+                                  colormap: Optional[str]=None,
+                                  ncolors: int=11) -> vtkLookupTable:
+        """
+        Colors an alternate geometry by a value per cell (e.g., cavities,
+        arrows or panels of another tool) instead of a single color.
+
+        Parameters
+        ----------
+        name : str
+            the alt grid (``create_alternate_vtk_grid`` + ``add_alt_geometry``)
+        values : (ncells, ) float ndarray
+            one value per cell of ``gui.alt_grids[name]``; NaN takes the
+            settings' NaN color / opacity
+        min_value / max_value : float; default=None -> nanmin / nanmax
+            the color range
+        colormap : str; default=None -> settings.colormap
+            a pyNastran colormap name
+        ncolors : int; default=11
+            colormap points
+
+        Returns
+        -------
+        lookup_table : vtkLookupTable
+            the colors (e.g., for your own legend)
+
+        Notes
+        -----
+        The alt grid has no legend of its own; the main legend shows the main
+        fringe.  ``clear_alt_grid_cell_scalars`` goes back to the single color.
+        """
+        grid = self.alt_grids[name]
+        actor = self.geometry_actors[name]
+        values = np.asarray(values, dtype='float64')
+        ncells = grid.GetNumberOfCells()
+        if values.shape != (ncells,):
+            raise ValueError(f'values.shape={values.shape}; expected ({ncells},) for the '
+                             f'cells of {name!r}')
+        finite = values[np.isfinite(values)]
+        if min_value is None:
+            min_value = float(finite.min()) if finite.size else 0.0
+        if max_value is None:
+            max_value = float(finite.max()) if finite.size else 1.0
+        if max_value <= min_value:
+            max_value = min_value + 1.0
+        colormap = self.settings.colormap if colormap is None else colormap
+
+        array = numpy_to_vtk(values, deep=1)
+        array.SetName('alt_grid_scalars')
+        grid.GetCellData().SetScalars(array)
+        grid.Modified()
+
+        color_function = fill_color_function(
+            vtkColorTransferFunction(), min_value, max_value, ncolors, colormap=colormap)
+        lookup_table = self.alt_grid_lookup_tables.get(name)
+        if lookup_table is None:
+            lookup_table = vtkLookupTable()
+            self.alt_grid_lookup_tables[name] = lookup_table
+        color_function_to_lookup_table(
+            color_function, min_value, max_value, lookup_table,
+            nan_color=self.settings.nan_color, nan_opacity=self.settings.nan_opacity)
+
+        mapper = actor.GetMapper()
+        mapper.SetLookupTable(lookup_table)
+        mapper.SetScalarModeToUseCellData()
+        mapper.SetScalarRange(min_value, max_value)
+        mapper.ScalarVisibilityOn()
+        return lookup_table
+
+    def clear_alt_grid_cell_scalars(self, name: str) -> None:
+        """goes back to the single color of an alt grid"""
+        actor = self.geometry_actors[name]
+        actor.GetMapper().ScalarVisibilityOff()
+        self.alt_grid_lookup_tables.pop(name, None)
 
     def duplicate_alternate_vtk_grid(self, name: str, name_duplicate_from: str,
                                      color: Optional[ColorInt]=None,

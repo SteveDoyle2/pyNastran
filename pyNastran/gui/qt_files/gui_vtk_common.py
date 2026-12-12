@@ -468,7 +468,7 @@ class GuiVTKCommon(GuiQtCommon):
         """build the nominal lookup table for the scalar bar"""
         scalar_range = self.grid_selected.GetScalarRange()
         self.grid_mapper.SetScalarRange(scalar_range)
-        self.grid_mapper.SetLookupTable(self.color_function)
+        self.scalar_bar.apply_to_mapper(self.grid_mapper)
         self.rend.AddActor(self.scalar_bar_actor)
 
     def _set_results(self, form, cases) -> None:

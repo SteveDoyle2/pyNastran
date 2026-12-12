@@ -360,6 +360,14 @@ class Nastran3:
         gui.eid_maps[name] = {}
         gui.nid_maps[name] = {}
 
+        # drop the previous model's cases (like NastranIO._remove_old_nastran_geometry);
+        # otherwise a 2nd load numbers its cases after the old ones and
+        # cycle_results_explicit indexes past case_keys
+        gui.turn_corner_text_off()
+        gui.grid.Reset()
+        gui.result_cases = {}
+        gui.ncases = 0
+
         self.xyz_cid0 = model.grid.xyz_cid0() # .astype('float32')
         self.node_id = model.grid.node_id
 
@@ -485,6 +493,11 @@ class Nastran3:
                 model, subcase_id, self.gui_elements,
                 element_id, nelements, self.gui_elements)
             self.mean_edge_length = mean_edge_length
+
+            icase = _add_element_checks(
+                icase, cases, geometry_form, subcase_id, model, element_id,
+                nastran_settings.is_element_quality)
+            icase = _add_bar_types(icase, cases, geometry_form, subcase_id, model, element_id)
 
             try:
                 # material_id[***ieid, :ilayer***] = material_id_rect
@@ -973,7 +986,8 @@ def gui_material_ids(model: BDF,
                                       if pid in card_pids])
                 if index_pid.shape[0] == 0:
                     continue
-                index = index_pid[:, 0]
+                # index_pid[:, 0] counts from the card's first GUI row (i0)
+                index = i0 + index_pid[:, 0]
                 pidsi = index_pid[:, 1]
                 cardi = card_.slice_card_by_id(pidsi)
                 ptype = card_.type
@@ -1041,12 +1055,16 @@ def gui_material_ids(model: BDF,
                         material_dicti = {
                             'mid': material_id,
                             't': thickness,
+                            '12/t^3': np.full(neid, np.nan, dtype=fdtype),
+                            'ts/t': np.full(neid, np.nan, dtype=fdtype),
                         }
                     material_id = material_dicti['mid']
                     thickness = material_dicti['t']
                     material_idi = cardi.material_id
                     material_id[index] = material_idi
                     thickness[index] = cardi.total_thickness()
+                    material_dicti['12/t^3'][index] = cardi.twelveIt3
+                    material_dicti['ts/t'][index] = cardi.tst
                     del material_id, material_idi, thickness, index
 
                 else:  # pragma: no cover
@@ -1095,11 +1113,12 @@ def gui_material_ids(model: BDF,
 
             elif 'PSHELL' in flag:
                 if ilayer == 1:
-                    result_namei = 'Total Thickness'
-                    resulti = material_dicti['t']
-                    icase = _add_finite_centroidal_gui_result(
-                        icase, cases, materials_form, subcase_id,
-                        result_namei, resulti)
+                    # MID2 (bending) / MID3 (shear) ratios: next to Total Thickness
+                    for result_namei, key in (('Total Thickness', 't'),
+                                              ('12/t^3', '12/t^3'), ('ts/t', 'ts/t')):
+                        icase = _add_finite_centroidal_gui_result(
+                            icase, cases, materials_form, subcase_id,
+                            result_namei, material_dicti[key])
 
                 result_name = pshell_result_name_map[ilayer]
             else:  #  pragma: no cover
@@ -1112,6 +1131,8 @@ def gui_material_ids(model: BDF,
             icase = _add_integer_centroid_gui_result(
                 icase, cases, materials_form, subcase_id,
                 result_name, material_idi, mask_value=-1)
+            icase = _add_youngs_modulus(icase, cases, materials_form, subcase_id,
+                                        model, material_idi, nlayer, result_name)
 
         if 'Composite' in flag:
             for ilayer in range(nlayer):
@@ -1165,6 +1186,11 @@ def _set_quality(icase: int, cases: dict[int, Any],
     except IndexError:
         mean_edge_length = 1.0
         return mean_edge_length, icase, quality_form
+
+    # quality() skips line elements; their only edge is the element (like the classic GUI)
+    for card in _line_element_cards(model):
+        irow, ifound = _lookup_ids(element_id, card.element_id)
+        min_edge_length[irow] = card.length()[ifound]
 
     mean_edge_length = _mean_min_edge_length(min_edge_length)
     if not nastran_settings.is_element_quality:
@@ -1480,31 +1506,17 @@ def _load_stress_strain(element_cards: list,
             for result in results_cases:
                 if result.is_complex:
                     continue
-                # element has duplicate ids for A/B side
-                ielement0 = nelement0 + np.searchsorted(model_element_id, result.element[::2])
-                irange = np.arange(0, len(result.element), 2)
+                # one row per station (2 to 11 per element), grouped by element:
+                # the element value is the max smax / min smin over its stations
+                # (RealBeamStressArray has element_node, not element)
+                station_eids = result.element_node[:, 0]
+                istart = np.flatnonzero(np.r_[True, station_eids[1:] != station_eids[:-1]])
+                ielement0 = nelement0 + np.searchsorted(model_element_id, station_eids[istart])
 
                 #[sxc, sxd, sxe, sxf, smax, smin, MS_tension, MS_compression]
                 stressi = result.data[0, :, :]
-                #oxx[ielement] = stressi[:, 0]
-                #txy[ielement] = stressi[:, 2]
-
-                #stressi[ielement, 0], # SXC
-                #stressi[ielement, 1], # SXD
-                #stressi[ielement, 2], # SXE
-                #stressi[ielement, 3], # SXF
-                omaxi = np.column_stack([
-                    stressi[irange, 4],   # omax
-                    stressi[irange+1, 4], # omax
-                ]).max(axis=1)
-                assert len(omaxi) == len(ielement0)
-                omini = np.column_stack([
-                    stressi[irange, 5],   # omin
-                    stressi[irange+1, 5], # omin
-                ]).min(axis=1)
-                omax[ielement0] = omaxi
-                omin[ielement0] = omini
-                del omaxi, omini
+                omax[ielement0] = np.maximum.reduceat(stressi[:, 4], istart)
+                omin[ielement0] = np.minimum.reduceat(stressi[:, 5], istart)
         elif etype in {'CTRIA3', 'CTRIAR', 'CQUAD4', 'CQUADR',
                        'CTRIA6', 'CQUAD8'}:
             for result in results_cases:
@@ -1515,13 +1527,17 @@ def _load_stress_strain(element_cards: list,
                 if result.data.shape[2] == 8:
                     # RealPlateStressArray
                     #[fiber_distance, oxx, oyy, txy, angle, omax, omin, max_shear]
-                    result_eids = result.element_node[::nnodei, 0]
-                    result_eids = result_eids[::2]
-                    upper = result.data[0, ::2, :]
-                    lower = result.data[0, 1::2, :]
-                    oxxi = np.column_stack([upper[:, 0], lower[:, 0]]).max(axis=1)
-                    oyyi = np.column_stack([upper[:, 1], lower[:, 1]]).max(axis=1)
-                    txyi = np.column_stack([upper[:, 2], lower[:, 2]]).max(axis=1)
+                    # 2 fiber rows (z1, z2) per node; the centroid is the first
+                    # node of each element (nnodes=1 for CENTER, 5 for CORNER quads)
+                    nrows = 2 * nnodei
+                    result_eids = result.element_node[::nrows, 0]
+                    upper = result.data[0, ::nrows, :]
+                    lower = result.data[0, 1::nrows, :]
+                    oxxi = np.column_stack([upper[:, 1], lower[:, 1]]).max(axis=1)
+                    oyyi = np.column_stack([upper[:, 2], lower[:, 2]]).max(axis=1)
+                    txyi = np.column_stack([upper[:, 3], lower[:, 3]]).max(axis=1)
+                    omaxi = np.column_stack([upper[:, 5], lower[:, 5]]).max(axis=1)
+                    omini = np.column_stack([upper[:, 6], lower[:, 6]]).min(axis=1)
                 elif result.data.shape[2] == 9:
                     # RealComplatePlateStressArray
                     #[o11, o22, t12, t1z, t2z, angle, major, minor, max_shear]
@@ -1530,9 +1546,11 @@ def _load_stress_strain(element_cards: list,
                     raise NotImplementedError(result)
                 ielement0 = nelement0 + np.searchsorted(model_element_id, result_eids)
                 oxx[ielement0] = oxxi
-                oxx[ielement0] = oyyi
-                oxx[ielement0] = txyi
-                del nnodei, oxxi, oyyi, txyi, upper, lower
+                oyy[ielement0] = oyyi
+                txy[ielement0] = txyi
+                omax[ielement0] = omaxi
+                omin[ielement0] = omini
+                del nnodei, oxxi, oyyi, txyi, omaxi, omini, upper, lower
         else:  # pragma: no cover
             raise NotImplementedError(etype)
         assert len(oxx) == nelements
@@ -1567,7 +1585,7 @@ def _load_stress_strain(element_cards: list,
         o+'max', omax)
     icase = _add_finite_centroidal_gui_result(
         icase, cases, result_form, subcase_id,
-        o+'min', omax)
+        o+'min', omin)
     icase = _add_finite_centroidal_gui_result(
         icase, cases, result_form, subcase_id,
         o+vm_word, von_mises)
@@ -1797,6 +1815,223 @@ def _create_solid_vtk_arrays(element: SolidElement,
         grid_id, nodesi,
         nelement, cell_type, cell_offset0, dnode)
     return cell_offset0, n_nodesi, cell_typei, cell_offseti
+
+# element dimension (0: spring/bush, 1: line, 2: shell, 3: solid) by card type
+ELEMENT_DIM = {
+    'CTETRA': 3, 'CPENTA': 3, 'CPYRAM': 3, 'CHEXA': 3,
+    'CROD': 1, 'CONROD': 1, 'CTUBE': 1, 'CBAR': 1, 'CBEAM': 1, 'CBEND': 1, 'CGAP': 1,
+    'CBUSH': 0, 'CBUSH1D': 0, 'CBUSH2D': 0, 'CFAST': 0, 'CVISC': 0,
+    'CELAS1': 0, 'CELAS2': 0, 'CELAS3': 0, 'CELAS4': 0,
+    'CDAMP1': 0, 'CDAMP2': 0, 'CDAMP3': 0, 'CDAMP4': 0, 'CDAMP5': 0,
+    'CTRIA3': 2, 'CTRIAR': 2, 'CTRIA6': 2, 'CQUAD4': 2, 'CQUADR': 2,
+    'CQUAD8': 2, 'CQUAD': 2, 'CSHEAR': 2,
+    'CTRIAX': 2, 'CTRIAX6': 2, 'CQUADX': 2, 'CQUADX4': 2, 'CQUADX8': 2,
+}
+
+
+def _line_element_cards(model: BDF) -> list[Any]:
+    """the non-empty line element cards with area() and length()"""
+    return [card for card in (model.conrod, model.crod, model.ctube, model.cbar, model.cbeam)
+            if card.n > 0]
+
+
+def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Finds ``ids`` in the (unsorted) ``all_ids``, e.g., a card's element ids
+    in the GUI's ``element_id`` or a property's ids in a card's property ids
+
+    Returns
+    -------
+    irow : (nfound,) int ndarray
+        the rows of ``all_ids`` of the found ids
+    ifound : (nids,) bool ndarray
+        which ``ids`` are in ``all_ids`` (e.g., filtered/dropped elements aren't)
+
+    Notes
+    -----
+    The GUI order is the card order (and a midside card can be split into its
+    full and partial elements), so it's not sorted; look up by id, not by slice.
+    """
+    isort = np.argsort(all_ids)
+    sorted_id = all_ids[isort]
+    pos = np.clip(np.searchsorted(sorted_id, ids), 0, max(len(sorted_id) - 1, 0))
+    ifound = sorted_id[pos] == ids if len(sorted_id) else np.zeros(len(ids), dtype='bool')
+    return isort[pos[ifound]], ifound
+
+
+def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
+                        model: BDF, element_id: np.ndarray,
+                        is_element_quality: bool) -> int:
+    """
+    Adds the 'Element Checks' folder of the classic Nastran GUI:
+    ElementDim, NormalX/Y/Z + Normals, Area, Offset/OffsetX/Y/Z,
+    MaterialCoord and MaterialTheta.
+
+    Notes
+    -----
+    - Offset is the distance from the grid points to the midsurface along the
+      normal: ZOFFS (PSHELL) and ZOFFS + Z0 + t/2 (PCOMP/PCOMPG), like the
+      classic loader's ``shell_midsurface_offset``.
+    - Area is a quality result, so it follows ``is_element_quality``; it's the
+      shell area and the rod/bar/beam cross-sectional area.
+    """
+    nelement = len(element_id)
+    element_dim = np.full(nelement, -1, dtype='int32')
+    for card in model.element_cards:
+        if card.n == 0 or card.type not in ELEMENT_DIM:
+            continue
+        irow = _lookup_ids(element_id, card.element_id)[0]
+        element_dim[irow] = ELEMENT_DIM[card.type]
+
+    fdtype = 'float32'
+    normals = np.full((nelement, 3), np.nan, dtype=fdtype)
+    area = np.full(nelement, np.nan, dtype=fdtype)
+    zoffset = np.full(nelement, np.nan, dtype=fdtype)
+    theta = np.full(nelement, np.nan, dtype=fdtype)
+    mcid = np.full(nelement, -1, dtype='int32')
+    for card in model.shell_element_cards:
+        if card.n == 0 or not hasattr(card, 'normal'):
+            continue
+        irow, ifound = _lookup_ids(element_id, card.element_id)
+        if not len(irow):
+            continue
+        area_i, unused_centroid, normal_i = card.area_centroid_normal()
+        normals[irow, :] = normal_i[ifound, :]
+        area[irow] = area_i[ifound]
+        if hasattr(card, 'zoffset'):
+            zoffset[irow] = card.zoffset[ifound]
+            # a composite's Z0 also moves the laminate (default Z0=-t/2 doesn't)
+            property_id = card.property_id[ifound]
+            for prop in (model.pcomp, model.pcompg):
+                if prop.n == 0:
+                    continue
+                jprop, is_comp = _lookup_ids(prop.property_id, property_id)
+                laminate_offset = prop.z0 + 0.5 * prop.total_thickness()
+                zoffset[irow[is_comp]] += laminate_offset[jprop]
+        if hasattr(card, 'mcid'):
+            mcid[irow] = card.mcid[ifound]
+            theta[irow] = card.theta[ifound]
+    for card in _line_element_cards(model):
+        # cross-sectional area (classic GUI)
+        irow, ifound = _lookup_ids(element_id, card.element_id)
+        area[irow] = card.area()[ifound]
+
+    checks_form: Form = []
+    if element_dim.max() > -1:
+        icase = _add_integer_centroid_gui_result(
+            icase, cases, checks_form, subcase_id, 'ElementDim', element_dim, mask_value=-1)
+    if np.any(np.isfinite(normals[:, 0])):
+        for i, name in enumerate(('NormalX', 'NormalY', 'NormalZ')):
+            res = GuiResult(subcase_id, header=name, title=name, location='centroid',
+                            scalar=normals[:, i], data_format='%.2f')
+            cases[icase] = (res, (0, name))
+            checks_form.append((name, icase, []))
+            icase += 1
+        res = NormalResult(subcase_id, 'Normals', 'Normals', nlabels=2, labelsize=5,
+                           ncolors=2, data_format='%.1f', uname='NormalResult')
+        cases[icase] = (res, (0, 'Normal'))
+        checks_form.append(('Normal', icase, []))
+        icase += 1
+    if is_element_quality:
+        icase = _add_finite_centroidal_gui_result(
+            icase, cases, checks_form, subcase_id, 'Area', area)
+    if np.any(np.isfinite(zoffset)):
+        offsets = (zoffset, zoffset * normals[:, 0], zoffset * normals[:, 1],
+                   zoffset * normals[:, 2])
+        for name, offset in zip(('Offset', 'OffsetX', 'OffsetY', 'OffsetZ'), offsets):
+            res = GuiResult(subcase_id, header=name, title=name, location='centroid',
+                            scalar=offset, data_format='%g', scale_type='length')
+            cases[icase] = (res, (0, name))
+            checks_form.append((name, icase, []))
+            icase += 1
+    if checks_form:
+        form.append(('Element Checks', None, checks_form))
+
+    if mcid.max() > -1:
+        icase = _add_integer_centroid_gui_result(
+            icase, cases, form, subcase_id, 'MaterialCoord', mcid, mask_value=-1)
+    if np.any(np.isfinite(theta)):
+        res = GuiResult(subcase_id, header='MaterialTheta', title='MaterialTheta',
+                        location='centroid', scalar=theta, data_format='%.3f')
+        cases[icase] = (res, (0, 'MaterialTheta'))
+        form.append(('MaterialTheta', icase, []))
+        icase += 1
+    return icase
+
+
+def _add_bar_types(icase: int, cases: Cases, form: Form, subcase_id: int,
+                   model: BDF, element_id: np.ndarray) -> int:
+    """
+    Adds the classic 'CBAR / CBEAM' folder: one ``is_<type>`` result per bar
+    section type (1: that type, 0: another bar/beam, -1: not a bar/beam).
+
+    The type is 'bar' for a PBAR/PBEAM and the section Type (e.g., 'BOX')
+    for a PBARL/PBEAML, like ``beams3d.get_bar_type``.
+    """
+    pid_type: dict[int, str] = {}
+    for prop, word in ((model.pbar, 'bar'), (model.pbeam, 'bar'),
+                       (model.pbarl, None), (model.pbeaml, None)):
+        if prop.n == 0:
+            continue
+        types = prop.Type if word is None else np.full(prop.n, word)
+        pid_type.update(zip(prop.property_id.tolist(), types.tolist()))
+
+    rows = []
+    types = []
+    for card in (model.cbar, model.cbeam):
+        if card.n == 0:
+            continue
+        irow, ifound = _lookup_ids(element_id, card.element_id)
+        rows.append(irow)
+        types.extend(pid_type.get(pid, 'bar') for pid in card.property_id[ifound].tolist())
+    if not rows:
+        return icase
+    rows = np.hstack(rows)
+    types = np.array(types)
+    bar_form: Form = []
+    for bar_type in sorted(set(types.tolist())):
+        is_type = np.full(len(element_id), -1, dtype='int32')
+        is_type[rows] = 0
+        is_type[rows[types == bar_type]] = 1
+        icase = _add_integer_centroid_gui_result(
+            icase, cases, bar_form, subcase_id, f'is_{bar_type}', is_type, mask_value=-1)
+    form.append(('CBAR / CBEAM', None, bar_form))
+    return icase
+
+
+def _add_youngs_modulus(icase: int, cases: Cases, form: Form, subcase_id: int,
+                        model: BDF, material_id: np.ndarray, nlayer: int,
+                        material_name: str) -> int:
+    """
+    Adds E (MAT1) or E_11/E_22 (any MAT8) for a material id result
+    (``material_id`` = -1: no material)
+
+    Notes
+    -----
+    The results are named after the material result for multi-layer
+    materials (e.g., 'E: MID2 - Bending'), since they share a folder.
+    """
+    e11 = np.full(len(material_id), np.nan)
+    e22 = np.full(len(material_id), np.nan)
+    has_mat8 = False
+    for mat, e1_name, e2_name in ((model.mat1, 'E', 'E'), (model.mat8, 'E11', 'E22')):
+        if mat.n == 0:
+            continue
+        irow, ifound = _lookup_ids(mat.material_id, material_id)
+        e11[ifound] = getattr(mat, e1_name)[irow]
+        e22[ifound] = getattr(mat, e2_name)[irow]
+        has_mat8 = has_mat8 or (mat.type == 'MAT8' and ifound.any())
+    suffix = '' if nlayer == 1 else f': {material_name}'
+    if has_mat8:
+        icase = _add_finite_centroidal_gui_result(
+            icase, cases, form, subcase_id, f'E_11{suffix}', e11)
+        icase = _add_finite_centroidal_gui_result(
+            icase, cases, form, subcase_id, f'E_22{suffix}', e22)
+    else:
+        icase = _add_finite_centroidal_gui_result(
+            icase, cases, form, subcase_id, f'E{suffix}', e11)
+    return icase
+
 
 def _add_integer_node_gui_result(icase: int,
                                  cases: Cases,

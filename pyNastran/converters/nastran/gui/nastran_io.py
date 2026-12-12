@@ -33,7 +33,6 @@ from numpy.linalg import norm  # type: ignore
 #: we have to call this before vtk; you can't just try-except it
 #: unused_import
 from pyNastran.gui.qt_version import qt_version
-from ...fast.fast_io import FastIO
 
 if qt_version == 'pyqt5':
     import PyQt5

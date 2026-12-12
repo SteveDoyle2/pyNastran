@@ -127,7 +127,8 @@ class MouseActions:
 
             self.vtk_interactor.RemoveObservers('EndPickEvent')
             self.vtk_interactor.AddObserver('EndPickEvent', left_button_down)
-        elif mode in {'probe_result', 'probe_result_all', 'highlight_cell', 'highlight_node'}:
+        elif mode in {'probe_result', 'probe_result_all', 'highlight_cell', 'highlight_node',
+                      'pick_element'}:
             # hackish b/c the default setting is so bad
             self.vtk_interactor.RemoveObservers('LeftButtonPressEvent')
             self.vtk_interactor.AddObserver('LeftButtonPressEvent', left_button_down)
@@ -355,6 +356,49 @@ class MouseActions:
         unused_is_checked = self.actions['probe_result_all'].isChecked()
         self.setup_mouse_buttons('probe_result_all',
                                  left_button_down=self._probe_picker_all, revert=True)
+
+    def on_pick_element(self, enable: bool=True) -> None:
+        """
+        Turns element picking on/off.  While on, a left click picks the
+        element under the mouse and emits ``gui.element_picked``
+        (element_id, cell_id, (x, y, z)); the left button doesn't rotate.
+
+        Examples
+        --------
+        >>> gui.element_picked.connect(lambda eid, cell_id, xyz: print(eid))
+        >>> gui.mouse_actions.on_pick_element(True)
+        """
+        if enable:
+            self.setup_mouse_buttons('pick_element', left_button_down=self._pick_element_picker,
+                                     revert=False, force=True)
+        else:
+            self.setup_mouse_buttons(mode='default', force=True)
+
+    def _pick_element_picker(self, unused_obj, unused_event) -> None:
+        """picks the element under the mouse (see ``on_pick_element``)"""
+        picker = self.cell_picker
+        pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
+        picker.Pick(pixel_x, pixel_y, 0, self.rend)
+        self.emit_element_picked(picker.GetCellId(), picker.GetPickPosition())
+
+    def emit_element_picked(self, cell_id: int, xyz) -> Optional[int]:
+        """
+        Emits ``gui.element_picked`` for a picked cell of the main grid
+
+        Returns
+        -------
+        element_id : int or None
+            None if nothing was picked (cell_id < 0) or the cell isn't in
+            the main grid
+        """
+        gui = self.gui
+        if not 0 <= cell_id < len(gui.element_ids):
+            return None
+        element_id = int(gui.element_ids[cell_id])
+        signal = getattr(gui, 'element_picked', None)
+        if signal is not None:
+            signal.emit(element_id, int(cell_id), tuple(float(value) for value in xyz))
+        return element_id
 
     def on_area_pick_callback(self, eids: list[int],
                               nids: list[int],
@@ -630,6 +674,8 @@ class MouseActions:
                 #return
 
             world_position = picker.GetPickPosition()
+            if self.highlight_style == 'centroid':
+                self.emit_element_picked(cell_id, world_position)
 
             grid = self.gui.grid_selected
             if self.highlight_style == 'centroid':
@@ -675,6 +721,7 @@ class MouseActions:
             pass
         else:
             gui = self.gui
+            self.emit_element_picked(cell_id, picker.GetPickPosition())
             icase = gui.icase_fringe
             if icase is None:
                 return

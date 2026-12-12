@@ -12,7 +12,7 @@ from pyNastran.gui.menus.preferences import preferences as preferences_module
 from pyNastran.gui.menus.preferences.preferences import (
     PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
-    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS)
+    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY)
 
 
 def _make_gui(tmp_dir: str) -> MainWindow:
@@ -96,6 +96,7 @@ class TestPreferences(UsesQApplication):
          - spin boxes: font, annotation, corner text, coord scales, magnify,
            highlight opacity/point size, picker size
          - checkboxes: parallel projection, trackball, gradient background
+         - the NaN opacity spin box and its Default button
          - colors (QColorDialog is mocked to return red)
          - coordinate tooltips are on the coordinate widgets (not the picker)
         """
@@ -124,6 +125,13 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.highlight_opacity, 0.25)
         self.assertEqual(settings.highlight_point_size, 7.)
         self.assertAlmostEqual(gui.element_picker_size, 0.02)
+
+        window.nan_opacity_edit.setValue(0.4)
+        self.assertEqual(settings.nan_opacity, 0.4)
+        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.scalar_bar.lookup_table)
+        window.nan_opacity_button.click()
+        self.assertEqual(settings.nan_opacity, NAN_OPACITY)
+        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.color_function)
 
         for checkbox, attr in [(window.parallel_projection_checkbox, 'use_parallel_projection'),
                                (window.trackball_camera_checkbox, 'is_trackball_camera'),
@@ -181,7 +189,7 @@ class TestPreferences(UsesQApplication):
     def test_reset_defaults(self) -> None:
         """
         Tests Reset Defaults (exact checks):
-         - font, magnify, highlight opacity, nastran flags/version/modes/colors reset
+         - font, magnify, highlight opacity, NaN color/opacity, nastran flags/version/modes/colors reset
          - edge visibility/color and min/max visibility (not on the menu) are kept
         """
         gui = self.gui
@@ -195,6 +203,7 @@ class TestPreferences(UsesQApplication):
         window.nastran_version_pulldown.setCurrentIndex(2)
         window.nastran_real_modes_to_include_edit.setText('1:4')
         settings.nastran_settings.caero_color = (1., 0., 0.)
+        settings.set_nan_color((1., 0., 1.), 0.2, render=False)
         self.assertTrue(window.on_apply())
 
         gui.on_set_edge_visibility(False, render=False)
@@ -214,6 +223,9 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(window.nastran_version_pulldown.currentText(), 'Guess')
         self.assertIsNone(nastran_settings.real_modes_to_include)
         self.assertEqual(tuple(nastran_settings.caero_color), tuple(CAERO_COLOR))
+        self.assertEqual(tuple(settings.nan_color), tuple(NAN_COLOR))
+        self.assertEqual(settings.nan_opacity, NAN_OPACITY)
+        self.assertEqual(window.nan_opacity_edit.value(), NAN_OPACITY)
 
         self.assertFalse(settings.is_edges_visible)
         self.assertFalse(settings.is_edges_black)

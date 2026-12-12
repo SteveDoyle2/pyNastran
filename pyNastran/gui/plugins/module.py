@@ -1,6 +1,17 @@
 class Module:
+    """
+    Base class of a GUI plugin
+
+    Register one from another package with an entry point (see
+    ``MainWindow._load_entry_point_plugins``) or in
+    ``pyNastran/gui/plugins/__init__.py``.
+    """
     def __init__(self, gui):
         self.gui = gui
+
+    def post_load_geometry(self) -> None:
+        """called after every geometry load"""
+        pass
 
     def get_tools_checkables(self):
         """
@@ -8,7 +19,8 @@ class Module:
         Returns
         -------
         tools : list[tool]
-            tool : list[name, menu_name path, command, desc, func)
+            tool : (name, menu text, icon, shortcut, tip, func[, is_visible])
+            the tools are added to the Tools menu
             ('load_geometry', 'Load &Geometry...', 'load_geometry.png',
              'Ctrl+O', 'Loads a geometry input file', self.on_load_geometry)
         checkables : dict[name]=bool

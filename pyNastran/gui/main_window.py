@@ -6,6 +6,7 @@
 import sys
 import os.path
 import importlib
+import importlib.metadata
 #import traceback
 import webbrowser
 #webbrowser.open("http://xkcd.com/353/")
@@ -37,12 +38,14 @@ from pyNastran import is_pynastrangui_exe
 from pyNastran.gui import SCRIPT_PATH, ICON_PATH
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike2
 from pyNastran.gui.utils.version import check_for_newer_version
-from pyNastran.gui.plugins import plugin_name_to_path
-from pyNastran.gui.formats import NastranIO, CLASS_MAP, is_format_enabled_by_default
+from pyNastran.gui.plugins import plugin_name_to_path, PLUGIN_ENTRY_POINT_GROUP
+from pyNastran.gui.formats import (
+    FormatClassMap, is_format_enabled_by_default, reset_missing_formats)
 from pyNastran.gui.user_formats import (
     USER_FORMATS_FILENAME, read_user_formats, load_user_format_classes,
     load_plugin_class)
 from pyNastran.gui.gui_common import GuiCommon
+from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
 from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
@@ -174,12 +177,13 @@ class MainWindow(GuiCommon, NastranIO):
             is_gui = inputs['is_gui']
             assert isinstance(is_gui, bool), is_gui
         self.start_logging()
-        # needs the log, so it's after start_logging
-        self.load_user_formats(self.user_formats_filename)
+        # needs the log, so it's after start_logging; setup_gui builds the
+        # formats after loading the enabled formats (so disabled formats aren't imported)
+        self.load_user_formats(self.user_formats_filename, update_formats=False)
         self._load_plugins()
+        self._load_entry_point_plugins()
         self.setup_gui(is_gui)
-        # the format preferences are loaded in setup_gui
-        self.update_formats()
+        self._add_plugin_menus()
         self.setup_controls()
         self.setup_post(inputs)
 
@@ -305,13 +309,69 @@ class MainWindow(GuiCommon, NastranIO):
             class_obj = my_class(self)
             self.modules[module_name] = class_obj
 
-            # tools/checkables
-            tools, checkables = class_obj.get_tools_checkables()
-            self.tools += tools
-            for key, is_active in checkables.items():
-                self.checkables[key] = is_active
+    def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP) -> list[str]:
+        """
+        Loads the plugins other packages register as Python entry points, so
+        they show up in a plain ``pyNastranGUI``.
 
-    def load_user_formats(self, user_formats_filename: Optional[str]=None) -> list[str]:
+        In the plugin package's ``pyproject.toml``::
+
+            [project.entry-points."pynastran.gui.plugins"]
+            my_plugin = "my_package.my_module:MyPlugin"
+
+        ``MyPlugin`` is a :class:`pyNastran.gui.plugins.module.Module`
+        (``MyPlugin(gui)``); its ``get_tools_checkables`` tools go in the
+        Tools menu.
+
+        Returns
+        -------
+        names : list[str]
+            the plugins that loaded
+
+        Notes
+        -----
+        The entry points are read from the installed package metadata, so an
+        editable install has to be reinstalled (``pip install -e .``) after
+        the entry point is added.
+        """
+        names = []
+        for entry_point in importlib.metadata.entry_points(group=group):
+            name = entry_point.name
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping {entry_point.value}')
+                continue
+            try:
+                my_class = entry_point.load()
+                self.modules[name] = my_class(self)
+            except Exception as error:
+                # a broken plugin (bad import, missing dependency, ...) must not
+                # stop the GUI from starting
+                self.log_error(f'failed to load plugin {name!r} ({entry_point.value}): {error}')
+                continue
+            names.append(name)
+        return names
+
+    def _add_plugin_menus(self) -> None:
+        """adds each plugin's tools to the Tools menu (after the menus exist)"""
+        if not hasattr(self, 'menu_tools'):
+            return
+        for module_name, module in self.modules.items():
+            tools, checkables = module.get_tools_checkables()
+            if not tools:
+                continue
+            # (name, txt, icon, shortcut, tip, func[, is_visible])
+            tools = [tuple(tool) if len(tool) == 7 else tuple(tool) + (True,)
+                     for tool in tools]
+            self.menu_tools.setEnabled(True)
+            self._prepare_actions_helper('', tools, self.actions, checkables=checkables)
+            items = [tool[0] for tool in tools]
+            if not self.menu_tools.isEmpty():
+                items.insert(0, '')  # separator from the other tools
+            self._populate_menu({f'plugin_{module_name}': (self.menu_tools, items)},
+                                actions=self.actions)
+
+    def load_user_formats(self, user_formats_filename: Optional[str]=None,
+                          update_formats: bool=True) -> list[str]:
         """
         Adds the user-defined formats (``~/pynastrangui_formats.json``) to
         the built-in formats and rebuilds the supported formats.
@@ -320,6 +380,9 @@ class MainWindow(GuiCommon, NastranIO):
         ----------
         user_formats_filename : str; default=None -> self.user_formats_filename
             the json file
+        update_formats : bool; default=True
+            rebuild the supported formats; False at startup, where the
+            enabled formats (Preferences) aren't loaded yet
 
         Returns
         -------
@@ -339,16 +402,16 @@ class MainWindow(GuiCommon, NastranIO):
         user_class_map = load_user_format_classes(user_formats, self.log)
 
         # don't modify the module-level CLASS_MAP; reloading starts from the built-ins
-        format_class_map = dict(CLASS_MAP)
-        format_class_map.update(user_class_map)
-        self.format_class_map = format_class_map
+        # the built-in classes are only imported when used (e.g., enabled)
+        self.format_class_map = FormatClassMap(user_class_map)
 
         all_fmt_order = list(self.base_fmt_order)
         for name in user_class_map:
             if name not in all_fmt_order:
                 all_fmt_order.append(name)
         self.all_fmt_order = all_fmt_order
-        self.update_formats()
+        if update_formats:
+            self.update_formats()
 
         user_format_names = list(user_class_map)
         if user_format_names:
@@ -376,6 +439,28 @@ class MainWindow(GuiCommon, NastranIO):
         self.fmt_order = [fmt for fmt in self.all_fmt_order
                           if self.is_format_enabled(fmt)]
         self.build_fmts(self.fmt_order, stop_on_failure=False)
+
+    def reload_formats(self) -> list[tuple[str, bool, bool]]:
+        """
+        Rebuilds the format class map (Preferences "Reload Formats").
+
+        Re-reads the user formats json, retries the built-in formats with
+        a missing dependency, and rebuilds the supported formats.
+
+        Returns
+        -------
+        format_preferences : list[tuple[str, bool, bool]]
+            [(fmt, is_enabled, is_enabled_by_default), ...] for the preferences menu
+
+        Notes
+        -----
+        A successfully imported module isn't re-imported, so edits to a
+        converter's source still require a restart.
+        """
+        reset_missing_formats()
+        self.load_user_formats(self.user_formats_filename, update_formats=True)
+        self.log_info(f'reloaded formats; supported_formats={self.supported_formats}')
+        return self.get_format_preferences()
 
     def on_set_user_formats(self) -> None:
         """opens the user-defined formats menu"""
@@ -490,7 +575,7 @@ class MainWindow(GuiCommon, NastranIO):
 
     def _save_settings(self):
         """writes the json file"""
-        qsettings = QSettingsLike2()
+        qsettings = QSettingsLike2(self.settings_filename)
         qsettings.clear()
         self.settings.save(qsettings)
         if hasattr(qsettings, 'save_json'):
@@ -502,6 +587,9 @@ class MainWindow(GuiCommon, NastranIO):
         being closed.
         """
         self._save_settings()
+        if not self.quit_on_close:
+            # embedded in another tool's QApplication; just close this window
+            return
         q_app = QApplication.instance()
         if q_app is None:
             sys.exit()

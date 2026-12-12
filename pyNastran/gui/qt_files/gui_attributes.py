@@ -243,6 +243,8 @@ class GuiAttributes:
         self.corner_text_actors: dict[int, vtkTextActor] = {}
         self.geometry_actors = {}
         self.alt_grids = {}  # additional grids
+        # name -> vtkLookupTable of an alt grid colored by cell values
+        self.alt_grid_lookup_tables = {}
 
         # coords
         self.transform = {}
@@ -1075,7 +1077,7 @@ class GuiAttributes:
             scalar_range = self.grid_selected.GetScalarRange()
             self.grid_mapper.ScalarVisibilityOn()
             self.grid_mapper.SetScalarRange(scalar_range)
-            self.grid_mapper.SetLookupTable(self.color_function)
+            self.scalar_bar.apply_to_mapper(self.grid_mapper)
 
             self.edge_actor = vtkLODActor()
             self.edge_actor.DragableOff()
@@ -1138,6 +1140,15 @@ class GuiAttributes:
         self.load_actions.on_load_results(out_filename=out_filename)
 
     @start_stop_performance_mode
+    def add_results(self, form: list[tuple[Any, ...]], update: bool=True) -> list[int]:
+        """
+        Adds result cases (with folders) to the Results sidebar; see
+        ``LoadActions.add_results``
+
+        Returns the new case ids (use with ``cycle_results_explicit``).
+        """
+        return self.load_actions.add_results(form, update=update)
+
     def on_load_custom_results(self,
                                out_filename=None, restype=None,
                                stop_on_failure: bool=False) -> None:
@@ -1673,36 +1684,8 @@ class GuiAttributes:
         """
         Sets the current camera
 
-        Parameters
-        ----------
-        camera_data : dict[key] : value
-            defines the camera
-            position : (float, float, float)
-                where am I is xyz space
-            focal_point : (float, float, float)
-                where am I looking
-            view_angle : float
-                field of view (angle); perspective only?
-            view_up : (float, float, float)
-                up on the screen vector
-            clip_range : (float, float)
-                start/end distance from camera where clipping starts
-            parallel_scale : float
-                ???
-            parallel_projection : bool (0/1)
-                flag?
-                TODO: not used
-            distance : float
-                distance to the camera
-
-        i_vector = focal_point - position
-        j'_vector = view_up
-
-        use:
-           i x j' -> k
-           k x i -> j
-           or it's like k'
-
+        see ``CameraObject.on_set_camera_data`` for the keys
+        (position, focal_point, view_up are required)
         """
         self.camera_obj.on_set_camera_data(camera_data, show_log=show_log)
 

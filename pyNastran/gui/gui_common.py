@@ -87,6 +87,10 @@ from pyNastran.gui.gui_objects.displacements import (
 # http://pyqt.sourceforge.net/Docs/PyQt5/multiinheritance.html
 class GuiCommon(QMainWindow, GuiVTKCommon):
     """this class adds in interactive/menu capability into the GUI"""
+    # emitted when an element is picked with the mouse (probe, highlight cell, or
+    # ``mouse_actions.on_pick_element``): (element_id, cell_id, (x, y, z))
+    element_picked = QtCore.Signal(int, int, object)
+
     def __init__(self, **kwds):
         """
         fmt_order, html_logging, inputs, parent=None,
@@ -128,6 +132,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         self.html_logging = html_logging
         self.execute_python = True
+
+        # inputs a tool that embeds the GUI can set:
+        #   settings_filename : the settings json (None: ~/pyNastranGUI.json)
+        #   quit_on_close : closing the window quits the QApplication
+        self.settings_filename: Optional[str] = inputs.get('settings_filename')
+        self.quit_on_close: bool = inputs.get('quit_on_close', True)
 
         self.scalar_bar = ScalarBar(self.settings)
 
@@ -347,9 +357,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('save_vtk', 'Export VTK...',        '',             'Export a VTK file', self.on_save_vtk, is_visible),
                 ('script',   'Run Python Script...', 'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
             ] + recent_file_tools
-            if hasattr(self, 'on_set_user_formats'):
-                file_tools.append(
-                    ('user_formats', 'User Formats...', '', 'Define user formats (~/pynastrangui_formats.json)', self.on_set_user_formats, is_visible))
+            # User Formats... lives on the Preferences "Formats" tab
 
             tools: list[tuple[str, str, str, str, Callable]] = [
                 # labels
@@ -609,8 +617,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'load_custom_result', 'save_vtk', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
-        if 'user_formats' in actions:
-            menu_file.extend(['user_formats', ''])
         if NFILES_TO_SAVE:
             filei = [f'file{ifile+1:d}' for ifile in range(NFILES_TO_SAVE)]
             #print(f'filei={filei}')
@@ -1585,10 +1591,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         4.  create main vtk actors
         5.  shows the Qt window
         """
-        assert self.fmts != [], f'supported_formats={self.supported_formats}'
         self.start_logging()
         #qsettings = QtCore.QSettings()
-        qsettings = QSettingsLike()
+        qsettings = QSettingsLike(self.settings_filename)
         if hasattr(qsettings, 'load_json'):
             qsettings.load_json()
 
@@ -1604,6 +1609,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             #self.settings.reset_settings()
         #else:
         self.settings.load(qsettings)
+        if hasattr(self, 'update_formats'):
+            # MainWindow: build only the enabled formats (Preferences "Formats" tab),
+            # which were just loaded, so disabled formats are never imported
+            self.update_formats()
+        assert self.fmts != [], f'supported_formats={self.supported_formats}'
 
         self.set_tools()
         self.init_ui()
@@ -2192,7 +2202,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             for istep, icase_fringe, icase_disp, icase_vector, scale, phase in zip(
                     isteps, icases_fringe, icases_disp, icases_vector, scales, phases):
 
-                normalized_fringe_scale = scale / scale_max
+                # no deflection (e.g., a fringe-only time animation): full fringe
+                normalized_fringe_scale = scale / scale_max if scale_max > 0. else 1.
                 is_valid = self.animation_update(
                     icase_fringe0, icase_disp0, icase_vector0,
                     icase_fringe, icase_disp, icase_vector,
