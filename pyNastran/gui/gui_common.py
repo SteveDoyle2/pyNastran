@@ -294,6 +294,26 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             self.python_dock_widget.setVisible(self.settings.python_dock_visible)
             self.addDockWidget(QtCore.Qt.BottomDockWidgetArea, self.python_dock_widget)
 
+    def reset_window_visibility(self) -> None:
+        """
+        Shows/hides the docked windows and toolbars (Window menu) like a
+        new GUI (Preferences -> Default).
+
+        Shown: Results sidebar, Application Log, toolbar, Nastran toolbar
+        (if a Nastran model is loaded).  Hidden: Python Console.
+        """
+        settings = self.settings
+        self.res_dock.setVisible(True)
+        if hasattr(self, 'toolbar'):
+            self.toolbar.setVisible(True)
+        if hasattr(self, 'nastran_toolbar') and self.actions['nastran'].isVisible():
+            # the action is hidden when another format is loaded
+            self.nastran_toolbar.setVisible(True)
+        if self.html_logging is True:
+            self.log_dock_widget.setVisible(settings.log_dock_visible)
+        if self.execute_python:
+            self.python_dock_widget.setVisible(settings.python_dock_visible)
+
     def _on_execute_python_button(self, clear=False):
         """executes the docked python console"""
         try:

@@ -177,9 +177,11 @@ class TestUserToolsMenu(UsesQApplication):
                 gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
                                      stop_on_failure=True)
                 self.assertEqual(_menu_texts(gui),
-                                 ['Shear, Moment, Torque...', '', 'Any Tool', '',
-                                  'User Tools...', 'Reload Tools'])
+                                 ['Shear, Moment, Torque...', 'Create Coordinate System...',
+                                  '', 'Any Tool', '', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
+                # create_coord is nastran only (not nastran3)
+                self.assertEqual(gui.tools_menu_formats['create_coord'], ('nastran',))
                 self.assertFalse(gui.actions['tmp_cart3d'].isVisible())
             finally:
                 sys.modules.pop('pynastrangui_user_tool_tmp_fmt', None)

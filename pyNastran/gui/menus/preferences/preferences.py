@@ -1236,6 +1236,9 @@ class PreferencesWindow(PyDialog):
             settings.reset_settings(resize=False, reset_dim_max=False)
             settings.is_min_visible = is_min
             settings.is_max_visible = is_max
+            if hasattr(self.win_parent, 'reset_window_visibility'):
+                # Application Log, Python Console, Results sidebar, toolbars
+                self.win_parent.reset_window_visibility()
 
             self.win_parent.on_set_edge_visibility(is_edges_visible, render=False)
             self.win_parent.on_set_edge_color(is_edges_black, render=False)

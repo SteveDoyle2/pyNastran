@@ -6,6 +6,7 @@ from unittest import mock
 
 from qtpy import QtGui
 
+import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.menus.preferences import preferences as preferences_module
@@ -13,6 +14,8 @@ from pyNastran.gui.menus.preferences.preferences import (
     PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
     FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY)
+
+MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
 
 def _make_gui(tmp_dir: str) -> MainWindow:
@@ -192,6 +195,8 @@ class TestPreferences(UsesQApplication):
         Tests Reset Defaults (exact checks):
          - font, magnify, highlight opacity, NaN color/opacity, nastran flags/version/modes/colors reset
          - edge visibility/color and min/max visibility (not on the menu) are kept
+         - the windows return to their default shown state: Results sidebar,
+           Application Log, toolbar, Nastran toolbar shown; Python Console hidden
         """
         gui = self.gui
         settings = gui.settings
@@ -212,7 +217,19 @@ class TestPreferences(UsesQApplication):
         settings.is_min_visible = False
         settings.is_max_visible = False
 
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        gui.on_load_geometry(infile_name=bdf_filename, geometry_format='nastran',
+                             stop_on_failure=True)
+        windows = [gui.res_dock, gui.log_dock_widget, gui.toolbar, gui.nastran_toolbar]
+        for widget in windows:
+            widget.setVisible(False)
+        gui.python_dock_widget.setVisible(True)
+
         window.on_reset_defaults()
+        # the main window is never shown, so check the widget's own state
+        for widget in windows:
+            self.assertTrue(widget.isVisibleTo(gui), widget.windowTitle())
+        self.assertFalse(gui.python_dock_widget.isVisibleTo(gui))
         settings = gui.settings
         nastran_settings = settings.nastran_settings
         self.assertEqual(settings.font_size, FONT_SIZE)

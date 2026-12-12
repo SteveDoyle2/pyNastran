@@ -81,6 +81,9 @@ OPACITY_MIN = 0.1
 OPACITY_MAX = 1.0
 
 FONT_SIZE = 8
+# the docked windows shown at startup (Window menu)
+LOG_DOCK_VISIBLE = True
+PYTHON_DOCK_VISIBLE = False
 FONT_SIZE_MIN = 7
 FONT_SIZE_MAX = 20
 
@@ -599,6 +602,10 @@ class Settings:
         self.use_new_sidebar = USE_NEW_SIDEBAR
         self.use_new_terms = USE_NEW_TERMS
 
+        # docked windows (Application Log / Python Console)
+        self.log_dock_visible = LOG_DOCK_VISIBLE
+        self.python_dock_visible = PYTHON_DOCK_VISIBLE
+
         # probe color
         # this includes:
         #   - min/max actors
@@ -1027,10 +1034,10 @@ class Settings:
 
         self.python_dock_visible = _set_setting(
             self, settings, setting_keys, ['python_dock_visible'],
-            default=False, save=False, auto_type=bool)
+            default=PYTHON_DOCK_VISIBLE, save=False, auto_type=bool)
         self.log_dock_visible = _set_setting(
             self, settings, setting_keys, ['log_dock_visible'],
-            default=True, save=False, auto_type=bool)
+            default=LOG_DOCK_VISIBLE, save=False, auto_type=bool)
 
         font = QtGui.QFont()
         font.setPointSize(self.font_size)
