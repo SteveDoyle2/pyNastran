@@ -2,6 +2,7 @@ import warnings
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, get_times_dtype
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header, build_pandas_transient_element_node)
 from pyNastran.f06.f06_formatting import (
@@ -119,11 +120,8 @@ class GridPointSurfaceArray(ScalarObject):
         self.data_frame = data_frame
 
     def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime): #, itable=-3, itime=0):
-        import inspect
         from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         #if itable == -3:
         #print('*writing itable=%s' % itable)
@@ -362,11 +360,8 @@ class GridPointSurfaceArray(ScalarObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         from struct import Struct
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             #print('***************', itable)

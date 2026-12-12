@@ -65,7 +65,7 @@ def next_version(tag: str) -> str:
     -----
     This is the same rule as setuptools_scm's guess-next-dev scheme. The guess
     can be lower than the version you're working toward (1.4.2 when 1.5.0 is
-    next); tag a pre-release (v1.5.0a1) to move it.
+    next); format_version raises it to FALLBACK_VERSION's release (1.5.0).
     """
     match = _TAG_RE.fullmatch(tag)
     if match is None:
@@ -76,6 +76,43 @@ def next_version(tag: str) -> str:
     parts = release.split('.')
     parts[-1] = str(int(parts[-1]) + 1)
     return '.'.join(parts)
+
+
+def _release_tuple(version: str) -> tuple[int, ...]:
+    """'1.5.0a2' -> (1, 5, 0); trailing zeros dropped so (1, 5) == (1, 5, 0)"""
+    release = re.match(r'\d+(?:\.\d+)*', version).group()
+    parts = [int(part) for part in release.split('.')]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def _floor_version(version: str) -> str:
+    """
+    Raises a guessed next version to FALLBACK_VERSION's release if it's lower.
+
+    Parameters
+    ----------
+    version : str
+        a next_version guess (e.g., '1.4.2', '1.5.0a2')
+
+    Returns
+    -------
+    version : str
+        '1.4.2' -> '1.5.0' (FALLBACK_VERSION='1.5.0.dev0'); '1.5.0a2' is kept
+
+    Notes
+    -----
+    A branch cut before the newest tag only sees the older tag
+    (e.g., v1.4.1 -> 1.4.2), even though development is on 1.5.0.
+    FALLBACK_VERSION records the version being worked toward, so it's the floor.
+    1.5.0.dev<date> still sorts below 1.5.0a1 (PEP 440); merge the branch
+    with the tag to get 1.5.0a2.dev<date>.
+    """
+    floor = FALLBACK_VERSION.split('.dev')[0]
+    if _release_tuple(version) < _release_tuple(floor):
+        return floor
+    return version
 
 
 def format_version(tag: str, distance: int, ghash: str, date: str,
@@ -106,7 +143,7 @@ def format_version(tag: str, distance: int, ghash: str, date: str,
         _ = next_version(tag)  # validates the tag
         version = tag.lstrip('v')
         return f'{version}+dirty' if dirty else version
-    version = f'{next_version(tag)}.dev{date.replace("-", "")}+g{ghash}'
+    version = f'{_floor_version(next_version(tag))}.dev{date.replace("-", "")}+g{ghash}'
     return f'{version}.dirty' if dirty else version
 
 

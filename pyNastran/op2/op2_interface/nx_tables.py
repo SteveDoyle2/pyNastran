@@ -480,7 +480,7 @@ NX_EXTRA_TABLES: list[bytes] = [
     #--------------------------------------------------------------------------
 
     # RADx...
-    b'RADCONS', b'RADEFFM', b'RADEATC',
+    b'RADCONS', b'RADEFFM', b'RADEATC', b'RADNATC',
 
     # shock (103) stress
     b'DOES1',  # scaled response spectra

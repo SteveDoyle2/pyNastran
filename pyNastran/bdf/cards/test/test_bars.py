@@ -1,5 +1,6 @@
 import os
 import unittest
+from io import StringIO
 
 import numpy as np
 from cpylog import SimpleLogger
@@ -15,9 +16,145 @@ from pyNastran import IS_CI
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if IS_CI else 'warning'
 
+# One-element CBAR/CBEAM/CBUSH cases with GA/GB in non-basic CD frames.
+# The expected basic-frame v/wa/wb were verified with NX Nastran 2412: each
+# CD-frame deck was rerun with GA/GB in CD=0, OFFT='BGG' and these vectors,
+# and the GB displacements matched to <3e-6 (the fixed-axes reading of a
+# CORD2C/CORD2S was off by 5-240%).
+# Frames: 10/11/12 = CORD2R/C/S (rotated + translated, rid=0)
+#         20 -> 21 (CORD2R, rid=20) -> 22/23 (CORD2C/S, rid=21): 2 levels deep
+BAR_CD_FRAME_DECK = """
+CORD2R,10,,1.,2.,3.,1.2,2.3,4.
+,2.,1.6,3.1
+CORD2C,11,,1.,2.,3.,1.2,2.3,4.
+,2.,1.6,3.1
+CORD2S,12,,1.,2.,3.,1.2,2.3,4.
+,2.,1.6,3.1
+CORD2R,20,,1.,-2.,0.5,1.3,-1.8,1.5
+,2.,-2.4,0.6
+CORD2R,21,20,0.5,1.,-1.,0.4,1.5,0.
+,1.5,0.7,-1.2
+CORD2C,22,21,-1.,0.5,2.,-0.8,0.2,3.
+,0.,0.9,2.1
+CORD2S,23,21,-1.,0.5,2.,-0.8,0.2,3.
+,0.,0.9,2.1
+MAT1,1,1.e7,,0.3
+PBAR,1,1,1.,1.,10.,1.
+PBEAM,2,1,1.,1.,10.,0.,1.
+PBUSH,3,K,1.e4,2.e4,3.e4,4.e4,5.e4,6.e4
+GRID,9999,,3.,1.,8.
+"""
+# eid: (etype, cd1, cd2, offt, x, g0, wa, wb)
+_X = [0.3, 0.5, 0.8]
+_WA = [0.4, -0.2, 0.3]
+_WB = [-0.3, 0.1, 0.5]
+BAR_CD_FRAME_CASES = {
+    1: ('CBAR', 10, 10, 'GGG', _X, None, None, None),
+    2: ('CBAR', 10, 10, 'BGG', _X, None, None, None),
+    3: ('CBAR', 0, 11, 'GGG', _X, None, None, None),
+    4: ('CBAR', 11, 12, 'GGG', None, 9999, None, None),
+    5: ('CBAR', 11, 11, 'GGG', _X, None, None, None),
+    6: ('CBAR', 12, 12, 'GGG', _X, None, None, None),
+    7: ('CBAR', 11, 11, 'GGG', _X, None, _WA, _WB),
+    8: ('CBAR', 12, 12, 'GGG', _X, None, _WA, _WB),
+    9: ('CBAR', 11, 11, 'GOO', _X, None, _WA, _WB),
+    10: ('CBEAM', 11, 11, 'GGG', _X, None, _WA, _WB),
+    11: ('CBEAM', 12, 12, 'GGG', _X, None, None, None),
+    12: ('CBAR', 21, 21, 'GGG', _X, None, _WA, _WB),
+    13: ('CBAR', 22, 22, 'GGG', _X, None, _WA, _WB),
+    14: ('CBAR', 23, 21, 'GGG', _X, None, _WA, _WB),
+    15: ('CBEAM', 22, 23, 'GGG', _X, None, _WA, _WB),
+    16: ('CBUSH', 11, 11, '', _X, None, None, None),
+    17: ('CBUSH', 10, 10, '', _X, None, None, None),
+}
+_V_RECT = [0.611700366297, 0.531499857663, 0.56862163446]
+_V_CYL = [-0.00611243074156, 0.771604190018, 0.620152894162]
+_V_SPH = [-0.423899724324, 0.657623456926, -0.606498485257]
+_WA_CYL = [0.468465743785, 0.210394193822, 0.162092967478]
+_WB_CYL = [-0.168943331805, -0.00550051964511, 0.566946112891]
+_V_NCYL = [-0.062517678776, 0.688569339246, 0.708494040124]
+_WA_NCYL = [0.396296000409, 0.361028212292, 0.0510696582009]
+_WB_NRECT = [-0.0494001971775, 0.51356479694, 0.289500984218]
+# eid: expected basic v, wa, wb (None = not checked)
+BAR_CD_FRAME_EXPECTED = {
+    1: (_V_RECT, None, None),
+    2: (_X, None, None),  # OFFT='B..': x is basic
+    3: (_X, None, None),  # only GA's CD matters
+    4: ([-1., -4., 6.], None, None),  # G0 - GA; CD ignored
+    5: (_V_CYL, None, None),
+    6: (_V_SPH, None, None),
+    7: (_V_CYL, _WA_CYL, _WB_CYL),
+    8: (_V_SPH,
+        [0.0832950871285, 0.52553331716, 0.08292563545],
+        [-0.571217897953, 0.0944920072189, -0.121578672593]),
+    9: (_V_CYL, None, None),  # wa/wb are in the element frame
+    10: (_V_CYL, _WA_CYL, _WB_CYL),
+    11: (_V_SPH, None, None),
+    12: ([0.720423524782, 0.635411489019, 0.239253389868],
+         [0.37169999608, -0.147976863476, 0.360474632658],
+         _WB_NRECT),
+    13: (_V_NCYL, _WA_NCYL,
+         [-0.00461557303519, -0.0543198565765, 0.589090867072]),
+    14: ([-0.618957060257, 0.756259607582, -0.157998618655],
+         [-0.0676974458708, 0.369087146738, 0.386253458153],
+         _WB_NRECT),
+    15: (_V_NCYL, _WA_NCYL,
+         [-0.586893239655, 0.0287122390632, -0.0687890440032]),
+    16: (_V_CYL, None, None),
+    17: (_V_RECT, None, None),
+}
+
+
+def bar_cd_frame_deck() -> str:
+    """
+    Builds the BAR_CD_FRAME_CASES bulk data (free field; read with punch=True).
+    Element eid uses GA=100*eid+1 at (4,5,2) and GB=100*eid+2 at (7,9,3)
+    (CP=0, so only the CD frames differ).
+    """
+    lines = [BAR_CD_FRAME_DECK.strip()]
+    for eid, (etype, cd1, cd2, offt, x, g0, wa, wb) in BAR_CD_FRAME_CASES.items():
+        ga = 100 * eid + 1
+        gb = 100 * eid + 2
+        lines.append(f'GRID,{ga},,4.,5.,2.,{cd1}')
+        lines.append(f'GRID,{gb},,7.,9.,3.,{cd2}')
+        x123 = f'{g0},,' if x is None else ','.join(f'{xi}' for xi in x)
+        pid = {'CBAR': 1, 'CBEAM': 2, 'CBUSH': 3}[etype]
+        line = f'{etype},{eid},{pid},{ga},{gb},{x123},{offt}'
+        if wa is not None:
+            wab = ','.join(f'{wi}' for wi in wa + wb)
+            line += f'\n,,,{wab}'
+        lines.append(line)
+    lines.append('ENDDATA')
+    return '\n'.join(lines) + '\n'
+
 
 class TestBars(unittest.TestCase):
     """test CBAR/PBAR/PBARL classes"""
+    def test_bar_cd_frame_vectors(self):
+        """
+        Tests the CBAR/CBEAM/CBUSH orientation vector (v) and CBAR/CBEAM
+        offsets (wa/wb) when GA/GB use rectangular, cylindrical, spherical
+        and nested (2 levels deep) CD frames, OFFT='GGG'/'BGG'/'GOO', and G0.
+
+        Expected values are NX Nastran 2412 verified
+        (see BAR_CD_FRAME_EXPECTED); atol=1e-9 on the basic-frame vectors.
+        """
+        model = BDF(debug=None)
+        model.read_bdf(StringIO(bar_cd_frame_deck()), punch=True)
+        for eid, (v_expected, wa_expected, wb_expected) in BAR_CD_FRAME_EXPECTED.items():
+            elem = model.elements[eid]
+            msg = f'eid={eid} {BAR_CD_FRAME_CASES[eid]}'
+            if elem.type == 'CBUSH':
+                v = elem.orientation_vector()
+                assert np.allclose(v, v_expected, atol=1e-9), f'{msg}\nv={v}'
+                continue
+            is_failed, (v, ihat, yhat, zhat, wa, wb) = elem.get_axes(model)
+            assert not is_failed, msg
+            assert np.allclose(v, v_expected, atol=1e-9), f'{msg}\nv={v}'
+            if wa_expected is not None:
+                assert np.allclose(wa, wa_expected, atol=1e-9), f'{msg}\nwa={wa}'
+                assert np.allclose(wb, wb_expected, atol=1e-9), f'{msg}\nwb={wb}'
+
     def test_pbar_1(self):
         """tests the PBAR BDF add"""
         area = 0.0
@@ -529,6 +666,75 @@ class TestBars(unittest.TestCase):
         mat1.rho = 10.0
         assert pbar.MassPerLength() == 21.0, pbar.MassPerLength()
         assert pbar2.MassPerLength() == 21.0, pbar2.MassPerLength()
+
+    def test_section_torsion_constant_vs_nx(self):
+        """
+        PBARL/PBEAML J() vs NX 2412 (J = T L / (G theta) from the twist of a
+        unit-torque cantilever, L=1, G=2.7e10; one CBAR and one CBEAM per
+        section, default PARAM,PBRPROP,NO hard-coded section formulas)
+
+        Tolerances
+        ----------
+        - every section but H/CHAN1: rel 1e-6 (measured <= 7e-8; NX values
+          come from float32 OP2 displacements)
+        - H, CHAN1: rel 2e-4 (measured <= 1e-4; empirical Roark fit)
+        - tapered PBEAML (2 stations): J() = mean of the linear J(x); the NX
+          end-to-end torsional stiffness = 3-point Gauss quadrature of
+          int(dx / J(x)), rel 1e-6 (measured <= 3.5e-8)
+        - HEXA (NX value ~0.70 of the exact J, formula unknown) and DBOX
+          (not in NX 2412): NotImplementedError
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 7e10, 2.7e10, None)
+        nx_j = [
+            ('ROD', [0.05], 9.8174770e-06),
+            ('TUBE', [0.05, 0.04], 5.7962383e-06),
+            ('BAR', [0.05, 0.1], 2.8610027e-06),
+            ('BOX', [0.1, 0.2, 0.01, 0.01], 2.0886428e-05),
+            ('BOX1', [0.1, 0.2, 0.01, 0.012, 0.014, 0.016], 2.5243083e-05),
+            ('I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02], 4.9333331e-07),
+            ('I1', [0.045, 0.01, 0.17, 0.2], 1.8541666e-07),
+            ('CHAN', [0.1, 0.2, 0.01, 0.015], 2.7541665e-07),
+            ('CHAN1', [0.09, 0.01, 0.17, 0.2], 2.4580443e-07),
+            ('CHAN2', [0.01, 0.012, 0.2, 0.1], 1.8117334e-07),
+            ('T', [0.1, 0.2, 0.015, 0.01], 1.7666666e-07),
+            ('T1', [0.2, 0.1, 0.01, 0.015], 1.8479166e-07),
+            ('T2', [0.1, 0.2, 0.015, 0.01], 1.7666666e-07),
+            ('L', [0.1, 0.2, 0.01, 0.012], 1.4365333e-07),
+            ('CROSS', [0.1, 0.02, 0.2, 0.03], 1.4333333e-06),
+            ('H', [0.1, 0.02, 0.2, 0.03], 8.5904500e-07),
+            ('Z', [0.045, 0.01, 0.17, 0.2], 1.8041666e-07),
+            ('HAT', [0.1, 0.01, 0.1, 0.03], 1.1333333e-07),
+            ('HAT1', [0.2, 0.1, 0.1, 0.01, 0.012], 7.8371609e-06),
+            ('H', [.15, .03, .1, .04], 2.8661523e-06),
+            ('CHAN1', [.05, .02, .1, .14], 5.3925311e-07),
+        ]
+        for pid, (beam_type, dim, j_nx) in enumerate(nx_j, start=1):
+            rtol = 2e-4 if beam_type in ('H', 'CHAN1') else 1e-6
+            pbarl = model.add_pbarl(pid, 1, beam_type, dim)
+            pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
+            assert np.allclose(pbarl.J(), j_nx, rtol=rtol, atol=0.), (beam_type, pbarl.J(), j_nx)
+            assert np.allclose(pbeaml.J(), j_nx, rtol=rtol, atol=0.), (beam_type, pbeaml.J(), j_nx)
+
+        nx_tapered = [
+            ('TUBE', [0.05, 0.04], [0.08, 0.07], 1.3704589e-05),
+            ('BOX', [0.1, 0.2, 0.01, 0.01], [0.2, 0.3, 0.02, 0.015], 7.8817133e-05),
+            ('BAR', [0.05, 0.1], [0.1, 0.15], 1.1674881e-05),
+        ]
+        x, w = np.polynomial.legendre.leggauss(3)
+        x = (x + 1.) / 2.
+        w = w / 2.
+        for pid, (beam_type, dim_a, dim_b, j_nx) in enumerate(nx_tapered, start=200):
+            pbeaml = model.add_pbeaml(pid, 1, beam_type, [0., 1.], [dim_a, dim_b], so=['YES', 'YES'])
+            j_a = model.add_pbeaml(pid + 50, 1, beam_type, [0.], [dim_a]).J()
+            j_b = model.add_pbeaml(pid + 60, 1, beam_type, [0.], [dim_b]).J()
+            assert np.allclose(pbeaml.J(), (j_a + j_b) / 2.), beam_type
+            j_stiffness = 1. / np.sum(w / (j_a + (j_b - j_a) * x))
+            assert np.allclose(j_stiffness, j_nx, rtol=1e-6, atol=0.), (beam_type, j_stiffness, j_nx)
+
+        pbarl = model.add_pbarl(300, 1, 'HEXA', [.02, .1, .06])
+        with self.assertRaises(NotImplementedError):
+            pbarl.J()
 
     def test_pbarl_nsm(self):
         model = BDF(debug=False)

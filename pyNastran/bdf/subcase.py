@@ -723,7 +723,8 @@ class Subcase:
             raise TypeError(msg)
 
     def remove_parameter(self, key: str) -> None:
-        if self.has_parameter(key):
+        # has_parameter returns a list ([False] is truthy), so test the dict directly
+        if key in self.params:
             del self.params[key]
         # TODO: warning?
 
@@ -1012,7 +1013,10 @@ class Subcase:
                 sline = value.split(',')
                 two_spaces = ',\n' + 2 * spaces
                 msgi = spaces + two_spaces.join(sline) + '\n'
-                assert len(msgi) < 68, f'len(msg)={len(msgi)}; msg=\n{msgi}'
+                # wrapped at the commas (case control continuation): each line must fit,
+                # not the whole entry (e.g. MEFFMASS(PLOT,GRID=0,PARTFAC,MEFFM,SUMMARY) = YES)
+                longest = max(len(line) for line in msgi.splitlines())
+                assert longest < 72, f'len(line)={longest}; msg=\n{msgi}'
                 msg += msgi
             else:
                 msgi = spaces + f'{value}\n'

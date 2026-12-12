@@ -28,6 +28,7 @@ import pyNastran
 from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
+
 #from pyNastran.op2.test.test_op2 import run_op2
 #from pyNastran.op2.writer.op2_writer import OP2Writer
 try:
@@ -35,6 +36,9 @@ try:
     IS_PYTABLES = True
 except ImportError:
     IS_PYTABLES = False
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = Path(os.path.abspath(PKG_PATH / '..' / 'models'))
 
@@ -42,7 +46,7 @@ MODEL_PATH = Path(os.path.abspath(PKG_PATH / '..' / 'models'))
 class TestOP2Writer(unittest.TestCase):
     def test_write_solid_bending1(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'solid_bending'
         op2_filename = folder / 'solid_bending.op2'
         op2_filename_debug = folder / 'solid_bending.debug.out'
@@ -77,7 +81,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_static_solid_shell_bar_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -88,7 +92,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_platepy_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'plate_py' / 'plate_py.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -104,7 +108,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_buckling_solid_shell_bar_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'buckling_solid_shell_bar.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -116,7 +120,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_transient_solid_shell_bar_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'transient_solid_shell_bar.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -127,7 +131,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_static_elements_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'static_elements.op2'
         h5_filename = MODEL_PATH / 'elements' / 'static_elements.h5'
         h5_model = OP2(debug=True, log=log, mode=None)
@@ -145,7 +149,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_modes_elements_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'modes_elements.op2'
         h5_filename = MODEL_PATH / 'elements' / 'modes_elements.h5'
         h5_model = OP2(debug=True, log=log, mode=None)
@@ -165,7 +169,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_freq_elements2_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'freq_elements2.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -180,7 +184,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_time_elements_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'time_elements.op2'
         h5_filename = MODEL_PATH / 'elements' / 'time_elements.h5'
         h5_model = OP2(debug=True, log=log, mode=None)
@@ -198,7 +202,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_time_thermal_elements_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.op2'
 
         op2 = OP2(debug=True, log=log, mode=None)
@@ -213,7 +217,7 @@ class TestOP2Writer(unittest.TestCase):
 
     @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
     def test_modes_complex_elements_h5_op2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.op2'
         h5_filename = MODEL_PATH / 'elements' / 'modes_complex_elements.h5'
 
@@ -232,7 +236,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_solid_bending2(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'solid_bending'
         op2_filename = folder / 'solid_bending.op2'
         op2_filename_debug = folder / 'solid_bending.debug.out'
@@ -251,7 +255,7 @@ class TestOP2Writer(unittest.TestCase):
         os.remove(op2_filename_debug_out)
 
     def test_write_materials(self):
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         model = OP2Geom(log=log)
         folder = MODEL_PATH / 'solid_bending'
         op2_filename = folder / 'solid_bending.op2'
@@ -326,7 +330,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_solid_shell_bar_static1(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'static_solid_shell_bar.op2'
         op2_filename_debug = folder / 'static_solid_shell_bar.debug.out'
@@ -345,7 +349,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_solid_shell_bar_static2(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'static_solid_shell_bar.op2'
         op2_filename_debug = folder / 'static_solid_shell_bar.debug.out'
@@ -370,7 +374,7 @@ class TestOP2Writer(unittest.TestCase):
          - this test has issues with grid_point_forces and cquad4_force
          - FEMAP does not...
         """
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         # log = SimpleLogger(level='debug', encoding='utf-8')
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'mode_solid_shell_bar.op2'
@@ -458,7 +462,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_transient(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'transient_solid_shell_bar.op2'
         op2_filename_debug = folder / 'transient_solid_shell_bar.debug.out'
@@ -481,7 +485,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_solid_shell_bar_freq(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'sol_101_elements'
         op2_filename = folder / 'freq_solid_shell_bar.op2'
         op2_filename_debug = folder / 'freq_solid_shell_bar.debug.out'
@@ -502,7 +506,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_elements_freq1(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'freq_elements.op2'
         op2_filename_debug = folder / 'freq_elements.debug.out'
@@ -523,7 +527,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_elements_freq2(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'freq_elements2.op2'
         op2_filename_debug = folder / 'freq_elements2.debug.out'
@@ -581,7 +585,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_elements_freq_random(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'freq_random_elements.op2'
         op2_filename_debug = folder / 'freq_random_elements.debug.out'
@@ -609,7 +613,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_elements_modes_complex(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'modes_complex_elements.op2'
         op2_filename_debug = folder / 'modes_complex_elements.debug.out'
@@ -632,7 +636,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_write_elements_time_elements(self):
         """tests basic op2 writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'time_elements.op2'
         op2_filename_debug = folder / 'time_elements.debug.out'
@@ -657,7 +661,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_thermal_time_elements(self):
         """tests basic op2 thermal writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'time_thermal_elements.op2'
         op2_filename_debug = folder / 'time_thermal_elements.debug.out'
@@ -682,7 +686,7 @@ class TestOP2Writer(unittest.TestCase):
 
     def test_thermal_2(self):
         """tests basic op2 thermal writing"""
-        log = SimpleLogger(level='warning', encoding='utf-8')
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'other'
         op2_filename = folder / 'hd15306.op2'
         op2_filename_debug = folder / 'hd15306.debug.out'

@@ -427,6 +427,142 @@ def _strip_continuation_marker(new_fields: list[str]) -> None:
     new_fields[-1] = ''
 
 
+def _validate_free_field_line(card_name: str, line: str) -> None:
+    """
+    Rejects a small-field free-field line that does not fit on one 10-field line.
+
+    Parameters
+    ----------
+    card_name : str
+        the card name (used in the error message)
+    line : str
+        the free-field (comma-separated) line
+
+    Raises
+    ------
+    CardParseSyntaxError
+        more than 10 fields are on the line, or field 10 holds data
+        (anything not starting with '+' or '*')
+
+    Notes
+    -----
+    This is deliberately stricter than Nastran. NX Nastran 2412 wraps an
+    overlong free-field line into continuation lines (fields 10+ flow into
+    field 2 of the next line; a '+A,+A' pair in fields 10/11 is dropped) for
+    every card (verified with ECHO=SORT: SPC1, CORD2C, DMI, DMIG). pyNastran
+    used to keep fields 1-9 and silently drop the rest, so it raises instead.
+    Split the line into continuation lines to read it. See
+    TestNastranFreeFieldDifferences in test_utils.py.
+    """
+    tokens = line.rstrip().rstrip(',').split(',')
+    if len(tokens) > 10:
+        msg = (
+            f'card_name={card_name!r}\n'
+            f'{len(tokens)} free-field fields were found on one line; '
+            f'a free-field line has at most 10 fields, the 10th being the continuation marker. '
+            f'Nastran wraps the extra fields onto a continuation line; '
+            f'pyNastran requires the continuation line to be written out\n'
+            f'line={line!r}')
+        raise CardParseSyntaxError(msg)
+    if len(tokens) == 10:
+        field10 = tokens[9].strip()
+        if field10 and field10[0] not in '+*':
+            msg = (
+                f'card_name={card_name!r}\n'
+                f'field 10 holds {field10!r}; field 10 is reserved for the '
+                f'continuation marker and cannot hold data. '
+                f'Nastran moves it to a continuation line; '
+                f'pyNastran requires the continuation line to be written out\n'
+                f'line={line!r}')
+            raise CardParseSyntaxError(msg)
+
+
+def _validate_large_field_csv_line(card_name: str, line: str) -> None:
+    """
+    Rejects a large-field free-field line that does not fit on one 5-field line.
+
+    Parameters
+    ----------
+    card_name : str
+        the card name (used in the error message)
+    line : str
+        the free-field line; any '*' in it makes it large field
+
+    Raises
+    ------
+    CardParseSyntaxError
+        more than 5 fields are on the line
+
+    Notes
+    -----
+    A '*' anywhere in the line selects large field, so a small-field line
+    ending in a '*A' continuation marker lands here and raises. NX Nastran
+    2412 also rejects that line (UWM 4557 + UFM 307), so this matches it.
+    NX does wrap a 6-field 'GRID*,...' line onto a '*' continuation line;
+    pyNastran raises instead of truncating it (see _validate_free_field_line).
+    """
+    tokens = line.rstrip().rstrip(',').split(',')
+    if len(tokens) > 5:
+        msg = (
+            f'card_name={card_name!r}\n'
+            f'{len(tokens)} fields were found on one large-field free-field line; '
+            f'the limit is 5. A "*" anywhere in a free-field line makes it large field\n'
+            f'line={line!r}')
+        raise CardParseSyntaxError(msg)
+
+
+def wrap_free_field_lines(card_lines: list[str]) -> list[str]:
+    """
+    Splits overlong free-field lines into continuation lines, like NX Nastran.
+
+    Parameters
+    ----------
+    card_lines : list[str]
+        the lines of one card
+
+    Returns
+    -------
+    wrapped_lines : list[str]
+        the same card with no free-field line longer than one 10-field
+        (small field) or 5-field (large field) line
+
+    Notes
+    -----
+    Used by the lax reader (``is_strict_card_parser=False``) when the strict
+    to_fields raises. Rules, verified against NX Nastran 2412 (ECHO=SORT):
+     - fields past field 9 (small) / field 5 (large) flow into field 2 of
+       a new continuation line, 8 (small) / 4 (large) data fields per line
+     - a '+A'/'*A' token in the field-10 slot is a marker and is dropped,
+       along with a following field-1 marker or blank ('+A,+A' / '+A,,')
+     - large field is decided by a '*' in field 1 only, so a small-field
+       line ending in a '*A' marker is read as small field (NX rejects it)
+    """
+    wrapped_lines: list[str] = []
+    for line in card_lines:
+        if ',' not in line:
+            wrapped_lines.append(line)
+            continue
+        tokens = line.rstrip().rstrip(',').split(',')
+        is_large = '*' in tokens[0]
+        nhead, ndata = (5, 4) if is_large else (9, 8)
+        if len(tokens) <= nhead:
+            wrapped_lines.append(line)
+            continue
+        wrapped_lines.append(','.join(tokens[:nhead]))
+        rest = tokens[nhead:]
+        while rest:
+            if rest[0].strip()[:1] in ('+', '*'):  # field-10 marker
+                rest = rest[1:]
+                if rest and (rest[0].strip()[:1] in ('+', '*') or rest[0].strip() == ''):
+                    rest = rest[1:]  # field-1 marker of the in-line continuation
+            if not rest:
+                break
+            chunk = rest[:ndata]
+            rest = rest[ndata:]
+            wrapped_lines.append(('*,' if is_large else ',') + ','.join(chunk))
+    return wrapped_lines
+
+
 def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
     fields: list[str] = []
     # first line
@@ -440,6 +576,7 @@ def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
 
     if '*' in line:  # large field
         if ',' in line:  # csv
+            _validate_large_field_csv_line(card_name, line)
             new_fields = line.split(',')[:5]
             for unused_i in range(5 - len(new_fields)):
                 new_fields.append('')
@@ -450,6 +587,7 @@ def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
         fields += new_fields
     else:  # small field
         if ',' in line:  # csv
+            _validate_free_field_line(card_name, line)
             new_fields = line.split(',')[:9]
             for unused_i in range(9 - len(new_fields)):
                 new_fields.append('')
@@ -470,6 +608,7 @@ def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
 
         if '*' in line:  # large field
             if ',' in line:  # csv
+                _validate_large_field_csv_line(card_name, line)
                 new_fields = line.split(',')[1:5]
                 for unused_i in range(4 - len(new_fields)):
                     new_fields.append('')
@@ -478,6 +617,7 @@ def _to_fields_standard(card_lines: list[str], card_name: str) -> list[str]:
                 new_fields = [line[8:24], line[24:40], line[40:56], line[56:72]]
         else:  # small field
             if ',' in line:  # csv
+                _validate_free_field_line(card_name, line)
                 new_fields = line.split(',')[1:9]
                 for unused_i in range(8 - len(new_fields)):
                     new_fields.append('')

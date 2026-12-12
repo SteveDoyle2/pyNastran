@@ -1,6 +1,9 @@
 """Tests for pyNastran.bdf.bdf_interface.utils (to_fields, expand_tabs)."""
 import unittest
-from pyNastran.bdf.bdf_interface.utils import to_fields, expand_tabs
+from io import StringIO
+
+from pyNastran.bdf.bdf import BDF, read_bdf
+from pyNastran.bdf.bdf_interface.utils import to_fields, expand_tabs, wrap_free_field_lines
 from pyNastran.bdf.errors import CardParseSyntaxError
 
 
@@ -245,6 +248,137 @@ class TestToFields(unittest.TestCase):
         line2 = '*        100'
         fields = to_fields([line1, line2], 'CARD')
         self.assertEqual(fields[8].strip(), '')
+
+
+def _strip_fields(fields: list[str]) -> list[str]:
+    """strips each field and drops trailing blanks"""
+    out = [field.strip() for field in fields]
+    while out and out[-1] == '':
+        out.pop()
+    return out
+
+
+class TestNastranFreeFieldDifferences(unittest.TestCase):
+    """
+    Where NX Nastran 2412 is more lax than pyNastran's free-field reader.
+
+    Every case was run through NX Nastran 2412 (SOL 101, ECHO=SORT; decks from
+    claude_code/nastran_freefield/run_freefield_cases.py, 2026-12-09) and the
+    expected fields below are the ones the sorted bulk data echo printed.
+    """
+
+    def test_overlong_free_field_lines_raise(self):
+        """
+        Lines NX accepts by wrapping, which pyNastran rejects.
+
+        NX wraps an overlong free-field line onto continuation lines: fields
+        10+ go to field 2 of the next line, and an inline '+A,+A' marker pair
+        in fields 10/11 is dropped. No FATAL or WARNING was issued for any of
+        these. pyNastran used to keep fields 1-9 and silently drop the rest;
+        it now raises CardParseSyntaxError.
+
+        Tests (exact string match, no numeric tolerance):
+         - the one-line form raises CardParseSyntaxError
+         - the same card written with explicit continuation lines reads to
+           the fields NX echoed for the one-line form
+         - lax mode (wrap_free_field_lines) reads the one-line form to the
+           same NX fields
+        """
+        cases = [
+            # (name, one-line form, explicit-continuation form, NX echo fields)
+            ('SPC1 12 fields (QRG 9-4 example)',
+             'SPC1,1,123456,109,110,111,112,113,114,115,116,117',
+             ['SPC1,1,123456,109,110,111,112,113,114', ',115,116,117'],
+             ['SPC1', '1', '123456', '109', '110', '111', '112', '113', '114',
+              '115', '116', '117']),
+            ('SPC1 with inline +LINE2,+LINE2 (QRG 9-4 example)',
+             'SPC1,1,123456,109,110,111,112,113,114,+LINE2,+LINE2,115,116,117',
+             ['SPC1,1,123456,109,110,111,112,113,114,+LINE2', '+LINE2,115,116,117'],
+             ['SPC1', '1', '123456', '109', '110', '111', '112', '113', '114',
+              '115', '116', '117']),
+            ('SPC1 data in field 10',
+             'SPC1,1,123456,109,110,111,112,113,114,115',
+             ['SPC1,1,123456,109,110,111,112,113,114', ',115'],
+             ['SPC1', '1', '123456', '109', '110', '111', '112', '113', '114',
+              '115']),
+            ('RVDOF1 data in field 10 (pattern from models/superelements/resvec23.bdf)',
+             'RVDOF1,3,109,110,111,112,113,114,115,116',
+             ['RVDOF1,3,109,110,111,112,113,114,115', ',116'],
+             ['RVDOF1', '3', '109', '110', '111', '112', '113', '114', '115',
+              '116']),
+            ('CORD2C 12 fields',
+             'CORD2C,7,0,0.,0.,0.,0.,0.,1.,0.,1.,0.',
+             ['CORD2C,7,0,0.,0.,0.,0.,0.,1.', ',0.,1.,0.'],
+             ['CORD2C', '7', '0', '0.', '0.', '0.', '0.', '0.', '1.',
+              '0.', '1.', '0.']),
+            ('DMI column 11 fields',
+             'DMI,ZRO,1,1,1.,1.,1.,1.,1.,2.,3.',
+             ['DMI,ZRO,1,1,1.,1.,1.,1.,1.', ',2.,3.'],
+             ['DMI', 'ZRO', '1', '1', '1.', '1.', '1.', '1.', '1.',
+              '2.', '3.']),
+            ('DMIG column 12 fields',
+             'DMIG,CC,1,1,,2,3,4.0,,3,1,7.0',
+             ['DMIG,CC,1,1,,2,3,4.0', ',3,1,7.0'],
+             ['DMIG', 'CC', '1', '1', '', '2', '3', '4.0', '',
+              '3', '1', '7.0']),
+            ('GRID* large field 6 fields',
+             'GRID*,500,,1.,2.,3.',
+             ['GRID*,500,,1.,2.', '*,3.'],
+             ['GRID*', '500', '', '1.', '2.', '3.']),
+        ]
+        for name, one_line, split_lines, nastran_fields in cases:
+            card_name = nastran_fields[0]
+            with self.subTest(name):
+                with self.assertRaises(CardParseSyntaxError):
+                    to_fields([one_line], card_name)
+                fields = to_fields(split_lines, card_name)
+                self.assertEqual(_strip_fields(fields), nastran_fields)
+                lax_fields = to_fields(wrap_free_field_lines([one_line]), card_name)
+                self.assertEqual(_strip_fields(lax_fields), nastran_fields)
+
+        # end to end: read_bdf raises too; the lax reader wraps like NX
+        bdf = 'BEGIN BULK\nSPC1,1,123456,109,110,111,112,113,114,115,116,117\nENDDATA\n'
+        with self.assertRaises(CardParseSyntaxError):
+            read_bdf(StringIO(bdf), xref=False, debug=None)
+        model = BDF(debug=None)
+        model.is_strict_card_parser = False
+        model.read_bdf(StringIO(bdf), xref=False)
+        self.assertEqual(sorted(model.spcs[1][0].nodes), list(range(109, 118)))
+
+    def test_free_field_cases_that_match_nastran(self):
+        """
+        Free-field edge cases where pyNastran and NX Nastran 2412 agree.
+
+        Both reject:
+         - GRID with 11 fields: NX wraps it, then UFM 313 (illegal number of words)
+         - GRID with data in field 10: NX wraps it, then UFM 313
+         - small-field GRID ending in a '*A' marker: NX reads the line as
+           large field, UWM 4557 + UFM 307 (illegal name 'GRID,500');
+           pyNastran also switches to large field on any '*' and raises
+         - GRID with '+X' in field 9 (SEID): UFM 300 (data error)
+        Both accept:
+         - '+01' in field 10 of a one-line GRID (dropped as a marker)
+
+        Tests: read_bdf raises (any exception) or reads the GRID with
+        xyz == [1., 2., 3.] (exact).
+        """
+        reject = [
+            ('GRID 11 fields', 'GRID,500,,1.0,2.0,3.0,,,,999,888'),
+            ('GRID data in field 10', 'GRID,500,,1.0,2.0,3.0,,,,5'),
+            ('GRID *A marker in field 10', 'GRID,500,,1.,2.,3.,,,,*A'),
+            ('GRID +X in field 9', 'GRID,500,,1.,2.,3.,,,+X'),
+        ]
+        for name, line in reject:
+            with self.subTest(name):
+                bdf = f'BEGIN BULK\n{line}\nENDDATA\n'
+                # the error type differs per case (CardParseSyntaxError,
+                # AssertionError, SyntaxError); any rejection matches Nastran
+                with self.assertRaises(Exception):
+                    read_bdf(StringIO(bdf), xref=False, debug=None)
+
+        bdf = 'BEGIN BULK\nGRID,500,,1.,2.,3.,,,,+01\nENDDATA\n'
+        model = read_bdf(StringIO(bdf), xref=False, debug=None)
+        self.assertEqual(model.nodes[500].xyz.tolist(), [1., 2., 3.])
 
 
 if __name__ == '__main__':  # pragma: no cover

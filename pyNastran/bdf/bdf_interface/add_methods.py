@@ -68,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.dynamic import (
         DELAY, DPHASE,  # FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
         TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
     from pyNastran.bdf.cards.loads.loads import (
         LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM,
         LOADCYN, LOADCYH)
@@ -152,7 +152,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.contact.msc import BCBODY
     from pyNastran.bdf.cards.contact.contact_common import BCPARA, BCONP
     from pyNastran.bdf.cards.contact.nx_contact import (
-        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG,
+        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG,
         BFRIC, BCTPARM)
     from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
     from pyNastran.bdf.cards.parametric.geometry import (
@@ -720,6 +720,17 @@ class AddMethods:
         self.model.bsurf[key] = card
         self.model._type_to_id_map[card.type].append(key)
 
+    def add_bcprop_object(self, card: BCPROP, allow_overwrites: bool=False) -> None:
+        """adds an BCPROP object"""
+        key = card.contact_id
+        if key in self.model.bcprop and not allow_overwrites:
+            if not card == self.model.bcprop[key]:
+                raise RuntimeError(f'BCPROP={key} is a duplicate\n'
+                                   f'old:\n{self.model.bcprop[key]}'
+                                   f'new:\n{card}')
+        self.model.bcprop[key] = card
+        self.model._type_to_id_map[card.type].append(key)
+
     def add_bsurfs_object(self, card: BSURFS, allow_overwrites: bool=False) -> None:
         """adds an BSURFS object"""
         key = card.id
@@ -827,8 +838,8 @@ class AddMethods:
         """adds a NOLIN1/NOLIN2/NOLIN3/NOLIN4 object"""
         self._add_dict_list_object('nolins', nolin.sid, nolin)
 
-    def add_rcross_object(self, rcross: RCROSS) -> None:
-        """adds an RCROSS object"""
+    def add_rcross_object(self, rcross: RCROSS | RCROSSC) -> None:
+        """adds an RCROSS/RCROSSC object"""
         self._add_dict_list_object('rcrosses', rcross.sid, rcross)
 
     def add_mfluid_object(self, mfluid: MFLUID) -> None:
@@ -1630,17 +1641,30 @@ class AddMethods:
             model, key, 'nlparm', nlparm, model.nlparms,
             allow_overwrites=False)
 
-    def add_rotor_object(self, rotor: ROTORD | ROTORG) -> None:
-        """adds a ROTORD/ROTORG object"""
+    def add_rotord_object(self, rotor: ROTORD) -> None:
+        """adds a ROTORD object"""
         key = rotor.sid
-        assert key > 0, 'key=%s; rotor=%s\n' % (key, rotor)
-        if key in self.model.rotors:
-            rotor_old = self.model.rotors[key]
-            assert rotor.type == rotor_old.type
-            self.model.rotors[key].nids += rotor.nids
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        model = self.model
+        add_object_to_dict(
+            model, key, 'rotord', rotor, model.rotors,
+            allow_overwrites=False)
+
+    def add_rotorg_object(self, rotor: ROTORG) -> None:
+        """
+        adds a ROTORG object
+
+        ROTORGs with the same RSETID are merged.  ROTORG RSETIDs are a
+        separate id space from the ROTORD SIDs, so they're stored in
+        model.rotorgs.
+        """
+        key = rotor.sid
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        if key in self.model.rotorgs:
+            self.model.rotorgs[key].nids += rotor.nids
         else:
-            self.model.rotors[key] = rotor
-        self.model._type_to_id_map[rotor.type].append(key)
+            self.model.rotorgs[key] = rotor
+            self.model._type_to_id_map[rotor.type].append(key)
 
     def add_nlpci_object(self, nlpci: NLPCI) -> None:
         """adds an NLPCI object"""

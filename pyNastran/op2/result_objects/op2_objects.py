@@ -485,8 +485,13 @@ class ScalarObject(BaseScalarObject):
         #print(self.__class__.__name__)
         if self.table_name is not None and self.table_name != self.data_code['table_name']:
             #print(self.data_code)
-            msg = 'old_table_name=%r new_table_name=%r' % (
-                self.table_name, self.data_code['table_name'])
+            # e.g., NX SOL 146 writes the real modes to both BOPHIG and BOUGV1
+            # (table_code=7, analysis_code=2), which have the same result key
+            msg = (
+                f'old_table_name={self.table_name!r} '
+                f'new_table_name={self.data_code["table_name"]!r}; '
+                'set model.use_table_name_in_code = True before read_op2 to key '
+                'results by table name')
             raise OverwriteTableError(msg)
         for key, value in sorted(self.data_code.items()):
             if isinstance(value, bytes):

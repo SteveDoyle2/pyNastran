@@ -1713,6 +1713,34 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
 
+    def test_spline1_box_rectangle(self):
+        """
+        SPLINE1/SPLINE2 BOX1/BOX2 select a box rectangle (QRG SPLINE1 remark 3).
+
+        Tests (exact):
+        - CAERO1 111 with 3 chordwise x 4 spanwise boxes (111-122),
+          BOX1=115, BOX2=122 -> 115, 116, 118, 119, 121, 122 (117 and 120 are
+          the leading-edge boxes outside the rectangle)
+        - same for a SPLINE2 on that CAERO1
+        - before cross-referencing, the id range 115-122
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_caero1(111, 1, 1, [0., 0., 0.], 3., [0., 4., 0.], 3.,
+                         nspan=4, nchord=3)
+        model.add_paero1(1)
+        model.add_aero(0.0, 1.0, 1.225)
+        model.add_set1(42, [100, 101, 102])
+        for nid, xyz in ((100, [0., 0., 0.]), (101, [3., 0., 0.]), (102, [0., 4., 0.])):
+            model.add_grid(nid, xyz)
+        spline1 = model.add_spline1(1, 111, 115, 122, 42)
+        spline2 = model.add_spline2(2, 111, 115, 122, 42, cid=0)
+        expected = [115, 116, 118, 119, 121, 122]
+        np.testing.assert_array_equal(spline1.aero_element_ids, np.arange(115, 123))
+        model.cross_reference()
+        np.testing.assert_array_equal(spline1.aero_element_ids, expected)
+        np.testing.assert_array_equal(spline2.aero_element_ids, expected)
+
     def test_spline2(self):
         """checks the SPLINE2 card"""
         log = SimpleLogger(level=LOG_LEVEL)
@@ -3188,6 +3216,10 @@ class TestAero(unittest.TestCase):
         gust2 = GUST.add_card(BDFCard(['GUST', sid, dload, wg, x0, V]), comment='gust load')
         gust2.validate()
         gust2.write_card()
+
+        # GUST has no large-field form: size=16 still writes small field
+        gust3 = model.add_gust(sid + 1, dload, 1.0 / 6000., x0, V=6000.)
+        assert gust3.write_card(size=16).startswith('GUST '), gust3.write_card(size=16)
         save_load_deck(model)
 
     def test_csschd(self):

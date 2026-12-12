@@ -13,6 +13,7 @@ from pyNastran.utils import PathLike
 #from pyNastran.bdf.mesh_utils.bdf_renumber import bdf_renumber
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
+    from pyNastran.bdf.cards.dmig import DMIG
 
 
 def remove_unused(bdf_filename: PathLike,
@@ -106,7 +107,8 @@ def remove_unused(bdf_filename: PathLike,
         'SPOINT', 'EPOINT', 'DESVAR',
         'ROTORG', 'ROTORD',
         'DAREA', 'DEQATN',
-        'DMIG', 'DMI', 'DMIJ', 'DMIK', 'DMIJI', 'DMIAX',
+        # DMIK/DMIJ/DMIJI rows/cols are aero box ids; DMI uses indices
+        'DMI', 'DMIJ', 'DMIK', 'DMIJI', 'DMIAX',
         'POINT', 'EPOINT',
         'DELAY', 'DPHASE',
         'CBARAO', 'AEPARM',
@@ -431,11 +433,16 @@ def remove_unused(bdf_filename: PathLike,
             for nolins in model.nolins.values():
                 for nolin in nolins:
                     nids_used.update(nolin.node_ids)
+        elif card_type == 'DMIG':
+            for name in ids:
+                dmig = model.dmig[name]
+                if name != 'UACCEL':  # DMIG,UACCEL (DMIG_UACCEL) has no GCi/GCj
+                    nids_used.update(_dmig_node_ids(dmig))
         elif card_type == 'MFLUID':
             for mfluids in model.mfluids.values():
                 for mfluid in mfluids:
                     cids_used.add(mfluid.Cid())
-        elif card_type == 'RCROSS':
+        elif card_type in {'RCROSS', 'RCROSSC'}:
             for rcrosses in model.rcrosses.values():
                 for rcross in rcrosses:
                     for rtype, idi in rcross.response_types_ids():
@@ -669,6 +676,9 @@ def remove_unused(bdf_filename: PathLike,
                     if conv.type != 'CONV':
                         continue
                     pconv_used.add(conv.pconid)
+        elif card_type == 'BCPROP':
+            for idi in ids:
+                pids_used.update(model.bcprop[idi].Pids)
         elif card_type == 'BLSEG':
             for idi in ids:
                 blseg = model.blseg[idi]
@@ -815,6 +825,21 @@ def remove_unused(bdf_filename: PathLike,
         remove_desvars=remove_desvars,
     )
     return model, out_dict
+
+
+def _dmig_node_ids(dmig: DMIG) -> set[int]:
+    """Gets the GRID/SPOINT/EPOINT ids used as rows/columns of a DMIG.
+
+    Notes
+    -----
+    DMIG rows/columns are g-set (or p-set) DOFs, so every Gi/Gj is a node id.
+    """
+    nids = set()
+    for gc in (dmig.GCi, dmig.GCj):
+        gc_array = np.asarray(gc)
+        if gc_array.size:
+            nids.update(gc_array.reshape(-1, 2)[:, 0].tolist())
+    return nids
 
 
 def _store_splines(model: BDF, card_type: str, ids: np.ndarray,

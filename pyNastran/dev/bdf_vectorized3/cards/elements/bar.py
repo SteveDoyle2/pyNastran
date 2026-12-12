@@ -17,7 +17,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank # , lax_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default # init_x_g0,
 from pyNastran.bdf.cards.properties.bars import (
-    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options)
+    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
 
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
@@ -170,7 +170,34 @@ def split_offt_vector(offt: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndar
     return offt_vector, offt_end_a, offt_end_b
 
 
-def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def get_bar_vector(elem, xyz1: np.ndarray,
+                   is_rotate_x: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the orientation vector v in the basic frame and the GA/GB CD frames
+
+    Parameters
+    ----------
+    elem : CBAR, CBEAM, CBUSH, CGAP
+        the element card (uses is_g0, is_x, g0, x, nodes)
+    xyz1 : (nelements, 3) np.ndarray
+        the basic location of end A
+    is_rotate_x : (nelements, ) bool np.ndarray; default=None -> all True
+        x is defined in the CD frame of GA (CBAR/CBEAM OFFT[0]='G');
+        False means x is already in the basic frame (OFFT[0]='B')
+
+    Returns
+    -------
+    v : (nelements, 3) np.ndarray
+        the orientation vector in the basic frame
+    cd : (nelements, 2) np.ndarray
+        the CD frames of GA/GB
+
+    Notes
+    -----
+    x is a direction, so it is only rotated (no origin offset) and the
+    cylindrical/spherical CD frame uses the local (r, theta, z/phi) axes
+    at GA (verified with NX Nastran 2412).
+    """
     # if self.g0:
     #     v = xyz[self.g0] - xyz[self.Ga()]
     # else:
@@ -203,6 +230,8 @@ def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if np.any(is_x):
         coords = elem.model.coord
         is_cd1 = (cd1 > 0) & is_x
+        if is_rotate_x is not None:
+            is_cd1 &= is_rotate_x
 
         v[is_x, :] = elem.x[is_x, :]
         if np.any(is_cd1):
@@ -213,9 +242,10 @@ def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             x_vector = elem.x[is_cd1, :]
             cd1i = cd1[is_cd1]
 
-            # vi = coords.transform_local_xyz_to_global_coords(x_vector, cd1i)  # old
-            # transform_node_to_global
-            vi = coords.transform_offset_xyz_to_global_xyz(x_vector, cd1i)
+            # x is a direction vector: rotate it, but don't add the origin
+            # (transform_offset_xyz_to_global_xyz adds the origin);
+            # cylindrical/spherical CD use the local axes at GA
+            vi = coords.transform_cd_vector_to_global(x_vector, cd1i, xyz1[is_cd1, :])
             v[is_cd1, :] = vi
 
             #v[is_cd1, :] = coords.transform_local_xyz_to_global(x_vector, cd1[is_cd1])
@@ -730,7 +760,8 @@ class CBAR(Element):
         return xyz1, xyz2
 
     def get_bar_vector(self, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        v, cd = get_bar_vector(self, xyz1)
+        offt_vector = split_offt_vector(self.offt)[0]
+        v, cd = get_bar_vector(self, xyz1, is_rotate_x=(offt_vector == 'G'))
         return v, cd
 
     def get_axes(self, xyz1: np.ndarray, xyz2: np.ndarray,
@@ -796,23 +827,7 @@ class CBAR(Element):
         # log.info(f'v0 =\n{v}')
         # log.info(f'cd =\n{cd}')
 
-        if np.any(is_rotate_v_g):
-            # end A
-            # global - cid != 0
-            icd1_v_vector = is_rotate_v_g & (cd1 != 0)
-            cd1_v_vector = cd1[icd1_v_vector]
-            eid_v_vector = self.element_id[icd1_v_vector]
-            if np.any(cd1_v_vector):
-                cd1_ref: COORD = coords.slice_card_by_id(cd1_v_vector, sort_ids=False)
-                v1v = v[icd1_v_vector, :]
-                v2 = cd1_ref.transform_xyz_to_global_assuming_rectangular(v1v)
-                v[icd1_v_vector, :] = v2
-                del v1v, v2
-            del icd1_v_vector, cd1_v_vector, eid_v_vector
-
-        # elif offt_vector == 'B':
-        #     # basic - cid = 0
-        #     pass
+        # v is rotated from the GA CD frame (OFFT[0]='G') in get_bar_vector
 
         if np.any(np.isnan(v.max(axis=1))):
             raise RuntimeError(f'v = {v}')
@@ -863,9 +878,9 @@ class CBAR(Element):
             icd1_vector = is_rotate_wa_g & (cd1 != 0)
             cd1_vector = cd1[icd1_vector]
             if np.any(icd1_vector):
-                cd1_ref = coords.slice_card_by_id(cd1_vector, sort_ids=False)
                 wai1 = wa[icd1_vector, :]
-                wai2 = cd1_ref.transform_xyz_to_global_assuming_rectangular(wai1)
+                wai2 = coords.transform_cd_vector_to_global(
+                    wai1, cd1_vector, xyz1[icd1_vector, :])
                 # print('eids.shape =', self.element_id.shape)
                 # print('len(cd1_vector) =', len(cd1_vector))
                 # print('icd1_vector.shape =', icd1_vector.shape)
@@ -900,9 +915,9 @@ class CBAR(Element):
             if np.any(icd2_vector):
                 # MasterModelTaxi
                 # wb = cd2_ref.transform_node_to_global_assuming_rectangular(wb)
-                cd2_ref = coords.slice_card_by_id(cd2_vector, sort_ids=False)
                 wbi1 = wb[icd2_vector, :]
-                wbi2 = cd2_ref.transform_xyz_to_global_assuming_rectangular(wbi1)
+                wbi2 = coords.transform_cd_vector_to_global(
+                    wbi1, cd2_vector, xyz2[icd2_vector, :])
                 wb[icd2_vector, :] = wbi2
             del cd2_vector, icd2_vector
         # elif offt_end_b == 'B':
@@ -1843,13 +1858,11 @@ class PBARL(Property):
             dim = self.dims[idim0:idim1].tolist()
             # from pyNastran.bdf.cards.properties.bars import A_I1_I2_I12
             area_inertia[i, :-1] = _bar_areaL('PBARL', beam_type, dim, self)
-
-        #A = area_inertia[:, 0]
-        i1 = area_inertia[:, 1]
-        i2 = area_inertia[:, 2]
-        #i12 = area_inertia[:, 3]
-        j = i1 + i2
-        area_inertia[:, -1] = j 
+            try:
+                # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
+                area_inertia[i, -1] = section_torsion_constant(beam_type, dim)
+            except NotImplementedError:
+                pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
         return area_inertia
 
     def e_g_nu(self) -> np.ndarray:

@@ -407,7 +407,7 @@ class CBUSH(Element):
         if np.any(icoord):
             coord_ids = self.coord_id[icoord]
             assert len(coord_ids) == icoord.sum()
-            coords = self.model.coord.slice_card_by_id(coord_ids)
+            coords = self.model.coord.slice_card_by_id(coord_ids, sort_ids=False)
             ihat = coords.i
             jhat = coords.j
             khat = coords.k

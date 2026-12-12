@@ -280,8 +280,8 @@ def read_write_op2_geom(model: BDF,
         unused_op2_geom = read_op2_geom(op2_filename, log=op2_geom_model.log, xref=False)
     else:
         frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_geom_model.log.warning('skipping op2 reader for %s' % call_frame[1][3])
+        caller_name = frame.f_back.f_code.co_name  # getouterframes reads source files: ~30 ms per call
+        op2_geom_model.log.warning('skipping op2 reader for %s' % caller_name)
     op2_geom_model.log = bkp_log
     os.remove(op2_filename)
 

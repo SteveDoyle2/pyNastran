@@ -41,7 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
         TABLEMs,  # TABLEM1, TABLEM2, TABLEM3, TABLEM4,
         TABDMP1,
         TF, DELAY,  # DPHASE,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST,
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST,
         # axisymmetric
         # RINGAX, AXIF, RINGFL, AXIC,  # removed
         CYJOIN, CYAX,
@@ -85,7 +85,7 @@ if TYPE_CHECKING:  # pragma: no cover
         DMNCON, GROUP,
         # contact
         BCPARA, BCBODY,
-        BSURF, BSURFS, BCONP, BLSEG, BFRIC,
+        BSURF, BSURFS, BCPROP, BCONP, BLSEG, BFRIC,
         BCRPARA,
         BCTPARM, BCTSET, BCTADD, BCTPARA,
         BGPARM, BGSET, BGADD,
@@ -345,11 +345,12 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'tstepnls': ['TSTEPNL'],
     'transfer_functions': ['TF'],
     'nolins': ['NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'],
-    'rcrosses': ['RCROSS'],
+    'rcrosses': ['RCROSS', 'RCROSSC'],
     'mfluids': ['MFLUID'],
     'elists': ['ELIST'],
     'delays': ['DELAY'],
-    'rotors': ['ROTORG', 'ROTORD'],
+    'rotors': ['ROTORD'],
+    'rotorgs': ['ROTORG'],
 
     'frequencies': ['FREQ', 'FREQ1', 'FREQ2', 'FREQ3', 'FREQ4', 'FREQ5'],
 
@@ -450,6 +451,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'bgsets': ['BGSET'],
     'bsurf': ['BSURF'],
     'bsurfs': ['BSURFS'],
+    'bcprop': ['BCPROP'],
     'bconp': ['BCONP'],
     'blseg': ['BLSEG'],
     'bfric': ['BFRIC'],
@@ -519,6 +521,11 @@ class BDFAttributes:
         self.is_zaero = False
 
     def set_as_zaero(self):
+        if not getattr(self, 'is_zaero', False):
+            # ZONA's own example decks break ZAERO's rules, so ZAERO starts in
+            # lax mode (checks warn instead of raise; see zaero_lax_call).
+            # Only on entry, so a later is_strict_card_parser=True sticks.
+            self.is_strict_card_parser = False
         self._nastran_format = 'zaero'
         self.is_nx = False
         self.is_msc = False
@@ -1034,8 +1041,8 @@ class BDFAttributes:
         self.transfer_functions: dict[int, list[TF]] = {}
         #: stores NOLIN1-4 (NONLINEAR=SID)
         self.nolins: dict[int, list[NOLIN1 | NOLIN2 | NOLIN3 | NOLIN4]] = {}
-        #: stores RCROSS (RCROSS=SID)
-        self.rcrosses: dict[int, list[RCROSS]] = {}
+        #: stores RCROSS and RCROSSC (RCROSS=SID)
+        self.rcrosses: dict[int, list[RCROSS | RCROSSC]] = {}
         #: stores MFLUID (MFLUID=SID)
         self.mfluids: dict[int, list[MFLUID]] = {}
         #: stores ELIST (used by MFLUID)
@@ -1043,8 +1050,10 @@ class BDFAttributes:
         #: stores DELAY
         self.delays: dict[int, DELAY] = {}
 
-        #: stores ROTORD, ROTORG
-        self.rotors: dict[int, ROTORD | ROTORG] = {}
+        #: stores ROTORD
+        self.rotors: dict[int, ROTORD] = {}
+        #: stores ROTORG (RSETID is a separate id space from the ROTORD SID)
+        self.rotorgs: dict[int, ROTORG] = {}
 
         self.acplnw: dict[int, ACPLNW] = {}
         self.amlreg: dict[int, AMLREG] = {}
@@ -1161,6 +1170,7 @@ class BDFAttributes:
         self.bctsets: dict[int, BCTSET] = {}
         self.bsurf: dict[int, BSURF] = {}
         self.bsurfs: dict[int, BSURFS] = {}
+        self.bcprop: dict[int, BCPROP] = {}
         self.bconp: dict[int, BCONP] = {}
         self.blseg: dict[int, BLSEG] = {}
         self.bfric: dict[int, BFRIC] = {}

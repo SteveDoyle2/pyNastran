@@ -32,6 +32,7 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 #from pyNastran.utils import object_attributes
 from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8, print_float_8
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru
+from pyNastran.bdf.bdf_interface.bdf_card import BDFCard  # runtime: MONDSP1.add_card builds one
 from pyNastran.bdf.bdf_interface.assign_type import (
     fields, integer, integer_or_blank, double, double_or_blank, string,
     string_or_blank, integer_or_string, integer_string_or_blank,
@@ -47,7 +48,6 @@ from pyNastran.bdf.cards.aero.utils import (
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import BDF
-    from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     from pyNastran.bdf.cards.nodes import GRID
     from pyNastran.bdf.cards.bdf_sets import SET1
     from pyNastran.bdf.cards.optimization_nx import GROUP
@@ -5973,6 +5973,48 @@ class PAERO5(BaseCard):
     #            J1, J2, J3, J4, J5)
 
 
+def spline_box_ids(spline: SPLINE1 | SPLINE2) -> np.ndarray:
+    """
+    Gets the aero boxes interpolated by a SPLINE1/SPLINE2.
+
+    BOX1 and BOX2 are opposite corners of a chordwise x spanwise rectangle
+    of the CAERO1 box array, not an id range (QRG SPLINE1 remark 3: on a
+    3-box chord, BOX1=115 and BOX2=122 skip boxes 117 and 120). NX 2412
+    leaves the boxes outside the rectangle unsplined (verified on the BWB
+    with the SOL 144 GPGK matrix).
+
+    Parameters
+    ----------
+    spline : SPLINE1 | SPLINE2
+        the spline card
+
+    Returns
+    -------
+    box_ids : (nbox,) int ndarray
+        the sorted box ids
+
+    Notes
+    -----
+    Falls back to the id range ``box1..box2`` when the spline is not
+    cross-referenced, the CAERO is not a CAERO1 (e.g., a CAERO2 body, where
+    the boxes are a single strip), or BOX1/BOX2 are not boxes of the CAERO1.
+    """
+    box_range = np.arange(spline.box1, spline.box2 + 1)
+    caero = spline.caero_ref
+    if caero is None or caero.type != 'CAERO1':
+        return box_range
+    nchord, nspan = caero.shape
+    grid = caero.eid + np.arange(nchord * nspan).reshape(nspan, nchord)
+    ibox1 = np.argwhere(grid == spline.box1)
+    ibox2 = np.argwhere(grid == spline.box2)
+    if len(ibox1) == 0 or len(ibox2) == 0:
+        return box_range
+    (ispan1, ichord1), (ispan2, ichord2) = ibox1[0], ibox2[0]
+    ispan1, ispan2 = sorted([ispan1, ispan2])
+    ichord1, ichord2 = sorted([ichord1, ichord2])
+    return np.sort(grid[ispan1:ispan2 + 1, ichord1:ichord2 + 1].ravel())
+
+
 class Spline(BaseCard):
     def __init__(self):
         BaseCard.__init__(self)
@@ -6137,7 +6179,8 @@ class SPLINE1(Spline):
 
     @property
     def aero_element_ids(self) -> np.ndarray:
-        return np.arange(self.box1, self.box2 + 1)
+        """the interpolated boxes (see ``spline_box_ids``)"""
+        return spline_box_ids(self)
 
     def CAero(self) -> int:
         return caero_id(self.caero_ref, self.caero)
@@ -6548,7 +6591,8 @@ class SPLINE2(Spline):
 
     @property
     def aero_element_ids(self) -> np.ndarray:
-        return np.arange(self.box1, self.box2 + 1)
+        """the interpolated boxes (see ``spline_box_ids``)"""
+        return spline_box_ids(self)
 
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)

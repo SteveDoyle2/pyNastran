@@ -349,13 +349,18 @@ class Fluent:
         assert tri_nodes.shape[1] == 3, tri_nodes.shape
         assert quad_nodes.shape[1] == 4, quad_nodes.shape
 
-        utri_nodes = np.unique(tri_nodes.ravel())
-        uquad_nodes = np.unique(quad_nodes.ravel())
-        assert len(np.setdiff1d(uquad_nodes, self.node_id)) == 0
-        assert len(np.setdiff1d(utri_nodes, self.node_id)) == 0
+        # every element node must be in node_id (sorted); checked from the
+        # searchsorted index (np.unique/setdiff1d on ~1e6 nodes cost ~2 s/call)
+        nnode = len(self.node_id)
+
+        def _check_nodes(nodes: np.ndarray, inode: np.ndarray, name: str) -> None:
+            ok = inode < nnode
+            ok[ok] = self.node_id[inode[ok]] == nodes[ok]
+            assert ok.all(), f'{name} nodes not in node_id: {np.unique(nodes[~ok])[:20]}'
 
         if len(tri_nodes):
             itri = np.searchsorted(self.node_id, tri_nodes)
+            _check_nodes(tri_nodes, itri, 'tri')
             tri_xyz1 = self.xyz[itri[:, 0]]
             tri_xyz2 = self.xyz[itri[:, 1]]
             tri_xyz3 = self.xyz[itri[:, 2]]
@@ -373,6 +378,7 @@ class Fluent:
 
         if len(quad_nodes):
             iquad = np.searchsorted(self.node_id, quad_nodes)
+            _check_nodes(quad_nodes, iquad, 'quad')
             xyz1 = self.xyz[iquad[:, 0]]
             xyz2 = self.xyz[iquad[:, 1]]
             xyz3 = self.xyz[iquad[:, 2]]

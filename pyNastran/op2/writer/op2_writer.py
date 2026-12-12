@@ -9,7 +9,7 @@ from cpylog import get_logger, SimpleLogger
 
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
-from pyNastran.op2.op2_interface.write_utils import _write_markers
+from pyNastran.op2.op2_interface.write_utils import TrashWriter, _write_markers
 #from pyNastran.op2.errors import FatalError
 from .case_writer import write_casecc
 from .geom1_writer import write_geom1
@@ -22,6 +22,7 @@ from .edt_writer import write_edt
 from .edom_writer import write_edom
 from .dynamic_writer import write_dynamic
 from .dit_writer import write_dit
+from .trim_writer import write_trim_tables
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -29,17 +30,6 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
-
-
-class TrashWriter:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def write(self, data):
-        pass
-
-    def close(self):
-        pass
 
 
 def apply_default_keys(op2_flags: dict[str, dict[str, bool]],
@@ -214,6 +204,9 @@ def _set_skips(model: OP2Writer,
         all_tables = {
             'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'EDT', 'EDOM', 'DIT', 'DYNAMIC',
             'params', 'grid_point_weight',
+            'aero_pressure', 'aero_force', 'trim_variables',
+            'control_surface_position_hinge_moment', 'trim_derivatives',
+            'hinge_moment_derivatives',
             'eigenvalues', 'eigenvalues_fluid',
 
             'displacements', 'mpc_forces', 'spc_forces', 'load_vectors',
@@ -285,8 +278,17 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # nastran puts the tables in order of the Case Control deck,
     # but we're lazy so we just hardcode the order
 
+    # NX writes the SOL 144 aero tables after OGPWG and before OUGV1
+    naero = 0
+    aero_table_names = []
+    if hasattr(obj, 'op2_results'):
+        naero, aero_table_names = write_trim_tables(
+            op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian)
+
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips)
+    case_count += naero
+    table_names = aero_table_names + table_names
     return case_count, table_names
 
 def write_geom(skips: set[str],
@@ -428,7 +430,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     subcases_set = set([])
     res_categories2 = defaultdict(list)
     for table_type in obj.get_table_types():
-        if table_type in skip_results or table_type in skips or table_type.startswith('responses.'):
+        if table_type in skip_results or table_type in skips or table_type.startswith(('responses.', 'trim.')):  # trim: write_trim_tables
             continue
 
         res_dict = obj.get_result(table_type)

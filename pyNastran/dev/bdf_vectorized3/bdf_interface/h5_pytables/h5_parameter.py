@@ -202,7 +202,6 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
                 if valuei == 0:
                     continue
                 subcases[sid].add_integer_type(key, valuei)
-            log.debug(f'basic int {key}: {data}')
 
         for key, mapped_name in integer_map.items():
             # if key not in subcase_data.dtype.names:
@@ -212,7 +211,6 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
                 if valuei == 0:
                     continue
                 subcases[sid].add_integer_type(mapped_name, valuei)
-            log.debug(f'int {key} -> {mapped_name}: {data}')
 
         for key in strings:
             # if key not in subcase_data.dtype.names:
@@ -223,7 +221,6 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
                 if svalue == '':
                     continue
                 subcases[sid].add_string_type(key, svalue)
-            log.debug(f'str {key}: {data}')
 
         for key, (kset, kmedia, kfmt) in kvo3.items():
             # if kset not in subcase_data.dtype.names:

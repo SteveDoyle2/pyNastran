@@ -188,6 +188,11 @@ def write_tstepnl(model: BDF, name: str, tstepnl_ids, nmaterials,
         #min_iter = 0 if tstep.min_iter == None else tstep.min_iter
         mstep = 0 if tstep.mstep is None else tstep.mstep
 
+        # blank RB/MAXR are None in the BDF; use the NX 2412 defaults
+        # (MSC 2005: rb=0.6, max_r=32.)
+        rb = 0.75 if tstep.rb is None else tstep.rb
+        max_r = 16. if tstep.max_r is None else tstep.max_r
+
         kdamp = 0
         kupdate = 0
         kustep = 0
@@ -198,7 +203,7 @@ def write_tstepnl(model: BDF, name: str, tstepnl_ids, nmaterials,
                 tstep.eps_u, tstep.eps_p, tstep.eps_w,
                 tstep.max_div, tstep.max_qn, tstep.max_ls,
                 tstep.fstress, tstep.max_bisect,
-                tstep.adjust, mstep, tstep.rb, tstep.max_r,
+                tstep.adjust, mstep, rb, max_r,
                 tstep.utol, tstep.rtol_b,
                 # nx 2019
                 kdamp, kupdate, kustep,
@@ -258,10 +263,16 @@ def write_nlparm(model: OP2Geom, name: str,
         conv_int = CONV_NLPARM_MAP[nlparm.conv]
         kmethod_int = KMETHOD_NLPARM_MAP[nlparm.kmethod]
         int_out_int = INT_OUT_NLPARM_MAP[nlparm.int_out]
+
+        # blank tolerances are None in the BDF; use the NX 2412 defaults
+        # (MSC uses 0.01 for all 3)
+        eps_u = 1e-3 if nlparm.eps_u is None else nlparm.eps_u
+        eps_p = 1e-3 if nlparm.eps_p is None else nlparm.eps_p
+        eps_w = 1e-7 if nlparm.eps_w is None else nlparm.eps_w
         data = [nlparm_id, ninc, nlparm.dt, kmethod_int, nlparm.kstep,
                 nlparm.max_iter, conv_int, int_out_int,
-                nlparm.eps_u, nlparm.eps_p,
-                nlparm.eps_w, nlparm.max_div, nlparm.max_qn, nlparm.max_ls,
+                eps_u, eps_p,
+                eps_w, nlparm.max_div, nlparm.max_qn, nlparm.max_ls,
                 nlparm.fstress, nlparm.ls_tol, nlparm.max_bisect, nlparm.max_r,
                 nlparm.rtol_b]
         assert None not in data, data

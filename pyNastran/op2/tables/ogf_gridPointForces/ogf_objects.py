@@ -1,7 +1,6 @@
 from __future__ import annotations
 import io
 import sys
-import inspect
 import warnings
 from itertools import count
 from copy import deepcopy
@@ -15,6 +14,7 @@ from cpylog import SimpleLogger
 from pyNastran.op2.result_objects.op2_objects import (
     BaseElement, get_times_dtype, combination_inplace)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.f06.f06_formatting import (
     write_floats_13e, write_floats_13e_long,
     _eigenvalue_header, write_imag_floats_13e)
@@ -116,9 +116,7 @@ class GridPointForces(BaseElement):
         return obj
 
     def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime):
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -1673,9 +1671,7 @@ class RealGridPointForcesArray(GridPointForces):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date, subtable_name_default=b'OGPFB1  ',
@@ -2348,11 +2344,8 @@ class ComplexGridPointForcesArray(GridPointForces):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         from struct import Struct, pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -2638,12 +2631,14 @@ def _check_element_names(element_names: np.ndarray) -> None:
         'BUSH    ', 'BUSH1D  ',  # 'BUSH2D  ',
         'GAP     ',
         'ELAS1   ', 'ELAS2   ', 'ELAS3   ', 'ELAS4   ',
+        'DAMP1   ', 'DAMP2   ', 'DAMP3   ', 'DAMP4   ', 'VISC    ',  # NX 2412 SOL 112 dampers
         #-------
         'BAR     ', 'BEAM    ', 'BEND    ', 'BEAM3   ',
         #-------
         'SHEAR   ',
         'TRIA3   ', 'TRIA6   ', 'TRIAR   ',
         'QUAD4   ', 'QUAD8   ', 'QUADR   ', # 'QUAD    ',
+        'CQUAD8N ', 'CTRIA6N ',  # NX 2412 GPFORCE names for CQUAD8/CTRIA6
         'TRIAX6  ',
         # -----------------------------------
         # fd-elements (Hyperelastic

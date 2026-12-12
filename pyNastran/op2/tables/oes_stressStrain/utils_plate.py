@@ -1344,7 +1344,7 @@ def cquad4_random_vm_57(op2: OP2,
             eid_device, op2.nonlinear_factor, op2.sort_method)
         #print(eid, cen)
         add_sort_x(dt, eid, cen,
-                   fd1, ox2, oy2, txy2, vm1,
+                   fd1, ox1, oy1, txy1, vm1,
                    fd2, ox2, oy2, txy2, vm2)
         ni += ntotal1
         #print(eid, grid1,
@@ -1361,7 +1361,7 @@ def cquad4_random_vm_57(op2: OP2,
                   #fd1, ox1, oy1, txy1, vm1,
                   #fd2, ox2, oy2, txy2, vm2)
             add_sort_x(dt, eid, grid,
-                       fd1, ox2, oy2, txy2, vm1,
+                       fd1, ox1, oy1, txy1, vm1,
                        fd2, ox2, oy2, txy2, vm2)
         assert ni == ntotal, f'ni={ni}'
         n += ntotal

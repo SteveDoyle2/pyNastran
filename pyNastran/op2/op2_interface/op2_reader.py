@@ -4355,6 +4355,31 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     return
 
 
+def _init_data_code(op2_reader: OP2Reader) -> None:
+    """Resets ``op2.data_code`` before a hand-parsed table 3 header.
+
+    Notes
+    -----
+    ``_read_subtable_3_4`` does this for the standard result tables. The aero
+    readers (OAEROP, OAEROTV, OAERCSHM, OAEROHMD) parse their own table 3 and
+    used to rely on a ``data_code`` left over from an earlier result table
+    (e.g., OGPWG from PARAM,GRDPNT).  In an NX SOL 144 run without one, the aero
+    tables are the first result tables, so ``parse_approach_code`` raised
+    ``AttributeError: 'OP2' object has no attribute 'data_code'``.
+    ``is_table_1`` (used by ``_parse_sort_code``) had the same problem
+    (``AttributeError: ... 'is_table_1'``); the aero tables are SORT1.
+    """
+    op2 = op2_reader.op2
+    op2.is_table_1 = True
+    op2.is_table_2 = False
+    op2.data_code = {
+        '_encoding': op2_reader._encoding,
+        'load_as_h5': op2_reader.load_as_h5,
+        'h5_file': op2_reader.h5_file,
+        'size': op2_reader.size,
+    }
+
+
 def _skip_table(op2_reader: OP2Reader, itable: int) -> None:
     while 1:
         op2_reader.read_3_markers([itable, 1, 0])
@@ -4504,6 +4529,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             assert tcode == 103, tcode
             assert numwide == 5, numwide
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
             # log.info(
@@ -4512,9 +4538,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             #     f'symxy={symxy} symxz={symxz} cref={cref} bref={bref} sref={sref} '
             #     f'out={outi}')
 
-            # nastran lies about what the values are
-            symxy = 0
-            symxz = 0
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
 
             assert isinstance(cref, float), cref
             assert isinstance(bref, float), bref
@@ -4560,6 +4584,8 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             data = op2_reader._read_record(debug=False)  # table 4
             idata = 0
             trim_values_list = []
+            trim_type_int_list = []
+            trim_status_int_list = []
             name_trimtype_trimstatus_units_list = []
             while idata*4 < len(data):
                 datai = data[idata*4:(idata+5)*4]
@@ -4582,6 +4608,8 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
 
                 name_trimtype_trimstatus_units_list.append((name, trim_type, trim_status, units))
                 trim_values_list.append(value)
+                trim_type_int_list.append(trim_type_int)
+                trim_status_int_list.append(trim_status_int)
                 # print(f'name={name!r} trim_type_int={trim_type_int} trim_status_int={trim_status_int} value={value}')
                 # (b'INTERCPT', 1, 3, 1.0)
                 # (b'ANGLEA  ', 1, 1, 0.104)
@@ -4622,7 +4650,10 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
                 ids=ids,
                 subcase=subcase_id, title=title,
                 subtitle=subtitle, label=label,
-                symxy=symxy, symxz=symxz)
+                symxy=symxy, symxz=symxz,
+                configuration=aerosg2d.decode('latin1').rstrip(),
+                trim_type_int=np.array(trim_type_int_list, dtype='int32'),
+                trim_status_int=np.array(trim_status_int_list, dtype='int32'))
             trim_vars.print_f06()
             assert subcase_key not in trim.variables, subcase_key
             # log.debug(f'trim.variables: {subcase_key}')
@@ -4715,17 +4746,15 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             # 15 AREA RS Reference area
             # 16 UNDEF(39)     None
             #(60, 2002, 4, 1, 10, 1039199643, 1067257355, 0, 1, 4, 1)
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title_bytes, subtitle_bytes, subcase_bytes) = out
 
             op2._results._found_result(result_name)
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}\n'
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}\n'
                       f'  cbs_ref=[{cref:g},{bref:g},{sref:g}]')
-            if zero != 0:
-                log.error(f'Expected zero; got {zero}')
-            # assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
                 log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
 
@@ -4778,7 +4807,8 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
                 mach, q, cref, bref, sref,
                 nodes, force, force_labels,
                 title=title, subtitle=subtitle, label=label,
-                symxy=0, symxz=0)
+                symxy=symxy, symxz=symxz,
+                configuration=aerosg2d.decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             op2.op2_results.trim.aero_force[subcase_key] = aforce
@@ -4858,19 +4888,18 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             # 3  METHOD      I Method flag; 1=K, 2=KE, 3=PK, 4=PKNL
             # 4  SUBCASE     I Subcase identification number
             # (60, 2002, 4, 1, 10, 1039199643, 1067257355, 0, 1, 4, 1)
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title_bytes, subtitle_bytes, subcase_bytes) = out
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}\n'
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}\n'
                       f'  cbs_ref=[{cref:g},{bref:g},{sref:g}]')
 
-            if zero != 0:
-                log.error(f'Expected zero; got {zero}')
-            # assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
                 log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
 
@@ -4929,9 +4958,11 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             apress = AeroPressure(
                 subcase_id,
                 mach, q, cref, bref, sref,
-                nodes, elements, cp, pressure,  # labels,
+                nodes, elements, cp, pressure,
                 title=title, subtitle=subtitle, label=label,
-                symxy=0, symxz=0)
+                symxy=symxy, symxz=symxz,
+                box_labels=labels,
+                configuration=aerosg2d.decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             # log.debug(f'trim.aero_pressure: {subcase_key}')
@@ -5141,7 +5172,8 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
             trim_derivatives = TrimDerivatives(
                 mach, q, chord, span, sref,
                 names_array, derivatives_array,
-                subcase=subcase_id, title=title, subtitle=subtitle, label=label)
+                subcase=subcase_id, title=title, subtitle=subtitle, label=label,
+                symxy=symxy, configuration=aerosg2d.decode('latin1').rstrip())
             trim = op2.op2_results.trim
             assert subcase_key not in trim.derivatives, subcase_key
             trim.derivatives[subcase_key] = trim_derivatives
@@ -5228,18 +5260,20 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             #10 NUMWDE      I Number of words per entry in DATA record, set to 4
             #11 MODENUM     I Mode number – METHOD = KE, PK, or PKNL
             # 12 UNDEF(39)    None
+            # words 11/12 are AEROS SYMXY/SYMXZ (SYMXY: -1=symmetric)
             (acode, tcode, method_int, subcase_id,
-             point_device, mach, q, aerosg2d, numwide, zero, coord,
+             point_device, mach, q, aerosg2d, numwide, symxy, symxz,
              cref, bref, sref, *outi,
              title, subtitle, subcase) = out
 
+            _init_data_code(op2_reader)
             op2.subtable_name = ''
             op2.parse_approach_code(data)
 
             assert isinstance(cref, float), cref
             assert isinstance(bref, float), bref
             assert isinstance(sref, float), sref
-            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} coord={coord}')
+            log.debug(f'mach={mach:g} q={q:g} aerosg2d={aerosg2d!r} symxy={symxy} symxz={symxz}')
             log.debug(f'  cbs_ref=[{cref:.3f},{bref:.3f},{sref:.3f}]')
             #assert zero == 0, zero
             if max(outi) != 0 or min(outi) != 0:
@@ -5324,7 +5358,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
                 mach, q, cref, bref, sref,
                 names, trim_values, data_array,
                 subcase=subcase_id, title=title,
-                subtitle=subtitle, label=label)
+                subtitle=subtitle, label=label,
+                symxy=symxy, symxz=symxz,
+                configuration=aerosg2d.decode('latin1').rstrip())
             #log.info(f'adding control_surface_position_hinge_moment subcase_key={subcase_key}')
             assert subcase_key not in trim.control_surface_position_hinge_moment, subcase_key
             trim.control_surface_position_hinge_moment[subcase_key] = trim_control_surface_position_hinge_moment
@@ -5421,30 +5457,32 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         # op2.show_data(data[:-nzero*4-128*3])
 
         # op2.show_data(data[4*10:-nzero*4-128*3])
+        # The QRG layout is wrong. NX writes: 11 SYMXY, 12 AEROS REFC (int),
+        # 13-14 CNTLSURF, 15 CREFC flag, 16 CREFS flag; e.g., (0, 131, 'TFLAP', 1, 1)
+        # Words 15/16 are not CREFC/CREFS (as int or float).  NX 2412 writes
+        # 1 if 1 <= AESURF CREFC (CREFS) < 2, else 0 (2.0 -> 0, 12.7 -> 0,
+        # 1.5 -> 1, 0.5 -> 0; blank = 1.0 -> 1).  The f06 has the real values.
         (acode, tcode, method_int, subcase_id,
-         point_device, mach, q, aerosg2d_bytes, numwide, symxy, symxz,
-         cs_name_bytes, one_a, one_b, *outi,
+         point_device, mach, q, aerosg2d_bytes, numwide, symxy, aeros_chord,
+         cs_name_bytes, crefc, crefs, *outi,
          title, subtitle, subcase) = out
         cs_name = cs_name_bytes.decode('latin1').rstrip()
         aerosg2d = aerosg2d_bytes.decode('latin1').rstrip()
         # log.info(f'acode={acode} tcode={tcode}; method={method_int} subcase={subcase_id} point_device={point_device} '
         #          f'mach={mach} q={q} aerosg2d={aerosg2d!r} numwide={numwide} '
-        #          f'symxy={symxy} symxz={symxz} cs_name={cs_name!r} one_a={one_a} one_b={one_b} '
+        #          f'symxy={symxy} aeros_chord={aeros_chord} cs_name={cs_name!r} crefc={crefc} crefs={crefs} '
         #          f'out={outi}')
         # print(f'cs_name = {cs_name_bytes}')
 
+        _init_data_code(op2_reader)
         op2.subtable_name = ''
         op2.parse_approach_code(data)
 
         #op2.show_data(data[14*4:15*4])
-        log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; symxz={symxz}')
+        log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; aeros_chord={aeros_chord}')
         #log.debug(f'  name=[{name}]')
 
-        allowed = [
-            (1, 1),
-            (1, 0),
-        ]
-        assert (one_a, one_b) in allowed, f'Allowed={allowed}; actual=({one_a:d} ,{one_b:d})'
+        assert crefc in (0, 1) and crefs in (0, 1), f'expected 0/1 flags; actual=({crefc:d}, {crefs:d})'
 
         if max(outi) != 0 or min(outi) != 0:
             log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
@@ -5498,16 +5536,16 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
                 idata += numwide
 
             nnames = len(names_list)
-            names = np.array(names_list, dtype='U8')
+            names = np.array(names_list)  # not U8; INTERCEPT is 9 characters
             values = np.array(values_list)
             assert values.shape == (nnames, 5), (nnames, values.shape)
-            chord = 0.
-            span = 0.
-            sref = 0.
+            span = 0
             derivs = HingeMomentDerivatives(
-                mach, q, chord, span, sref,
+                mach, q, crefc, span, crefs,
                 cs_name, names, values, subcase=subcase_id,
-                title=title, subtitle=subtitle, label=label)
+                title=title, subtitle=subtitle, label=label,
+                symxy=symxy, aeros_chord=aeros_chord,
+                configuration=aerosg2d)
 
             # print(cs_name, names)
             # print(f'subcase_key = {subcase_key}')

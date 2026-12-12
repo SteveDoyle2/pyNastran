@@ -204,8 +204,9 @@ class LOAD(LoadCombination):
                 if debug:
                     msg = 'Couldnt find load_id=%i, which is required by %s=%s' % (
                         load_id, self.type, self.sid)
-                    print(msg)
-                continue
+                    model.log.warning(msg)
+                # keep the slot so the scale factors stay with their loads
+                load_id2 = []
             load_ids2.append(load_id2)
         self.load_ids_ref = load_ids2
 

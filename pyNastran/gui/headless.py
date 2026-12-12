@@ -1,0 +1,1387 @@
+"""
+Headless (no window) screenshots of models using the pyNastran GUI.
+
+The real :class:`pyNastran.gui.main_window.MainWindow` (which includes
+``NastranIO`` and every other format) is built on Qt's ``offscreen``
+platform, so geometry/results are loaded with exactly the same code as
+the interactive GUI.
+
+Example
+-------
+>>> from pyNastran.gui.headless import take_screenshots
+>>> take_screenshots('bwb_saero.bdf', 'bwb.png', views=['iso', '+z'])
+['bwb_iso.png', 'bwb_+z.png']
+
+Load once, then make as many pictures as you want without rebuilding
+the GUI or reloading the model:
+
+>>> from pyNastran.gui.headless import create_headless_gui, load_model, save_views
+>>> gui = create_headless_gui()
+>>> load_model(gui, 'bwb_saero.bdf', 'bwb_saero.op2')
+>>> save_views(gui, 'geom.png', views=['iso', '+z'])
+>>> save_views(gui, 'disp.png', icase=12, show_min_max=True, opacity={'caero': 0.3})
+
+Command line::
+
+    python -m pyNastran.gui.headless bwb_saero.bdf -o bwb.png --view=iso,+z,-y
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --list_cases
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --min_max
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case "Displacement T_XYZ; Subcase 1" --scale 50 --min 0 --max 2 --above_color 1 0 1
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 78 --highlight_nodes 10:20 --highlight_elements 100:110
+    python -m pyNastran.gui.headless bwb_saero.bdf --opacity 0.3 --opacity caero=0.5
+    python -m pyNastran.gui.headless bwb_saero.bdf --group skin=1:5000 --group_pid spar=10,11
+    python -m pyNastran.gui.headless bwb_saero.bdf --groups_by_property
+    python -m pyNastran.gui.headless model.h5 -f nastran     # pyNastran BDF h5 (not MSC h5)
+
+"""
+from __future__ import annotations
+import os
+import sys
+import argparse
+from typing import Any, Optional, TYPE_CHECKING
+
+import numpy as np
+from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.vtkCommonCore import vtkPoints, vtkIdTypeArray
+from vtkmodules.vtkCommonDataModel import (
+    vtkPolyData, vtkCellArray, vtkSelection, vtkSelectionNode)
+from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
+from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkDataSetMapper, vtkProp
+
+from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
+from pyNastran.gui.arg_handling import determine_format, get_inputs
+from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
+from pyNastran.gui.utils.colormaps import colormap_keys
+
+if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.gui.main_window import MainWindow
+
+# camera position (looking at the origin), view up
+# the GUI convention is +x aft, +y right wing, +z up
+VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
+    '+x': ((1., 0., 0.), (0., 0., 1.)),
+    '-x': ((-1., 0., 0.), (0., 0., 1.)),
+    '+y': ((0., 1., 0.), (0., 0., 1.)),
+    '-y': ((0., -1., 0.), (0., 0., 1.)),
+    '+z': ((0., 0., 1.), (0., 1., 0.)),
+    '-z': ((0., 0., -1.), (0., -1., 0.)),
+    # front-left-above
+    'iso': ((-1., -1., 1.), (0., 0., 1.)),
+    # aft-right-above
+    'iso2': ((1., 1., 1.), (0., 0., 1.)),
+}
+
+
+def create_headless_gui(width: int=1600, height: int=1000,
+                        load_all_results: bool=True) -> MainWindow:
+    """
+    Creates a hidden pyNastran GUI that renders offscreen.
+
+    Parameters
+    ----------
+    width / height : int
+        the render window size in pixels
+    load_all_results : bool; default=True
+        True : load every Nastran result type in the results file
+        False : use the user's saved GUI settings (Preferences -> Nastran),
+                which can turn off stress, strain, force, SPC force, ...
+
+    Returns
+    -------
+    gui : MainWindow
+        the (never shown) GUI
+
+    Notes
+    -----
+    - ``QT_QPA_PLATFORM`` must be set before the ``QApplication`` is created,
+      so if one already exists (e.g., you're inside the GUI), it is reused
+      as-is.
+    - On Windows, ``QVTKRenderWindowInteractor`` switches VTK to offscreen
+      rendering when the Qt platform is ``offscreen``.
+    - The window is never closed, so the user's GUI settings are loaded
+      (colors, etc.), but never saved.
+    - The saved settings include which Nastran result types are loaded, so
+      a results file can silently show only displacements (e.g., stress was
+      turned off in the interactive GUI).  ``load_all_results=True`` turns
+      them all back on for this GUI only.
+
+    """
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    # function-level imports: pyNastran.gui.matplotlib_backend reads
+    # QT_QPA_PLATFORM at import time, so it must be set first
+    from qtpy.QtWidgets import QApplication
+    from pyNastran.gui.main_window import MainWindow
+
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication(sys.argv[:1])
+
+    inputs = get_inputs(argv=[])
+    inputs['is_gui'] = False
+    gui = MainWindow(inputs)
+    if load_all_results:
+        _turn_on_nastran_results(gui.settings.nastran_settings)
+    gui.render_window.SetSize(width, height)
+    # holds a reference, so the QApplication isn't garbage collected
+    gui._headless_app = app
+    return gui
+
+
+def _turn_on_nastran_results(nastran_settings: Any) -> None:
+    """
+    Loads every Nastran result type (displacement ... strain energy).
+
+    Notes
+    -----
+    The result flags are the ``NASTRAN_BOOL_KEYS`` from 'nastran_displacement'
+    on (the earlier ones are geometry options); the loader reads the short
+    names (e.g., ``nastran_settings.stress``).  They already exist, so no
+    attributes are created.
+    """
+    istart = NASTRAN_BOOL_KEYS.index('nastran_displacement')
+    for key in NASTRAN_BOOL_KEYS[istart:]:
+        name = key.split('_', 1)[1]  # nastran_stress -> stress
+        assert hasattr(nastran_settings, name), name
+        setattr(nastran_settings, name, True)
+
+
+def get_case_titles(gui: MainWindow) -> dict[int, str]:
+    """gets {icase: 'legend title (annotation)'} for the loaded results"""
+    titles = {}
+    for icase, (obj, (i, resname)) in sorted(gui.result_cases.items()):
+        title = obj.get_legend_title(i, resname)
+        try:
+            annotation = obj.get_annotation(i, resname)
+        except (AttributeError, NotImplementedError, KeyError, IndexError):
+            # some result types don't support annotations
+            annotation = ''
+        titles[icase] = f'{title}; {annotation}' if annotation and annotation != title else str(title)
+    return titles
+
+
+def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
+    """
+    Gets metadata for each result case.
+
+    Returns
+    -------
+    info : dict[int, dict]
+        {icase: {title, path, subcase_id, subtitle, label, location, vector_size,
+        is_displacement, is_vector}}
+        - path : the results-sidebar path, e.g.
+          'Subcase 1 / Static / Stress / Composite Plate Stress / Max Principal';
+          it tells stress from strain when the titles are the same
+        - location : 'node', 'centroid', or None (e.g., normals)
+        - is_displacement : a nodal vector that deflects the model
+          (usable as ``icase_disp``)
+        - is_vector : a 3-component result that can be drawn as arrows
+          (usable as ``icase_vector``)
+    """
+    info = {}
+    paths = _get_case_paths(gui)
+    for icase, title in get_case_titles(gui).items():
+        obj, (i, resname) = gui.result_cases[icase]
+        vector_size = int(obj.get_vector_size(i, resname))
+        location = obj.get_location(i, resname)
+        is_vector = vector_size == 3 and location in {'node', 'centroid'}
+        is_displacement = is_vector and location == 'node' and bool(obj.deflects(i, resname))
+        subtitle, label = gui.get_subtitle_label(obj.subcase_id)
+        info[icase] = {
+            'title': title,
+            'path': paths.get(icase, ''),
+            'subcase_id': int(obj.subcase_id),
+            'subtitle': subtitle,
+            'label': label,
+            'location': location,
+            'vector_size': vector_size,
+            'is_displacement': is_displacement,
+            'is_vector': is_vector,
+        }
+    return info
+
+
+def _get_case_paths(gui: MainWindow) -> dict[int, str]:
+    """
+    {icase: 'Subcase 1 / Static / Stress / ...'} from the results sidebar tree
+
+    Notes
+    -----
+    The '<file>-Results' root is dropped; geometry cases start with 'Geometry'.
+    """
+    paths: dict[int, str] = {}
+
+    def walk(items: list, prefix: list[str]) -> None:
+        for name, icase, children in items:
+            names = prefix if str(name).endswith('-Results') else prefix + [str(name)]
+            if icase is not None:
+                paths[icase] = ' / '.join(names)
+            if children:
+                walk(children, names)
+    walk(gui.get_form(), [])
+    return paths
+
+
+def find_case(gui: MainWindow, case: int | str) -> int:
+    """
+    Gets the icase of a result case from its number or text.
+
+    Parameters
+    ----------
+    case : int or str
+        int : the icase (checked)
+        str : ';' separated, case-insensitive pieces that must all appear in
+              '<title>; <path>; <subtitle>; <label>' (e.g., 'von Mises; Subcase 2',
+              'Strain / Composite; Max Principal'); an exact title match wins;
+              'Subcase N' matches subcase N exactly
+
+    Returns
+    -------
+    icase : int
+        the result case
+
+    Notes
+    -----
+    Raises ValueError (listing the candidates) when nothing or more than one
+    case matches, so a picture never silently shows the wrong result.
+    """
+    if isinstance(case, (int, np.integer)):
+        icase = int(case)
+        if icase not in gui.result_cases:
+            raise ValueError(f'icase={icase} not in {sorted(gui.result_cases)}')
+        return icase
+    if not isinstance(case, str):
+        raise TypeError(f'case={case!r} must be an int or str')
+
+    info = get_case_info(gui)
+    text = case.strip().lower()
+    exact = [icase for icase, infoi in info.items() if infoi['title'].lower() == text]
+    if len(exact) == 1:
+        return exact[0]
+
+    subcase_id = None
+    parts = []
+    for part in text.split(';'):
+        part = part.strip()
+        words = part.split()
+        if len(words) == 2 and words[0] == 'subcase' and words[1].isdigit():
+            subcase_id = int(words[1])
+        elif part:
+            parts.append(part)
+
+    matches = []
+    for icase, infoi in info.items():
+        if subcase_id is not None and infoi['subcase_id'] != subcase_id:
+            continue
+        searchable = (f"{infoi['title']}; {infoi['path']}; "
+                      f"{infoi['subtitle']}; {infoi['label']}").lower()
+        if all(part in searchable for part in parts):
+            matches.append(icase)
+    if len(matches) == 1:
+        return matches[0]
+
+    candidates = matches if matches else list(info)
+    listing = '\n'.join(f"  {icase}: {info[icase]['path'] or info[icase]['title']}"
+                        for icase in candidates[:30])
+    more = f'\n  ... ({len(candidates)} total)' if len(candidates) > 30 else ''
+    if matches:
+        raise ValueError(f'case={case!r} matches {len(matches)} result cases; '
+                         f'add text or use the icase:\n{listing}{more}')
+    raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
+
+
+def set_view(gui: MainWindow, view: str, zoom: float=1.0,
+             bounds: Optional[tuple[float, ...]]=None) -> None:
+    """
+    Sets the camera to a named view (see ``VIEWS``), fits the model, and zooms.
+
+    Parameters
+    ----------
+    view : str
+        the view name
+    zoom : float; default=1.0
+        >1 is closer
+    bounds : (xmin, xmax, ymin, ymax, zmin, zmax); default=None -> main model
+        the region to fit (e.g., the shown group)
+    """
+    if view not in VIEWS:
+        raise ValueError(f'view={view!r} not in {list(VIEWS)}')
+    position, view_up = VIEWS[view]
+    camera = gui.rend.GetActiveCamera()
+    camera.SetFocalPoint(0., 0., 0.)
+    camera.SetPosition(*position)
+    camera.SetViewUp(*view_up)
+    # fit the main model; ResetCamera() would also fit the coordinate
+    # systems, CONM2s, etc., which can make the model tiny
+    if bounds is None:
+        bounds = gui.grid.GetBounds()
+    gui.rend.ResetCamera(bounds)
+    if zoom != 1.0:
+        camera.Zoom(zoom)
+    camera.Modified()
+
+
+def set_opacity(gui: MainWindow, opacity: float | dict[str, float]) -> None:
+    """
+    Sets the opacity (1.0 is solid, 0.0 is invisible) of geometry actors.
+
+    Parameters
+    ----------
+    opacity : float or dict[str, float]
+        float : the main model
+        dict : {actor_name: opacity}; e.g., {'main': 0.3, 'caero': 0.5}
+        (see ``gui.geometry_actors`` for the names)
+
+    Notes
+    -----
+    Depth peeling is turned on, so overlapping translucent surfaces
+    are sorted correctly (otherwise the draw order is arbitrary).
+    """
+    if not isinstance(opacity, dict):
+        opacity = {'main': opacity}
+    for name, opacityi in opacity.items():
+        if name not in gui.geometry_actors:
+            raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
+        if not 0.0 <= opacityi <= 1.0:
+            raise ValueError(f'opacity[{name!r}]={opacityi} is not in [0, 1]')
+        if name in gui.geometry_properties:
+            # keeps the GUI's view of the actor in sync
+            gui.geometry_properties[name].opacity = opacityi
+        prop = gui.geometry_actors[name].GetProperty()
+        prop.SetOpacity(opacityi)
+        prop.Modified()
+
+    if any(opacityi < 1.0 for opacityi in opacity.values()):
+        render_window = gui.render_window
+        render_window.SetAlphaBitPlanes(1)
+        render_window.SetMultiSamples(0)
+        gui.rend.SetUseDepthPeeling(True)
+        gui.rend.SetMaximumNumberOfPeels(100)
+        gui.rend.SetOcclusionRatio(0.0)
+
+
+def hide_actors(gui: MainWindow, names: list[str]) -> None:
+    """hides geometry actors (e.g., ['caero', 'conm2']; see ``gui.geometry_actors``)"""
+    for name in names:
+        if name not in gui.geometry_actors:
+            raise ValueError(f'actor={name!r} not in {list(gui.geometry_actors)}')
+        if name in gui.geometry_properties:
+            gui.geometry_properties[name].is_visible = False
+        gui.geometry_actors[name].VisibilityOff()
+
+
+def _cell_point_ids(gui: MainWindow, icells: np.ndarray) -> np.ndarray:
+    """gets the unique grid point indices used by a set of cells"""
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray())
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+    ipoints = [connectivity[offsets[icell]:offsets[icell+1]] for icell in icells]
+    if len(ipoints) == 0:
+        return np.array([], dtype='int64')
+    return np.unique(np.hstack(ipoints))
+
+
+def get_group_bounds(gui: MainWindow, icells: np.ndarray) -> tuple[float, ...]:
+    """gets (xmin, xmax, ymin, ymax, zmin, zmax) of the (displaced) cells"""
+    ipoints = _cell_point_ids(gui, icells)
+    xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())[ipoints, :]
+    xyz_min = xyz.min(axis=0)
+    xyz_max = xyz.max(axis=0)
+    return (xyz_min[0], xyz_max[0], xyz_min[1], xyz_max[1], xyz_min[2], xyz_max[2])
+
+
+def get_group_cells(gui: MainWindow, element_ids: np.ndarray) -> np.ndarray:
+    """gets the cell indices of the main grid for a set of element ids"""
+    icells = np.where(np.isin(gui.element_ids, element_ids))[0]
+    return icells
+
+
+def get_property_element_ids(gui: MainWindow, property_ids: np.ndarray) -> np.ndarray:
+    """gets the element ids with the given property ids (Nastran only)"""
+    pids = gui.find_result_by_name('PropertyID', restype='fringe')
+    return gui.element_ids[np.isin(pids, property_ids)]
+
+
+def mark_min_max(gui: MainWindow, icase: int,
+                 icells: Optional[np.ndarray]=None,
+                 data_format: Optional[str]=None) -> list:
+    """
+    Labels the min/max locations of a fringe case.
+
+    Parameters
+    ----------
+    icase : int
+        the result case
+    icells : (ncells, ) int ndarray; default=None -> all
+        limits the search to these cells (e.g., the shown group);
+        nodal results use the nodes of these cells
+    data_format : str; default=None -> legend format
+        the value format (e.g., '%.3f')
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the marker/label actors (remove them with ``gui.rend.RemoveActor``)
+
+    Notes
+    -----
+    The labels are placed on the displaced grid, so they sit on the
+    deformed shape.  NaNs are ignored.
+    """
+    obj, (i, resname) = gui.result_cases[icase]
+    location = obj.get_location(i, resname)
+    fringe = obj.get_fringe_result(i, resname)
+    if fringe is None:
+        raise ValueError(f'icase={icase} does not have a fringe result')
+    fringe = np.asarray(fringe, dtype='float64')
+    if data_format is None:
+        data_format = obj.get_data_format(i, resname)
+    if data_format is None:
+        data_format = '%g'
+
+    grid = gui.grid
+    xyz_grid = vtk_to_numpy(grid.GetPoints().GetData())
+    if location == 'node':
+        ids = gui.node_ids
+        ivalid = np.arange(len(fringe)) if icells is None else _cell_point_ids(gui, icells)
+        label = 'Node'
+    elif location == 'centroid':
+        ids = gui.element_ids
+        ivalid = np.arange(len(fringe)) if icells is None else np.asarray(icells)
+        label = 'Element'
+    else:  # pragma: no cover
+        raise NotImplementedError(f'location={location!r}')
+
+    values = fringe[ivalid]
+    if np.all(np.isnan(values)):
+        gui.log.warning(f'icase={icase} is all NaN; skipping min/max markers')
+        return []
+    imin = ivalid[np.nanargmin(values)]
+    imax = ivalid[np.nanargmax(values)]
+
+    actors = []
+    for name, index, color in (('Min', imin, (0., 0., 1.)), ('Max', imax, (1., 0., 0.))):
+        if location == 'node':
+            xyz = xyz_grid[index, :]
+        else:
+            xyz = xyz_grid[_cell_point_ids(gui, [index]), :].mean(axis=0)
+        value_str = data_format % fringe[index]
+        text = f'{name}: {value_str}\n{label} {ids[index]}'
+        actors.append(_create_label(gui, text, xyz, color))
+        actors.append(_create_point_actor(gui, xyz.reshape(1, 3), color, point_size=12))
+    return actors
+
+
+def _create_label(gui: MainWindow, text: str, xyz: np.ndarray,
+                  color: tuple[float, float, float]) -> vtkProp:
+    """adds a 3d text label (with a white box) just above xyz"""
+    annotation = gui.create_annotation(text, *xyz)
+    # put the label above the marker instead of on top of it
+    annotation.SetDisplayOffset(0, 20)
+    prop = annotation.GetTextProperty()
+    prop.SetColor(*color)
+    # a box keeps the label readable on top of a same-colored fringe
+    prop.ShadowOff()
+    prop.SetBackgroundColor(1., 1., 1.)
+    prop.SetBackgroundOpacity(0.75)
+    return annotation
+
+
+def _create_point_actor(gui: MainWindow, xyz: np.ndarray,
+                        color: tuple[float, float, float],
+                        point_size: float) -> vtkActor:
+    """adds (npoints, 3) xyz as spheres drawn at a fixed pixel size"""
+    points = vtkPoints()
+    verts = vtkCellArray()
+    for ipoint, xyzi in enumerate(xyz):
+        points.InsertNextPoint(*xyzi)
+        verts.InsertNextCell(1)
+        verts.InsertCellPoint(ipoint)
+    poly = vtkPolyData()
+    poly.SetPoints(points)
+    poly.SetVerts(verts)
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputData(poly)
+    mapper.ScalarVisibilityOff()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*color)
+    prop.SetPointSize(point_size)
+    prop.SetRenderPointsAsSpheres(True)
+    gui.rend.AddActor(actor)
+    return actor
+
+
+def _fringe_value(gui: MainWindow, icase: int, location: str,
+                  index: int) -> Optional[str]:
+    """the formatted fringe value of icase at a node/cell index, if icase has that location"""
+    obj, (i, resname) = gui.result_cases[icase]
+    if obj.get_location(i, resname) != location:
+        return None
+    fringe = obj.get_fringe_result(i, resname)
+    if fringe is None:
+        return None
+    data_format = obj.get_data_format(i, resname) or '%g'
+    return data_format % fringe[index]
+
+
+def highlight_ids(gui: MainWindow,
+                  node_ids: Optional[np.ndarray]=None,
+                  element_ids: Optional[np.ndarray]=None,
+                  color: tuple[float, float, float]=(1., 0., 1.),
+                  representation: str='wire',
+                  label: bool=True,
+                  icase: Optional[int]=None,
+                  max_labels: int=50) -> list[vtkProp]:
+    """
+    Highlights (and labels) nodes and/or elements.
+
+    Parameters
+    ----------
+    node_ids : (nnodes, ) int ndarray; default=None
+        nodes drawn as spheres
+    element_ids : (nelements, ) int ndarray; default=None
+        elements drawn with thick edges ('wire') or filled ('surface')
+    color : (r, g, b) floats in [0, 1]; default=magenta
+        the highlight/label color
+    representation : str; default='wire'
+        'wire' keeps the fringe visible under the elements; 'surface' fills them
+    label : bool; default=True
+        add a 'Node <id>' / 'Element <id>' label at each id
+    icase : int; default=None
+        adds the fringe value of icase to the label when the result is at
+        that location (nodal result for nodes, centroidal for elements)
+    max_labels : int; default=50
+        at most this many labels (per nodes/elements); the rest are only
+        highlighted
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        the highlight/label actors (remove them with ``gui.rend.RemoveActor``)
+
+    Notes
+    -----
+    - Ids that aren't in the model are skipped with a warning.
+    - The highlight is placed on the current (possibly displaced) grid.
+    - ``gui.highlight_elements`` isn't implemented in the GUI, so the cells
+      are extracted here with ``vtkExtractSelection``.
+    """
+    if representation not in {'wire', 'surface'}:
+        raise ValueError(f"representation={representation!r} not in ['wire', 'surface']")
+    xyz_grid = vtk_to_numpy(gui.grid.GetPoints().GetData())
+    actors: list[vtkProp] = []
+    if node_ids is not None and len(node_ids):
+        node_ids = np.unique(np.asarray(node_ids, dtype='int64'))
+        inodes = np.where(np.isin(gui.node_ids, node_ids))[0]
+        _warn_missing(gui, 'node', node_ids, gui.node_ids[inodes])
+        if len(inodes):
+            actors.append(_create_point_actor(gui, xyz_grid[inodes, :], color, point_size=10))
+            if label:
+                for inode in inodes[:max_labels]:
+                    text = f'Node {gui.node_ids[inode]}'
+                    value = None if icase is None else _fringe_value(gui, icase, 'node', inode)
+                    if value is not None:
+                        text += f'\n{value}'
+                    actors.append(_create_label(gui, text, xyz_grid[inode, :], color))
+
+    if element_ids is not None and len(element_ids):
+        element_ids = np.unique(np.asarray(element_ids, dtype='int64'))
+        icells = get_group_cells(gui, element_ids)
+        _warn_missing(gui, 'element', element_ids, gui.element_ids[icells])
+        if len(icells):
+            actors.append(_create_cells_actor(gui, icells, color, representation))
+            if label:
+                for icell in icells[:max_labels]:
+                    text = f'Element {gui.element_ids[icell]}'
+                    value = None if icase is None else _fringe_value(gui, icase, 'centroid', icell)
+                    if value is not None:
+                        text += f'\n{value}'
+                    xyz = xyz_grid[_cell_point_ids(gui, [icell]), :].mean(axis=0)
+                    actors.append(_create_label(gui, text, xyz, color))
+    return actors
+
+
+def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.ndarray) -> None:
+    """logs the ids that aren't in the model"""
+    missing = np.setdiff1d(ids, found_ids)
+    if len(missing):
+        gui.log.warning(f'{len(missing)} {name} ids are not in the model; '
+                        f'skipping {missing[:20].tolist()}')
+
+
+def _create_cells_actor(gui: MainWindow, icells: np.ndarray,
+                        color: tuple[float, float, float],
+                        representation: str) -> vtkActor:
+    """adds the cells of the main grid as a colored wireframe or surface"""
+    ids = vtkIdTypeArray()
+    ids.SetNumberOfComponents(1)
+    for icell in icells:
+        ids.InsertNextValue(int(icell))
+    selection_node = vtkSelectionNode()
+    selection_node.SetFieldType(vtkSelectionNode.CELL)
+    selection_node.SetContentType(vtkSelectionNode.INDICES)
+    selection_node.SetSelectionList(ids)
+    selection = vtkSelection()
+    selection.AddNode(selection_node)
+    extract = vtkExtractSelection()
+    extract.SetInputData(0, gui.grid)
+    extract.SetInputData(1, selection)
+    extract.Update()
+    mapper = vtkDataSetMapper()
+    mapper.SetInputData(extract.GetOutput())
+    mapper.ScalarVisibilityOff()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*color)
+    if representation == 'wire':
+        prop.SetRepresentationToWireframe()
+        prop.SetLineWidth(3.0)
+    else:
+        prop.SetRepresentationToSurface()
+        prop.EdgeVisibilityOn()
+        prop.SetEdgeColor(0., 0., 0.)
+    prop.LightingOff()
+    gui.rend.AddActor(actor)
+    return actor
+
+
+def _sanitize(name: str) -> str:
+    """makes a group name safe for a filename"""
+    return ''.join(char if char.isalnum() or char in '-_+.' else '_' for char in str(name))
+
+
+def _set_legend_text_contrast(gui: MainWindow) -> None:
+    """
+    Makes the legend text black on light backgrounds and white on dark ones.
+
+    Notes
+    -----
+    The GUI legend text is always white (with a shadow), so it's unreadable
+    on a white background.  For a gradient, the bottom color is used.
+    """
+    red, green, blue = gui.rend.GetBackground()
+    luminance = 0.299 * red + 0.587 * green + 0.114 * blue
+    is_light = luminance > 0.5
+    color = (0., 0., 0.) if is_light else (1., 1., 1.)
+    scalar_bar = gui.scalar_bar_actor
+    for prop in (scalar_bar.GetTitleTextProperty(), scalar_bar.GetLabelTextProperty()):
+        prop.SetColor(*color)
+        prop.SetShadow(not is_light)
+
+
+def load_model(gui: MainWindow, input_filename: str,
+               output_filename: Optional[str]=None,
+               input_format: Optional[str]=None) -> str:
+    """
+    Loads a model (and optionally results) into a (headless) GUI.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        from ``create_headless_gui``
+    input_filename : str
+        the geometry file (e.g., a bdf)
+    output_filename : str; default=None
+        the results file (e.g., an op2)
+    input_format : str; default=None
+        the GUI format (nastran, cart3d, stl, ...)
+        None : guess from the extensions like pyNastranGUI (.bdf/.op2 -> nastran,
+               .h5 -> nastran3 (MSC h5), .obj -> obj); use 'nastran' for a pyNastran
+               BDF .h5 / pickled .obj
+
+    Returns
+    -------
+    input_format : str
+        the format that was used
+
+    Notes
+    -----
+    Loading is the slow part; call ``save_views`` as many times as you
+    want afterwards (different views, cases, groups, opacity) without
+    reloading.
+    """
+    if not os.path.exists(input_filename):
+        raise FileNotFoundError(input_filename)
+    if output_filename is not None and not os.path.exists(output_filename):
+        raise FileNotFoundError(output_filename)
+
+    if input_format is None:
+        output_filenames = [] if output_filename is None else [output_filename]
+        input_format = determine_format(input_filename, output_filenames)
+
+    is_failed = gui.on_load_geometry(input_filename, geometry_format=input_format,
+                                     stop_on_failure=True)
+    if is_failed:
+        raise RuntimeError(f'failed to load {input_filename!r} (format={input_format!r})')
+    if output_filename is not None:
+        gui.on_load_results(output_filename)
+    return input_format
+
+
+def _get_actor_state(gui: MainWindow) -> dict[str, tuple[Optional[float], bool]]:
+    """
+    gets {actor_name: (opacity, is_visible)} for the geometry actors
+
+    Notes
+    -----
+    Some actors (e.g., coordinate systems; vtkAxesActor) have no
+    property, so their opacity is None.
+    """
+    state = {}
+    for name, actor in gui.geometry_actors.items():
+        opacity = actor.GetProperty().GetOpacity() if hasattr(actor, 'GetProperty') else None
+        state[name] = (opacity, bool(actor.GetVisibility()))
+    return state
+
+
+def _set_actor_state(gui: MainWindow,
+                     state: dict[str, tuple[Optional[float], bool]]) -> None:
+    """restores the state from ``_get_actor_state``"""
+    for name, (opacity, is_visible) in state.items():
+        if name not in gui.geometry_actors:
+            continue
+        actor = gui.geometry_actors[name]
+        actor.SetVisibility(is_visible)
+        geometry_property = gui.geometry_properties.get(name)
+        if geometry_property is not None:
+            geometry_property.is_visible = is_visible
+        if opacity is None:
+            continue
+        prop = actor.GetProperty()
+        prop.SetOpacity(opacity)
+        prop.Modified()
+        if geometry_property is not None and hasattr(geometry_property, 'opacity'):
+            geometry_property.opacity = opacity
+
+
+def save_views(gui: MainWindow,
+               png_filename: str,
+               views: Optional[list[str]]=None,
+               icase: Optional[int | str]=None,
+               zoom: float=1.0,
+               width: Optional[int]=None, height: Optional[int]=None,
+               magnify: int=1,
+               background: Optional[tuple[float, float, float]]=None,
+               show_text: bool=False,
+               opacity: Optional[float | dict[str, float]]=None,
+               show_min_max: bool=False,
+               groups: Optional[dict[str, np.ndarray]]=None,
+               groups_by_property: bool=False,
+               group_property_ids: Optional[dict[str, np.ndarray]]=None,
+               hidden_actors: Optional[list[str]]=None,
+               min_value: Optional[float]=None,
+               max_value: Optional[float]=None,
+               colormap: Optional[str]=None,
+               nlabels: Optional[int]=None,
+               ncolors: Optional[int]=None,
+               labelsize: Optional[int]=None,
+               data_format: Optional[str]=None,
+               icase_disp: Optional[int | str]=None,
+               deflection_scale: Optional[float]=None,
+               icase_vector: Optional[int | str]=None,
+               arrow_scale: Optional[float]=None,
+               highlight_node_ids: Optional[np.ndarray]=None,
+               highlight_element_ids: Optional[np.ndarray]=None,
+               highlight_labels: bool=True,
+               highlight_color: tuple[float, float, float]=(1., 0., 1.),
+               above_color: Optional[tuple[float, float, float]]=None,
+               below_color: Optional[tuple[float, float, float]]=None) -> list[str]:
+    """
+    Saves a picture per view (and group) of the model already loaded in ``gui``.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        a GUI with a model (see ``create_headless_gui`` and ``load_model``)
+    png_filename : str
+        the output image (.png, .jpg, .tif, .bmp, .ps); for multiple views,
+        the view is appended (e.g., model.png -> model_iso.png, model_+z.png)
+    views : list[str]; default=None -> ['iso']
+        the camera views (see ``VIEWS``)
+    icase : int or str; default=None
+        None : plain geometry (no fringe, legend, or text)
+        int : the result case to plot (see ``get_case_titles``)
+        str : the case text, e.g. 'von Mises; Subcase 2' (see ``find_case``)
+    zoom : float; default=1.0
+        zoom after fitting the model (>1 is closer; the fit is conservative)
+    width / height : int; default=None -> current size
+        the image size in pixels (before magnification)
+    magnify : int; default=1
+        image resolution multiplier
+    background : (r, g, b) floats in [0, 1]; default=None
+        None : keep the current background (the user's saved GUI
+        background, or the last one set)
+        The default (near white) surface color washes out against a white
+        background in head-on views (e.g., +z), so pick a darker one there.
+        The legend text is black or white, whichever contrasts.
+    show_text : bool; default=False
+        show the corner text (max/min/subcase); only used when icase is set
+    opacity : float or dict[str, float]; default=None -> current
+        float : the main model's opacity (1.0 is solid)
+        dict : {actor_name: opacity}; e.g., {'main': 0.3, 'caero': 0.5}
+    show_min_max : bool; default=False
+        label the min/max locations of icase (within the shown group)
+    groups : dict[str, (neids, ) int ndarray]; default=None
+        {name: element_ids}; one image per group (and view), named
+        <png_base>_<group>[_<view>].<ext>; the camera fits the group
+    groups_by_property : bool; default=False
+        adds a group per property id (Nastran), named 'property <pid>'
+    group_property_ids : dict[str, (npids, ) int ndarray]; default=None
+        {name: property_ids}; like groups, but by property (Nastran)
+    hidden_actors : list[str]; default=None
+        actors to hide (e.g., ['caero']; see ``gui.geometry_actors``)
+    min_value / max_value : float; default=None -> the result's range
+        the legend range of icase; values outside it are clipped to the end
+        colors (use the same range to compare pictures), unless
+        above_color/below_color are set
+    colormap : str; default=None -> current
+        the legend colormap (see ``pyNastran.gui.utils.colormaps.colormap_keys``;
+        e.g., 'jet', 'viridis', 'patran_jet')
+    nlabels / ncolors / labelsize : int; default=None -> current
+        the number of legend labels / colors, and the label text size
+    data_format : str; default=None -> current
+        the legend value format (e.g., '%.3f', '%.2e')
+    icase_disp : int or str; default=None
+        a displacement-like case that deflects the model (e.g., to fringe
+        stress on the deformed shape); a displacement icase already
+        deflects the model
+    deflection_scale : float; default=None -> the GUI's auto scale
+        the true scale factor of the deflection (1.0 is the actual
+        deflection); applies to icase_disp, else to icase
+    icase_vector : int or str; default=None
+        a 3-component case drawn as arrows (e.g., SPC forces)
+    arrow_scale : float; default=None -> the GUI's auto scale
+        the arrow scale factor of icase_vector
+    highlight_node_ids / highlight_element_ids : (n, ) int ndarray; default=None
+        nodes/elements to highlight (see ``highlight_ids``); e.g., hot spots
+        from a max search or the singular grids of a run
+    highlight_labels : bool; default=True
+        label the highlighted ids (with the icase value, when it's at that
+        location); at most 50 labels each
+    highlight_color : (r, g, b) floats in [0, 1]; default=magenta
+        the highlight color
+    above_color / below_color : (r, g, b) floats in [0, 1]; default=None
+        the color of values above max_value / below min_value (a swatch is
+        added to the legend), e.g. above_color=(1, 0, 1) with
+        max_value=allowable shows what exceeds it; None clips to the end
+        color.  Requires icase.
+
+    Returns
+    -------
+    png_filenames : list[str]
+        the images that were written
+
+    Notes
+    -----
+    The GUI is left as it was found (actor opacity/visibility, all elements
+    shown, no min/max or highlight labels, legend range/colormap/scales),
+    so it can be reused for the next call; only the background, result case
+    (and its deflection/arrows), and camera persist until the next call.
+    """
+    if views is None:
+        views = ['iso']
+    for view in views:
+        if view not in VIEWS:
+            raise ValueError(f'view={view!r} not in {list(VIEWS)}')
+    if show_min_max and icase is None:
+        raise ValueError('show_min_max=True requires icase')
+    # check everything before changing the GUI, so a bad input leaves it usable
+    icase, icase_disp, icase_vector = _check_result_inputs(
+        gui, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
+        min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+    for name, color in (('above_color', above_color), ('below_color', below_color)):
+        if color is None:
+            continue
+        if icase is None:
+            raise ValueError(f'{name} requires icase (the fringe result)')
+        if len(color) != 3 or not all(0. <= float(value) <= 1. for value in color):
+            raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+    if width is not None or height is not None:
+        width0, height0 = gui.render_window.GetSize()
+        gui.render_window.SetSize(width0 if width is None else width,
+                                  height0 if height is None else height)
+
+    if background is not None:
+        gui.settings.set_gradient_background(use_gradient_background=False, render=False)
+        gui.settings.set_background_color(tuple(background), render=False, quiet=True)
+    _set_legend_text_contrast(gui)
+
+    # resets the deflection/arrows of an earlier call
+    gui.on_clear_results(show_msg=False)
+    if icase is None:
+        gui.hide_legend()
+        gui.turn_corner_text_off()
+    else:
+        gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
+        gui.show_legend()
+        if show_text:
+            gui.turn_corner_text_on()
+        else:
+            gui.turn_corner_text_off()
+
+    # the legend/scale settings are stored on the result objects; they're
+    # restored at the end, so they only apply to this call
+    restore: list[tuple[Any, ...]] = []
+    highlight_actors: list[vtkProp] = []
+    actor_state = _get_actor_state(gui)
+    groups2: dict[str, np.ndarray] = {}
+    try:
+        _apply_result_settings(
+            gui, restore, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
+            min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+        _set_out_of_range_colors(gui, restore, above_color, below_color)
+        if highlight_node_ids is not None or highlight_element_ids is not None:
+            highlight_actors = highlight_ids(
+                gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
+                color=highlight_color, label=highlight_labels, icase=icase)
+
+        if groups is not None:
+            groups2.update(groups)
+        if group_property_ids is not None:
+            for name, property_ids in group_property_ids.items():
+                groups2[name] = get_property_element_ids(gui, property_ids)
+        if groups_by_property:
+            pids = gui.find_result_by_name('PropertyID', restype='fringe')
+            for pid in np.unique(pids):
+                groups2[f'property {pid}'] = gui.element_ids[pids == pid]
+
+        if opacity is not None:
+            set_opacity(gui, opacity)
+        if hidden_actors:
+            hide_actors(gui, hidden_actors)
+        png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
+                                          zoom, magnify, show_min_max)
+    finally:
+        # leave the GUI reusable
+        for actor in highlight_actors:
+            gui.rend.RemoveActor(actor)
+        for setter, *args in reversed(restore):
+            setter(*args)
+        _set_actor_state(gui, actor_state)
+        if groups2:
+            gui.show_eids(gui.element_ids)
+    return png_filenames
+
+
+def _check_result_inputs(gui: MainWindow,
+                         icase: Optional[int | str],
+                         icase_disp: Optional[int | str],
+                         deflection_scale: Optional[float],
+                         icase_vector: Optional[int | str],
+                         arrow_scale: Optional[float],
+                         min_value: Optional[float], max_value: Optional[float],
+                         colormap: Optional[str],
+                         nlabels: Optional[int], ncolors: Optional[int],
+                         labelsize: Optional[int],
+                         data_format: Optional[str],
+                         ) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """
+    Resolves the case text to icase numbers and checks the legend/scale inputs.
+
+    Returns
+    -------
+    icase, icase_disp, icase_vector : int or None
+        the resolved result cases
+    """
+    icase = None if icase is None else find_case(gui, icase)
+    icase_disp = None if icase_disp is None else find_case(gui, icase_disp)
+    icase_vector = None if icase_vector is None else find_case(gui, icase_vector)
+    is_info = icase_disp is not None or icase_vector is not None or deflection_scale is not None
+    info = get_case_info(gui) if is_info else {}
+    if icase_disp is not None and not info[icase_disp]['is_displacement']:
+        raise ValueError(f'icase_disp={icase_disp} ({info[icase_disp]["title"]!r}) '
+                         'is not a displacement-like (deflecting nodal vector) result')
+    if icase_vector is not None and not info[icase_vector]['is_vector']:
+        raise ValueError(f'icase_vector={icase_vector} ({info[icase_vector]["title"]!r}) '
+                         'is not a 3-component vector result')
+    if deflection_scale is not None:
+        if icase_disp is None and (icase is None or not info[icase]['is_displacement']):
+            raise ValueError('deflection_scale requires icase_disp or a displacement icase')
+        if not np.isfinite(deflection_scale):
+            raise ValueError(f'deflection_scale={deflection_scale} must be finite')
+    if arrow_scale is not None:
+        if icase_vector is None:
+            raise ValueError('arrow_scale requires icase_vector')
+        if not np.isfinite(arrow_scale) or arrow_scale <= 0.:
+            raise ValueError(f'arrow_scale={arrow_scale} must be > 0')
+
+    legend = {'min_value': min_value, 'max_value': max_value, 'colormap': colormap,
+              'nlabels': nlabels, 'ncolors': ncolors, 'labelsize': labelsize,
+              'data_format': data_format}
+    used = [name for name, value in legend.items() if value is not None]
+    if used and icase is None:
+        raise ValueError(f'{used} require icase (the fringe result)')
+    if min_value is not None and max_value is not None and min_value > max_value:
+        raise ValueError(f'min_value={min_value} > max_value={max_value}')
+    if colormap is not None and colormap not in colormap_keys:
+        raise ValueError(f'colormap={colormap!r} not in {colormap_keys}')
+    for name, value in (('nlabels', nlabels), ('ncolors', ncolors), ('labelsize', labelsize)):
+        if value is not None and value < 1:
+            raise ValueError(f'{name}={value} must be >= 1')
+    if data_format is not None:
+        try:
+            data_format % 1.0
+        except (TypeError, ValueError):
+            raise ValueError(f'data_format={data_format!r} is not a %-format (e.g., %.3f)') from None
+    return icase, icase_disp, icase_vector
+
+
+def _apply_result_settings(gui: MainWindow,
+                           restore: list[tuple[Any, ...]],
+                           icase: Optional[int],
+                           icase_disp: Optional[int],
+                           deflection_scale: Optional[float],
+                           icase_vector: Optional[int],
+                           arrow_scale: Optional[float],
+                           min_value: Optional[float], max_value: Optional[float],
+                           colormap: Optional[str],
+                           nlabels: Optional[int], ncolors: Optional[int],
+                           labelsize: Optional[int],
+                           data_format: Optional[str]) -> None:
+    """
+    Applies the legend, deflection, and arrow settings to the shown results.
+
+    Parameters
+    ----------
+    restore : list[(setter, *args)]
+        appended to with the calls that undo the changes (run in reverse)
+    other parameters
+        see ``save_views`` (already checked by ``_check_result_inputs``)
+
+    Notes
+    -----
+    - The settings live on the result objects (the legend menu changes the
+      same values), so ``on_fringe``/``on_disp``/``on_vector`` pick them up.
+    - Some result classes (e.g., DisplacementResults2) share
+      nlabels/ncolors/colormap across all of their cases, so those are
+      restored too.
+    """
+    legend_values = (min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+    if icase is not None and any(value is not None for value in legend_values):
+        obj, (i, resname) = gui.result_cases[icase]
+        min0, max0 = obj.get_min_max(i, resname)
+        format0 = obj.get_data_format(i, resname)
+        colors0 = obj.get_nlabels_labelsize_ncolors_colormap(i, resname)
+        restore.append((obj.set_min_max, i, resname, min0, max0))
+        restore.append((obj.set_data_format, i, resname, format0))
+        restore.append((obj.set_nlabels_labelsize_ncolors_colormap, i, resname, *colors0))
+
+        nlabels0, labelsize0, ncolors0, colormap0 = colors0
+        obj.set_min_max(i, resname,
+                        min0 if min_value is None else min_value,
+                        max0 if max_value is None else max_value)
+        if data_format is not None:
+            obj.set_data_format(i, resname, data_format)
+        obj.set_nlabels_labelsize_ncolors_colormap(
+            i, resname,
+            nlabels0 if nlabels is None else nlabels,
+            labelsize0 if labelsize is None else labelsize,
+            ncolors0 if ncolors is None else ncolors,
+            colormap0 if colormap is None else colormap)
+        gui.on_fringe(icase, update_legend_window=False, show_msg=False)
+
+    if icase_disp is None and deflection_scale is not None:
+        icase_disp = icase  # the fringe case deflects (checked)
+    if icase_disp is not None:
+        if deflection_scale is not None:
+            objd, (i, resname) = gui.result_cases[icase_disp]
+            restore.append((objd.set_scale, i, resname, objd.get_scale(i, resname)))
+            objd.set_scale(i, resname, float(deflection_scale))
+        gui.on_disp(icase_disp, apply_fringe=False, update_legend_window=False,
+                    show_msg=False, stop_on_failure=True)
+
+    if icase_vector is not None:
+        if arrow_scale is not None:
+            objv, (i, resname) = gui.result_cases[icase_vector]
+            restore.append((objv.set_scale, i, resname, objv.get_scale(i, resname)))
+            objv.set_scale(i, resname, float(arrow_scale))
+        gui.on_vector(icase_vector, apply_fringe=False, update_legend_window=False,
+                      show_msg=False, stop_on_failure=True)
+
+
+def _set_out_of_range_colors(gui: MainWindow, restore: list[tuple[Any, ...]],
+                             above_color: Optional[tuple[float, float, float]],
+                             below_color: Optional[tuple[float, float, float]]) -> None:
+    """
+    Colors values above/below the legend range and adds legend swatches.
+
+    Notes
+    -----
+    Uses the same settings as the GUI legend menu
+    (``Settings.set_out_of_range_colors``); None leaves that side as is.
+    The call that undoes this is appended to ``restore``.
+    """
+    if above_color is None and below_color is None:
+        return
+    settings = gui.settings
+    state0 = (settings.use_above_range_color, settings.above_range_color,
+              settings.use_below_range_color, settings.below_range_color)
+    restore.append((settings.set_out_of_range_colors, *state0, False, True))
+    settings.set_out_of_range_colors(
+        state0[0] if above_color is None else True,
+        state0[1] if above_color is None else above_color,
+        state0[2] if below_color is None else True,
+        state0[3] if below_color is None else below_color,
+        render=False, quiet=True)
+
+
+def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],
+                      groups: dict[str, np.ndarray], icase: Optional[int],
+                      zoom: float, magnify: int, show_min_max: bool) -> list[str]:
+    """writes one image per group (None is the full model) and view"""
+    group_names: list[Optional[str]] = list(groups) if groups else [None]
+    base, ext = os.path.splitext(png_filename)
+    if not ext:
+        ext = '.png'
+    png_filenames = []
+    for group_name in group_names:
+        if group_name is None:
+            icells = None
+            bounds = None
+            group_base = base
+        else:
+            icells = get_group_cells(gui, groups[group_name])
+            if len(icells) == 0:
+                gui.log.warning(f'group={group_name!r} has no elements in the model; skipping')
+                continue
+            gui.show_eids(gui.element_ids[icells])
+            bounds = get_group_bounds(gui, icells)
+            group_base = f'{base}_{_sanitize(group_name)}'
+
+        marker_actors = mark_min_max(gui, icase, icells=icells) if show_min_max else []
+        try:
+            for view in views:
+                set_view(gui, view, zoom=zoom, bounds=bounds)
+                png_filenamei = f'{group_base}{ext}' if len(views) == 1 else f'{group_base}_{view}{ext}'
+                gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False)
+                png_filenames.append(png_filenamei)
+        finally:
+            for actor in marker_actors:
+                gui.rend.RemoveActor(actor)
+    return png_filenames
+
+
+def take_screenshots(input_filename: str,
+                     png_filename: str,
+                     output_filename: Optional[str]=None,
+                     input_format: Optional[str]=None,
+                     views: Optional[list[str]]=None,
+                     icase: Optional[int | str]=None,
+                     zoom: float=1.0,
+                     width: int=1600, height: int=1000,
+                     magnify: int=1,
+                     background: Optional[tuple[float, float, float]]=None,
+                     show_text: bool=False,
+                     opacity: Optional[float | dict[str, float]]=None,
+                     show_min_max: bool=False,
+                     groups: Optional[dict[str, np.ndarray]]=None,
+                     groups_by_property: bool=False,
+                     group_property_ids: Optional[dict[str, np.ndarray]]=None,
+                     hidden_actors: Optional[list[str]]=None,
+                     gui: Optional[MainWindow]=None,
+                     **kwargs: Any) -> list[str]:
+    """
+    Loads a model (and optionally results) and saves a picture per view.
+
+    ``load_model`` + ``save_views`` in one call; see them for the
+    parameters.  To make more pictures of the same model without
+    reloading it, call ``save_views`` on the returned/passed ``gui``.
+
+    Parameters
+    ----------
+    input_filename / output_filename / input_format
+        see ``load_model``
+    width / height : int; default=1600/1000
+        the image size in pixels (before magnification)
+    gui : MainWindow; default=None
+        reuse an existing (headless) GUI; the model is reloaded
+    kwargs : dict
+        more ``save_views`` arguments (legend range/colormap, icase_disp,
+        deflection_scale, icase_vector, arrow_scale, highlights)
+    other parameters
+        see ``save_views``
+
+    Returns
+    -------
+    png_filenames : list[str]
+        the images that were written
+
+    """
+    if views is None:
+        views = ['iso']
+    for view in views:
+        if view not in VIEWS:
+            raise ValueError(f'view={view!r} not in {list(VIEWS)}')
+    if show_min_max and icase is None:
+        raise ValueError('show_min_max=True requires icase')
+
+    if gui is None:
+        gui = create_headless_gui(width=width, height=height)
+    load_model(gui, input_filename, output_filename=output_filename,
+               input_format=input_format)
+    return save_views(
+        gui, png_filename, views=views, icase=icase, zoom=zoom,
+        width=width, height=height, magnify=magnify, background=background,
+        show_text=show_text, opacity=opacity, show_min_max=show_min_max,
+        groups=groups, groups_by_property=groups_by_property,
+        group_property_ids=group_property_ids, hidden_actors=hidden_actors,
+        **kwargs)
+
+
+def _parse_opacity(opacity_strs: Optional[list[str]]) -> Optional[dict[str, float]]:
+    """parses ['0.3', 'caero=0.5'] into {'main': 0.3, 'caero': 0.5}"""
+    if not opacity_strs:
+        return None
+    opacity = {}
+    for opacity_str in opacity_strs:
+        name, sep, value = opacity_str.rpartition('=')
+        opacity[name if sep else 'main'] = float(value)
+    return opacity
+
+
+def parse_groups(group_strs: Optional[list[str]]) -> Optional[dict[str, np.ndarray]]:
+    """parses ['skin=1:5000,6000'] into {'skin': array([1, ..., 5000, 6000])}"""
+    if not group_strs:
+        return None
+    groups = {}
+    for group_str in group_strs:
+        name, sep, ids_str = group_str.partition('=')
+        if not sep:
+            raise ValueError(f'group={group_str!r} must be NAME=IDS (e.g., skin=1:5000,6000)')
+        groups[name] = parse_patran_syntax(ids_str.replace(',', ' '))
+    return groups
+
+
+def _case_type(value: str) -> int | str:
+    """argparse type: an icase number or the case text"""
+    return int(value) if value.strip().lstrip('-').isdigit() else value
+
+
+def _parse_ids(ids_str: Optional[str]) -> Optional[np.ndarray]:
+    """parses '10:20,35' (Patran syntax) into ids"""
+    if not ids_str:
+        return None
+    return parse_patran_syntax(ids_str.replace(',', ' '))
+
+
+def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
+    """``python -m pyNastran.gui.headless``"""
+    if argv is None:
+        argv = sys.argv
+    parser = argparse.ArgumentParser(
+        prog='pyNastranGUI_headless',
+        description='Saves pictures of a model without opening the GUI.')
+    parser.add_argument('input', help='geometry file (e.g., model.bdf)')
+    parser.add_argument('results', nargs='?', default=None,
+                        help='results file (e.g., model.op2)')
+    parser.add_argument('-o', '--png', default=None,
+                        help='image filename (default=<input>.png)')
+    parser.add_argument('-f', '--format', default=None,
+                        help='GUI input format; required if the extension is ambiguous '
+                        '(default: guess like pyNastranGUI; .bdf/.op2 -> nastran)')
+    # comma separated because argparse treats '-y' as a flag
+    parser.add_argument('--view', default='iso',
+                        help=f"comma separated camera views {list(VIEWS)}; use --view=-y for a leading '-' (default=iso)")
+    parser.add_argument('--case', type=_case_type, default=None,
+                        help="result case to fringe: icase or text, e.g. 'von Mises; Subcase 2' "
+                        '(default=geometry only)')
+    parser.add_argument('--disp_case', type=_case_type, default=None,
+                        help='displacement case (icase or text) that deflects the model')
+    parser.add_argument('--scale', type=float, default=None,
+                        help='true deflection scale factor (default=GUI auto scale)')
+    parser.add_argument('--vector_case', type=_case_type, default=None,
+                        help='3-component case (icase or text) drawn as arrows')
+    parser.add_argument('--arrow_scale', type=float, default=None,
+                        help='arrow scale factor (default=GUI auto scale)')
+    parser.add_argument('--min', type=float, default=None, dest='min_value',
+                        help='legend min of --case')
+    parser.add_argument('--max', type=float, default=None, dest='max_value',
+                        help='legend max of --case')
+    parser.add_argument('--colormap', default='viridis', choices=colormap_keys,
+                        help='legend colormap of --case (default=viridis)')
+    parser.add_argument('--above_color', nargs=3, type=float, default=None,
+                        metavar=('R', 'G', 'B'),
+                        help='color in [0, 1] of values above --max (default=clip to the end color)')
+    parser.add_argument('--below_color', nargs=3, type=float, default=None,
+                        metavar=('R', 'G', 'B'),
+                        help='color in [0, 1] of values below --min (default=clip to the end color)')
+    parser.add_argument('--nlabels', type=int, default=None, help='number of legend labels')
+    parser.add_argument('--ncolors', type=int, default=None, help='number of legend colors')
+    parser.add_argument('--data_format', default=None,
+                        help="legend value format; e.g., '%%.3f'")
+    parser.add_argument('--highlight_nodes', default=None, metavar='NIDS',
+                        help="nodes to highlight/label using Patran syntax; e.g., '10:20,35'")
+    parser.add_argument('--highlight_elements', default=None, metavar='EIDS',
+                        help="elements to highlight/label using Patran syntax; e.g., '100:110'")
+    parser.add_argument('--no_highlight_labels', action='store_true',
+                        help='highlight without the id labels')
+    parser.add_argument('--zoom', type=float, default=1.0,
+                        help='zoom after fitting the model; >1 is closer (default=1.0)')
+    parser.add_argument('--list_cases', action='store_true',
+                        help='print the result cases and exit')
+    parser.add_argument('--size', nargs=2, type=int, default=[1600, 1000],
+                        metavar=('WIDTH', 'HEIGHT'), help='image size (default=1600 1000)')
+    parser.add_argument('--magnify', type=int, default=1, help='resolution multiplier')
+    parser.add_argument('--background', nargs=3, type=float, default=None,
+                        metavar=('R', 'G', 'B'),
+                        help="background color in [0, 1] (default=GUI setting); e.g., 1 1 1 is white")
+    parser.add_argument('--text', action='store_true',
+                        help='show the corner text when plotting a case')
+    parser.add_argument('--min_max', action='store_true',
+                        help='label the min/max locations of --case')
+    parser.add_argument('--opacity', action='append', default=None,
+                        help="opacity in [0, 1]: '0.3' (main model) or 'caero=0.5' (repeatable)")
+    parser.add_argument('--group', action='append', default=None, metavar='NAME=EIDS',
+                        help="element group using Patran syntax; e.g., 'skin=1:5000,6000' (repeatable)")
+    parser.add_argument('--group_pid', action='append', default=None, metavar='NAME=PIDS',
+                        help="property group using Patran syntax; e.g., 'spar=10:12' (repeatable)")
+    parser.add_argument('--hide', default=None,
+                        help="comma separated actors to hide; e.g., 'caero,conm2'")
+    parser.add_argument('--groups_by_property', action='store_true',
+                        help='one image per property id')
+    args = parser.parse_args(argv[1:])
+
+    if args.list_cases:
+        gui = create_headless_gui(*args.size)
+        load_model(gui, args.input, output_filename=args.results, input_format=args.format)
+        for icase, info in get_case_info(gui).items():
+            flags = ' [disp]' if info['is_displacement'] else (' [vector]' if info['is_vector'] else '')
+            print(f"{icase:4d}: {info['title']} (subcase {info['subcase_id']}){flags}")
+        return []
+
+    opacity = _parse_opacity(args.opacity)
+    groups_eid = parse_groups(args.group)
+    groups_pid = parse_groups(args.group_pid)
+
+    png_filename = args.png
+    if png_filename is None:
+        png_filename = os.path.splitext(args.input)[0] + '.png'
+    width, height = args.size
+    png_filenames = take_screenshots(
+        args.input, png_filename, output_filename=args.results,
+        input_format=args.format, views=args.view.split(','), icase=args.case, zoom=args.zoom,
+        width=width, height=height, magnify=args.magnify,
+        background=args.background, show_text=args.text,
+        opacity=opacity, show_min_max=args.min_max,
+        groups=groups_eid, groups_by_property=args.groups_by_property,
+        group_property_ids=groups_pid,
+        hidden_actors=args.hide.split(',') if args.hide else None,
+        min_value=args.min_value, max_value=args.max_value,
+        colormap=None if args.case is None else args.colormap,
+        above_color=args.above_color, below_color=args.below_color,
+        nlabels=args.nlabels, ncolors=args.ncolors, data_format=args.data_format,
+        icase_disp=args.disp_case, deflection_scale=args.scale,
+        icase_vector=args.vector_case, arrow_scale=args.arrow_scale,
+        highlight_node_ids=_parse_ids(args.highlight_nodes),
+        highlight_element_ids=_parse_ids(args.highlight_elements),
+        highlight_labels=not args.no_highlight_labels)
+    if not quiet:
+        for fname in png_filenames:
+            print(f'wrote {fname}')
+    return png_filenames
+
+
+if __name__ == '__main__':  # pragma: no cover
+    cmd_line()

@@ -237,7 +237,7 @@ class RandomRodArray(OES_Object):
         return page_num
 
     def _write_sort1_as_sort1(self, header, page_stamp, page_num, f06_file, msg_temp):
-        print('update the RandomRodArray header')
+        # TODO: update the RandomRodArray header
         ntimes = self.data.shape[0]
 
         eids = self.element

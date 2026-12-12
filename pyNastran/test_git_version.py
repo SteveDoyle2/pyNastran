@@ -16,6 +16,7 @@ class TestGitVersion(unittest.TestCase):
         Tests the version rule (exact string matches; no tolerances):
          - next_version bumps the last number of a release or pre-release tag
          - format_version: on the tag -> the tag; past it -> next.dev<date>+g<hash>
+         - past a tag older than FALLBACK_VERSION, next is floored to its release
          - dirty: '+dirty' on the tag, '.dirty' appended to the local part past it
          - versions sort per PEP 440 (dev < pre-release < release)
          - bad tags raise ValueError
@@ -38,8 +39,15 @@ class TestGitVersion(unittest.TestCase):
         self.assertEqual(format_version('v1.5.0', 0, '090967c2d', '2026-12-03'), '1.5.0')
         self.assertEqual(format_version('v1.5.0a1', 3, '090967c2d', '2026-12-03'),
                          '1.5.0a2.dev20261203+g090967c2d')
+        # a branch whose nearest tag is older than FALLBACK_VERSION (1.5.0.dev0)
+        # is floored to 1.5.0, not next_version's 1.4.2
         self.assertEqual(format_version('v1.4.1', 1698, '090967c2d', '2026-12-03'),
-                         '1.4.2.dev20261203+g090967c2d')
+                         '1.5.0.dev20261203+g090967c2d')
+        self.assertEqual(format_version('v1.4.1', 1716, '89a515d13', '2026-12-06', dirty=True),
+                         '1.5.0.dev20261206+g89a515d13.dirty')
+        # at/above the floor: unchanged
+        self.assertEqual(format_version('v1.5.0', 2, '090967c2d', '2026-12-03'),
+                         '1.5.1.dev20261203+g090967c2d')
         self.assertEqual(format_version('v1.5.0a1', 0, '090967c2d', '2026-12-03', dirty=True),
                          '1.5.0a1+dirty')
         self.assertEqual(format_version('v1.5.0a1', 3, '090967c2d', '2026-12-03', dirty=True),

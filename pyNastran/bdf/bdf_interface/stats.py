@@ -27,7 +27,7 @@ def get_stats_groups():
         # dynamic cards
         'dareas', 'delays', 'dphases', 'nlparms', 'nlpcis',
         'tsteps', 'tstepnls',
-        'rotors',
+        'rotors', 'rotorgs',
 
         # direct matrix input - DMIG - dict
         'dmi', 'dmig', 'dmij', 'dmiji', 'dmik', 'dmiax',
@@ -66,7 +66,7 @@ def get_stats_groups():
         'convection_properties',
 
         # contact
-        'bsurf', 'bsurfs',
+        'bsurf', 'bsurfs', 'bcprop',
         'blseg', 'bfric',
         'bconp', 'bcrparas',
         'bctadds', 'bctparas', 'bctparms', 'bctsets',
