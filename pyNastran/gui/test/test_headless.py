@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 import numpy as np
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 
@@ -12,7 +13,7 @@ from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.headless import (
     create_headless_gui, take_screenshots, load_model, save_views, get_case_titles,
-    mark_min_max, cmd_line)
+    get_case_info, find_case, highlight_ids, mark_min_max, cmd_line)
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
@@ -25,6 +26,15 @@ def _png_size(png_filename: str) -> tuple[int, int]:
     reader.Update()
     width, height, unused_depth = reader.GetOutput().GetDimensions()
     return width, height
+
+
+def _png_rgb(png_filename: str) -> np.ndarray:
+    """gets the (npixels, 3) uint8 colors of a png"""
+    reader = vtkPNGReader()
+    reader.SetFileName(png_filename)
+    reader.Update()
+    rgb = vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars())
+    return rgb[:, :3]
 
 
 def _count_billboards(gui) -> int:
@@ -185,6 +195,172 @@ class TestHeadless(unittest.TestCase):
             assert os.path.exists(fname)
             assert not gui.scalar_bar_actor.GetVisibility()
             assert _png_size(fname) == (200, 100)
+
+    def test_headless_result_settings(self):
+        """
+        Loads the BWB once and checks the result controls of save_views:
+         - find_case: int, exact title, ';' pieces + 'Subcase N' (exact
+           subcase), and ValueError for ambiguous/missing text
+         - get_case_info flags the displacement case (is_displacement)
+         - deflection_scale=1.0 is the true deflection: the max grid motion
+           equals the max displacement magnitude (rtol=1e-5; float32 grid)
+         - legend min/max/colormap/nlabels/data_format reach the scalar bar
+           (range exact) and the result object is restored after the call
+           (exact)
+         - above_color/below_color: with max_value at half the peak, the image
+           has magenta (above) pixels (exact color match), the legend gets
+           the swatches, and the color function/scalar bar flags are
+           restored after the call (exact)
+         - icase_disp deflects a different fringe (PropertyID); the next
+           geometry call restores the nominal grid (exact)
+         - icase_vector/arrow_scale set the glyph scale (exact) and show arrows
+         - highlight_ids: actor/label counts, nodal values in the node labels,
+           missing ids skipped; save_views removes the highlight actors
+         - bad inputs raise ValueError before the GUI is changed
+         - the command line takes case text, --scale, --min/--max,
+           --colormap, --above_color, and --highlight_*
+        Tolerances: rtol=1e-5 on the deflection; everything else exact.
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        with tempfile.TemporaryDirectory() as dirname:
+            gui = create_headless_gui(300, 200)
+            load_model(gui, bdf_filename, op2_filename)
+            info = get_case_info(gui)
+            icase_disp = find_case(gui, 'Displacement T_XYZ; Subcase 1')
+            icase_rot = find_case(gui, 'displacement r_xyz')
+            icase_pid = find_case(gui, 'PropertyID')
+            assert find_case(gui, icase_disp) == icase_disp
+            assert info[icase_disp]['is_displacement'], info[icase_disp]
+            assert info[icase_disp]['subcase_id'] == 1, info[icase_disp]
+            assert not info[icase_pid]['is_displacement'], info[icase_pid]
+            for bad_case in ('Thickness', 'not a result', 'Displacement; Subcase 2', 10**6):
+                with self.assertRaises(ValueError):
+                    find_case(gui, bad_case)
+
+            # every result type loads (the user's saved GUI settings can turn off
+            # stress/strain/force) and the composite results are loaded once
+            # (the SOL 144 TFLAP hinge moment key used to add them again)
+            paths = [infoi['path'] for infoi in info.values()]
+            for path in ('Subcase 1 / Static / Stress / Composite Plate Stress / Max Principal',
+                         'Subcase 1 / Static / Strain / Composite Plate Strain / Max Principal',
+                         'Subcase 1 / Static / Force / Plate Force / Fx',
+                         'Subcase 1 / Static / SPC Forces T_XYZ',
+                         'Subcase 1 / Static / Grid Point Forces'):
+                assert paths.count(path) == 1, (path, paths.count(path))
+            # the path tells stress from strain (the titles are the same)
+            icase_stress = find_case(gui, 'Stress / Composite Plate Stress / Max Principal')
+            icase_strain = find_case(gui, 'Strain / Composite Plate Strain / Max Principal')
+            assert info[icase_stress]['title'] == info[icase_strain]['title']
+            assert icase_stress != icase_strain
+
+            fname = os.path.join(dirname, 'tmp.png')
+            xyz0 = vtk_to_numpy(gui.grid.GetPoints().GetData()).copy()
+
+            # true-scale deflection + legend settings
+            obj, (i, resname) = gui.result_cases[icase_disp]
+            def get_state() -> tuple:
+                # the result setters store None (default) as -1
+                colors = tuple(-1 if value is None else value
+                               for value in obj.get_nlabels_labelsize_ncolors_colormap(i, resname))
+                return (obj.get_min_max(i, resname), obj.get_data_format(i, resname),
+                        colors, obj.get_scale(i, resname))
+            state0 = get_state()
+            save_views(gui, fname, icase='Displacement T_XYZ', deflection_scale=1.0,
+                       min_value=0.0, max_value=1.0, colormap='viridis', nlabels=3,
+                       data_format='%.2f')
+            dxyz = vtk_to_numpy(gui.grid.GetPoints().GetData()) - xyz0
+            fringe = obj.get_fringe_result(i, resname)
+            assert np.allclose(np.linalg.norm(dxyz, axis=1).max(), np.nanmax(fringe), rtol=1e-5)
+            assert gui.scalar_bar_actor.GetLookupTable().GetRange() == (0.0, 1.0)
+            state = get_state()
+            assert state == state0, (state, state0)
+
+            # out-of-range colors: magenta above half the peak, on a black
+            # background with lighting off so the fringe colors are exact
+            color_function = gui.color_function
+            scalar_bar = gui.scalar_bar_actor
+            flags0 = (color_function.GetUseAboveRangeColor(), color_function.GetUseBelowRangeColor(),
+                      scalar_bar.GetDrawAboveRangeSwatch(), scalar_bar.GetDrawBelowRangeSwatch())
+            prop = gui.geom_actor.GetProperty()
+            lighting0 = prop.GetLighting()
+            prop.LightingOff()
+            try:
+                fnames = save_views(gui, fname, icase=icase_disp, views=['+z'], background=(0., 0., 0.),
+                                    min_value=0.0, max_value=0.5 * float(np.nanmax(fringe)),
+                                    above_color=(1., 0., 1.), below_color=(0.5, 0.5, 0.5))
+            finally:
+                prop.SetLighting(lighting0)
+            rgb = _png_rgb(fnames[0])
+            is_magenta = (rgb[:, 0] == 255) & (rgb[:, 1] == 0) & (rgb[:, 2] == 255)
+            assert is_magenta.sum() > 100, is_magenta.sum()
+            flags = (color_function.GetUseAboveRangeColor(), color_function.GetUseBelowRangeColor(),
+                     scalar_bar.GetDrawAboveRangeSwatch(), scalar_bar.GetDrawBelowRangeSwatch())
+            assert flags == flags0, (flags, flags0)
+
+            # a different fringe on the deflected shape; geometry resets it
+            save_views(gui, fname, icase=icase_pid, icase_disp=icase_disp, deflection_scale=2.0)
+            dxyz = vtk_to_numpy(gui.grid.GetPoints().GetData()) - xyz0
+            assert np.allclose(np.linalg.norm(dxyz, axis=1).max(), 2 * np.nanmax(fringe), rtol=1e-5)
+            assert gui.icase_fringe == icase_pid, gui.icase_fringe
+            save_views(gui, fname)
+            assert np.array_equal(vtk_to_numpy(gui.grid.GetPoints().GetData()), xyz0)
+
+            # arrows
+            save_views(gui, fname, icase_vector=icase_rot, arrow_scale=1000.)
+            assert gui.glyphs.GetScaleFactor() == 1000. * gui.glyph_scale_factor
+            assert gui.arrow_actor.GetVisibility()
+            save_views(gui, fname)
+            assert not gui.arrow_actor.GetVisibility()
+
+            # highlights: 3 nodes (+1 missing) and 5 elements
+            gui.cycle_results_explicit(icase_disp, explicit=True, show_msg=False)
+            nids = gui.node_ids[:3]
+            eids = gui.element_ids[:5]
+            actors = highlight_ids(gui, node_ids=np.hstack([nids, [10**8]]),
+                                   element_ids=eids, icase=icase_disp)
+            # node points + 3 labels, element cells + 5 labels
+            assert len(actors) == 10, len(actors)
+            value = obj.get_data_format(i, resname) % fringe[0]
+            assert actors[1].GetInput() == f'Node {nids[0]}\n{value}', actors[1].GetInput()
+            assert actors[5].GetInput() == f'Element {eids[0]}', actors[5].GetInput()
+            assert actors[4].GetMapper().GetInput().GetNumberOfCells() == 5
+            for actor in actors:
+                gui.rend.RemoveActor(actor)
+            nprops0 = gui.rend.GetViewProps().GetNumberOfItems()
+            save_views(gui, fname, icase=icase_disp, highlight_node_ids=nids,
+                       highlight_element_ids=eids)
+            assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+
+            # bad inputs
+            bad_kwargs = [
+                {'deflection_scale': 2.0},  # no displacement case
+                {'icase': icase_pid, 'deflection_scale': 2.0},
+                {'icase_disp': icase_pid},  # not a displacement
+                {'arrow_scale': 2.0},
+                {'icase': icase_disp, 'colormap': 'bad'},
+                {'icase': icase_disp, 'min_value': 1.0, 'max_value': 0.0},
+                {'icase': icase_disp, 'data_format': 'bad'},
+                {'min_value': 0.0},  # no fringe case
+                {'icase': 'Thickness'},
+                {'above_color': (1., 0., 1.)},  # no fringe case
+                {'icase': icase_disp, 'below_color': (2., 0., 0.)},
+            ]
+            for kwargs in bad_kwargs:
+                with self.assertRaises(ValueError, msg=str(kwargs)):
+                    save_views(gui, fname, **kwargs)
+            assert save_views(gui, fname, icase=icase_disp) == [fname]
+
+            png_filename = os.path.join(dirname, 'bwb_cmd.png')
+            png_filenames = cmd_line(
+                ['pyNastranGUI_headless', bdf_filename, op2_filename, '-o', png_filename,
+                 '--case', 'Displacement T_XYZ; Subcase 1', '--scale', '1.0',
+                 '--min', '0', '--max', '2', '--colormap', 'viridis',
+                 '--above_color', '1', '0', '1',
+                 '--highlight_nodes', f'{nids[0]}:{nids[1]}', '--size', '200', '100'],
+                quiet=True)
+            assert png_filenames == [png_filename], png_filenames
+            assert _png_size(png_filename) == (200, 100)
 
     def test_headless_formats(self):
         """

@@ -421,7 +421,9 @@ class PlateStrainStressResults2(VectorResultsCommon):
         itime, unused_case_flag = self.get_case_flag(itime, case_tuple)
 
         default_indices = self._get_default_tuple_indices() # 0-based
-        if self.layer_indices == default_indices:
+        # (-1, ) is 'All'; it's only resolved to (0, 1) when the data is
+        # first read, so the annotation can be asked for before that
+        if self.layer_indices in {(-1, ), default_indices}:
             layer_str = 'Both'
         else:
             if self.layer_indices == (0, ):
