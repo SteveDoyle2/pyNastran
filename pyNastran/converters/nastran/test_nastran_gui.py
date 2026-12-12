@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from copy import deepcopy
 import getpass
+import types
 from collections import defaultdict
 import unittest
 
@@ -38,6 +39,7 @@ LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 USE_OLD_TERMS = not USE_NEW_TERMS
 from pyNastran.gui.testing_methods import FakeGUIMethods
+from pyNastran.gui.gui_common import GuiCommon
 
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nastran_results
@@ -921,6 +923,95 @@ class TestNastranGUI(unittest.TestCase):
 
         # missing nodes
         test.on_load_custom_results(out_filename=deflection_filename2, restype='Deflection')
+
+    def test_animation_hidden_legend(self) -> None:
+        """
+        A hidden legend must stay hidden while animating (#598).
+
+        Tests:
+         - fringe-only, disp-only, and fringe+disp animation steps
+         - legend hidden -> scalar_bar.is_shown and the vtk actor stay off
+         - legend shown -> stays on (no regression)
+        Tolerances: exact (boolean visibility)
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        test = NastranGUI()
+        test.load_nastran_geometry(dirname / 'solid_bending.bdf')
+        test.load_nastran_results(dirname / 'solid_bending.op2')
+
+        # animation_update lives on GuiCommon (QMainWindow), not the fake GUI
+        test.animation_update = types.MethodType(GuiCommon.animation_update, test)
+        test.animation_update_fringe = types.MethodType(
+            GuiCommon.animation_update_fringe, test)
+
+        icase_disp = 10   # Displacement T_XYZ
+        icase_fringe = 23  # vonMises
+        test.cycle_results_explicit(icase_fringe, explicit=True)
+        actor = test.scalar_bar.scalar_bar
+        for is_shown in [False, True]:
+            if is_shown:
+                test.show_legend()
+            else:
+                test.hide_legend()
+            assert test.scalar_bar.is_shown is is_shown
+            #                (fringe0,      disp0,      fringe,       disp)
+            steps = [
+                (None,         None,       icase_fringe, None),
+                (None,         None,       icase_fringe, icase_disp),
+                (icase_fringe, None,       icase_fringe, icase_disp),
+                (None,         icase_disp, 14,           icase_disp),
+            ]
+            for icase_fringe0, icase_disp0, icase_fringei, icase_dispi in steps:
+                is_valid = test.animation_update(
+                    icase_fringe0, icase_disp0, None,
+                    icase_fringei, icase_dispi, None,
+                    scale=1.0, phase=0.0,
+                    animate_fringe=True, unused_animate_vector=False,
+                    normalized_fringe_scale=None,
+                    min_value=None, max_value=None)
+                assert is_valid
+                assert test.scalar_bar.is_shown is is_shown, (is_shown, icase_fringei, icase_dispi)
+                assert bool(actor.GetVisibility()) is is_shown, (is_shown, icase_fringei, icase_dispi)
+
+    def test_animation_keeps_sidebar_args(self) -> None:
+        """
+        Making a gif must keep the sidebar options the user picked (#810).
+
+        Tests:
+         - displacement result set to a single component (not Magnitude)
+           and a non-default derivation
+         - make_gif_helper (no file written) for fringe=disp and
+           fringe=vonMises
+         - component_indices/min_max_method/transform are unchanged after
+        Tolerances: exact
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        test = NastranGUI()
+        test.load_nastran_geometry(dirname / 'solid_bending.bdf')
+        test.load_nastran_results(dirname / 'solid_bending.op2')
+
+        # animation methods live on GuiCommon (QMainWindow), not the fake GUI
+        for name in ['animation_update', 'animation_update_fringe', 'make_gif_helper']:
+            setattr(test, name, types.MethodType(getattr(GuiCommon, name), test))
+
+        icase_disp = 10   # Displacement T_XYZ
+        obj, (itime, res_name) = test.result_cases[icase_disp]
+        assert isinstance(obj, DisplacementResults2), obj
+        derivations = obj.has_derivation_transform(itime, res_name)[1]['derivation']
+        min_max_method = derivations[-1]
+        obj.set_sidebar_args(itime, res_name, methods_keys=[1],
+                             min_max_method=min_max_method)
+        expected = (obj.component_indices, obj.min_max_method, obj.transform)
+        assert expected[1] != derivations[0], derivations
+
+        scales = np.linspace(-1., 1., num=5)
+        for icase_fringe in [icase_disp, 23]:
+            is_failed = test.make_gif_helper(
+                None, icase_fringe, icase_disp, None, scales,
+                animate_fringe=True, analysis_time=1.0, fps=5)
+            assert not is_failed
+            actual = (obj.component_indices, obj.min_max_method, obj.transform)
+            assert actual == expected, (icase_fringe, actual, expected)
 
     def test_solid_bending_missing_eids(self):
         """
