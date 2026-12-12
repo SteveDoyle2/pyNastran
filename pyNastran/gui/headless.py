@@ -1109,40 +1109,22 @@ def _set_out_of_range_colors(gui: MainWindow, restore: list[tuple[Any, ...]],
 
     Notes
     -----
-    The GUI's lookup table is a vtkColorTransferFunction spanning
-    min_value..max_value, so ``SetUseAboveRangeColor`` colors anything past
-    max_value (VTK clamps to the end color otherwise).  The calls that undo
-    this are appended to ``restore``.
+    Uses the same settings as the GUI legend menu
+    (``Settings.set_out_of_range_colors``); None leaves that side as is.
+    The call that undoes this is appended to ``restore``.
     """
-    color_function = gui.color_function
-    scalar_bar = gui.scalar_bar_actor
-    sides = (
-        (above_color, color_function.GetUseAboveRangeColor, color_function.SetUseAboveRangeColor,
-         color_function.GetAboveRangeColor, color_function.SetAboveRangeColor,
-         scalar_bar.GetDrawAboveRangeSwatch, scalar_bar.SetDrawAboveRangeSwatch,
-         scalar_bar.GetAboveRangeAnnotation, scalar_bar.SetAboveRangeAnnotation, 'above'),
-        (below_color, color_function.GetUseBelowRangeColor, color_function.SetUseBelowRangeColor,
-         color_function.GetBelowRangeColor, color_function.SetBelowRangeColor,
-         scalar_bar.GetDrawBelowRangeSwatch, scalar_bar.SetDrawBelowRangeSwatch,
-         scalar_bar.GetBelowRangeAnnotation, scalar_bar.SetBelowRangeAnnotation, 'below'),
-    )
-    is_changed = False
-    for (color, get_use, set_use, get_color, set_color,
-         get_swatch, set_swatch, get_annotation, set_annotation, label) in sides:
-        if color is None:
-            continue
-        restore.append((set_use, get_use()))
-        restore.append((set_color, *get_color()))
-        restore.append((set_swatch, get_swatch()))
-        restore.append((set_annotation, get_annotation()))
-        set_use(True)
-        set_color(*[float(value) for value in color])
-        set_swatch(True)
-        set_annotation(label)
-        is_changed = True
-    if is_changed:
-        restore.append((color_function.Modified, ))
-        color_function.Modified()
+    if above_color is None and below_color is None:
+        return
+    settings = gui.settings
+    state0 = (settings.use_above_range_color, settings.above_range_color,
+              settings.use_below_range_color, settings.below_range_color)
+    restore.append((settings.set_out_of_range_colors, *state0, False, True))
+    settings.set_out_of_range_colors(
+        state0[0] if above_color is None else True,
+        state0[1] if above_color is None else above_color,
+        state0[2] if below_color is None else True,
+        state0[3] if below_color is None else below_color,
+        render=False, quiet=True)
 
 
 def _save_group_views(gui: MainWindow, png_filename: str, views: list[str],

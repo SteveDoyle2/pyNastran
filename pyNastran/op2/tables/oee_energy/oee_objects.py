@@ -1,4 +1,6 @@
+from __future__ import annotations
 import copy
+from itertools import count
 from typing import TextIO
 import numpy as np
 
@@ -159,6 +161,132 @@ class RealEnergyArray(BaseElement):
         obj.data = data2
         obj.nelements = neid2
         return obj
+
+    def linear_combination(self, factor: float,
+                           data: np.ndarray | None=None,
+                           update: bool=True) -> None:
+        """
+        Only supports resetting the data (factor=0.0, data=None).
+
+        Energy is quadratic in the load, so it can't be accumulated one
+        case at a time; use ``linear_combination_from_tables``.
+        """
+        if factor == 0.0 and data is None:
+            self.data *= 0.
+            return
+        raise NotImplementedError(
+            f'{self.class_name} is quadratic in the load and the rows can differ '
+            'by subcase; use linear_combination_from_tables')
+
+    def linear_combination_from_tables(self, tables: list[RealEnergyArray],
+                                       factors: list[float],
+                                       update: bool=True) -> None:
+        """
+        self = combination of the tables for the load u = sum(factor_i * u_i)
+
+        Energy is quadratic in the displacement, U = 1/2 u^T K u, so the
+        energies can't be summed linearly (U(2u) = 4 U(u)).  sqrt(U) is a
+        seminorm, so per element (and for the total row):
+
+            sqrt(U) <= sum(|factor_i| * sqrt(U_i))
+            U       ~= (sum(|factor_i| * sqrt(U_i)))^2
+
+        An ESE threshold (THRESH) or SET drops different elements in
+        different subcases/times, so tables can have a different number of
+        rows.  Every time step of every table is aligned with
+        align_energy_tables, so self has common rows (the elements in any
+        table/time; 0 where a table doesn't have the element) and _ntotals is
+        the same for every time (same approach as
+        RealGridPointForcesArray.linear_combination_from_tables).
+
+        Parameters
+        ----------
+        tables : list[RealEnergyArray]
+            the tables to combine; must have the same number of times
+        factors : list[float]
+            the load case combination factors
+        update : bool; default=True
+            unused (energy has no derived components)
+
+        Notes
+        -----
+        - Exact when an element's deformations in every case are
+          proportional with the same sign after applying the factor (e.g., a
+          cantilever bending the same way under both loads).  Otherwise it is
+          an upper bound (conservative); the true value needs the cross terms
+          u_i^T K u_j, which aren't in the op2.  A linear sum is wrong for any
+          factor != 1 and unconservative for in-phase loads.
+        - A missing element is taken as 0 (it was below the threshold).  Its
+          cross term is lost too, so a combined element that was dropped in
+          one case can be low (e.g., 0.0052% + 0.1% elements -> -17%).
+        - Strain-energy density is combined the same way (it is U / volume).
+          The total row density (NaN) stays NaN.
+        - The total row (eid=100000000) is min(combined total row, sum of the
+          combined elements); both are upper bounds when no elements were
+          dropped.  With a threshold, the element sum misses the dropped
+          elements, so the total can be slightly low.
+        - The percent column is recomputed relative to that total (the sum
+          of the elements if there is no total row; e.g., DMIG).
+        - Negative energies (e.g., negative CELAS stiffness) keep their sign:
+          sqrt(U_i) -> sign(U_i) * sqrt(|U_i|).
+        """
+        assert len(tables) == len(factors), f'ntables={len(tables)} nfactors={len(factors)}'
+        element, data = align_energy_tables(tables)
+        ntimes, ntotal = data.shape[1:3]
+
+        abs_factors = np.abs(np.asarray(factors, dtype='float64'))
+        energy_density = data[:, :, :, [0, 2]].astype('float64')
+        sqrt_sum = np.einsum('i,itjk->tjk', abs_factors,
+                             np.sign(energy_density) * np.sqrt(np.abs(energy_density)))
+        energy_density = np.sign(sqrt_sum) * sqrt_sum ** 2
+        energy = energy_density[:, :, 0]
+
+        is_total = (element == 100000000)
+        total = energy[:, ~is_total].sum(axis=1)
+        if is_total.any():
+            # both are upper bounds (if no elements were dropped); take the
+            # tighter one.  The element sum is usually tighter because each
+            # element's deformation is closer to proportional than the
+            # whole model's is.
+            total = np.minimum(energy[:, is_total][:, 0], total)
+            energy[:, is_total] = total[:, None]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            percent = np.where(total[:, None] != 0., 100. * energy / total[:, None], 0.)
+
+        self.data = np.zeros((ntimes, ntotal, 3), dtype=self.data.dtype)
+        self.data[:, :, 0] = energy
+        self.data[:, :, 1] = percent
+        self.data[:, :, 2] = energy_density[:, :, 1]
+        self._set_common_rows(element)
+        if isinstance(tables[0].etotpos, float):
+            self.etotpos = float(total[0])
+            self.etotneg = 0.
+        else:
+            self.etotpos = total
+            self.etotneg = np.zeros(ntimes, dtype=total.dtype)
+
+    def update_data_components(self) -> None:
+        """energy has no derived components"""
+        return
+
+    def make_rows_common(self) -> None:
+        """
+        Aligns every time step (mode/frequency/load step) to the same rows
+        (elements) in place, so element[itime] is identical for every itime
+        (0 where the time didn't have the element; e.g., an ESE threshold).
+        Same alignment as ``linear_combination_from_tables``.
+        """
+        element, data = align_energy_tables([self])
+        self.data = data[0].astype(self.data.dtype, copy=False)
+        self._set_common_rows(element)
+
+    def _set_common_rows(self, element: np.ndarray) -> None:
+        """sets the (ntotal,) element for every time"""
+        ntimes, ntotal = self.data.shape[:2]
+        self.element = np.repeat(element[None, :], ntimes, axis=0)
+        self._ntotals = [ntotal] * ntimes
+        self.ntotal = ntotal
+        self.nelements = self._get_nelements()
 
     @property
     def is_real(self) -> bool:
@@ -894,8 +1022,16 @@ class RealEnergyArray(BaseElement):
             raise NotImplementedError(self.analysis_code)
         # we put these out of order, so we can set the element_name field
         # (that spans 2 fields) in the right order
+        # set fields 17-19 before 6-7; b'4s' is 2 characters, which shifts
+        # the later fields
+        ftable3 = set_table3_field(ftable3, 17, b'f')  # field 17; thresh
+        ftable3 = set_table3_field(ftable3, 18, b'f')  # field 18; etotpos
+        ftable3 = set_table3_field(ftable3, 19, b'f')  # field 19; etotneg
         ftable3 = set_table3_field(ftable3, 7, b'4s')  # field 7
         ftable3 = set_table3_field(ftable3, 6, b'4s')  # field 6
+        etotpos = _value_at_time(self.etotpos, itime)
+        etotneg = _value_at_time(self.etotneg, itime)
+        thresh = _value_at_time(getattr(self, 'thresh', 0.), itime)
         element_name0 = element_name[:4]
         element_name1 = element_name[4:]
         #str(self)
@@ -903,7 +1039,7 @@ class RealEnergyArray(BaseElement):
             approach_code, table_code, 0, isubcase, field5,
             element_name0, element_name1, load_set, format_code, num_wide,
             s_code, acoustic_flag, 0, 0, 0,
-            0, 0, 0, 0, 0,
+            0, thresh, etotpos, etotneg, 0,
             0, 0, thermal, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             0, 0, 0, 0,
@@ -1349,3 +1485,60 @@ def oee_data_code(table_name, analysis_code,
         'num_wide': 8,  # displacement-style table
     }
     return data_code
+
+
+def _value_at_time(value, itime: int) -> float:
+    """etotpos/etotneg/thresh are a float (1 time) or an array (ntimes)"""
+    if isinstance(value, (float, int)):
+        return float(value)
+    return float(np.asarray(value).ravel()[itime])
+
+
+def align_energy_tables(tables: list[RealEnergyArray]) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Aligns every time step of every table to common element rows.
+
+    Parameters
+    ----------
+    tables : list[RealEnergyArray]
+        tables with the same number of times
+
+    Returns
+    -------
+    element : (ntotal, ) int (or str for DMIG) ndarray
+        the sorted elements in any table/time; the total row
+        (eid=100000000) is last
+    data : (ntables, ntimes, ntotal, 3) float ndarray
+        [energy, percent, density]; 0 where a table/time doesn't have the row
+
+    Notes
+    -----
+    An ESE threshold (THRESH) or SET drops different elements in different
+    subcases/times, so tables (and the times of one table) can have a
+    different number of rows.  Padding (eid=0, or '' for DMIG) is skipped.
+    Same approach as align_grid_point_force_tables.
+    """
+    assert len(tables) > 0
+    ntimes = tables[0].data.shape[0]
+    for table in tables:
+        assert table.data.shape[0] == ntimes, f'ntimes={table.data.shape[0]}; expected {ntimes}'
+
+    is_row_list = []
+    element_list = []
+    for table in tables:
+        element, is_element, is_total = table._element_masks()
+        is_row = is_element | is_total
+        is_row_list.append(is_row)
+        element_list.append(element[is_row])
+
+    # the total row (100000000) sorts after any real element id
+    element = np.unique(np.hstack(element_list))
+    ntotal = len(element)
+    data = np.zeros((len(tables), ntimes, ntotal, 3), dtype='float64')
+    for itable, table, is_row in zip(count(), tables, is_row_list):
+        table_element = np.asarray(table.element)
+        for itime in range(ntimes):
+            irow = is_row[itime, :]
+            icolumn = np.searchsorted(element, table_element[itime, irow])
+            data[itable, itime, icolumn, :] = table.data[itime, irow, :]
+    return element, data

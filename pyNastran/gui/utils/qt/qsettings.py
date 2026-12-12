@@ -16,6 +16,7 @@ class QSettingsLike2:
         'background_color', 'background_color2',
         'highlight_color', 'shear_moment_torque_color',
         'corner_text_color', 'annotation_color',
+        'above_range_color', 'below_range_color',
         'screen_shape', 'screen_position',
         'nastran_caero_color', 'nastran_rbe_line_color',
         'nastran_plotel_color',

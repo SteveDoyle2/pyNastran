@@ -617,7 +617,8 @@ class CBEAM(Element):
         return k1_k2
 
     def get_bar_vector(self, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        v, cd = get_bar_vector(self, xyz1)
+        offt_vector = split_offt_vector(self.offt)[0]
+        v, cd = get_bar_vector(self, xyz1, is_rotate_x=(offt_vector == 'G'))
         return v, cd
 
     def get_xyz(self) -> tuple[np.ndarray, np.ndarray]:
@@ -692,22 +693,7 @@ class CBEAM(Element):
         #log.info(f'v0 =\n{v}')
         #log.info(f'cd =\n{cd}')
 
-        if np.any(is_rotate_v_g):
-            # end A
-            # global - cid != 0
-            icd1_v_vector = is_rotate_v_g & (cd1 != 0)
-            cd1_v_vector = cd1[icd1_v_vector]
-            if np.any(cd1_v_vector):
-                #v[icd1_vector, :] = np.nan
-                cd1_ref: COORD = coords.slice_card_by_id(cd1_v_vector)
-                v1v = v[icd1_v_vector, :]
-                v[icd1_v_vector, :] = cd1_ref.transform_xyz_to_global_assuming_rectangular(v1v)
-                del v1v
-            del icd1_v_vector, cd1_v_vector
-
-        #elif offt_vector == 'B':
-            # basic - cid = 0
-            #pass
+        # v is rotated from the GA CD frame (OFFT[0]='G') in get_bar_vector
 
         if np.any(np.isnan(v.max(axis=1))):
             raise RuntimeError(f'v = {v}')

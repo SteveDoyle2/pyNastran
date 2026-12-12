@@ -362,6 +362,107 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames == [png_filename], png_filenames
             assert _png_size(png_filename) == (200, 100)
 
+    def test_gui_out_of_range_colors(self):
+        """
+        The GUI legend's above-max/below-min colors (Settings, shared with
+        headless above_color/below_color):
+         - off by default (values clamp to the colormap end colors)
+         - the Legend window's checkboxes/colors go through apply_legend into
+           Settings and the lookup table/scalar bar swatches
+         - they persist when the fringe case changes (scalar_bar.update)
+         - headless above_color overrides them for one call, then restores
+         - they round-trip through QSettings save/load
+        Tolerances: colors to 1e-12; everything else exact.
+        """
+        from qtpy.QtCore import QSettings
+        from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
+        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        gui = create_headless_gui(300, 200)
+        load_model(gui, bdf_filename, op2_filename)
+        settings = gui.settings
+        color_function = gui.color_function
+        scalar_bar = gui.scalar_bar_actor
+
+        def get_flags() -> tuple[bool, bool, bool, bool]:
+            return (bool(color_function.GetUseAboveRangeColor()),
+                    bool(color_function.GetUseBelowRangeColor()),
+                    bool(scalar_bar.GetDrawAboveRangeSwatch()),
+                    bool(scalar_bar.GetDrawBelowRangeSwatch()))
+
+        titles = get_case_titles(gui)
+        icases = [icase for icase, title in titles.items() if title.startswith('Displacement')]
+        gui.cycle_results_explicit(icases[0], explicit=True, show_msg=False)
+        assert get_flags() == (False, False, False, False)
+
+        # the legend window -> apply_legend
+        obj, (i, resname) = gui.result_cases[icases[0]]
+        min_value, max_value = obj.get_min_max(i, resname)
+        scale, phase, default_scale, default_phase = gui.legend_obj.get_legend_disp(gui.icase_disp)
+        arrow_scale, default_arrow_scale = gui.legend_obj.get_legend_vector(gui.icase_vector)
+        data = {
+            'icase_fringe': gui.icase_fringe, 'icase_disp': gui.icase_disp,
+            'icase_vector': gui.icase_vector,
+            'is_fringe': True, 'font_size': 8, 'title': 'disp',
+            'min_value': min_value, 'max_value': max_value, 'filter_value': None,
+            'scale': scale, 'default_scale': default_scale, 'arrow_scale': arrow_scale,
+            'default_arrow_scale': default_arrow_scale, 'phase': phase,
+            'default_phase': default_phase,
+            'nlabels': None, 'default_nlabels': None, 'labelsize': None,
+            'default_labelsize': None, 'ncolors': None, 'default_ncolors': None,
+            'colormap': 'jet', 'default_colormap': 'jet',
+            'default_format': '%g', 'format': '%g',
+            'use_above_range_color': settings.use_above_range_color,
+            'above_range_color': settings.above_range_color,
+            'use_below_range_color': settings.use_below_range_color,
+            'below_range_color': settings.below_range_color,
+            'is_low_to_high': True, 'is_discrete': True, 'is_horizontal': False,
+            'is_shown': True, 'clicked_ok': False, 'close': False,
+        }
+        window = LegendPropertiesWindow(data, show_animation_button=False)
+        assert not window.above_range_color_edit.isEnabled()
+        window.above_range_checkbox.setChecked(True)
+        window.on_above_range_checkbox()
+        assert window.above_range_color_edit.isEnabled()
+        window._above_range_color = (0., 1., 0.)
+        window.below_range_checkbox.setChecked(True)
+        assert window.on_validate()
+        gui.legend_obj.apply_legend(window.out_data)
+        assert settings.use_above_range_color and settings.use_below_range_color
+        assert get_flags() == (True, True, True, True)
+        assert np.allclose(color_function.GetAboveRangeColor(), (0., 1., 0.), atol=1e-12)
+        assert np.allclose(color_function.GetBelowRangeColor(), settings.below_range_color, atol=1e-12)
+
+        # a new fringe keeps them
+        gui.cycle_results_explicit(icases[1], explicit=True, show_msg=False)
+        assert get_flags() == (True, True, True, True)
+
+        # headless override is temporary
+        with tempfile.TemporaryDirectory() as dirname:
+            save_views(gui, os.path.join(dirname, 'disp.png'), icase=icases[0],
+                       above_color=(1., 0., 0.))
+        assert np.allclose(color_function.GetAboveRangeColor(), (0., 1., 0.), atol=1e-12)
+        assert settings.above_range_color == (0., 1., 0.)
+
+        # turn one side off
+        settings.set_out_of_range_colors(True, (0., 1., 0.), False, settings.below_range_color,
+                                         render=False)
+        assert get_flags() == (True, False, True, False)
+        with self.assertRaises(ValueError):
+            settings.set_out_of_range_colors(True, (2., 0., 0.), False, (0., 0., 0.))
+
+        # QSettings round trip
+        with tempfile.TemporaryDirectory() as dirname:
+            qsettings = QSettings(os.path.join(dirname, 'settings.ini'), QSettings.IniFormat)
+            settings.save(qsettings, is_testing=True)
+            settings.use_above_range_color = False
+            settings.above_range_color = (0., 0., 0.)
+            settings.load(qsettings)
+            del qsettings
+        assert settings.use_above_range_color is True
+        assert settings.use_below_range_color is False
+        assert np.allclose(settings.above_range_color, (0., 1., 0.), atol=1e-12)
+
     def test_headless_formats(self):
         """
         Each input format/extension loads and writes an image:

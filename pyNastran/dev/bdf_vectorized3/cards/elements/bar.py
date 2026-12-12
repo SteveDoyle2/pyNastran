@@ -170,7 +170,33 @@ def split_offt_vector(offt: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndar
     return offt_vector, offt_end_a, offt_end_b
 
 
-def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def get_bar_vector(elem, xyz1: np.ndarray,
+                   is_rotate_x: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the orientation vector v in the basic frame and the GA/GB CD frames
+
+    Parameters
+    ----------
+    elem : CBAR, CBEAM, CBUSH, CGAP
+        the element card (uses is_g0, is_x, g0, x, nodes)
+    xyz1 : (nelements, 3) np.ndarray
+        the basic location of end A
+    is_rotate_x : (nelements, ) bool np.ndarray; default=None -> all True
+        x is defined in the CD frame of GA (CBAR/CBEAM OFFT[0]='G');
+        False means x is already in the basic frame (OFFT[0]='B')
+
+    Returns
+    -------
+    v : (nelements, 3) np.ndarray
+        the orientation vector in the basic frame
+    cd : (nelements, 2) np.ndarray
+        the CD frames of GA/GB
+
+    Notes
+    -----
+    x is a direction, so it is only rotated (no origin offset) and the
+    CD frame is treated as rectangular.
+    """
     # if self.g0:
     #     v = xyz[self.g0] - xyz[self.Ga()]
     # else:
@@ -203,6 +229,8 @@ def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     if np.any(is_x):
         coords = elem.model.coord
         is_cd1 = (cd1 > 0) & is_x
+        if is_rotate_x is not None:
+            is_cd1 &= is_rotate_x
 
         v[is_x, :] = elem.x[is_x, :]
         if np.any(is_cd1):
@@ -213,9 +241,10 @@ def get_bar_vector(elem, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             x_vector = elem.x[is_cd1, :]
             cd1i = cd1[is_cd1]
 
-            # vi = coords.transform_local_xyz_to_global_coords(x_vector, cd1i)  # old
-            # transform_node_to_global
-            vi = coords.transform_offset_xyz_to_global_xyz(x_vector, cd1i)
+            # x is a direction vector: rotate it, but don't add the origin
+            # (transform_offset_xyz_to_global_xyz adds the origin)
+            cd1_ref: COORD = coords.slice_card_by_id(cd1i, sort_ids=False)
+            vi = cd1_ref.transform_xyz_to_global_assuming_rectangular(x_vector)
             v[is_cd1, :] = vi
 
             #v[is_cd1, :] = coords.transform_local_xyz_to_global(x_vector, cd1[is_cd1])
@@ -730,7 +759,8 @@ class CBAR(Element):
         return xyz1, xyz2
 
     def get_bar_vector(self, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        v, cd = get_bar_vector(self, xyz1)
+        offt_vector = split_offt_vector(self.offt)[0]
+        v, cd = get_bar_vector(self, xyz1, is_rotate_x=(offt_vector == 'G'))
         return v, cd
 
     def get_axes(self, xyz1: np.ndarray, xyz2: np.ndarray,
@@ -796,23 +826,7 @@ class CBAR(Element):
         # log.info(f'v0 =\n{v}')
         # log.info(f'cd =\n{cd}')
 
-        if np.any(is_rotate_v_g):
-            # end A
-            # global - cid != 0
-            icd1_v_vector = is_rotate_v_g & (cd1 != 0)
-            cd1_v_vector = cd1[icd1_v_vector]
-            eid_v_vector = self.element_id[icd1_v_vector]
-            if np.any(cd1_v_vector):
-                cd1_ref: COORD = coords.slice_card_by_id(cd1_v_vector, sort_ids=False)
-                v1v = v[icd1_v_vector, :]
-                v2 = cd1_ref.transform_xyz_to_global_assuming_rectangular(v1v)
-                v[icd1_v_vector, :] = v2
-                del v1v, v2
-            del icd1_v_vector, cd1_v_vector, eid_v_vector
-
-        # elif offt_vector == 'B':
-        #     # basic - cid = 0
-        #     pass
+        # v is rotated from the GA CD frame (OFFT[0]='G') in get_bar_vector
 
         if np.any(np.isnan(v.max(axis=1))):
             raise RuntimeError(f'v = {v}')
