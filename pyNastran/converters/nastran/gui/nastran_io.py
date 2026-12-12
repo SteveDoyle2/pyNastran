@@ -864,6 +864,13 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         #self.res_dock.setWidget(self.res_widget)
         if plot:
             gui._finish_results_io2(model_name, [form], cases, reset_labels=reset_labels)
+            try:
+                gui.group_actions.create_groups_by_nastran_model(model)
+            except Exception as error:
+                # the groups are a convenience; a bad group must not stop the model from loading
+                gui.log_error(f'cannot create the property/material/model groups: {error}')
+                if IS_TESTING:
+                    raise
         else:
             gui._set_results([form], cases)
 

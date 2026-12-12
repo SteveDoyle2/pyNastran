@@ -400,6 +400,31 @@ def extract_selection_node_from_grid_to_ugrid(grid: vtkUnstructuredGrid,
     return ugrid
 
 
+def get_cell_point_ids(grid: vtkUnstructuredGrid, icells) -> np.ndarray:
+    """
+    Gets the unique 0-based point indices used by a set of 0-based cells.
+
+    Parameters
+    ----------
+    grid : vtkUnstructuredGrid
+        the grid
+    icells : (n, ) int ndarray / list[int]
+        the cell indices
+
+    Returns
+    -------
+    ipoints : (m, ) int ndarray
+        the sorted point indices
+    """
+    cells = grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray())
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+    is_cell = np.zeros(len(offsets) - 1, dtype='bool')
+    is_cell[np.asarray(icells, dtype='int64')] = True
+    is_cell_connectivity = np.repeat(is_cell, np.diff(offsets))
+    return np.unique(connectivity[is_cell_connectivity])
+
+
 def create_vtk_selection_node_by_point_ids(point_ids: np.ndarray) -> vtkSelectionNode:
     id_type_array = _convert_ids_to_vtk_idtypearray(point_ids)
     selection_node = vtkSelectionNode()

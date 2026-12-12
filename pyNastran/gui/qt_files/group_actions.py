@@ -4,9 +4,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pyNastran.gui.menus.groups_modify.groups_modify import Group
-from pyNastran.bdf.bdf_interface.model_group import ModelGroup
-from pyNastran.bdf.utils import parse_patran_syntax
+from pyNastran.converters.nastran.gui.element_groups import (
+    get_element_groups, get_model_group_element_groups, get_group_node_ids)
 if TYPE_CHECKING:
+    from pyNastran.bdf.bdf import BDF
     from pyNastran.gui.main_window import MainWindow
 
 class GroupActions:
@@ -78,8 +79,8 @@ class GroupActions:
             return 0
 
         try:
-            eids = group.element_ids
-            nids = group.node_ids
+            # the result order; group.element_ids is a sorted copy
+            eids = np.asarray(gui.element_ids)
             elements_pound = group.elements_pound
             nodes_pound = group.nodes_pound
         except Exception as error:  # pragma: no cover
@@ -100,7 +101,7 @@ class GroupActions:
         for uresi in ures:
             ids = np.where(uresi == result)[0]
             eidsi = eids[ids]
-            nidsi = model.get_node_ids_with_elements(eidsi, msg='', return_array=True)
+            nidsi = get_group_node_ids(model, eidsi)
 
             name = f'{prefix} {uresi}'
             element_str = ''
@@ -116,60 +117,110 @@ class GroupActions:
             gui.groups[name] = group
         return ngroups
 
-    def create_groups_by_model_group(self, model_groups: dict[int, ModelGroup],
-                                     ) -> int:
+    def create_groups_by_model_group(self, model: BDF) -> int:
         """
-        Uses the model_groups object
+        Creates a group for each ``$ group:`` comment (``model.model_groups``).
+
+        A group's elements are its ``elements`` plus the elements of its
+        ``properties``/``materials``; ids not in the model are dropped with a
+        warning.  Node-only groups are skipped.
         """
-        #eids = self.find_result_by_name('ElementID', restype='fringe')
-        #elements_pound = eids.max()
         gui = self.gui
-        log = gui.log
-        group = gui.groups['main']
-        try:
-            eids = group.element_ids
-            nids = group.node_ids
-            elements_pound = group.elements_pound
-            nodes_pound = group.nodes_pound
-        except Exception as error:
-            log.error('Cannot create groups as there are no elements in the model')
-            log.error(str(error))
-            if gui.IS_GUI_TESTING:
-                raise
+        if 'main' not in gui.groups:
+            gui.log.error('Cannot create groups as there is no main geometry')
             return 0
-
-        #result = gui.find_result_by_name(name, restype='fringe')
-        ngroups = 0
-        created_groups = []
-        for name, group in model_groups.items():
-            if group.elements is None:
-                continue
-            elements_str = group.get_patran_syntax(group.elements)
-            elements = parse_patran_syntax(elements_str)
-
-            nodes_str = ''
-            nodes = np.array([], dtype='int32')
-            if group.nodes is not None:
-                nodes_str = group.get_patran_syntax(group.nodes)
-                nodes = parse_patran_syntax(nodes_str)
-
-            # eids may be unsorted (e.g., nastran3), so no searchsorted
-            assert np.all(np.isin(elements, eids)), np.setdiff1d(elements, eids)
-            actual_eids = elements
-
-            _node_str = ''
-            _element_str = ''
-            group = Group(
-                name,
-                _element_str, elements_pound,
-                _node_str, nodes_pound,
-                editable=True)
-            group.element_ids = actual_eids
-            group.node_ids = nodes
-            gui.log_info(f'creating group={name!r}')
-            gui.groups[name] = group
-            created_groups.append(name)
-            ngroups += 1
-        gui.log_command(f'# created {ngroups:d} groups = {created_groups}\n'
+        element_ids, pids, mids = self._get_element_property_material_ids()
+        groups = get_model_group_element_groups(model, element_ids, pids, mids, gui.log)
+        ngroups = self._add_element_groups(model, groups)
+        gui.log_command(f'# created {ngroups:d} groups = {list(groups)}\n'
                         f'ngroups = self.create_groups_by_model_group()')
         return ngroups
+
+    def create_groups_by_nastran_model(self, model: BDF,
+                                       reset: bool=True) -> int:
+        """
+        Creates the groups a Nastran deck defines; called when it's loaded.
+
+         - one per property: 'PID 2 PSHELL: skin'
+         - one per material: 'MID 1 MAT1: Al_7075_T73'
+         - one per ``$ group:`` comment
+
+        The text after the colon is the Femap title (``$ Femap Property 2 :
+        skin``), if there is one.
+
+        Parameters
+        ----------
+        model : BDF
+            the model
+        reset : bool; default=True
+            remove the groups other than 'main' first; they're from the
+            previous model
+
+        """
+        gui = self.gui
+        main_group = gui.groups.get('main')
+        if main_group is None:
+            return 0
+        if reset:
+            gui.groups = {'main': main_group}
+        element_ids, pids, mids = self._get_element_property_material_ids()
+        groups = get_element_groups(model, element_ids, pids, mids, gui.log)
+        ngroups = self._add_element_groups(model, groups)
+        gui.log_info(f'created {ngroups:d} property/material/model groups')
+        return ngroups
+
+    def _get_element_property_material_ids(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the element -> property/material maps from the loaded results.
+
+        Returns
+        -------
+        element_ids : (nelements, ) int ndarray
+            ``gui.element_ids`` (the result order; not sorted)
+        pids : (nelements, ) int ndarray
+            the 'PropertyID' result; 0 if there isn't one
+        mids : (nelements, nlayers) int ndarray
+            every 'MaterialID' result (PSHELL MID1-4, PCOMP plies, ...)
+            side by side; 0 is no material
+
+        Notes
+        -----
+        Masked ids (mask_value=0) come back from the results as NaN floats.
+        """
+        gui = self.gui
+        element_ids = np.asarray(gui.element_ids)
+        nelements = len(element_ids)
+        pids_list = self._find_fringes_by_name('PropertyID', nelements)
+        mids_list = self._find_fringes_by_name('MaterialID', nelements)
+        pids = pids_list[0] if pids_list else np.zeros(nelements, dtype='int64')
+        mids = (np.column_stack(mids_list) if mids_list
+                else np.zeros((nelements, 0), dtype='int64'))
+        return element_ids, pids, mids
+
+    def _find_fringes_by_name(self, name: str, nelements: int) -> list[np.ndarray]:
+        """Gets every centroidal int result called ``name`` (NaN -> 0)."""
+        fringes = []
+        for obj, (i, res_name) in self.gui.result_cases.values():
+            if res_name != name:
+                continue
+            fringe, unused_vector = obj.get_fringe_vector_result(i, res_name)
+            if fringe is None or len(fringe) != nelements:
+                continue
+            fringes.append(np.nan_to_num(fringe, nan=0.).astype('int64'))
+        return fringes
+
+    def _add_element_groups(self, model: BDF,
+                            groups: dict[str, np.ndarray]) -> int:
+        """Adds element groups (name -> eids) to ``gui.groups``."""
+        gui = self.gui
+        main_group = gui.groups['main']
+        for name, eids in groups.items():
+            group = Group(
+                name,
+                '', main_group.elements_pound,
+                '', main_group.nodes_pound,
+                editable=True)
+            group.element_ids = eids
+            group.node_ids = get_group_node_ids(model, eids)
+            gui.groups[name] = group
+        return len(groups)

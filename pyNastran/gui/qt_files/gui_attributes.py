@@ -1598,8 +1598,11 @@ class GuiAttributes:
         return self.group_actions.create_groups_by_property_id()
 
     def create_groups_by_model_group(self) -> int:
-        if hasattr(self, 'model') and hasattr(self.model, 'model_groups'):
-            return self.group_actions.create_groups_by_model_group(self.model.model_groups)
+        """Creates a group for each ``$ group:`` comment in the loaded deck."""
+        # self.model is a dict lookup, so hasattr would raise a KeyError
+        model = self.models.get(self.name)
+        if hasattr(model, 'model_groups'):
+            return self.group_actions.create_groups_by_model_group(model)
         return 0
 
     #---------------------------------------------------------------------------

@@ -23,7 +23,6 @@ from qtpy.QtWidgets import (
 #QKeySequence = QtGui.QKeySequence
 MenuTuple = tuple[QMenu, tuple[str, ...]]
 
-from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 from vtkmodules.vtkCommonDataModel import vtkSelection, vtkSelectionNode
 from vtkmodules.vtkRenderingCore import vtkImageActor, vtkProperty
@@ -38,6 +37,7 @@ import pyNastran
 # vtk makes poor choices regarding the selection of a backend and has no way
 # to work around it
 from pyNastran.gui.utils.vtk.base_utils import VTK_VERSION_SPLIT
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from .qt_files.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 
 from pyNastran.utils import check_path
@@ -1368,21 +1368,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             self.grid_selected = self.extract_selection.GetOutput()
             self.grid_mapper.SetInputConnection(self.extract_selection.GetOutputPort())
         self._connect_edges(is_all)
-        self._mask_point_ids = None if is_all else self._get_cell_point_ids(ids_to_show)
+        self._mask_point_ids = None if is_all else get_cell_point_ids(self.grid, ids_to_show)
         self._update_glyph_points(is_all)
         # the Clipping menu's CPU cut (>6 planes) sits in front of the mappers
         self.clipping_obj.on_mapper_inputs_changed()
         self.Render()
-
-    def _get_cell_point_ids(self, icells: np.ndarray) -> np.ndarray:
-        """gets the unique 0-based points used by the 0-based cells of the main grid"""
-        cells = self.grid.GetCells()
-        offsets = vtk_to_numpy(cells.GetOffsetsArray())
-        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
-        is_shown = np.zeros(len(offsets) - 1, dtype='bool')
-        is_shown[icells] = True
-        is_shown_connectivity = np.repeat(is_shown, np.diff(offsets))
-        return np.unique(connectivity[is_shown_connectivity])
 
     def _connect_edges(self, is_all: bool) -> None:
         """points the (result colored) edge filter at the shown cells"""

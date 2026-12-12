@@ -64,6 +64,7 @@ from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.arg_handling import determine_format, get_inputs
 from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
 from pyNastran.gui.utils.colormaps import colormap_keys
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.gui.menus.clipping.clip_utils import (
     CLIP_MODES, parse_clip, keep_mask, box_clips, check_box, rotate_box, euler_rotations)
 
@@ -528,17 +529,6 @@ def _clipped_bounds(xyz: np.ndarray, clips: Optional[list[str]]) -> Optional[tup
     return (xyz_min[0], xyz_max[0], xyz_min[1], xyz_max[1], xyz_min[2], xyz_max[2])
 
 
-def _cell_point_ids(gui: MainWindow, icells: np.ndarray) -> np.ndarray:
-    """gets the unique grid point indices used by a set of cells"""
-    cells = gui.grid.GetCells()
-    offsets = vtk_to_numpy(cells.GetOffsetsArray())
-    connectivity = vtk_to_numpy(cells.GetConnectivityArray())
-    ipoints = [connectivity[offsets[icell]:offsets[icell+1]] for icell in icells]
-    if len(ipoints) == 0:
-        return np.array([], dtype='int64')
-    return np.unique(np.hstack(ipoints))
-
-
 def get_group_bounds(gui: MainWindow, icells: Optional[np.ndarray],
                      clips: Optional[list[str]]=None) -> Optional[tuple[float, ...]]:
     """
@@ -558,7 +548,7 @@ def get_group_bounds(gui: MainWindow, icells: Optional[np.ndarray],
     """
     xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())
     if icells is not None:
-        xyz = xyz[_cell_point_ids(gui, icells), :]
+        xyz = xyz[get_cell_point_ids(gui.grid, icells), :]
     return _clipped_bounds(xyz, clips)
 
 
@@ -615,7 +605,7 @@ def mark_min_max(gui: MainWindow, icase: int,
     xyz_grid = vtk_to_numpy(grid.GetPoints().GetData())
     if location == 'node':
         ids = gui.node_ids
-        ivalid = np.arange(len(fringe)) if icells is None else _cell_point_ids(gui, icells)
+        ivalid = np.arange(len(fringe)) if icells is None else get_cell_point_ids(gui.grid, icells)
         label = 'Node'
     elif location == 'centroid':
         ids = gui.element_ids
@@ -636,7 +626,7 @@ def mark_min_max(gui: MainWindow, icase: int,
         if location == 'node':
             xyz = xyz_grid[index, :]
         else:
-            xyz = xyz_grid[_cell_point_ids(gui, [index]), :].mean(axis=0)
+            xyz = xyz_grid[get_cell_point_ids(gui.grid, [index]), :].mean(axis=0)
         value_str = data_format % fringe[index]
         text = f'{name}: {value_str}\n{label} {ids[index]}'
         actors.append(_create_label(gui, text, xyz, color))
@@ -782,7 +772,7 @@ def highlight_ids(gui: MainWindow,
                     value = None if icase is None else _fringe_value(gui, icase, 'centroid', icell)
                     if value is not None:
                         text += f'\n{value}'
-                    xyz = xyz_grid[_cell_point_ids(gui, [icell]), :].mean(axis=0)
+                    xyz = xyz_grid[get_cell_point_ids(gui.grid, [icell]), :].mean(axis=0)
                     actors.append(_create_label(gui, text, xyz, color))
     gui.mark_actions.add_highlight(name, actors)
     return actors
