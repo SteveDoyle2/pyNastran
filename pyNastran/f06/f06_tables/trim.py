@@ -720,8 +720,10 @@ class HingeMomentDerivatives(Statics):
         Parameters
         ----------
         cref / sref : int/float
-            the control surface reference chord/area (AESURF CREFC/CREFS);
-            NX writes these to the OP2 truncated to integers; bref is unused
+            from the OP2: OAEROHMD words 15/16, which NX 2412 sets to
+            1 if 1 <= AESURF CREFC (CREFS) < 2, else 0 (not the values; e.g.,
+            CREFC=12.7 -> 0); the f06 prints the real CREFC/CREFS.
+            bref is unused
         derivatives : (nnames, 5) float ndarray
             rigid, elastic restrained/unrestrained,
             inertial restrained/unrestrained

@@ -913,10 +913,13 @@ def _stack_composite_results(model: OP2, log: SimpleLogger,
                 log.warning(f'skipping strength ratio {case.table_name_str}')
                 continue
 
-            if use_new_composite_method and case_key[0] != key[0]:
+            if use_new_composite_method and (case_key[0] != key[0] or case_key[5:] != key[5:]):
                 # (subcase_id, static/mode/transient, 1/2, 0, 0, '', '');
                 #(1, 2, 1, 0, 0, '', '');
                 #(1, 2, 2, 0, 0, '', '')
+                # the superelement_adaptivity_index/pval_step must match too;
+                # otherwise a SOL 144 hinge moment key (1, 1, 1, 0, 0, '', 'TFLAP')
+                # gets subcase 1's composite results a second time
                 log.warning(f'***case_key={case_key}; key={key}')
                 continue
             key_cases[key].append(case)

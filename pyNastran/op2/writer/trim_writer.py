@@ -315,7 +315,7 @@ def write_oaerohmd(op2_file: BinaryIO, fop2_ascii: TextIO,
     -----
     tcode=105, numwide=7; one table 3/4 pair per (subcase, control surface)
     words 11-16: symxy, AEROS REFC (int), control surface name (8s),
-    CREFC (int), CREFS (int)
+    CREFC flag, CREFS flag (0/1; NX: 1 if 1 <= CREFC < 2; see read_oaerohmd)
     table 4 per variable: (name, rigid, elastic restrained/unrestrained,
     inertial restrained/unrestrained)
     """

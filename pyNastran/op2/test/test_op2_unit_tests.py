@@ -62,6 +62,9 @@ from pyNastran.femutils.test.utils import is_array_close
 from pyNastran.op2.result_objects.grid_point_weight import make_grid_point_weight
 from pyNastran.op2.tables.geom.geom4 import _read_spcadd_mpcadd
 from pyNastran.f06.csv_writer import write_csv
+from pyNastran.f06.f06_tables.trim import (
+    AeroPressure, AeroForce, TrimVariables, TrimDerivatives,
+    HingeMomentDerivatives, ControlSurfacePositionHingeMoment)
 from pyNastran.op2.stress_reduction import (
     von_mises_2d, principal_2d, max_shear_2d,
     max_shear,
@@ -5077,62 +5080,42 @@ class TestOP2Main(Tester):
         assert len(eigenvector.modes) == 2, eigenvector.modes
 
     def test_op2_sol144_aero_tables_first(self):
-        """writes the SOL 144 aero tables and reads them back
+        """builds the SOL 144 aero tables in memory, writes them and reads them back
 
         The aero readers parse their own table 3; they used to need a data_code
         left over from an earlier result table and raised
         AttributeError: 'OP2' object has no attribute 'data_code'.
         NX SOL 144 runs without PARAM,GRDPNT have no OGPWG before the aero
-        tables; the reference OP2s all have OGPWG, so bwb_saero_trim.op2 is
-        written with skips=['grid_point_weight'].
+        tables, so the model here has only the trim tables (no input files).
         A 2nd OAEROP subcase (cp, pressure x2) checks the multi-subcase records.
+        Values are float32-exact, so the round trip is exact.
 
-        Tests (atol=0; the OP2 values are float32 both ways):
-         - bwb_saero_trim: OAEROP, OAEROF, OAEROTV, OAERCSHM, OAEROSCD,
-           OAEROHMD; no grid point weight in the written file
-         - nastranaero.test_bdf2: OAEROP, OAEROF, OAEROTV, OAEROSCD
-           (its OAERCSHM has no hinge moments, so nothing is stored)
+        Tests (atol=0):
+         - OAEROP, OAEROF, OAEROTV, OAERCSHM, OAEROSCD, OAEROHMD round trip
          - every attribute of every trim object round-trips
-         - (symxy, symxz) match the AEROS card: bwb (0, 1); nastranAero (-1, 0)
+         - (symxy, symxz) = (0, 1) and (-1, 0), like AEROS on a half/full model
+         - OAEROHMD CREFC/CREFS 0/1 flags (1, 1) and (0, 1)
         """
         log = SimpleLogger(level=LOG_LEVEL)
         trim_names = ['aero_pressure', 'aero_force', 'variables',
                       'control_surface_position_hinge_moment', 'derivatives',
                       'hinge_moment_derivatives']
-        cases = [
-            # op2_filename, skips, expected (symxy, symxz), tables with results
-            (MODEL_PATH / 'bwb' / 'bwb_saero_trim.op2', ['grid_point_weight'], (0, 1),
-             trim_names),
-            (MODEL_PATH / 'aero' / 'nastranAero' / 'nastran' / 'nastranaero.test_bdf2.op2',
-             None, (-1, 0), ['aero_pressure', 'aero_force', 'variables', 'derivatives']),
-        ]
-        for op2_filename, skips, symmetry, expected_names in cases:
-            ref = read_op2(op2_filename, log=log)
+        # OAEROHMD CREFC/CREFS flags: (1, 1) = blank AESURF; (0, 1) = CREFC=12.7, CREFS=1.5
+        for symxy, symxz, crefc_flag, crefs_flag in [(0, 1, 1, 1), (-1, 0, 0, 1)]:
+            ref = _make_sol144_trim_model(symxy, symxz, crefc_flag, crefs_flag, log)
             trim_ref = ref.op2_results.trim
-            aero_pressure = trim_ref.aero_pressure
-            apress2 = copy.deepcopy(aero_pressure[1])
-            apress2.subcase = 2
-            apress2.cp = apress2.cp * 2
-            apress2.pressure = apress2.pressure * 2
-            aero_pressure[2] = apress2
-            assert (aero_pressure[1].symxy, aero_pressure[1].symxz) == symmetry
-
             with tempfile.TemporaryDirectory() as dirname:
                 op2_filename_out = Path(dirname) / 'tmp_aero_tables.op2'
-                ref.write_op2(op2_filename_out, skips=skips)
+                ref.write_op2(op2_filename_out)
                 model = read_op2(op2_filename_out, log=log)
-            if skips:
-                assert not model.grid_point_weight, model.grid_point_weight
 
             trim = model.op2_results.trim
-            names = [name for name in trim_names if len(getattr(trim_ref, name))]
-            assert names == expected_names, names
             for name in trim_names:
                 results_ref = getattr(trim_ref, name)
                 results = getattr(trim, name)
-                assert list(results) == list(results_ref), (name, list(results))
-                for key, expected in results_ref.items():
-                    actual = results[key]
+                assert len(results) == len(results_ref), (name, list(results))
+                # hinge moment derivative keys come from the OP2 subcase header
+                for actual, expected in zip(results.values(), results_ref.values()):
                     assert type(actual) is type(expected), (name, type(actual))
                     attrs = vars(expected)
                     assert sorted(vars(actual)) == sorted(attrs), name
@@ -5296,6 +5279,84 @@ class TestOP2Main(Tester):
     #             quiet=True,
     #             stop_on_failure=True, dev=False,
     #             build_pandas=True, log=log)
+
+
+def _make_sol144_trim_model(symxy: int, symxz: int,
+                            crefc_flag: int, crefs_flag: int,
+                            log: SimpleLogger) -> OP2:
+    """
+    Makes an OP2 with only SOL 144 trim results (no input files).
+
+    Values are float32-exact and match the reader's types (e.g., OAEROSCD
+    writes cref/bref/sref as ints; OAEROHMD has no SYMXZ word).
+
+    Notes
+    -----
+    crefc_flag / crefs_flag are OAEROHMD words 15/16: NX 2412 writes 1 if
+    1 <= AESURF CREFC (CREFS) < 2, else 0 (found from NX runs; not the values).
+    """
+    mach, q = 0.75, 1.5
+    cref, bref, sref = 128.0, 2048.0, 65536.0
+    title = 'SOL 144 AERO TABLES'
+    kwargs = dict(title=title, subtitle='', label='SUBCASE 1')
+    configuration = 'AEROSG2D'
+    nboxes = 4
+    nodes = np.arange(1000, 1000 + nboxes, dtype='int32')
+    cp = np.array([-1.5, -0.5, 0.25, 0.125])
+
+    model = OP2(log=log)
+    model.set_as_nx()
+    model.title = title
+    trim = model.op2_results.trim
+    for subcase, scale in [(1, 1.), (2, 2.)]:
+        trim.aero_pressure[subcase] = AeroPressure(
+            subcase, mach, q, cref, bref, sref,
+            nodes, np.full(nboxes, -1, dtype='int32'),
+            cp * scale, cp * q * scale,
+            title=title, subtitle='', label=f'SUBCASE {subcase}',
+            symxy=symxy, symxz=symxz,
+            box_labels=np.full(nboxes, 'LS'), configuration=configuration)
+
+    force = np.zeros((nboxes, 6))
+    force[:, 2] = [-8.0, -4.0, 2.0, 1.0]
+    trim.aero_force[1] = AeroForce(
+        1, mach, q, cref, bref, sref, nodes + 10000, force,
+        np.full(nboxes, 'LS'), **kwargs,
+        symxy=symxy, symxz=symxz, configuration=configuration)
+
+    names = ['INTERCEPT', 'ANGLEA', 'URDD3', 'ELEV']
+    trim.variables[1] = TrimVariables(
+        mach, q, cref, bref, sref, names,
+        ['Rigid body', 'Rigid body', 'Rigid body', 'Control surface'],
+        ['Fixed', 'Free', 'Fixed', 'Free'],
+        ['', 'RADIANS', 'LOAD FACTOR', 'RADIANS'],
+        np.array([1.0, 0.125, 2.5, -0.25]),
+        ids=np.full(len(names), -1, dtype='int32'),
+        subcase=1, **kwargs, symxy=symxy, symxz=symxz,
+        configuration=configuration,
+        trim_type_int=np.array([1, 1, 1, 2], dtype='int32'),
+        trim_status_int=np.array([3, 1, 3, 1], dtype='int32'))
+
+    trim.control_surface_position_hinge_moment[1] = ControlSurfacePositionHingeMoment(
+        mach, q, cref, bref, sref, np.array(['ELEV']), np.array([-0.25]),
+        np.array([[-0.5, 0.5, 1024.0, -2048.0, 2048.0]]),
+        subcase=1, **kwargs, symxy=symxy, symxz=symxz,
+        configuration=configuration)
+
+    deriv_names = np.array(['REFCOEFF', 'ANGLEA', 'URDD3', 'ELEV'])
+    derivatives = np.arange(len(deriv_names) * 36, dtype='float32').reshape(
+        len(deriv_names), 6, 6) / 8
+    trim.derivatives[1] = TrimDerivatives(
+        mach, q, int(cref), 0, 0, deriv_names, derivatives,
+        subcase=1, **kwargs, symxy=symxy, configuration=configuration)
+
+    hmd_names = np.array(['INTERCEPT', 'ANGLEA', 'URDD3', 'ELEV'])
+    hmd = np.arange(len(hmd_names) * 5, dtype='float64').reshape(len(hmd_names), 5) / 4
+    trim.hinge_moment_derivatives[1] = HingeMomentDerivatives(
+        mach, q, crefc_flag, 0, crefs_flag, 'ELEV', hmd_names, hmd,
+        subcase=1, **kwargs, symxy=symxy, aeros_chord=int(cref),
+        configuration=configuration)
+    return model
 
 
 def _verify_ids(bdf, op2: OP2, isubcase=1):

@@ -4381,8 +4381,13 @@ def _init_data_code(op2_reader: OP2Reader) -> None:
     (e.g., OGPWG from PARAM,GRDPNT).  In an NX SOL 144 run without one, the aero
     tables are the first result tables, so ``parse_approach_code`` raised
     ``AttributeError: 'OP2' object has no attribute 'data_code'``.
+    ``is_table_1`` (used by ``_parse_sort_code``) had the same problem
+    (``AttributeError: ... 'is_table_1'``); the aero tables are SORT1.
     """
-    op2_reader.op2.data_code = {
+    op2 = op2_reader.op2
+    op2.is_table_1 = True
+    op2.is_table_2 = False
+    op2.data_code = {
         '_encoding': op2_reader._encoding,
         'load_as_h5': op2_reader.load_as_h5,
         'h5_file': op2_reader.h5_file,
@@ -5468,7 +5473,10 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
 
         # op2.show_data(data[4*10:-nzero*4-128*3])
         # The QRG layout is wrong. NX writes: 11 SYMXY, 12 AEROS REFC (int),
-        # 13-14 CNTLSURF, 15 CREFC (int), 16 CREFS (int); e.g., (0, 131, 'TFLAP', 1, 1)
+        # 13-14 CNTLSURF, 15 CREFC flag, 16 CREFS flag; e.g., (0, 131, 'TFLAP', 1, 1)
+        # Words 15/16 are not CREFC/CREFS (as int or float).  NX 2412 writes
+        # 1 if 1 <= AESURF CREFC (CREFS) < 2, else 0 (2.0 -> 0, 12.7 -> 0,
+        # 1.5 -> 1, 0.5 -> 0; blank = 1.0 -> 1).  The f06 has the real values.
         (acode, tcode, method_int, subcase_id,
          point_device, mach, q, aerosg2d_bytes, numwide, symxy, aeros_chord,
          cs_name_bytes, crefc, crefs, *outi,
@@ -5489,11 +5497,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; aeros_chord={aeros_chord}')
         #log.debug(f'  name=[{name}]')
 
-        allowed = [
-            (1, 1),
-            (1, 0),
-        ]
-        assert (crefc, crefs) in allowed, f'Allowed={allowed}; actual=({crefc:d} ,{crefs:d})'
+        assert crefc in (0, 1) and crefs in (0, 1), f'expected 0/1 flags; actual=({crefc:d}, {crefs:d})'
 
         if max(outi) != 0 or min(outi) != 0:
             log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')

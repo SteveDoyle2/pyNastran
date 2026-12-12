@@ -24,7 +24,7 @@ if IS_MATPLOTLIB:
 
 from pyNastran.bdf.bdf import BDF, BDFCard, PBEAM, PBEND, PBMSECT, PBRSECT, read_bdf
 from pyNastran.bdf.field_writer_8 import print_card_8
-from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran.bdf.cards.test.utils import save_load_deck, IS_H5PY
 from pyNastran.bdf.cards.properties.bars import get_beam_sections
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
 
@@ -1842,6 +1842,7 @@ class TestBeams(unittest.TestCase):
         assert cbeam.get_field(16) == -9.
         #print(cbeam)
 
+    @unittest.skipIf(not IS_H5PY, "No h5py")
     def test_cbeam_cbar_hdf5_orientation(self):
         """
         The hdf5 round trip keeps the CBAR/CBEAM orientation fields.
