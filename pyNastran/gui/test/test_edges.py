@@ -8,7 +8,8 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkIOImage import vtkPNGReader
 
 from pyNastran.bdf.bdf import BDF
-from pyNastran.gui.headless import create_headless_gui, load_model, save_views
+from pyNastran.gui.headless import load_model, save_views
+from pyNastran.gui.test.test_headless import _create_gui
 
 
 def _hexa_block(n: int) -> BDF:
@@ -59,7 +60,8 @@ class TestEdges(unittest.TestCase):
         """
         white = (1., 1., 1.)
         with tempfile.TemporaryDirectory() as tmp:
-            gui = create_headless_gui(400, 300)
+            # default settings without the min/max labels (dark text)
+            gui = _create_gui(400, 300)
             load_model(gui, _hexa_block(4))
             settings = gui.settings
             gui.on_set_edge_visibility(True, render=False)

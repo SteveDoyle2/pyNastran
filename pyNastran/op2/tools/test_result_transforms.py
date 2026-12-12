@@ -1,0 +1,365 @@
+"""tests pyNastran.op2.tools.result_transforms"""
+import os
+import unittest
+
+import numpy as np
+from cpylog import SimpleLogger
+
+import pyNastran
+from pyNastran.bdf.bdf import BDF, read_bdf
+from pyNastran.op2.op2 import read_op2
+from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d
+from pyNastran.op2.tools.nodal_averaging import (
+    PlateStressStrainData, SolidStressStrainData, CompositeStressStrainData)
+from pyNastran.op2.tools.result_transforms import (
+    ResultGeometry, create_coord, get_coord_axes, get_transform_names, transform_name_to_cid,
+    transform_vectors_to_coord, transform_vectors_to_basic,
+    get_plate_element_axes, get_plate_rotation, rotate_tensor_2d,
+    transform_plate_stress_data, transform_plate_force_data,
+    transform_solid_stress_data, get_plate_material_axes, transform_composite_data)
+
+PKG_PATH = pyNastran.__path__[0]
+MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
+
+
+class TestResultTransforms(unittest.TestCase):
+    def test_transform_names(self) -> None:
+        """the GUI pulldown names map to coordinate ids"""
+        names = get_transform_names([0, 5, 2], include_material=True)
+        assert names == ['Material', 'Global', 'Coord 2', 'Coord 5'], names
+        names = get_transform_names([0, 5, 2], include_material=False)
+        assert names == ['Global', 'Coord 2', 'Coord 5'], names
+        assert transform_name_to_cid('Material') is None
+        assert transform_name_to_cid('Global') == 0
+        assert transform_name_to_cid('Coord 12') == 12
+
+    def test_create_coord(self) -> None:
+        """
+        Coords created from 3 points (the GUI 'Create Coordinate System').
+
+        Tests (atol=1e-12):
+         - points in a cylindrical rid are converted to basic (rid=0)
+         - the axes match an equivalent CORD2R
+         - duplicate cid, unknown rid/type, and degenerate points raise
+        """
+        model = BDF(debug=None)
+        model.add_cord2c(2, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.cross_reference()
+        # (R, theta, z): origin at basic (0, 1, 0); z along basic z; xz-point at basic (-1, 1, 0)
+        coord = create_coord(10, 'R', [1., 90., 0.], [1., 90., 1.], [np.sqrt(2.), 135., 0.],
+                             model.coords, rid=2)
+        assert coord.type == 'CORD2R' and coord.rid == 0
+        assert 10 not in model.coords
+        assert np.allclose(coord.origin, [0., 1., 0.], atol=1e-12)
+        assert np.allclose(coord.beta(), [[-1., 0., 0.], [0., -1., 0.], [0., 0., 1.]], atol=1e-12)
+        coord = create_coord(11, 'S', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], model.coords)
+        assert coord.type == 'CORD2S'
+
+        bad_inputs = [
+            (2, 'R', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 0),  # duplicate
+            (0, 'R', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 0),  # cid=0
+            (12, 'X', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 0),  # type
+            (12, 'R', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], 5),  # rid
+            (12, 'R', [0., 0., 0.], [0., 0., 0.], [1., 0., 0.], 0),  # z=origin
+            (12, 'R', [0., 0., 0.], [0., 0., 1.], [0., 0., 3.], 0),  # colinear
+        ]
+        for cid, coord_type, origin, zaxis, xzplane, rid in bad_inputs:
+            with self.assertRaises(ValueError):
+                create_coord(cid, coord_type, origin, zaxis, xzplane, model.coords, rid=rid)
+
+    def test_coord_axes(self) -> None:
+        """
+        Local axes of rectangular/cylindrical/spherical systems.
+
+        Tests (atol=1e-12):
+         - rectangular axes are beta at every point
+         - cylindrical (R, theta, Z) axes at a point on the local y-axis
+         - spherical (R, theta, phi) axes at a point on the local x-axis
+         - vectors round trip basic -> local -> basic
+        """
+        model = BDF(debug=None)
+        model.add_cord2r(1, [1., 2., 3.], [1., 2., 4.], [2., 3., 3.])
+        model.add_cord2c(2, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cord2s(3, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.cross_reference()
+
+        xyz = np.array([[0., 2., 0.5], [3., 0., 0.], [1., 1., 1.]])
+        axes = get_coord_axes(model.coords[1], xyz)
+        for axesi in axes:
+            assert np.allclose(axesi, model.coords[1].beta(), atol=1e-12)
+
+        axes = get_coord_axes(model.coords[2], xyz)
+        # point on +y: R=+y, theta=-x, Z=+z
+        assert np.allclose(axes[0], [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]], atol=1e-12)
+
+        axes = get_coord_axes(model.coords[3], xyz)
+        # point on +x: R=+x, theta (from z)=-z, phi=+y
+        assert np.allclose(axes[1], [[1., 0., 0.], [0., 0., -1.], [0., 1., 0.]], atol=1e-12)
+
+        rng = np.random.default_rng(0)
+        vectors = rng.normal(size=(2, 3, 3))  # (ntime, n, 3)
+        for cid in (1, 2, 3):
+            axes = get_coord_axes(model.coords[cid], xyz)
+            local = transform_vectors_to_coord(vectors, axes)
+            assert np.allclose(np.linalg.norm(local, axis=2), np.linalg.norm(vectors, axis=2))
+            assert np.allclose(transform_vectors_to_basic(local, axes), vectors, atol=1e-12)
+
+    def test_plate_element_axes(self) -> None:
+        """
+        Nastran element frames (atol=1e-12).
+
+        Tests:
+         - CQUAD4 rectangle: x is G1->G2
+         - CQUAD4 parallelogram: x bisects the diagonals (not G1->G2)
+         - CTRIA3: x is G1->G2, z from the right hand rule
+        """
+        rect = np.array([[0., 0., 0.], [2., 0., 0.], [2., 1., 0.], [0., 1., 0.]])
+        para = np.array([[0., 0., 0.], [1., 0., 0.], [2., 1., 0.], [1., 1., 0.]])
+        tri = np.array([[0., 0., 0.], [0., 1., 0.], [-1., 0., 0.], [0., 0., 0.]])
+        axes = get_plate_element_axes(np.array([rect, para, tri]), np.array([4, 4, 3]))
+        assert np.allclose(axes[0], np.eye(3), atol=1e-12)
+        # diagonals G1->G3=(2, 1) and G2->G4=(0, 1); x bisects G1->G3 and G4->G2
+        angle = (np.arctan2(1., 2.) - np.pi / 2) / 2  # -31.7 degrees
+        assert np.allclose(axes[1, 0], [np.cos(angle), np.sin(angle), 0.], atol=1e-12)
+        assert np.allclose(axes[1, 2], [0., 0., 1.], atol=1e-12)
+        assert np.allclose(axes[2], [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]], atol=1e-12)
+
+    def test_plate_rotation(self) -> None:
+        """
+        2D tensor rotation (atol=1e-10).
+
+        Tests:
+         - target x along the element y-axis is +90 degrees
+         - a target x-axis normal to the plate is singular (NaN)
+         - uniaxial stress rotated by 30 degrees
+         - stress/strain invariants (von Mises, principal) are unchanged and
+           theta is the principal angle in the new frame
+         - plate forces: tensors rotate and (tx, ty) rotate as a vector
+        """
+        element_axes = np.array([np.eye(3), np.eye(3)])
+        coord_axes = np.array([
+            [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]],
+            [[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]],
+        ])
+        cos, sin = get_plate_rotation(element_axes, coord_axes)
+        assert np.allclose([cos[0], sin[0]], [0., 1.])
+        # x is normal to the plate -> singular
+        assert np.isnan(cos[1]) and np.isnan(sin[1])
+
+        angle = np.radians(30.)
+        sxx, syy, sxy = rotate_tensor_2d(100., 0., 0., np.cos(angle), np.sin(angle))
+        assert np.allclose([sxx, syy, sxy], [75., 25., -43.30127018922193])
+
+        rng = np.random.default_rng(1)
+        nelement = 5
+        cos = np.cos(rng.uniform(-np.pi, np.pi, nelement))
+        sin = np.sqrt(1. - cos**2) * rng.choice([-1., 1.], nelement)
+        for is_stress in (True, False):
+            data = np.zeros((2, nelement, 2, 8))
+            data[..., 1:4] = rng.normal(size=(2, nelement, 2, 3))
+            data2 = transform_plate_stress_data(data, cos, sin, is_stress)
+            vm1 = von_mises_2d(data[..., 1], data[..., 2], data[..., 3], is_stress)
+            vm2 = von_mises_2d(data2[..., 1], data2[..., 2], data2[..., 3], is_stress)
+            assert np.allclose(vm1, vm2, atol=1e-10)
+            assert np.allclose(data[..., 1] + data[..., 2], data2[..., 1] + data2[..., 2])
+            # rotating back recovers the original
+            data3 = transform_plate_stress_data(data2, cos, -sin, is_stress)
+            assert np.allclose(data3[..., 1:4], data[..., 1:4], atol=1e-10)
+            # theta is the angle of the max principal value
+            factor = 1.0 if is_stress else 0.5
+            theta = np.radians(data2[..., 4])
+            c, s = np.cos(theta), np.sin(theta)
+            smax = (data2[..., 1] * c**2 + data2[..., 2] * s**2 +
+                    2 * data2[..., 3] * factor * s * c)
+            center = (data2[..., 1] + data2[..., 2]) / 2
+            assert np.all(smax >= center - 1e-10)
+
+        forces = rng.normal(size=(1, nelement, 8))
+        forces2 = transform_plate_force_data(forces, cos, sin)
+        assert np.allclose(np.hypot(forces[..., 6], forces[..., 7]),
+                           np.hypot(forces2[..., 6], forces2[..., 7]))
+        sxx, syy, sxy = rotate_tensor_2d(forces[..., 3], forces[..., 4], forces[..., 5], cos, sin)
+        assert np.allclose(forces2[..., 3:6], np.stack([sxx, syy, sxy], axis=-1))
+
+    def test_plate_material_axes(self) -> None:
+        """
+        Shell material axes (atol=1e-12).
+
+        Tests:
+         - THETA is measured from the projected G1->G2 edge (not the
+           bisector element x-axis) of a skewed quad
+         - MCID: the MCID x-axis is projected along the normal
+         - an MCID x-axis normal to the element is singular (NaN)
+        """
+        model = BDF(debug=None)
+        model.add_cord2r(1, [0., 0., 0.], [0., 1., 1.], [1., 1., 0.])  # x=(1, 1, 0)/sqrt(2) tilted
+        model.add_cord2r(2, [0., 0., 0.], [1., 0., 0.], [0., 0., 1.])  # x=+z (normal)
+        model.cross_reference()
+        xyz = np.array([[0., 0., 0.], [1., 0., 0.], [2., 1., 0.], [1., 1., 0.]])
+        node_id = np.arange(1, 5)
+        eid_to_nid_map = {eid: [1, 2, 3, 4] for eid in (10, 11, 12)}
+        geometry = ResultGeometry(
+            model.coords, node_id, xyz, eid_to_nid_map,
+            element_theta_mcid={10: 30.0, 11: 1, 12: 2})
+        axes, unused_centroid = get_plate_material_axes(
+            geometry, np.array([10, 11, 12]), np.array([4, 4, 4]))
+        angle = np.radians(30.)
+        assert np.allclose(axes[0, 0], [np.cos(angle), np.sin(angle), 0.], atol=1e-12)
+        x = model.coords[1].i
+        x = np.array([x[0], x[1], 0.]) / np.hypot(x[0], x[1])
+        assert np.allclose(axes[1, 0], x, atol=1e-12)
+        assert np.isnan(axes[2, 0]).all()
+
+    def test_composite_rotation(self) -> None:
+        """
+        Composite ply -> target frame rotation (atol=1e-10).
+
+        Builds ply-frame data from known target-frame stresses/strains and
+        checks they are recovered for plies at 0, 45, -30, 90 degrees in a
+        material frame at 20 degrees from the target x-axis.
+
+        Tests:
+         - xx, yy, xy (engineering shear for strain) and xz, yz
+         - the angle is the principal angle from the target x-axis
+        """
+        ply_theta = np.array([[0., 45., -30., 90.]])
+        psi = np.radians(-20.)  # material x -> target x
+        rng = np.random.default_rng(3)
+        for is_stress in (True, False):
+            factor = 1.0 if is_stress else 0.5
+            target = rng.normal(size=(1, 1, 4, 5))  # xx, yy, xy, xz, yz
+            data = np.zeros((1, 1, 4, 9))
+            # ply frame = target rotated by -(psi - ply_theta)
+            phi = -(psi - np.radians(ply_theta))[np.newaxis]
+            c, s = np.cos(phi), np.sin(phi)
+            s11, s22, s12 = rotate_tensor_2d(target[..., 0], target[..., 1],
+                                             target[..., 2] * factor, c, s)
+            data[..., 0], data[..., 1], data[..., 2] = s11, s22, s12 / factor
+            data[..., 3] = c * target[..., 3] + s * target[..., 4]
+            data[..., 4] = -s * target[..., 3] + c * target[..., 4]
+            data2 = transform_composite_data(
+                data, np.array([np.cos(psi)]), np.array([np.sin(psi)]), ply_theta, is_stress)
+            assert np.allclose(data2[..., :5], target, atol=1e-10)
+            theta = np.degrees(0.5 * np.arctan2(2 * factor * target[..., 2],
+                                                target[..., 0] - target[..., 1]))
+            assert np.allclose(data2[..., 5], theta)
+
+    def test_solid_rotation(self) -> None:
+        """
+        3D tensor rotation (atol=1e-10).
+
+        Tests:
+         - uniaxial material-frame stress -> basic stress = sigma * m1 m1^T
+         - von Mises is invariant for stress and strain (engineering shear)
+        """
+        rng = np.random.default_rng(2)
+        material_axes, _r = np.linalg.qr(rng.normal(size=(3, 3)))
+        material_axes = material_axes[np.newaxis, :, :]
+        basic = np.eye(3)[np.newaxis, :, :]
+        data = np.zeros((1, 1, 10))
+        data[0, 0, 0] = 100.
+        data2 = transform_solid_stress_data(data, material_axes, basic, is_stress=True)
+        m1 = material_axes[0, 0]
+        expected = 100. * np.outer(m1, m1)
+        assert np.allclose(data2[0, 0, :6], [expected[0, 0], expected[1, 1], expected[2, 2],
+                                             expected[0, 1], expected[1, 2], expected[0, 2]])
+
+        coord_axes = np.linalg.qr(rng.normal(size=(3, 3)))[0][np.newaxis, :, :]
+        for is_stress in (True, False):
+            data = np.zeros((1, 1, 10))
+            data[..., :6] = rng.normal(size=6)
+            data2 = transform_solid_stress_data(data, material_axes, coord_axes, is_stress)
+            vm1 = von_mises_3d(*[data[..., i] for i in range(6)], is_stress)
+            vm2 = von_mises_3d(*[data2[..., i] for i in range(6)], is_stress)
+            assert np.allclose(vm1, vm2, atol=1e-10)
+
+    def test_static_solid_shell_bar(self) -> None:
+        """
+        Transforms the plate/solid stress/strain of a reference OP2 into every
+        coordinate system.
+
+        Tests (rtol=1e-4; the OP2 is float32):
+         - plate/solid von Mises from the transformed components matches the
+           Nastran von Mises (the transform is a rotation)
+         - plate theta matches Nastran's principal angle for 'Material'
+         - solids (CORDM=0) are unchanged in the 'Global' frame
+        """
+        log = SimpleLogger(level='warning')
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        bdf_model = read_bdf(bdf_filename, log=log)
+        op2_model = read_op2(op2_filename, log=log)
+        geometry = ResultGeometry.from_bdf(bdf_model)
+
+        for is_stress in (True, False):
+            plates = PlateStressStrainData.from_op2(op2_model, 1, is_stress=is_stress,
+                                                    bdf_model=bdf_model)
+            data = plates.centroid_data
+            factor = 1.0 if is_stress else 0.5
+            theta = np.degrees(0.5 * np.arctan2(2 * factor * data[..., 3], data[..., 1] - data[..., 2]))
+            assert np.allclose(theta, data[..., 4], atol=1e-2)
+            vm = von_mises_2d(data[..., 1], data[..., 2], data[..., 3], is_stress)
+            for cid in geometry.coord_ids:
+                plates2 = plates.transform_to_coord(cid, geometry)
+                data2 = plates2.centroid_data
+                # singular projections (cid x-axis normal to the plate) are NaN
+                is_valid = np.isfinite(data2[..., 1])
+                assert is_valid.any(), cid
+                vm2 = von_mises_2d(*[np.where(is_valid, data2[..., i], 0.) for i in (1, 2, 3)],
+                                   is_stress)
+                assert np.allclose(vm[is_valid], vm2[is_valid], rtol=1e-4,
+                                   atol=1e-6 * np.abs(vm).max())
+                # fiber distance, principal, and von Mises/max shear are invariant
+                for icol in (0, 5, 6, 7):
+                    assert np.array_equal(data2[..., icol], data[..., icol])
+
+            solids = SolidStressStrainData.from_op2(op2_model, 1, is_stress=is_stress)
+            solids0 = solids.transform_to_coord(0, geometry)
+            assert np.allclose(solids0.centroid_data, solids.centroid_data)
+            assert np.allclose(solids0.node_data, solids.node_data)
+            vm = von_mises_3d(*[solids.node_data[..., i] for i in range(6)], is_stress)
+            for cid in geometry.coord_ids:
+                solids2 = solids.transform_to_coord(cid, geometry)
+                vm2 = von_mises_3d(*[solids2.node_data[..., i] for i in range(6)], is_stress)
+                assert np.allclose(vm, vm2, rtol=1e-4, atol=1e-6 * np.abs(vm).max())
+
+    def test_static_elements_composite(self) -> None:
+        """
+        Transforms the composite ply stress/strain of a reference OP2 into
+        every coordinate system.
+
+        Tests (rtol=1e-4; the OP2 is float32):
+         - Nastran's ply angle is 0.5*atan2(2*t12, o11-o22) (atol=1e-2 deg)
+         - the ply von Mises and o11+o22 are invariant
+        """
+        log = SimpleLogger(level='warning')
+        bdf_filename = os.path.join(MODEL_PATH, 'elements', 'static_elements.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'elements', 'static_elements.op2')
+        bdf_model = read_bdf(bdf_filename, log=log)
+        op2_model = read_op2(op2_filename, log=log)
+        geometry = ResultGeometry.from_bdf(bdf_model)
+        for is_stress in (True, False):
+            comp = CompositeStressStrainData.from_op2(op2_model, 1, is_stress=is_stress)
+            data = comp.centroid_data
+            factor = 1.0 if is_stress else 0.5
+            is_ply = np.isfinite(data[..., 0])
+            theta = np.degrees(0.5 * np.arctan2(2 * factor * data[..., 2], data[..., 0] - data[..., 1]))
+            dtheta = np.abs(theta - data[..., 5])[is_ply]
+            # +/-90 degrees are the same direction
+            assert np.allclose(np.minimum(dtheta, np.abs(dtheta - 180.)), 0., atol=1e-2)
+            vm = von_mises_2d(*[data[..., i][is_ply] for i in (0, 1, 2)], is_stress)
+            vm_scale = np.abs(vm).max()
+            for cid in geometry.coord_ids:
+                data2 = comp.transform_to_coord(cid, geometry).centroid_data
+                is_valid = is_ply & np.isfinite(data2[..., 0])
+                assert is_valid.any(), cid
+                vm2 = von_mises_2d(*[data2[..., i][is_valid] for i in (0, 1, 2)], is_stress)
+                vm0 = von_mises_2d(*[data[..., i][is_valid] for i in (0, 1, 2)], is_stress)
+                assert np.allclose(vm0, vm2, rtol=1e-4, atol=1e-6 * vm_scale)
+                assert np.allclose((data[..., 0] + data[..., 1])[is_valid],
+                                   (data2[..., 0] + data2[..., 1])[is_valid],
+                                   rtol=1e-4, atol=1e-6 * vm_scale)
+
+
+if __name__ == '__main__':  # pragma: no cover
+    unittest.main()

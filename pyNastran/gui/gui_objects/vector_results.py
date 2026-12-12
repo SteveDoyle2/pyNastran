@@ -10,6 +10,9 @@ from pyNastran.femutils.utils import safe_norm
 #if TYPE_CHECKING:  # pragma: no cover
 from pyNastran.op2.result_objects.table_object import (
     RealTableArray, ComplexTableArray)
+from pyNastran.op2.tools.result_transforms import (
+    GLOBAL, get_transform_names, transform_name_to_cid, get_coord_axes,
+    transform_vectors_to_coord, transform_vectors_to_basic)
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
 from pyNastran.gui.utils.utils import is_blank, is_value
 
@@ -457,7 +460,15 @@ class DispForceVectorResults(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='VectorResults2'):
+                 uname: str='VectorResults2',
+                 coords: Optional[dict[int, Any]]=None):
+        # coordinate systems for the 'Transform' pulldown; the data is in
+        # the basic frame, so cid=0 ('Global') needs no transform.
+        # Set before the base class calls has_coord_transform.
+        self.coords = {} if coords is None else coords
+        self.transform = GLOBAL
+        # cid -> (nnode_common, 3, 3) local axes at the common nodes
+        self._coord_axes: dict[int, np.ndarray] = {}
         ntitles = 1
         VectorResultsCommon.__init__(
             self, subcase_id, title, case, ntitles,
@@ -523,7 +534,8 @@ class DispForceVectorResults(VectorResultsCommon):
         assert len(kwargs) == 0, kwargs
         transforms = self.has_coord_transform(itime, res_name)[1]
         min_max_methods = self.has_derivation_transform(itime, res_name)[1]['derivation']
-        transform = transform if transform else transforms[0]
+        # 'Material' (element results) is left over when switching results
+        transform = transform if transform in transforms else transforms[0]
         min_max_method = min_max_method if min_max_method else min_max_methods[0]
         #sidebar_kwargs = {
             #'min_max_method': min_max_method,
@@ -571,14 +583,15 @@ class DispForceVectorResults(VectorResultsCommon):
         return self.location
 
     def get_case_flag(self, itime: int, res_name) -> tuple[int, Any]:
-        case_flag = (self.component_indices, self.min_max_method)
+        case_flag = (self.component_indices, self.min_max_method, self.transform)
         return itime, case_flag
 
     #--------------------------------------------------------------
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        return True, ['Global']
+        """['Global', 'Coord 1', ...]; components are in the local (R, theta, Z/phi) axes"""
+        return True, get_transform_names(list(self.coords), include_material=False)
     def has_derivation_transform(self, i: int, res_name: str,
                                  ) -> tuple[bool, dict[str, Any]]:
         """min/max/avg"""
@@ -617,7 +630,8 @@ class DispForceVectorResults(VectorResultsCommon):
         # v1
         #title = f'{self._title} {method}'
         title = self.get_legend_title(itime, res_name)
-        annotation_label = f'{title} ({self.min_max_method}, {header})'
+        transform = '' if self.transform == GLOBAL else f'{self.transform}, '
+        annotation_label = f'{title} ({self.min_max_method}, {transform}{header})'
         return annotation_label
 
     def get_legend_tuple(self, itime: int, res_name: str) -> int:
@@ -675,6 +689,9 @@ class DispForceVectorResults(VectorResultsCommon):
         assert len(self.inode_result) > 0, self.inode_result
         data = datai[itime, self.inode_result, i0:i0+3].copy()
         assert data.shape[1] == 3, data.shape
+        axes = self._get_coord_axes()
+        if axes is not None:
+            data = transform_vectors_to_coord(data, axes)
         assert len(self.component_indices) > 0, self.component_indices
 
         idxs = []
@@ -701,6 +718,16 @@ class DispForceVectorResults(VectorResultsCommon):
                     #imag[:, idx] = 0.0
                     idxs.append(idx)
         return data, idxs
+
+    def _get_coord_axes(self) -> Optional[np.ndarray]:
+        """gets the local axes at the common nodes; None for the basic frame"""
+        cid = transform_name_to_cid(self.transform)
+        if cid in {None, 0}:
+            return None
+        if cid not in self._coord_axes:
+            xyz = self.xyz[self.inode_common, :]
+            self._coord_axes[cid] = get_coord_axes(self.coords[cid], xyz)
+        return self._coord_axes[cid]
 
     def _get_vector_data_sparse(self, itime: int,
                                 res_name: str) -> tuple[np.ndarray, list[int]]:
@@ -731,7 +758,25 @@ class DispForceVectorResults(VectorResultsCommon):
 
     def get_vector_data_dense(self, itime: int,
                               res_name: str) -> tuple[np.ndarray, int, Any]:
-        """calculates a dense vector"""
+        """
+        calculates a dense vector in the basic frame (for deflections/arrows)
+
+        For a transformed result, the unselected local components are zeroed
+        before going back to the basic frame (e.g., 'Coord 2' + 'Tx' is the
+        radial deflection).
+        """
+        dxyz_local, itime, case_flag = self._get_vector_data_dense_local(itime, res_name)
+        axes = self._get_coord_axes()
+        if axes is None:
+            return dxyz_local, itime, case_flag
+        dxyz = np.full(dxyz_local.shape, np.nan, dtype=dxyz_local.dtype)
+        dxyz[self.inode_common, :] = transform_vectors_to_basic(
+            dxyz_local[self.inode_common, :], axes)
+        return dxyz, itime, case_flag
+
+    def _get_vector_data_dense_local(self, itime: int,
+                                     res_name: str) -> tuple[np.ndarray, int, Any]:
+        """calculates a dense vector in the transform frame"""
         itime, case_flag = self.get_case_flag(itime, res_name)
         dxyz_sparse, unused_idx = self._get_vector_data_sparse(itime, res_name)
 
@@ -794,7 +839,7 @@ class DispForceVectorResults(VectorResultsCommon):
             Don't compress the result into a normalized vector (for min/max calculation)
 
         """
-        vector_result, itime, case_flag = self.get_vector_data_dense(itime, res_name)
+        vector_result, itime, case_flag = self._get_vector_data_dense_local(itime, res_name)
 
         if self.min_max_method == 'Value':
             fringe_result = get_fringe_value_array(
@@ -806,6 +851,8 @@ class DispForceVectorResults(VectorResultsCommon):
         self._set_default_from_fringe(itime, case_flag, fringe_result,
                                       is_sparse=False)
 
+        if self._get_coord_axes() is not None:
+            vector_result, *unused_junk = self.get_vector_data_dense(itime, res_name)
         inan = np.isnan(fringe_result)
         if len(inan):
             vector_result[inan, :] = 0.

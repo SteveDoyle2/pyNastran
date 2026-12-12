@@ -96,7 +96,7 @@ class TestGuiApi(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.gui = create_headless_gui(400, 300)
+        cls.gui = create_headless_gui(400, 300, default_settings=True)
         cls.gui.settings.set_nan_color((1., 1., 1.), 1.0, render=False, quiet=True)
         cls.tmp = tempfile.TemporaryDirectory()
 
@@ -266,6 +266,9 @@ class TestGuiApi(unittest.TestCase):
         gui.cycle_results_explicit(icase)
         self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkLookupTable)
         self.assertTrue(main_actor.HasTranslucentPolygonalGeometry())
+        # depth peeling keeps the opaque (finite) cells of a translucent
+        # model from being see-through
+        self.assertTrue(gui.rend.GetUseDepthPeeling())
         icase_finite = gui.add_results([('v2', GuiResult(0, 'v2', 'v2', 'centroid',
                                                          np.arange(1., 7.)))])[0]
         gui.cycle_results_explicit(icase_finite)
@@ -347,7 +350,7 @@ class TestGuiInputs(unittest.TestCase):
            Tools menu; broken / missing plugins are logged and skipped; a
            second load skips the already loaded plugin
         """
-        gui0 = create_headless_gui(200, 200)  # makes the QApplication
+        gui0 = create_headless_gui(200, 200, default_settings=True)  # makes the QApplication
         with tempfile.TemporaryDirectory() as tmp_dir:
             settings_filename = os.path.join(tmp_dir, 'tmp_settings.json')
             with open(settings_filename, 'w') as file_obj:

@@ -5,6 +5,9 @@ from typing import Optional, Any, TYPE_CHECKING
 
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import SolidStressStrainData, get_solid_cases
+from pyNastran.op2.tools.result_transforms import (
+    MATERIAL, SOLID_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    is_transformable_result)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.op2 import OP2
@@ -27,7 +30,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='SolidStressStrainResults2'):
+                 uname: str='SolidStressStrainResults2',
+                 geometry: Optional[ResultGeometry]=None):
         """
         Defines a SolidStressResults/SolidStrainResults result
 
@@ -64,7 +68,11 @@ class SolidStrainStressResults2(VectorResultsCommon):
         ------
         uname : str
             some unique name for ...
+        geometry : ResultGeometry; default=None
+            the coords/nodes/CORDM for the 'Transform' pulldown; None -> 'Material' only
+            ('Material' is the PSOLID CORDM frame, which is the OP2 output frame)
         """
+        self.geometry = geometry
         title = ''
         ntitles = 10
         VectorResultsCommon.__init__(
@@ -118,6 +126,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
 
         # the GUI-independent data/nodal averaging object
         self.data = SolidStressStrainData(cases, element_id)
+        # transform name -> data in that frame; filled as needed
+        self.transformed_data: dict[str, SolidStressStrainData] = {MATERIAL: self.data}
 
         # index of the result ids into the full element/node arrays
         self.inode = np.searchsorted(node_id, self.data.node_id)
@@ -238,7 +248,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #min_max_methods = self.has_derivation_transform(itime, res_name)[1]['derivation']
         combine_methods = self.has_nodal_combine_transform(itime, res_name)[1]
 
-        transform = transform if transform else transforms[0]
+        # a nodal result's 'Global'/'Coord N' may not exist (e.g., no geometry)
+        transform = transform if transform in transforms else transforms[0]
         #min_max_method = min_max_method if min_max_method else min_max_methods[0]
         nodal_combine = nodal_combine if nodal_combine else combine_methods[0]
 
@@ -287,7 +298,22 @@ class SolidStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        return True, ['Material']
+        """['Material', 'Global', 'Coord 1', ...]; Material is the PSOLID CORDM frame"""
+        coord_ids = [] if self.geometry is None else self.geometry.coord_ids
+        if not coord_ids or not is_transformable_result(res_name, SOLID_TRANSFORM_COLUMNS):
+            # principal/von Mises/max shear are invariant
+            return True, [MATERIAL]
+        return True, get_transform_names(coord_ids, include_material=True)
+
+    def _get_data(self, case_tuple: tuple) -> SolidStressStrainData:
+        """gets the data in the self.transform frame; invariant results use the original"""
+        if not is_transformable_result(case_tuple, SOLID_TRANSFORM_COLUMNS):
+            return self.data
+        if self.transform not in self.transformed_data:
+            cid = transform_name_to_cid(self.transform)
+            self.transformed_data[self.transform] = self.data.transform_to_coord(
+                cid, self.geometry)
+        return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: CaseTuple,
                                  ) -> tuple[bool, dict[str, Any]]:
         """min/max/avg"""
@@ -351,12 +377,13 @@ class SolidStrainStressResults2(VectorResultsCommon):
         result = get_solid_result(self.result_dict, iresult, index=1)
 
         title = self.get_legend_title(itime, case_tuple)
+        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
         if layer_str == 'Centroid':
             #'Solid Stress; Centroid (Static): von Mises'
-            annotation_label = f'Solid {title} ({layer_str}, {header}): {result}'
+            annotation_label = f'Solid {title} ({layer_str}, {transform}{header}): {result}'
         else:
             #'Solid Stress; Corner (Mean; Static): von Mises'
-            annotation_label = f'Solid {title} ({layer_str}, {self.nodal_combine}, {header}): {result}'
+            annotation_label = f'Solid {title} ({layer_str}, {self.nodal_combine}, {transform}{header}): {result}'
         #return self.uname
         return annotation_label
 
@@ -373,7 +400,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
         (itime, iresult, header) = case_tuple
         #if self.is_linked_scale_factor:
             #itime = 0
-        return itime, (itime, iresult, self.layer_indices, self.min_max_method, self.nodal_combine)
+        return itime, (itime, iresult, self.layer_indices, self.min_max_method,
+                       self.nodal_combine, self.transform)
 
     #def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:
         #(itime, iresult, header) = case_tuple
@@ -475,13 +503,13 @@ class SolidStrainStressResults2(VectorResultsCommon):
     def _get_centroid_result(self, itime: int,
                              iresult: int | str) -> np.ndarray:
         """Centroid; derive and no averaging"""
-        unused_eids, data = self.data.get_result(iresult, itime, location='centroid')
+        unused_eids, data = self._get_data((itime, iresult)).get_result(iresult, itime, location='centroid')
         return data
 
     def _get_nodal_result(self, itime: int,
                           iresult: int | str) -> np.ndarray:
         """Corner; derive, then combine at the nodes"""
-        unused_nids, data = self.data.get_result(
+        unused_nids, data = self._get_data((itime, iresult)).get_result(
             iresult, itime, location='node', nodal_combine=self.nodal_combine)
         return data
 

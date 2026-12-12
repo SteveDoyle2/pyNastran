@@ -5,6 +5,9 @@ from typing import Optional, Any, TYPE_CHECKING
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import (
     PlateStressStrainData, DERIVATION_METHODS, get_plate_cases, get_eid_to_nid_map)
+from pyNastran.op2.tools.result_transforms import (
+    MATERIAL, PLATE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    is_transformable_result)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -34,7 +37,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='PlateStressStrainResults2'):
+                 uname: str='PlateStressStrainResults2',
+                 geometry: Optional[ResultGeometry]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -67,8 +71,12 @@ class PlateStrainStressResults2(VectorResultsCommon):
         ------
         uname : str
             some unique name for ...
+        geometry : ResultGeometry; default=None
+            the coords/nodes for the 'Transform' pulldown; None -> 'Material' only
+            ('Material' is the element frame, which is the OP2 output frame)
         """
         assert isinstance(is_fiber_distance, bool), is_fiber_distance
+        self.geometry = geometry
         title = ''
         ntitles = 8
         VectorResultsCommon.__init__(
@@ -166,6 +174,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
 
         # the GUI-independent data/derivation/nodal averaging object
         self.data = PlateStressStrainData(cases, eid_to_nid_map, element_id)
+        # transform name -> data in that frame; filled as needed
+        self.transformed_data: dict[str, PlateStressStrainData] = {MATERIAL: self.data}
 
         # index of the result ids into the full element/node arrays
         self.ielement_centroid = np.searchsorted(element_id, self.data.element_id)
@@ -331,7 +341,22 @@ class PlateStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        return True, ['Material']
+        """['Material', 'Global', 'Coord 1', ...]; Material is the element frame"""
+        coord_ids = [] if self.geometry is None else self.geometry.coord_ids
+        if not coord_ids or not is_transformable_result(res_name, PLATE_TRANSFORM_COLUMNS):
+            # principal/von Mises/max shear are invariant
+            return True, [MATERIAL]
+        return True, get_transform_names(coord_ids, include_material=True)
+
+    def _get_data(self, case_tuple: tuple) -> PlateStressStrainData:
+        """gets the data in the self.transform frame; invariant results use the original"""
+        if not is_transformable_result(case_tuple, PLATE_TRANSFORM_COLUMNS):
+            return self.data
+        if self.transform not in self.transformed_data:
+            cid = transform_name_to_cid(self.transform)
+            self.transformed_data[self.transform] = self.data.transform_to_coord(
+                cid, self.geometry)
+        return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: tuple) -> tuple[bool, list[str]]:
         """min/max/avg"""
         if not isinstance(case_tuple, tuple):
@@ -395,7 +420,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
         #annotation_label = f'{self.title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {header}): {result}'
 
         title = self.get_legend_title(itime, case_tuple)
-        annotation_label = f'Plate {title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {header})'
+        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
+        annotation_label = f'Plate {title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {transform}{header})'
 
         #return self.uname
         return annotation_label
@@ -414,7 +440,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
         #if self.is_linked_scale_factor:
             #itime = 0
 
-        return itime, (itime, iresult, self.layer_indices, self.min_max_method, self.nodal_combine)
+        return itime, (itime, iresult, self.layer_indices, self.min_max_method,
+                       self.nodal_combine, self.transform)
 
     def get_default_legend_title(self, itime: int, case_tuple: str) -> str:
         (itime, iresult, header) = case_tuple
@@ -461,12 +488,13 @@ class PlateStrainStressResults2(VectorResultsCommon):
         """gets the sparse (only elements/nodes with results) data"""
         (itime, iresult, header) = case_tuple
         layer_indices = self._get_layer_indices()
+        plate_data = self._get_data(case_tuple)
         if self.nodal_combine == 'Centroid':
-            unused_ids, data = self.data.get_result(
+            unused_ids, data = plate_data.get_result(
                 iresult, itime, location='centroid', layer=layer_indices,
                 derivation=self.min_max_method)
         else:
-            unused_ids, data = self.data.get_result(
+            unused_ids, data = plate_data.get_result(
                 iresult, itime, location='node', layer=layer_indices,
                 derivation=self.min_max_method, nodal_combine=self.nodal_combine)
         return data
@@ -652,7 +680,8 @@ def _check_sidebar_args(plate: PlateStrainStressResults2,
     min_max_methods = plate.has_derivation_transform(itime, res_name)[1]['derivation']
     combine_methods = plate.has_nodal_combine_transform(itime, res_name)[1]
 
-    transform = transform if transform else transforms[0]
+    # a nodal result's 'Global'/'Coord N' may not exist (e.g., no geometry)
+    transform = transform if transform in transforms else transforms[0]
     min_max_method = min_max_method if min_max_method else min_max_methods[0]
     nodal_combine = nodal_combine if nodal_combine else combine_methods[0]
 

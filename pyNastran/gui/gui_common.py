@@ -686,6 +686,107 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.actions['show_warning'].setChecked(settings.show_warning)
         self.actions['show_error'].setChecked(settings.show_error)
 
+    def add_tools_menu_group(self, group: str, tools: list[Tool],
+                             formats: Optional[dict[str, tuple[str, ...]]]=None,
+                             default_formats: tuple[str, ...]=(),
+                             checkables: Optional[dict[str, bool]]=None,
+                             icon_path: str='') -> list[str]:
+        """
+        Creates actions and adds them to the Tools menu as a group
+
+        Parameters
+        ----------
+        group : str
+            the group name (e.g., 'nastran' or a plugin name); groups are
+            separated in the menu
+        tools : list[Tool]
+            (name, txt, icon, shortcut, tip, func[, is_visible])
+        formats : dict[str, tuple[str, ...]]; default=None
+            action name -> formats it applies to; overrides default_formats
+        default_formats : tuple[str, ...]; default=() -> all formats
+            the formats (e.g., ('nastran', 'nastran3')) for the other tools
+        checkables : dict[str, bool]; default=None
+            action name -> is_checked for checkable actions
+        icon_path : str; default=''
+            the directory of the icons ('' -> the icon is a full path)
+
+        Returns
+        -------
+        names : list[str]
+            the actions that were added (a duplicate name is logged and skipped)
+
+        Notes
+        -----
+        A tool tied to formats is only in the Tools menu (and its shortcut
+        only works) while one of those formats is the loaded format.
+        """
+        if formats is None:
+            formats = {}
+        tools = [tuple(tool) if len(tool) == 7 else tuple(tool) + (True,)
+                 for tool in tools]
+        unique_tools = []
+        for tool in tools:
+            if tool[0] in self.actions:
+                self.log_error(f'Tools menu group {group!r}: duplicate action {tool[0]!r}; skipping')
+                continue
+            unique_tools.append(tool)
+        self._prepare_actions_helper(icon_path, unique_tools, self.actions, checkables=checkables)
+        names = [tool[0] for tool in unique_tools]
+        for name in names:
+            fmts = formats.get(name, default_formats)
+            self.tools_menu_formats[name] = tuple(fmt.lower() for fmt in fmts)
+        self.tools_menu_groups.setdefault(group, []).extend(names)
+        if hasattr(self, 'menu_tools'):
+            self.update_tools_menu()
+        return names
+
+    def remove_tools_menu_group(self, group: str) -> None:
+        """removes a Tools menu group and deletes its actions"""
+        for name in self.tools_menu_groups.pop(group, []):
+            self.tools_menu_formats.pop(name, None)
+            action = self.actions.pop(name, None)
+            if action is not None:
+                action.deleteLater()
+        if hasattr(self, 'menu_tools'):
+            self.update_tools_menu()
+
+    def is_tool_available(self, name: str) -> bool:
+        """is the Tools menu action usable for the loaded format (self.format)?"""
+        formats = self.tools_menu_formats.get(name, ())
+        if not formats:
+            return True
+        fmt = '' if self.format is None else self.format.lower()
+        return fmt in formats
+
+    def update_tools_menu(self) -> None:
+        """
+        Rebuilds the Tools menu for the loaded format (self.format).
+
+        Tools tied to other formats are hidden (and their shortcuts
+        disabled); empty groups are dropped.  "Manage" actions
+        (``tools_menu_footer``) are always last.
+        """
+        # QMenu.clear doesn't delete the actions (the main window owns them)
+        self.menu_tools.clear()
+        items: list[str] = []
+        for names in self.tools_menu_groups.values():
+            available = []
+            for name in names:
+                is_available = self.is_tool_available(name)
+                self.actions[name].setVisible(is_available)
+                if is_available:
+                    available.append(name)
+            if available:
+                items.extend(available)
+                items.append('')
+        footer = [name for name in getattr(self, 'tools_menu_footer', [])
+                  if name in self.actions]
+        items.extend(footer)
+        if items and items[-1] == '':
+            items.pop()
+        self.menu_tools.setEnabled(bool(items))
+        self._populate_menu({'tools': (self.menu_tools, items)}, actions=self.actions)
+
     def _populate_menu(self, menu_items: dict[str, tuple[Any, Any]],
                        actions=None) -> None:
         """populate menus and toolbar"""
@@ -848,8 +949,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             shortcut = ''
 
             # the action is file0 which changes, so we have to disconnect
-            # the function
-            with contextlib.suppress(RuntimeError):
+            # the function; an action that was never connected (e.g., no
+            # recent files yet) raises TypeError (PyQt) or RuntimeError (PySide)
+            with contextlib.suppress(RuntimeError, TypeError):
                 action.triggered.disconnect()
             # if not is_visible:
             #     i don't think removing the shortcut is neccessary
@@ -1168,14 +1270,17 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         #return result
 
     def show_eids(self, eids: np.ndarray) -> None:
-        """shows the specified element IDs"""
+        """
+        shows the specified element IDs
+
+        Notes
+        -----
+        element_ids may be unsorted (e.g., nastran3 orders them by card
+        type), so the cells are found with isin, not searchsorted.  IDs
+        that aren't in the model are ignored.
+        """
         all_eids = self.get_all_eids()
-
-        # remove eids that are out of range
-        eids = np.intersect1d(all_eids, eids)
-
-        # update for indices
-        ishow = np.searchsorted(all_eids, eids)
+        ishow = np.flatnonzero(np.isin(all_eids, eids))
 
         #eids_off = np.setdiff1d(all_eids, eids)
         #j = np.setdiff1d(all_eids, eids_off)
@@ -1189,15 +1294,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
     def hide_eids(self, eids: np.ndarray) -> None:
         """hides the specified element IDs"""
         all_eids = self.get_all_eids()
-
-        # remove eids that are out of range
-        eids = np.intersect1d(all_eids, eids)
-
-        # A-B
-        eids = np.setdiff1d(all_eids, eids)
-
-        # update for indices
-        ishow = np.searchsorted(all_eids, eids)
+        # A-B; element_ids may be unsorted (see show_eids)
+        ishow = np.flatnonzero(~np.isin(all_eids, eids))
         self.show_ids_mask(ishow)
 
     def _ensure_element_mask(self) -> None:

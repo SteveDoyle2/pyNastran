@@ -442,7 +442,7 @@ class TestGuiModels(unittest.TestCase):
         model.add_cbar(11, 3, [3, 6], [0., 0., 1.], None)
         model.setup()
 
-        gui = create_headless_gui()
+        gui = create_headless_gui(default_settings=True)
         gui.stop_on_failure = True
         # Area/quality results follow the (saved) user setting
         gui.settings.nastran_settings.is_element_quality = True
@@ -500,7 +500,7 @@ class TestGuiModels(unittest.TestCase):
         from pyNastran.gui.headless import create_headless_gui, load_model
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
-        gui = create_headless_gui()
+        gui = create_headless_gui(default_settings=True)
         load_model(gui, f'{base}.bdf', f'{base}.op2', input_format='nastran3')
         eids = np.asarray(gui.element_ids)
         stress = {}

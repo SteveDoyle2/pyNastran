@@ -153,9 +153,9 @@ class GroupActions:
                 nodes_str = group.get_patran_syntax(group.nodes)
                 nodes = parse_patran_syntax(nodes_str)
 
-            ids = np.searchsorted(eids, elements)
-            actual_eids = eids[ids]
-            assert np.all(actual_eids == elements)
+            # eids may be unsorted (e.g., nastran3), so no searchsorted
+            assert np.all(np.isin(elements, eids)), np.setdiff1d(elements, eids)
+            actual_eids = elements
 
             _node_str = ''
             _element_str = ''

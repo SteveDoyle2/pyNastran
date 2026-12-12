@@ -50,6 +50,7 @@ import os
 import sys
 import argparse
 import json
+import tempfile
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -91,7 +92,8 @@ VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] 
 
 
 def create_headless_gui(width: int=1600, height: int=1000,
-                        load_all_results: bool=True) -> MainWindow:
+                        load_all_results: bool=True,
+                        default_settings: bool=False) -> MainWindow:
     """
     Creates a hidden pyNastran GUI that renders offscreen.
 
@@ -103,6 +105,11 @@ def create_headless_gui(width: int=1600, height: int=1000,
         True : load every Nastran result type in the results file
         False : use the user's saved GUI settings (Preferences -> Nastran),
                 which can turn off stress, strain, force, SPC force, ...
+    default_settings : bool; default=False
+        False : load the user's saved GUI settings (~/pyNastranGUI.json)
+        True : ignore them and use the defaults (e.g., for tests, so the
+               result doesn't depend on Preferences such as disabled
+               formats, colors, or the font size)
 
     Returns
     -------
@@ -136,12 +143,21 @@ def create_headless_gui(width: int=1600, height: int=1000,
 
     inputs = get_inputs(argv=[])
     inputs['is_gui'] = False
+    settings_dir = None
+    if default_settings:
+        # a settings file that doesn't exist -> defaults; anything saved
+        # goes to the temporary directory, not the user's settings
+        settings_dir = tempfile.TemporaryDirectory()
+        inputs['settings_filename'] = os.path.join(settings_dir.name, 'pyNastranGUI.json')
     gui = MainWindow(inputs)
     if load_all_results:
         _turn_on_nastran_results(gui.settings.nastran_settings)
     gui.render_window.SetSize(width, height)
     # holds a reference, so the QApplication isn't garbage collected
     gui._headless_app = app
+    # holds the default settings directory (None -> the user's settings);
+    # deleted with the gui
+    gui._headless_settings_dir = settings_dir
     return gui
 
 

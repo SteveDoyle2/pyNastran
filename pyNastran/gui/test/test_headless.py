@@ -1,7 +1,9 @@
 """tests pyNastran.gui.headless (offscreen screenshots)"""
+from __future__ import annotations
 import os
 import tempfile
 import unittest
+from typing import TYPE_CHECKING
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
@@ -17,6 +19,8 @@ from pyNastran.gui.headless import (
     get_case_info, find_case, highlight_ids, mark_min_max, cmd_line,
     save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS)
 from pyNastran.gui.menus.clipping.clip_utils import parse_clip
+if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.gui.main_window import MainWindow
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
@@ -71,6 +75,22 @@ def _lit_halves(png_filename: str) -> tuple[int, int]:
     return int(lit[:, :width // 2].sum()), int(lit[:, width // 2:].sum())
 
 
+def _create_gui(width: int, height: int) -> MainWindow:
+    """
+    Creates a headless GUI in a consistent state: the default settings
+    (not the user's Preferences) with the min/max labels hidden and small
+    axis labels, so the lit-pixel counts only measure the model.
+    """
+    gui = create_headless_gui(width, height, default_settings=True)
+    settings = gui.settings
+    if settings.is_min_visible:
+        gui.view_actions.on_show_hide_min_actor()
+    if settings.is_max_visible:
+        gui.view_actions.on_show_hide_max_actor()
+    settings.set_coord_text_scale(0.12, render=False)
+    return gui
+
+
 class TestHeadless(unittest.TestCase):
     def test_headless_bwb(self):
         """
@@ -88,7 +108,7 @@ class TestHeadless(unittest.TestCase):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
-            gui = create_headless_gui()
+            gui = create_headless_gui(default_settings=True)
             png_filename = os.path.join(dirname, 'bwb.png')
             png_filenames = take_screenshots(
                 bdf_filename, png_filename, views=['iso', '+z', '-y'],
@@ -182,7 +202,7 @@ class TestHeadless(unittest.TestCase):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
-            gui = create_headless_gui(300, 200)
+            gui = _create_gui(300, 200)
             assert load_model(gui, bdf_filename, op2_filename) == 'nastran'
             titles = get_case_titles(gui)
             icase = [icase for icase, title in titles.items()
@@ -251,7 +271,7 @@ class TestHeadless(unittest.TestCase):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
-            gui = create_headless_gui(300, 200)
+            gui = _create_gui(300, 200)
             load_model(gui, bdf_filename, op2_filename)
             info = get_case_info(gui)
             icase_disp = find_case(gui, 'Displacement T_XYZ; Subcase 1')
@@ -405,7 +425,7 @@ class TestHeadless(unittest.TestCase):
         from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
-        gui = create_headless_gui(300, 200)
+        gui = _create_gui(300, 200)
         load_model(gui, bdf_filename, op2_filename)
         settings = gui.settings
         color_function = gui.color_function
@@ -522,7 +542,11 @@ class TestHeadless(unittest.TestCase):
             ]
             nelements = {}
             for name, input_format, geom_filename, results_filename in cases:
-                gui = create_headless_gui(200, 100)
+                gui = create_headless_gui(200, 100, default_settings=True)
+                # nastran3/obj are DEV formats (off by default in a release);
+                # turn on the ones tested here
+                gui.settings.format_enabled.update({'nastran3': True, 'obj': True})
+                gui.update_formats()
                 png_filename = os.path.join(dirname, f'{name}.png')
                 take_screenshots(geom_filename, png_filename, output_filename=results_filename,
                                  input_format=input_format, width=200, height=100, gui=gui)
@@ -552,7 +576,7 @@ class TestHeadless(unittest.TestCase):
         """
         black = (0., 0., 0.)
         with tempfile.TemporaryDirectory() as tmp:
-            gui = create_headless_gui(400, 300)
+            gui = _create_gui(400, 300)
             self.assertEqual(load_model(gui, _two_plates()), 'nastran')
             with self.assertRaises(ValueError):
                 load_model(gui, object())
@@ -649,7 +673,7 @@ class TestHeadless(unittest.TestCase):
         """
         black = (0., 0., 0.)
         with tempfile.TemporaryDirectory() as tmp:
-            gui = create_headless_gui(400, 300)
+            gui = _create_gui(400, 300)
             load_model(gui, _two_plates())
             cam = os.path.join(tmp, 'cam.json')
             full = os.path.join(tmp, 'full.png')
@@ -784,7 +808,7 @@ class TestHeadless(unittest.TestCase):
                 parse_view(bad)
 
         with tempfile.TemporaryDirectory() as tmp:
-            gui = create_headless_gui(400, 300)
+            gui = _create_gui(400, 300)
             load_model(gui, _two_plates())
             named = os.path.join(tmp, 'named.png')
             direction = os.path.join(tmp, 'direction.png')

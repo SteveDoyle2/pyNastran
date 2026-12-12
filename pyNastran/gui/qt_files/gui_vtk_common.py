@@ -82,6 +82,14 @@ class GuiVTKCommon(GuiQtCommon):
         """creates the vtk actors used by the GUI"""
         if create_rend:
             self.rend = vtkRenderer()
+            # Without depth peeling, VTK draws translucent actors without
+            # writing depth, so a translucent model is see-through even where
+            # its own fragments are opaque (e.g., a translucent NaN color makes
+            # the whole model translucent).  VTK skips the translucent pass
+            # when nothing is translucent, so opaque models don't pay for it.
+            self.rend.SetUseDepthPeeling(True)
+            self.rend.SetMaximumNumberOfPeels(100)
+            self.rend.SetOcclusionRatio(0.0)
 
         xyz = [0., 0., 0.]
         self.min_max_actors.append(create_annotation(self, 'Min', *xyz))

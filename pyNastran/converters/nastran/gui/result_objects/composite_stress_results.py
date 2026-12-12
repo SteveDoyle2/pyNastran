@@ -8,6 +8,9 @@ from pyNastran.bdf.utils import write_patran_syntax_dict
 
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import CompositeStressStrainData
+from pyNastran.op2.tools.result_transforms import (
+    MATERIAL, COMPOSITE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    is_transformable_result)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates import RealCompositePlateArray
@@ -32,7 +35,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='CompositeStressResults2'):
+                 uname: str='CompositeStressResults2',
+                 geometry: Optional[ResultGeometry]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -65,7 +69,11 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         ------
         uname : str
             some unique name for ...
+        geometry : ResultGeometry; default=None
+            the coords/THETA/MCID/ply angles for the 'Transform' pulldown;
+            None -> 'Material' only ('Material' is the ply frame)
         """
+        self.geometry = geometry
         title = ''
         ntitles = 9
         iresult_map = _get_iresult_map(case.is_stress)
@@ -86,6 +94,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
         # the GUI-independent (element, ply) data and ply derivation object
         self.data = CompositeStressStrainData([case], element_id)
+        # transform name -> data in that frame; filled as needed
+        self.transformed_data: dict[str, CompositeStressStrainData] = {MATERIAL: self.data}
         self.ielement = np.searchsorted(element_id, self.data.element_id)
 
         # slice off the methods (from the boolean) and then pull the 0th one
@@ -191,7 +201,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         min_max_methods = self.has_derivation_transform(itime, res_name)[1]['derivation']
         combine_methods = self.has_nodal_combine_transform(itime, res_name)[1]
 
-        transform = transform if transform else transforms[0]
+        # a nodal result's 'Global'/'Coord N' may not exist (e.g., no geometry)
+        transform = transform if transform in transforms else transforms[0]
         min_max_method = min_max_method if min_max_method else min_max_methods[0]
         nodal_combine = nodal_combine if nodal_combine else combine_methods[0]
 
@@ -232,7 +243,26 @@ class CompositeStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        return True, ['Material']
+        """
+        ['Material', 'Global', 'Coord 1', ...]; Material is the ply frame.
+        For the others, the projected x-axis replaces the ply 1-axis
+        (11/22/12 -> xx/yy/xy, 1z/2z -> xz/yz).
+        """
+        coord_ids = [] if self.geometry is None else self.geometry.coord_ids
+        if not coord_ids or not is_transformable_result(res_name, COMPOSITE_TRANSFORM_COLUMNS):
+            # principal/von Mises/max shear are invariant
+            return True, [MATERIAL]
+        return True, get_transform_names(coord_ids, include_material=True)
+
+    def _get_data(self, case_tuple: tuple) -> CompositeStressStrainData:
+        """gets the data in the self.transform frame; invariant results use the original"""
+        if not is_transformable_result(case_tuple, COMPOSITE_TRANSFORM_COLUMNS):
+            return self.data
+        if self.transform not in self.transformed_data:
+            cid = transform_name_to_cid(self.transform)
+            self.transformed_data[self.transform] = self.data.transform_to_coord(
+                cid, self.geometry)
+        return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: CaseTuple) -> tuple[bool, list[str]]:
         """min/max/avg"""
         if not isinstance(case_tuple, tuple):
@@ -295,7 +325,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
         #'Compostite Plate Stress 11 (Layers 2:10 12, Absolute Max; Static)'
         title = self.get_legend_title(itime, case_tuple)
-        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {header})'
+        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
+        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {transform}{header})'
         #return self.uname
         return annotation_label
 
@@ -365,7 +396,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #if self.is_linked_scale_factor:
             #itime = 0
 
-        return itime, (itime, iresult, self.layer_indices, self.min_max_method)
+        return itime, (itime, iresult, self.layer_indices, self.min_max_method, self.transform)
 
     #def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:
         #(itime, iresult, header) = case_tuple
@@ -407,7 +438,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
             # All Layers
             self.layer_indices = self._get_default_tuple_indices()
         plies = self.data.ply_id[list(self.layer_indices)]
-        unused_eids, data = self.data.get_result(
+        unused_eids, data = self._get_data(case_tuple).get_result(
             iresult, itime, ply=tuple(plies), derivation=self.min_max_method)
         return data
 

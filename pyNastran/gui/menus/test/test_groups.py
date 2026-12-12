@@ -1,11 +1,16 @@
 """requires qtpy"""
 import os
+import tempfile
 import unittest
+
+import numpy as np
 from qtpy import QtGui
 
 
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
+from pyNastran.gui.vtk_util import vtk_to_numpy
+from pyNastran.gui.menus.highlight.vtk_utils import create_highlighted_ugrids
 
 import pyNastran
 PKG_PATH = pyNastran.__path__[0]
@@ -38,6 +43,11 @@ class TestGUI(UsesQApplication):
             'user_points' : None,
             'user_geom' : None,
         }
+        # default settings; closeEvent saves to the temporary directory,
+        # not the user's ~/pyNastranGUI.json
+        settings_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(settings_dir.cleanup)
+        inputs['settings_filename'] = os.path.join(settings_dir.name, 'pyNastranGUI.json')
         gui = MainWindow(inputs)
         #gui.html_logging = False
         gui.is_gui = False
@@ -120,7 +130,40 @@ class TestGUI(UsesQApplication):
         gui.view_actions.on_show_hide_min_actor()
 
         gui._cycle_results()
+        _check_unsorted_element_ids(gui)
         gui.closeEvent()
+
+
+def _check_unsorted_element_ids(gui: MainWindow) -> None:
+    """
+    show_eids/hide_eids/highlight with unsorted element_ids (nastran3 orders by card type)
+
+    Tests (exact; integer indices):
+     - shown/hidden/highlighted cells match the element positions, not searchsorted
+     - IDs that aren't in the model are ignored
+     - the 'main' group shows every cell
+    """
+    eids = gui.element_ids.copy()
+    neids = len(eids)
+    assert neids >= 3, neids
+    gui.element_ids = eids[::-1]
+    try:
+        gui.show_eids(np.array([eids[0], eids[1], eids.max() + 100]))
+        assert np.array_equal(gui._mask_ids, [neids - 2, neids - 1]), gui._mask_ids
+
+        gui.hide_eids(np.array([eids[0]]))
+        assert np.array_equal(gui._mask_ids, np.arange(neids - 1)), gui._mask_ids
+
+        # highlight menu / area pick
+        unused_ugrid_node, ugrid_element = create_highlighted_ugrids(
+            gui, gui.grid, all_elements=gui.element_ids, elements=np.array([eids[0]]))
+        original_cell_ids = vtk_to_numpy(
+            ugrid_element.GetCellData().GetArray('vtkOriginalCellIds'))
+        assert np.array_equal(original_cell_ids, [neids - 1]), original_cell_ids
+    finally:
+        gui.element_ids = eids
+    gui.post_group_by_name('main')
+    assert np.array_equal(gui._mask_ids, np.arange(neids)), gui._mask_ids
 
 
 if __name__ == '__main__':  # pragma: no cover

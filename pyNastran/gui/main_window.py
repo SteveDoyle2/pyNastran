@@ -44,11 +44,14 @@ from pyNastran.gui.formats import (
 from pyNastran.gui.user_formats import (
     USER_FORMATS_FILENAME, read_user_formats, load_user_format_classes,
     load_plugin_class)
+from pyNastran.gui.user_tools import (
+    USER_TOOLS_FILENAME, read_user_tools, load_user_tool_classes)
 from pyNastran.gui.gui_common import GuiCommon
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
 from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
+from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
 #try:
     #import pyNastran2
     #ISPY2 = True
@@ -167,6 +170,11 @@ class MainWindow(GuiCommon, NastranIO):
         # the built-in formats; user formats are added on top of these
         self.base_fmt_order = list(fmt_order)
         self.user_formats_filename = inputs.get('user_formats_filename', USER_FORMATS_FILENAME)
+        self.user_tools_filename = inputs.get('user_tools_filename', USER_TOOLS_FILENAME)
+        # the plugins from ~/pynastrangui_tools.json (reloadable)
+        self.user_tool_names: list[str] = []
+        # always at the bottom of the Tools menu
+        self.tools_menu_footer: list[str] = ['user_tools', 'reload_tools']
 
         self.logo = os.path.join(ICON_PATH, 'logo.png')
         self.set_script_path(SCRIPT_PATH)
@@ -180,8 +188,9 @@ class MainWindow(GuiCommon, NastranIO):
         # needs the log, so it's after start_logging; setup_gui builds the
         # formats after loading the enabled formats (so disabled formats aren't imported)
         self.load_user_formats(self.user_formats_filename, update_formats=False)
-        self._load_plugins()
+        self._load_plugins(plugin_name_to_path)
         self._load_entry_point_plugins()
+        self._load_user_tool_modules()
         self.setup_gui(is_gui)
         self._add_plugin_menus()
         self.setup_controls()
@@ -351,24 +360,134 @@ class MainWindow(GuiCommon, NastranIO):
             names.append(name)
         return names
 
+    def _load_user_tool_modules(self) -> list[str]:
+        """
+        Creates the plugins in ``self.user_tools_filename``
+        (``~/pynastrangui_tools.json``); the menus are built separately.
+
+        Returns
+        -------
+        names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        A user tool with the same name as an already loaded plugin
+        (e.g., an entry point) is skipped.
+        """
+        user_tools = read_user_tools(self.user_tools_filename, log=self.log)
+        class_map = load_user_tool_classes(user_tools, self.log)
+        names = []
+        for name, my_class in class_map.items():
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping user tool '
+                                 f'{user_tools[name]["path"]}')
+                continue
+            try:
+                self.modules[name] = my_class(self)
+            except Exception as error:
+                # a broken user tool must not stop the GUI from starting
+                self.log_error(f'failed to create user tool {name!r} '
+                               f'({user_tools[name]["path"]}): {error}')
+                continue
+            names.append(name)
+        self.user_tool_names = names
+        return names
+
     def _add_plugin_menus(self) -> None:
-        """adds each plugin's tools to the Tools menu (after the menus exist)"""
+        """
+        Builds the Tools menu (after the menus exist): the built-in format
+        tools (e.g., Shear, Moment, Torque for nastran/nastran3), one group
+        per plugin, then "User Tools..." and "Reload Tools".
+        """
         if not hasattr(self, 'menu_tools'):
             return
-        for module_name, module in self.modules.items():
+        manage_tools = [
+            ('user_tools', 'User Tools...', '', None,
+             f'Define user tools ({self.user_tools_filename})',
+             self.on_set_user_tools, True),
+            ('reload_tools', 'Reload Tools', '', None,
+             'Re-reads the user tools and rebuilds the Tools menu',
+             self.reload_tools, True),
+        ]
+        manage_tools = [tool for tool in manage_tools if tool[0] not in self.actions]
+        self._prepare_actions_helper('', manage_tools, self.actions)
+        if hasattr(self, 'create_nastran_tools_menu'):
+            self.create_nastran_tools_menu(self)
+        for module_name in self.modules:
+            self._add_plugin_actions(module_name)
+        self.update_tools_menu()
+
+    def _add_plugin_actions(self, module_name: str) -> list[str]:
+        """adds a plugin's tools to the Tools menu (group=module_name)"""
+        if module_name in self.tools_menu_groups:
+            return self.tools_menu_groups[module_name]
+        module = self.modules[module_name]
+        try:
             tools, checkables = module.get_tools_checkables()
-            if not tools:
-                continue
-            # (name, txt, icon, shortcut, tip, func[, is_visible])
-            tools = [tuple(tool) if len(tool) == 7 else tuple(tool) + (True,)
-                     for tool in tools]
-            self.menu_tools.setEnabled(True)
-            self._prepare_actions_helper('', tools, self.actions, checkables=checkables)
-            items = [tool[0] for tool in tools]
-            if not self.menu_tools.isEmpty():
-                items.insert(0, '')  # separator from the other tools
-            self._populate_menu({f'plugin_{module_name}': (self.menu_tools, items)},
-                                actions=self.actions)
+            formats = module.get_tool_formats()
+        except Exception as error:
+            # a broken plugin shouldn't take down the gui
+            self.log_error(f'plugin {module_name!r}: get_tools_checkables() failed; {error}')
+            return []
+        default_formats = tuple(getattr(module, 'formats', ()))
+        return self.add_tools_menu_group(
+            module_name, tools, formats=formats, default_formats=default_formats,
+            checkables=checkables)
+
+    def _unload_user_tools(self) -> None:
+        """removes the user tools (plugins + actions) so they can be reloaded"""
+        for name in self.user_tool_names:
+            self.remove_tools_menu_group(name)
+            self.modules.pop(name, None)
+        self.user_tool_names = []
+
+    def load_user_tools(self, user_tools_filename: Optional[str]=None) -> list[str]:
+        """
+        (Re)loads the user-defined tools (``~/pynastrangui_tools.json``)
+        and rebuilds the Tools menu.
+
+        Parameters
+        ----------
+        user_tools_filename : str; default=None -> self.user_tools_filename
+            the json file
+
+        Returns
+        -------
+        user_tool_names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        ``*.py`` tools are re-executed, so edits are picked up without a
+        restart; dotted-module tools are only imported once.
+        Entry-point plugins are not reloaded.
+        """
+        if user_tools_filename is not None:
+            self.user_tools_filename = user_tools_filename
+        self._unload_user_tools()
+        names = self._load_user_tool_modules()
+        if hasattr(self, 'menu_tools'):
+            for name in names:
+                self._add_plugin_actions(name)
+            self.update_tools_menu()
+        if names:
+            self.log_info(f'loaded user tools {names} from {self.user_tools_filename}')
+        return names
+
+    def reload_tools(self) -> list[str]:
+        """reloads the user tools (Tools > Reload Tools)"""
+        return self.load_user_tools()
+
+    def on_set_user_tools(self) -> None:
+        """opens the user-defined tools menu (Tools > User Tools...)"""
+        data = {
+            'font_size': self.settings.font_size,
+            'filename': self.user_tools_filename,
+            'user_tools': read_user_tools(self.user_tools_filename, log=self.log),
+        }
+        window = UserToolsWindow(data, win_parent=self)
+        window.show()
 
     def load_user_formats(self, user_formats_filename: Optional[str]=None,
                           update_formats: bool=True) -> list[str]:

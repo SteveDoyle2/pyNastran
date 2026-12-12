@@ -48,7 +48,7 @@ class TestGroupArrows(unittest.TestCase):
          - hide_eids (the other mask path) also limits the arrows
          - posting 'main' brings all the arrows back
         """
-        gui = create_headless_gui(400, 300)
+        gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
                    os.path.join(BWB_PATH, 'bwb_saero.op2'))
         nnodes = gui.grid.GetNumberOfPoints()
@@ -102,7 +102,7 @@ class TestGroupArrows(unittest.TestCase):
          - the result colored edges use the shown cells
          - 'main' bypasses the extraction (the mapper reads self.grid)
         """
-        gui = create_headless_gui(400, 300)
+        gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
                    os.path.join(BWB_PATH, 'bwb_saero.op2'))
         eids = gui.element_ids[:len(gui.element_ids) // 4]
@@ -159,7 +159,7 @@ class TestGroupArrows(unittest.TestCase):
         from vtkmodules.vtkRenderingCore import vtkAreaPicker
         from pyNastran.gui.styles.area_pick_utils import get_depth_ids
 
-        gui = create_headless_gui(400, 300)
+        gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
                    os.path.join(BWB_PATH, 'bwb_saero.op2'))
         icase = find_case(

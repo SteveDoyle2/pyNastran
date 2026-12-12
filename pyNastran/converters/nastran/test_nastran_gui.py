@@ -55,13 +55,57 @@ from pyNastran.gui.gui_objects.displacements import (
 from pyNastran.gui.gui_objects.force_results import ForceResults2
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 
-from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults
+from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+    SimpleTableResults, PlateForceTableResults)
 from pyNastran.converters.nastran.gui.result_objects.layered_table_results import LayeredTableResults
 from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import CompositeStrainStressResults2
 from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import PlateStrainStressResults2
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
 
 RED_FLOAT = (1., 0., 0.)
+
+
+def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, int]:
+    """helper for test_solid_shell_bar_coord_transforms"""
+    test = NastranGUI()
+    test.load_nastran_geometry(bdf_filename)
+    test.load_nastran_results(op2_filename)
+    coord_names = [f'Coord {cid}' for cid in sorted(test.model.coords) if cid != 0]
+    ntransformed = 0
+    ncomposite = 0
+    ninvariant = 0
+    for res, (itime, res_name) in test.result_cases.values():
+        unused_is_coord, transforms = res.has_coord_transform(itime, res_name)
+        if isinstance(res, (DisplacementResults2, ForceResults2)):
+            assert transforms == ['Global'] + coord_names, transforms
+            res.set_sidebar_args(itime, res_name, transform='Global')
+            fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
+            for transform in transforms[1:]:
+                res.set_sidebar_args(itime, res_name, transform=transform)
+                fringe, vector = res.get_fringe_vector_result(itime, res_name)
+                assert np.allclose(fringe, fringe0, rtol=1e-5, equal_nan=True)
+                assert np.allclose(vector, vector0, rtol=1e-5, equal_nan=True)
+                res.get_annotation(itime, res_name)
+                ntransformed += 1
+            res.set_sidebar_args(itime, res_name, transform='Material')
+            assert res.transform == 'Global', res.transform
+        elif isinstance(res, (PlateStrainStressResults2, SolidStrainStressResults2,
+                              PlateForceTableResults, CompositeStrainStressResults2)):
+            ncomposite += isinstance(res, CompositeStrainStressResults2)
+            if transforms == ['Material']:
+                # principal/von Mises/max shear are invariant
+                ninvariant += 1
+                assert not isinstance(res, PlateForceTableResults)
+                continue
+            assert transforms == ['Material', 'Global'] + coord_names, transforms
+            for transform in transforms:
+                res.set_sidebar_args(itime, res_name, transform=transform)
+                fringe = res.get_fringe_result(itime, res_name)
+                assert np.isfinite(fringe).any()
+                res.get_annotation(itime, res_name)
+                ntransformed += 1
+    assert ninvariant > 0
+    return ntransformed, ncomposite
 
 
 class NastranGUI(NastranIO, FakeGUIMethods):
@@ -532,8 +576,86 @@ class TestNastranGUI(unittest.TestCase):
         else:
             assert len(test.result_cases) == 56, len(test.result_cases)
 
+    def test_solid_shell_bar_coord_transforms(self):
+        """
+        Cycles every 'Transform' option of every result.
+
+        Tests:
+         - nodal vectors: ['Global', 'Coord ...'], magnitude is invariant
+           (rtol=1e-5) and the deflection vector stays in the basic frame
+         - plates/solids/plate forces/composites: ['Material', 'Global', 'Coord ...'];
+           the fringe and annotation work for every transform
+         - principal/von Mises/max shear are invariant: ['Material'] only
+         - an unavailable transform name falls back to the first option
+        """
+        for folder, base in [('sol_101_elements', 'static_solid_shell_bar'),
+                             ('elements', 'static_elements')]:
+            bdf_filename = os.path.join(MODEL_PATH, folder, f'{base}.bdf')
+            op2_filename = os.path.join(MODEL_PATH, folder, f'{base}.op2')
+            ntransformed, ncomposite = _check_coord_transforms(bdf_filename, op2_filename)
+            assert ntransformed > 0, base
+        assert ncomposite > 0
+
+    def test_create_user_coord(self):
+        """
+        Creates coordinate systems in the GUI for the result 'Transform' pulldown.
+
+        Tests:
+         - a user coord (points or nodes) shows up as 'Coord N' for the
+           existing nodal and element results
+         - a user coord equal to the basic frame gives the 'Global' result
+           (rtol=1e-6; 'Global' may be the as-read float32 data)
+         - invalid input (duplicate cid, colinear points, missing node,
+           bad text) is an error message, not an exception
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        test.load_nastran_results(op2_filename)
+
+        coord = test.add_user_coord(100, 'R', [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        assert coord.rid == 0 and 100 in test.model.coords
+        nid1, nid2, nid3 = test.node_ids[:3]
+        error = test._create_coord_from_text(101, 'C', 'Nodes', 0, [str(nid1), str(nid2), str(nid3)])
+        assert error is None, error
+        assert np.allclose(test.model.coords[101].origin, test.xyz_cid0[0])
+
+        errors = [
+            test._create_coord_from_text(100, 'R', 'Points', 0, ['0 0 0', '0 0 1', '1 0 0']),
+            test._create_coord_from_text(102, 'R', 'Points', 0, ['0 0 0', '0 0 1', '0 0 2']),
+            test._create_coord_from_text(102, 'R', 'Nodes', 0, ['1', '2', '-5']),
+            test._create_coord_from_text(102, 'R', 'Points', 0, ['0 0', '0 0 1', '1 0 0']),
+        ]
+        for error in errors:
+            assert isinstance(error, str) and error, errors
+        assert 102 not in test.model.coords
+
+        nchecked = 0
+        for res, (itime, res_name) in test.result_cases.values():
+            unused_is_coord, transforms = res.has_coord_transform(itime, res_name)
+            if 'Global' not in transforms:
+                continue
+            assert 'Coord 100' in transforms and 'Coord 101' in transforms, transforms
+            if isinstance(res, (DisplacementResults2, ForceResults2)):
+                res.set_sidebar_args(itime, res_name, transform='Global')
+                fringe0, vector0 = res.get_fringe_vector_result(itime, res_name)
+                res.set_sidebar_args(itime, res_name, transform='Coord 100')
+                fringe, vector = res.get_fringe_vector_result(itime, res_name)
+                assert np.allclose(vector, vector0, rtol=1e-6, equal_nan=True)
+            else:
+                res.set_sidebar_args(itime, res_name, transform='Global')
+                fringe0 = res.get_fringe_result(itime, res_name)
+                res.set_sidebar_args(itime, res_name, transform='Coord 100')
+                fringe = res.get_fringe_result(itime, res_name)
+            atol = 1e-6 * np.nanmax(np.abs(fringe0), initial=0.)
+            assert np.allclose(fringe, fringe0, rtol=1e-6, atol=atol, equal_nan=True)
+            nchecked += 1
+        assert nchecked > 0
+
     @unittest.skipIf(IS_MATPLOTLIB is False, 'No matplotlib')
     def test_solid_shell_bar_01(self):
+
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
 

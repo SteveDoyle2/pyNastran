@@ -245,6 +245,10 @@ class GuiAttributes:
         self.checkables = []
         self.actions: dict[str, QAction] = {}
         self.modules = {}
+        # Tools menu: group name (e.g., 'nastran' or a plugin name) -> action names
+        self.tools_menu_groups: dict[str, list[str]] = {}
+        # Tools menu action name -> formats it applies to; () -> all formats
+        self.tools_menu_formats: dict[str, tuple[str, ...]] = {}
 
         # actor_slots
         self.corner_text_actors: dict[int, vtkTextActor] = {}

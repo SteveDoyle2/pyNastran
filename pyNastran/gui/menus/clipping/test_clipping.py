@@ -158,7 +158,7 @@ class TestClipping(unittest.TestCase):
            mapper input
          - loading a new model forgets the planes and hides the box outline
         """
-        gui = create_headless_gui(200, 150)
+        gui = create_headless_gui(200, 150, default_settings=True)
         load_model(gui, _two_plates())
         clip_obj = gui.clipping_obj
         nmappers = len(get_clippable_mappers(gui))
@@ -277,7 +277,7 @@ class TestClipping(unittest.TestCase):
          - Remove/Clear delete rows
          - closing the window keeps the clipping
         """
-        gui = create_headless_gui(200, 150)
+        gui = create_headless_gui(200, 150, default_settings=True)
         load_model(gui, _two_plates())
         clip_obj = gui.clipping_obj
         clip_obj.set_clipping_menu()

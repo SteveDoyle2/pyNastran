@@ -12,7 +12,7 @@ from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 
 from pyNastran.gui.vtk_rendering_core import vtkBillboardTextActor3D
 
-from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.utils.numpy_utils import integer_types, index_of
 from pyNastran.gui.vtk_common_core import vtkMath
 from pyNastran.gui.utils.vtk.vtk_utils import (
     numpy_to_vtk_points, create_unstructured_point_grid, create_vtk_selection_node_by_cell_ids)
@@ -162,7 +162,8 @@ class MarkActions:
 
         eids = np.unique(eids)
         unused_neids = len(eids)
-        ieids = np.searchsorted(self.gui.element_ids, eids)
+        # element_ids may be unsorted (e.g., nastran3)
+        ieids = index_of(self.gui.element_ids, eids, name='element')
         #print('ieids = ', ieids)
 
         cell_ids = ieids

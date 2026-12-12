@@ -189,6 +189,9 @@ class LoadActions(BaseGui):
         if filter_index >= 0:
             geometry_format_out = formats[filter_index].lower()
             gui.format = geometry_format_out
+            if hasattr(gui, 'menu_tools'):
+                # hide the tools that don't apply to this format
+                gui.update_tools_menu()
             unused_enable = has_results
             #self.load_results.Enable(enable)
         else: # no file specified
