@@ -2,7 +2,9 @@
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 import numpy as np
-from vtkmodules.vtkCommonCore import vtkVariant, vtkLookupTable
+from vtkmodules.vtkCommonCore import (
+    vtkVariant, vtkLookupTable, vtkDataArray, VTK_FLOAT, VTK_DOUBLE)
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction, vtkTextProperty, vtkMapper
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 
@@ -55,6 +57,8 @@ class ScalarBar:
         self.color_function = vtkColorTransferFunction()
         # the model's colors when the NaN color is translucent (see model_lookup_table)
         self.lookup_table = vtkLookupTable()
+        # does the model's active fringe have a NaN (set by apply_to_mapper)
+        self.has_nan = False
         self.set_nan_color(settings.nan_color, settings.nan_opacity)
 
         self.is_shown = True
@@ -352,21 +356,33 @@ class ScalarBar:
     def model_lookup_table(self) -> vtkColorTransferFunction | vtkLookupTable:
         """
         The lookup table of the model's fringe: the legend's color function,
-        or a vtkLookupTable sampled from it when the NaN opacity is < 1
+        or a vtkLookupTable sampled from it when the NaN opacity is < 1 and
+        the fringe has a NaN
 
         Notes
         -----
         VTK ignores a vtkColorTransferFunction's NaN opacity when it colors
         surfaces; a vtkLookupTable's NaN color alpha works (and makes VTK draw
-        the model in its translucent pass).
+        the model in its translucent pass).  VTK (checked on 9.6) draws the
+        whole actor translucent whenever the table's NaN alpha is < 1, even
+        if no value is NaN, so the table is only used when there is a NaN.
         """
-        if self.settings.nan_opacity < 1.0:
+        if self.settings.nan_opacity < 1.0 and self.has_nan:
             return self.lookup_table
         return self.color_function
 
-    def apply_to_mapper(self, mapper: vtkMapper) -> None:
+    def apply_to_mapper(self, mapper: vtkMapper,
+                        scalars: Optional[vtkDataArray]=None) -> None:
         """
         Points the model's mapper at ``model_lookup_table``
+
+        Parameters
+        ----------
+        mapper : vtkMapper
+            the model's mapper
+        scalars : vtkDataArray; default=None -> the mapper input's active
+            point scalars, else its active cell scalars
+            the fringe being shown (checked for NaN)
 
         Notes
         -----
@@ -374,6 +390,9 @@ class ScalarBar:
         range, so the table's range is used instead (a vtkColorTransferFunction
         ignores the range, so it's not affected).
         """
+        if scalars is None:
+            scalars = _active_scalars(mapper)
+        self.has_nan = _has_nan(scalars)
         mapper.SetLookupTable(self.model_lookup_table)
         mapper.UseLookupTableScalarRangeOn()
 
@@ -541,6 +560,24 @@ def color_function_to_lookup_table(color_function: vtkColorTransferFunction,
     lookup_table.SetNanColor(*nan_color, nan_opacity)
     lookup_table.Modified()
     return lookup_table
+
+
+def _active_scalars(mapper: vtkMapper) -> Optional[vtkDataArray]:
+    """the active point scalars of the mapper's input, else its active cell scalars"""
+    dataset = mapper.GetInput()
+    if dataset is None:
+        return None
+    scalars = dataset.GetPointData().GetScalars()
+    if scalars is None:
+        scalars = dataset.GetCellData().GetScalars()
+    return scalars
+
+
+def _has_nan(scalars: Optional[vtkDataArray]) -> bool:
+    """does a vtk array have a NaN (integer arrays can't)"""
+    if scalars is None or scalars.GetDataType() not in (VTK_FLOAT, VTK_DOUBLE):
+        return False
+    return bool(np.isnan(vtk_to_numpy(scalars)).any())
 
 
 def get_colormap_space(colormap_space: str,

@@ -256,6 +256,18 @@ class TestGuiApi(unittest.TestCase):
         self.assertGreater(_count_magenta(png), 100)
         save_views(gui, png, views=['iso'], icase=None)
         self.assertEqual(_count_magenta(png), 0)
+
+        # a NaN-free fringe stays opaque with NaN opacity < 1 (a translucent
+        # NaN color would otherwise make VTK draw the whole model translucent)
+        settings.set_nan_color((1., 0., 1.), 0.3, quiet=True)
+        self.assertTrue(gui.geometry_actors["main"].HasTranslucentPolygonalGeometry())
+        icase_finite = gui.add_results([('v2', GuiResult(0, 'v2', 'v2', 'centroid',
+                                                         np.arange(1., 7.)))])[0]
+        gui.cycle_results_explicit(icase_finite)
+        self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkColorTransferFunction)
+        self.assertFalse(gui.geometry_actors["main"].HasTranslucentPolygonalGeometry())
+        gui.cycle_results_explicit(icase)
+        self.assertIsInstance(gui.grid_mapper.GetLookupTable(), vtkLookupTable)
         settings.set_nan_color((1., 1., 1.), 1.0, quiet=True)
 
     def test_alt_grid_cell_scalars(self) -> None:

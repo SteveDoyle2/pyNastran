@@ -460,7 +460,7 @@ class GroupsModify(PyDialog):
             self.remove_highlight_actor()
             ## TODO: super strange; doesn't work...
             mouse_actions = gui.mouse_actions
-            grid = mouse_actions.get_grid_selected(self.model_name)
+            grid = mouse_actions.get_grid(self.model_name)
             #all_nodes = mouse_actions.node_ids
             all_elements = mouse_actions.element_ids
 

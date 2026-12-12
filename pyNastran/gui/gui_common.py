@@ -13,7 +13,6 @@ from cpylog.html_utils import str_to_html
 
 from pyNastran.gui.arg_handling import determine_format, determine_input_output_formats
 from pyNastran.gui.qt_version import qt_int, qt_version
-from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 
 from qtpy import QtCore, QtGui #, API
 from qtpy.QtGui import QTextCursor
@@ -32,7 +31,6 @@ from vtkmodules.vtkIOImage import vtkJPEGReader, vtkPNGReader, vtkTIFFReader, vt
 
 from pyNastran.gui.default_controls import BASE_TOOL_SHORTCUTS
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike
-from pyNastran.gui.vtk_common_core import vtkIdTypeArray
 from pyNastran.gui.vtk_rendering_core import vtkRenderer
 import pyNastran
 #print('qt_version = %r' % qt_version)
@@ -1203,62 +1201,87 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.show_ids_mask(ishow)
 
     def _ensure_element_mask(self) -> None:
-        """
-        Builds the element mask pipeline on first use
-
-        Without groups (the default), grid_selected is self.grid and there
-        is no selection, so show_ids_mask would fail.  We build the
-        selection, then point the main mapper and the edges at the
-        masked grid.
-        """
+        """Builds the element mask pipeline on first use"""
         if getattr(self, 'selection', None) is not None:
             return
-        self._setup_element_mask(create_grid_selected=True)
-        self.grid_mapper.SetInputData(self.grid_selected)
-        self.get_edges()
+        self._setup_element_mask()
 
     def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
-        """masks the specific 0-based element ids"""
+        """
+        Shows only the specified cells of the main model
+
+        Parameters
+        ----------
+        ids_to_show : (n, ) int ndarray
+            the 0-based cells to show
+
+        Notes
+        -----
+        The mask is a live pipeline (grid -> vtkExtractSelection ->
+        mapper/edges), so a new fringe, displacement, or vector result
+        flows through it without re-posting the group.  Re-posting the
+        same cells is a no-op, and showing every cell bypasses the
+        extraction, so the 'main' group is as fast as no group.
+        """
         self._ensure_element_mask()
-        #print('ids_to_show = ', ids_to_show)
+        ids_to_show = np.asarray(ids_to_show, dtype='int64')
+        mask_key = (id(self.grid), self.nelements)
+        if (self._mask_key == mask_key and self._mask_ids is not None and
+                np.array_equal(self._mask_ids, ids_to_show)):
+            return
+        self._mask_key = mask_key
+        self._mask_ids = ids_to_show.copy()
+
+        is_all = len(np.unique(ids_to_show)) == self.nelements
         prop: vtkProperty = self.geom_actor.GetProperty()
-        if len(ids_to_show) == self.nelements:
-            #prop.BackfaceCullingOn()
-            pass
-        else:
+        if not is_all:
             prop.BackfaceCullingOff()
 
-        if 0:  # pragma: no cover
-            self._show_ids_mask(ids_to_show)
-        elif 1:
-            # doesn't work for the bwb_saero.bdf
-            flip_flag = True is self._show_flag
-            assert self._show_flag is True, self._show_flag
-            self._update_ids_mask_show(ids_to_show)
-            self._show_flag = True
-        elif 1:  # pragma: no cover
-            # works
-            flip_flag = True is self._show_flag
-            assert self._show_flag is True, self._show_flag
-            self._update_ids_mask_show_true(ids_to_show, flip_flag, render=False)
-            self._update_ids_mask_show_true(ids_to_show, False, render=True)
-            self._show_flag = True
-        else:  # pragma: no cover
-            # old; works; slow
-            flip_flag = True is self._show_flag
-            self._update_ids_mask(ids_to_show, flip_flag, show_flag=True, render=False)
-            self._update_ids_mask(ids_to_show, False, show_flag=True, render=True)
-            self._show_flag = True
-        self._update_glyph_points(ids_to_show)
+        if is_all:
+            self.grid_selected = self.grid
+            self.grid_mapper.SetInputData(self.grid)
+        else:
+            self.selection_node.SetSelectionList(numpy_to_vtk_idtype(ids_to_show))
+            self.selection_node.Modified()
+            self.selection.Modified()
+            self.extract_selection.SetInputData(0, self.grid)
+            self.extract_selection.Update()
+            # the output is updated in place when the grid changes
+            self.grid_selected = self.extract_selection.GetOutput()
+            self.grid_mapper.SetInputConnection(self.extract_selection.GetOutputPort())
+        self._connect_edges(is_all)
+        self._mask_point_ids = None if is_all else self._get_cell_point_ids(ids_to_show)
+        self._update_glyph_points(is_all)
+        self.Render()
 
-    def _update_glyph_points(self, ids_to_show: np.ndarray) -> None:
+    def _get_cell_point_ids(self, icells: np.ndarray) -> np.ndarray:
+        """gets the unique 0-based points used by the 0-based cells of the main grid"""
+        cells = self.grid.GetCells()
+        offsets = vtk_to_numpy(cells.GetOffsetsArray())
+        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+        is_shown = np.zeros(len(offsets) - 1, dtype='bool')
+        is_shown[icells] = True
+        is_shown_connectivity = np.repeat(is_shown, np.diff(offsets))
+        return np.unique(connectivity[is_shown_connectivity])
+
+    def _connect_edges(self, is_all: bool) -> None:
+        """points the (result colored) edge filter at the shown cells"""
+        edge_filter = self.edge_mapper.GetInputAlgorithm()
+        if edge_filter is None:
+            return
+        if is_all:
+            edge_filter.SetInputData(self.grid)
+        else:
+            edge_filter.SetInputConnection(self.extract_selection.GetOutputPort())
+
+    def _update_glyph_points(self, is_all: bool) -> None:
         """
         Draws the nodal arrows (e.g., SPC forces) only on the shown elements' nodes
 
         Parameters
         ----------
-        ids_to_show : (n, ) int ndarray
-            the 0-based shown cells
+        is_all : bool
+            every cell is shown; else the points are self._mask_point_ids
 
         Notes
         -----
@@ -1271,20 +1294,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         """
         if not hasattr(self, 'glyphs'):
             return
-        ids_to_show = np.unique(np.asarray(ids_to_show, dtype='int64'))
-        if len(ids_to_show) == self.nelements:
+        if is_all:
             self.glyphs.SetInputData(self.grid)
             self._glyph_point_extract = None
             return
 
-        cells = self.grid.GetCells()
-        offsets = vtk_to_numpy(cells.GetOffsetsArray())
-        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
-        is_shown = np.zeros(len(offsets) - 1, dtype='bool')
-        is_shown[ids_to_show] = True
-        is_shown_connectivity = np.repeat(is_shown, np.diff(offsets))
-        ipoints = np.unique(connectivity[is_shown_connectivity])
-
+        ipoints = self._mask_point_ids
         selection_node = vtkSelectionNode()
         selection_node.SetFieldType(vtkSelectionNode.POINT)
         selection_node.SetContentType(vtkSelectionNode.INDICES)
@@ -1299,251 +1314,25 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         # holds a reference
         self._glyph_point_extract = extract
 
-    def hide_ids_mask(self, ids_to_hide: np.ndarray):
-        """masks the specific 0-based element ids"""
-        self._ensure_element_mask()
-        #print('hide_ids_mask = ', hide_ids_mask)
-        prop: vtkProperty = self.geom_actor.GetProperty()
-        if len(self.ids_to_hide) == 0:
-            prop.BackfaceCullingOn()
-        else:
-            prop.BackfaceCullingOff()
-
-        #if 0:  # pragma: no cover
-        #self._hide_ids_mask(ids_to_hide)
-        #else:
-        # old; works; slow
-        flip_flag = False is self._show_flag
-        self._update_ids_mask(ids_to_hide, flip_flag, show_flag=False, render=False)
-        self._update_ids_mask(ids_to_hide, False, show_flag=False, render=True)
-        self._show_flag = False
+    def hide_ids_mask(self, ids_to_hide: np.ndarray) -> None:
+        """hides the specified 0-based cells of the main model"""
         ids_to_show = np.setdiff1d(np.arange(self.nelements), ids_to_hide)
-        self._update_glyph_points(ids_to_show)
+        self.show_ids_mask(ids_to_show)
 
-    def _show_ids_mask(self, ids_to_show):
+    def _setup_element_mask(self) -> None:
         """
-        helper method for ``show_ids_mask``
-        .. todo:: doesn't work
+        Builds the cell selection used to mask the main model (all shown)
+
+        Notes
+        -----
+        grid_selected is self.grid until a subset is shown; then it's the
+        live output of extract_selection (vtkOriginalCellIds maps its cells
+        back to self.grid).
         """
-        all_i = np.arange(self.nelements, dtype='int32')
-        ids_to_hide = np.setdiff1d(all_i, ids_to_show)
-        self._hide_ids_mask(ids_to_hide)
-
-    def _hide_ids_mask(self, ids_to_hide):
-        """
-        helper method for ``hide_ids_mask``
-        .. todo:: doesn't work
-        """
-        #print('_hide_ids_mask = ', ids_to_hide)
-        ids = numpy_to_vtk_idtype(ids_to_hide)
-
-        #self.selection_node.GetProperties().Set(vtk.vtkSelectionNode.INVERSE(), 1)
-
-        if 1:
-            # sane; doesn't work
-            self.selection_node.SetSelectionList(ids)
-            ids.Modified()
-            self.selection_node.Modified()
-            self.selection.Modified()
-            self.grid_selected.Modified()
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-            self.update_all(render=True)
-        else:  # pragma: no cover
-            # doesn't work
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            #self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-            self.selection_node.SetSelectionList(ids)
-
-            #self.selection.RemoveAllNodes()
-            #self.selection.AddNode(self.selection_node)
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-            self.selection_node.SetSelectionList(ids)
-            self.update_all(render=True)
-
-    def _update_ids_mask_show_false(self, ids_to_show, flip_flag=True, render=True):
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        # dumb; works
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-        self.update_all(render=render)
-
-    def _update_ids_mask_show(self, ids_to_show: np.ndarray) -> None:
-        """helper method for ``show_ids_mask``"""
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        self.selection.RemoveAllNodes()
         self.selection_node = vtkSelectionNode()
         self.selection_node.SetFieldType(vtkSelectionNode.CELL)
         self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-        self.selection_node.SetSelectionList(ids)
-        self.selection_node.Modified()
-        self.selection.Modified()
-
-        self.selection.AddNode(self.selection_node)
-
-        # seems to also work
-        self.extract_selection.Update()
-
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-
-        self.update_all(render=True)
-        #if 0:
-            #self.grid_selected.Modified()
-            #self.vtk_interactor.Render()
-            #render_window = self.vtk_interactor.GetRenderWindow()
-            #render_window.Render()
-
-    def _update_ids_mask_show_true(self, ids_to_show,
-                                   flip_flag=True, render=True):  # pragma: no cover
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        # dumb; works
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-        self.update_all(render=render)
-
-    def _update_ids_mask(self, ids_to_show, flip_flag=True, show_flag=True, render=True):
-        #print('flip_flag=%s show_flag=%s' % (flip_flag, show_flag))
-
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            if not show_flag:
-                self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        #self.grid_selected.Update() # not in vtk 6
-
-        #ids.Update()
-        #self.shown_ids.Modified()
-
-        if 0:  # pragma: no cover
-            # doesn't work...
-            self.extract_selection.SetInputData(0, self.grid)
-            self.extract_selection.SetInputData(1, self.selection)
-        else:
-            # dumb; works
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-
-        #if 0:
-            #self.selection_node.GetProperties().Set(vtk.vtkSelectionNode.INVERSE(), 1)
-            #self.extract_selection.Update()
-        self.update_all(render=render)
-
-    def update_all_2(self, render: bool=True) -> None:  # pragma: no cover
-        self.grid_selected.Modified()
-
-        self.selection_node.Modified()
-        self.selection.Modified()
-        self.extract_selection.Update()
-        self.extract_selection.Modified()
-
-        self.grid_selected.Modified()
-        self.grid_mapper.Update()
-        self.grid_mapper.Modified()
-
-        self.vtk_interactor.Modified()
-        self.rend.Render()
-        self.rend.Modified()
-
-        self.geom_actor.Modified()
-
-        if render:
-            self.vtk_interactor.Render()
-            render_window = self.vtk_interactor.GetRenderWindow()
-            render_window.Render()
-
-    def update_all(self, render: bool=True) -> None:
-        self.grid_selected.Modified()
-
-        #selection_node.Update()
-        self.selection_node.Modified()
-        #selection.Update()
-        self.selection.Modified()
-        self.extract_selection.Update()
-        self.extract_selection.Modified()
-
-        #grid_selected.Update()
-        self.grid_selected.Modified()
-        self.grid_mapper.Update()
-        self.grid_mapper.Modified()
-        #selected_actor.Update()
-        #selected_actor.Modified()
-
-        #right_renderer.Modified()
-        #right_renderer.Update()
-
-        self.vtk_interactor.Modified()
-        #interactor.Update()
-        #-----------------
-        self.rend.Render()
-        #interactor.Start()
-
-        self.rend.Modified()
-
-        self.geom_actor.Modified()
-
-        if render:
-            self.vtk_interactor.Render()
-            render_window = self.vtk_interactor.GetRenderWindow()
-            render_window.Render()
-
-
-    def _setup_element_mask(self, create_grid_selected: bool=True) -> None:
-        """
-        starts the masking
-
-        self.grid feeds in the geometry
-        """
-        ids = vtkIdTypeArray()
-        ids.SetNumberOfComponents(1)
-
-        # the "selection_node" is really a "selection_element_ids"
-        # furthermore, it's an inverse model, so adding elements
-        # hides more elements
-        self.selection_node = vtkSelectionNode()
-        self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-        self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-        self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)  # added
-        self.selection_node.SetSelectionList(ids)
+        self.selection_node.SetSelectionList(numpy_to_vtk_idtype(np.zeros(0, dtype='int64')))
 
         self.selection = vtkSelection()
         self.selection.AddNode(self.selection_node)
@@ -1551,16 +1340,10 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.extract_selection = vtkExtractSelection()
         self.extract_selection.SetInputData(0, self.grid)
         self.extract_selection.SetInputData(1, self.selection)
-        self.extract_selection.Update()
-
-        # In selection
-        if create_grid_selected:
-            self.grid_selected = vtkUnstructuredGrid()
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-
-        #if 0:
-        self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-        self.extract_selection.Update()
+        self.grid_selected = self.grid
+        self._mask_key = None
+        self._mask_ids = None
+        self._mask_point_ids = None
 
     def start_logging(self) -> None:
         if self.log is not None:
@@ -1715,7 +1498,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.vtk_interactor.SetPicker(self.cell_picker)
         picker = self.cell_picker
         world_position = picker.GetPickPosition()
-        cell_id = picker.GetCellId()
+        cell_id = self.mouse_actions.get_picked_cell_id(picker)
         select_point = picker.GetSelectionPoint()  # get x,y pixel coordinate
 
         self.log_info('world_position = %s' % str(world_position))

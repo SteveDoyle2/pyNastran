@@ -487,7 +487,7 @@ class GuiVTKCommon(GuiQtCommon):
 
     def cell_centroid(self, cell_id: int, dtype: str='float32') -> None:
         """gets the cell centroid"""
-        return self.cell_centroid_grid(self.grid_selected, cell_id, dtype=dtype)
+        return self.cell_centroid_grid(self.grid, cell_id, dtype=dtype)
 
     def build_lookup_table(self) -> None:
         """build the nominal lookup table for the scalar bar"""
@@ -552,8 +552,9 @@ class GuiVTKCommon(GuiQtCommon):
         eids = group.element_ids
         # without groups (e.g., headless), the element mask is built on the
         # first group that hides something; 'main' doesn't need it
-        is_subset = len(np.setdiff1d(self.element_ids, eids)) > 0
-        if hasattr(self, 'selection') or is_subset:
+        is_all = (len(eids) == len(self.element_ids) and
+                  np.array_equal(eids, self.element_ids))
+        if getattr(self, 'selection', None) is not None or not is_all:
             self.show_eids(eids)
         assert isinstance(name, str), name
         self.group_active = name

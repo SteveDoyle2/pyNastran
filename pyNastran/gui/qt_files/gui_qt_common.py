@@ -586,9 +586,7 @@ class GuiQtCommon(GuiAttributes):
 
         self.icase_fringe = icase
         self.grid.Modified()
-        self.grid_selected.Modified()
-        if len(self.groups):
-            self.post_group_by_name(self.group_active)
+        # the group mask is a live pipeline, so it isn't re-posted
         self._update_min_max_actors(location, icase_fringe,
                                     imin, min_value,
                                     imax, max_value)
@@ -783,9 +781,6 @@ class GuiQtCommon(GuiAttributes):
             self._update_grid(vector_data)
 
             grid.Modified()
-            self.grid_selected.Modified()
-            if len(self.groups):
-                self.post_group_by_name(self.group_active)
             self.icase_disp = icase
         else:
             self.icase_vector = icase
@@ -1476,6 +1471,8 @@ class GuiQtCommon(GuiAttributes):
         self.result_location = location
         #  apply the vtk_result to the node/centroid
         grid: vtkUnstructuredGrid = self.grid
+        cell_data: vtkCellData = grid.GetCellData()
+        point_data: vtkPointData = grid.GetPointData()
         name_str = self._names_storage.get_name_string(name)
         if not self._names_storage.has_exact_name(name):
             vtk_array.SetName(name_str)
@@ -1488,8 +1485,6 @@ class GuiQtCommon(GuiAttributes):
             if self._is_forces:
                 self.arrow_actor.SetVisibility(False)
 
-            cell_data: vtkCellData = grid.GetCellData()
-            point_data: vtkPointData = grid.GetPointData()
             if location == 'centroid':
                 if self._names_storage.has_close_name(name):
                     cell_data.RemoveArray(name_str)
@@ -1570,13 +1565,16 @@ class GuiQtCommon(GuiAttributes):
         else:  # pragma: no cover
             raise RuntimeError(location)
 
+        # a translucent NaN color makes the whole model translucent, so only
+        # use it when this fringe has a NaN (see ScalarBar.model_lookup_table)
+        active_scalars = point_data.GetScalars()
+        if active_scalars is None:
+            active_scalars = cell_data.GetScalars()
+        self.scalar_bar.apply_to_mapper(self.grid_mapper, active_scalars)
+
         grid.Modified()
         self.grid_selected.Modified()
         #self.contour_filter.Modified()
-        #self.update_all()
-        #self.update_all()
-        if len(self.groups):
-            self.post_group_by_name(self.group_active)
 
         self.vtk_interactor.Render()
 

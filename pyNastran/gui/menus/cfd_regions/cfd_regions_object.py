@@ -238,8 +238,7 @@ class CfdRegionsObject(BaseGui):
         """
         Removes the hidden CFD cells from a list of 0-based cells to show
 
-        The GUI re-posts the active group (all elements for 'main') every
-        time the result changes, which would otherwise re-show the hidden
+        Posting a group (e.g., 'main') would otherwise re-show the hidden
         regions.
         """
         if self.ielement_visible is None:

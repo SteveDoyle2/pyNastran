@@ -255,8 +255,7 @@ class ClippingObject(BaseGui):
 
         Notes
         -----
-        The GUI re-posts the active group when the result changes, which
-        would otherwise re-show the clipped elements.
+        Posting a group would otherwise re-show the clipped elements.
         """
         if self.ielement_visible is None:
             return ids_to_show

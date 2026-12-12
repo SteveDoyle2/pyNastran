@@ -20,7 +20,7 @@ class RotationCenterStyle(vtkInteractorStyleTrackballCamera):
         pixel_x, pixel_y = self.parent.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.parent.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.parent.get_picked_cell_id(picker)
         #print('_rotation_center_cell_picker', cell_id)
 
         if cell_id < 0:

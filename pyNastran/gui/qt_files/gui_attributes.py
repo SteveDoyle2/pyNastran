@@ -167,7 +167,14 @@ class GuiAttributes:
         self.obj_names = []
         self.case_keys = []
         self.res_widget: ResultsSidebar = res_widget
-        self._show_flag = True
+        # the main model element mask (see GuiCommon.show_ids_mask);
+        # selection is None until a group/region hides something
+        self.selection = None
+        self._mask_key = None
+        self._mask_ids = None
+        # 0-based points used by the shown cells; None -> all
+        self._mask_point_ids = None
+        self._glyph_point_extract = None
         self.observers = {}
 
         # the gui is actually running

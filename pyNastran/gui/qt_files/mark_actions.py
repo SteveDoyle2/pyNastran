@@ -64,7 +64,7 @@ class MarkActions:
         case_key = self.gui.case_keys[icase]
         result_name = self.gui.result_name
 
-        grid = self.gui.grid_selected
+        grid = self.gui.grid
         cell = grid.GetCell(cell_id)
         if cell is None:
             return
@@ -205,7 +205,7 @@ class MarkActions:
                        len(values), res_name, cell_id, case_key))
             raise IndexError(msg)
 
-        grid = self.gui.grid_selected
+        grid = self.gui.grid
         cell = grid.GetCell(cell_id)
         if cell is None:
             return None

@@ -379,7 +379,7 @@ class MouseActions:
         picker = self.cell_picker
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
-        self.emit_element_picked(picker.GetCellId(), picker.GetPickPosition())
+        self.emit_element_picked(self.get_picked_cell_id(picker), picker.GetPickPosition())
 
     def emit_element_picked(self, cell_id: int, xyz) -> Optional[int]:
         """
@@ -574,7 +574,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_measure_distance_picker', cell_id)
 
         if cell_id < 0:
@@ -663,7 +663,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         if cell_id < 0:
@@ -677,7 +677,7 @@ class MouseActions:
             if self.highlight_style == 'centroid':
                 self.emit_element_picked(cell_id, world_position)
 
-            grid = self.gui.grid_selected
+            grid = self.gui.grid
             if self.highlight_style == 'centroid':
                 actor = self._highlight_picker_cell(cell_id, grid)
             elif self.highlight_style == 'node':
@@ -714,7 +714,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         if cell_id < 0:
@@ -747,7 +747,7 @@ class MouseActions:
 
 
                 world_position = picker.GetPickPosition()
-                cell_id = picker.GetCellId()
+                cell_id = self.get_picked_cell_id(picker)
                 #ds = picker.GetDataSet()
                 #select_point = picker.GetSelectionPoint()
                 gui.log_command("self.annotate_cell_picker()")
@@ -804,7 +804,7 @@ class MouseActions:
         pixel_x, pixel_y = self.vtk_interactor.GetEventPosition()
         picker.Pick(pixel_x, pixel_y, 0, self.rend)
 
-        cell_id = picker.GetCellId()
+        cell_id = self.get_picked_cell_id(picker)
         #print('_probe_picker', cell_id)
 
         #print(f'_probe_picker_all; cell_id={cell_id}')
@@ -973,11 +973,52 @@ class MouseActions:
     def get_grid(self, name: str):
         return self.grid
 
-    def get_grid_selected(self, name: str):
-        try:
-            return self.grid_selected
-        except Exception:
-            return self.grid
+    def get_picked_cell_id(self, picker) -> int:
+        """
+        Gets the picked cell as a 0-based cell of the main grid
+
+        Returns
+        -------
+        cell_id : int
+            -1 if nothing was picked; a cell of self.grid (matches
+            element_ids) for the main model, even when a group is shown
+
+        Notes
+        -----
+        With a group, the main mapper draws the group's extracted cells, so
+        vtkCellPicker returns a cell of that subset;
+        vtkOriginalCellIds maps it back.  Other actors (e.g., caero) are
+        returned as-is.
+        """
+        cell_id = picker.GetCellId()
+        if cell_id < 0:
+            return cell_id
+        gui = self.gui
+        dataset = picker.GetDataSet()
+        if dataset is None or dataset is gui.grid or dataset is not gui.grid_selected:
+            return cell_id
+        original_ids = dataset.GetCellData().GetArray('vtkOriginalCellIds')
+        if original_ids is None:
+            return cell_id
+        return int(original_ids.GetValue(cell_id))
+
+    def get_shown_ids(self, model_name: str) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        """
+        Gets the shown element/node ids of the main model
+
+        Returns
+        -------
+        eids, nids : (n, ) int ndarray or None
+            None if everything is shown (or for another model)
+        """
+        gui = self.gui
+        if model_name != 'main' or gui.grid_selected is gui.grid or gui._mask_ids is None:
+            return None, None
+        eids = gui.element_ids[np.unique(gui._mask_ids)]
+        nids = None
+        if gui._mask_point_ids is not None:
+            nids = gui.node_ids[gui._mask_point_ids]
+        return eids, nids
 
     @property
     def grid(self):
