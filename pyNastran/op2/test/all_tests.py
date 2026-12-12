@@ -11,6 +11,7 @@ from pyNastran.op2.op2_interface.test.test_results_set import *
 from pyNastran.op2.op2_interface.test.test_matpool import *
 from pyNastran.op2.tools.test_combination import *
 from pyNastran.op2.test.test_op2_bugfixes import *
+from pyNastran.op2.test.test_fast_op2 import *
 
 
 if __name__ == "__main__":  # pragma: no cover
