@@ -19,7 +19,7 @@ from pyNastran.femutils.matrix3d import (
 from pyNastran.femutils.utils import (
     augmented_identity, perpendicular_vector,
     perpendicular_vector2d, vstack_lists,
-    is_monotonic, duplicates, hstack_unique)
+    is_monotonic, duplicates, hstack_unique, pivot_table)
 from pyNastran.femutils.coord_transforms import cylindrical_rotation_matrix
 
 from pyNastran.femutils.test.utils import is_array_close
@@ -220,6 +220,34 @@ class TestMatrix3d(unittest.TestCase):
 
 class TestNumpyUtils(unittest.TestCase):
     """tests functions in femutils.utils"""
+    def test_pivot_table_unsorted(self):
+        """
+        pivot_table with unsorted (row, col) input
+
+        Tests:
+         - a PCOMP written with plies 1, 2, 4, 3 lands in the right columns
+         - missing (row, col) pairs are NaN
+         - 1D, 2D, and 3D data
+        Tolerance: exact
+        """
+        rows = np.array([16, 16, 23, 23, 23, 23, 17])
+        cols = np.array([2, 1, 1, 2, 4, 3, 1])
+        data = np.array([12., 11., 31., 32., 34., 33., 21.])
+        expected = np.array([
+            [11., 12., np.nan, np.nan],
+            [21., np.nan, np.nan, np.nan],
+            [31., 32., 33., 34.],
+        ])
+        pivot1, rows_new = pivot_table(data, rows, cols, shape=1)
+        assert np.array_equal(rows_new, [16, 17, 23])
+        assert np.array_equal(pivot1, expected, equal_nan=True)
+
+        pivot2, unused_rows = pivot_table(np.column_stack([data, -data]), rows, cols, shape=2)
+        assert np.array_equal(pivot2[:, :, 1], -expected, equal_nan=True)
+
+        pivot3, unused_rows = pivot_table(data[np.newaxis, :, np.newaxis], rows, cols, shape=3)
+        assert np.array_equal(pivot3[0, :, :, 0], expected, equal_nan=True)
+
     def test_hstack_unique(self):
         list_of_arrays = [
             [1, 2, 3], [4, 5, 6, 7, 3],

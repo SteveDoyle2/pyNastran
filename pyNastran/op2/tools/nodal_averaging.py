@@ -1,0 +1,1305 @@
+"""
+GUI-independent stress/strain derivation and nodal averaging.
+
+The Nastran GUI lets you reduce plate (top/bottom) and solid (corner)
+stress/strain results to a single fringe value.  This module exposes the
+same machinery for scripts::
+
+    from pyNastran.op2.tools.nodal_averaging import PlateStressStrainData
+
+    plates = PlateStressStrainData.from_op2(op2_model, subcase_id=1,
+                                            is_stress=True, bdf_model=bdf_model)
+    # raw top/bottom values at the centroid; shape=(nelement, 2)
+    eids, top_bottom = plates.get_result('von_mises', derivation=None)
+
+    # max top/bottom von Mises, nodally averaged
+    nids, ovm = plates.get_result('von_mises', location='node',
+                                  derivation='Max', nodal_combine='Mean')
+
+STRAIN(STRCUR) output (membrane strain + curvature) can be converted to
+bottom/top fiber strains (validated against NX 2412)::
+
+    plates = PlateStressStrainData.from_op2(op2_model, 1, is_stress=False, bdf_model=bdf_model)
+    fiber = plates.curvature_to_fiber(bdf_model)   # strain(z) = membrane - z * curvature
+    nids, evm = fiber.get_result('von_mises', location='node', derivation='Max')
+
+Composites (PCOMP/PCOMPG) are per ply at the centroid, so they only have
+the derivation step; plies are selected by ply id::
+
+    comp = CompositeStressStrainData.from_op2(op2_model, subcase_id=1)
+    eids, table = comp.get_result('o11', derivation=None)   # (nelement, nply)
+    eids, o11 = comp.get_result('o11', ply=(1, 3), derivation='Absolute Max')
+
+There are two independent reduction steps:
+
+ - derivation : reduce multiple layers (plate bottom/top) to one value
+   ('Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.')
+ - nodal_combine : reduce the values of all elements touching a node to one
+   value (same methods); only used for location='node'
+
+Derived quantities (e.g., von Mises, Abs Principal) are calculated per
+layer/corner first, and are then derived/combined ("derive, then average").
+"""
+from __future__ import annotations
+import copy
+import warnings
+from typing import Callable, Optional, TYPE_CHECKING
+
+import numpy as np
+
+from pyNastran.utils.mathematics import get_abs_max
+from pyNastran.femutils.utils import abs_nan_min_max, safe_nanstd
+from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d, max_shear, principal_2d
+if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.bdf.bdf import BDF
+    from pyNastran.op2.op2 import OP2
+    from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import RealPlateArray
+    from pyNastran.op2.tables.oes_stressStrain.real.oes_solids import RealSolidArray
+    from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates import RealCompositePlateArray
+
+
+def nan_difference(x: np.ndarray, axis: int) -> np.ndarray:
+    """max - min, ignoring nan"""
+    return np.nanmax(x, axis=axis) - np.nanmin(x, axis=axis)
+
+
+# reduce an array along an axis; used to reduce layers
+DERIVATION_MAP: dict[str, Callable[[np.ndarray, int], np.ndarray]] = {
+    'Absolute Max': abs_nan_min_max,
+    'Mean': np.nanmean,
+    'Max': np.nanmax,
+    'Min': np.nanmin,
+    'Difference': nan_difference,
+    'Std. Dev.': safe_nanstd,
+}
+DERIVATION_METHODS = tuple(DERIVATION_MAP)
+NODAL_COMBINE_METHODS = DERIVATION_METHODS
+
+# canonical result name -> column in the OP2 plate data
+#   [fiber_distance/fiber_curvature, oxx, oyy, txy, angle, omax, omin, ovm/max_shear]
+# column 0 is 'fiber_distance' (STRESS/STRAIN(FIBER)) or 'fiber_curvature'
+# (STRAIN(STRCUR)); see PlateStressStrainData
+PLATE_RESULTS = {
+    'xx': 1, 'yy': 2, 'xy': 3, 'theta': 4,
+    'max_principal': 5, 'min_principal': 6,
+}
+# canonical result name -> column in the OP2 solid data
+#   [oxx, oyy, ozz, txy, tyz, txz, omax, omid, omin, ovm/max_shear]
+SOLID_RESULTS = {
+    'xx': 0, 'yy': 1, 'zz': 2, 'xy': 3, 'yz': 4, 'xz': 5,
+    'max_principal': 6, 'mid_principal': 7, 'min_principal': 8,
+}
+# canonical result name -> column in the OP2 composite plate data (material axes)
+#   [o11, o22, t12, t1z, t2z, angle, major, minor, ovm/max_shear]
+COMPOSITE_RESULTS = {
+    '11': 0, '22': 1, '12': 2, '1z': 3, '2z': 4, 'theta': 5,
+    'max_principal': 6, 'min_principal': 7,
+}
+_ALIASES = {
+    'o11': '11', 'o22': '22', 't12': '12', 't1z': '1z', 't2z': '2z',
+    'e11': '11', 'e22': '22', 'e12': '12', 'e1z': '1z', 'e2z': '2z',
+    'oxx': 'xx', 'oyy': 'yy', 'ozz': 'zz', 'txy': 'xy', 'tyz': 'yz', 'txz': 'xz',
+    'exx': 'xx', 'eyy': 'yy', 'ezz': 'zz', 'exy': 'xy', 'eyz': 'yz', 'exz': 'xz',
+    'angle': 'theta', 'omax': 'max_principal', 'omin': 'min_principal',
+    'omid': 'mid_principal', 'emax': 'max_principal', 'emin': 'min_principal',
+    'emid': 'mid_principal', 'major': 'max_principal', 'minor': 'min_principal',
+    'ovm': 'von_mises', 'evm': 'von_mises', 'abs_max_principal': 'abs_principal',
+}
+# element name -> number of corner nodes; used to spoof nodal data from centroidal-only output
+_NCORNER = {'CTRIA3': 3, 'CTRIA6': 3, 'CTRIAR': 3,
+            'CQUAD4': 4, 'CQUAD8': 4, 'CQUADR': 4, 'CQUAD': 4}
+
+
+def _check_method(method: str, allowed: tuple[str, ...], name: str) -> str:
+    """case insensitive method check; returns the canonical name"""
+    lower_map = {key.lower(): key for key in allowed}
+    try:
+        return lower_map[method.lower()]
+    except KeyError:
+        raise ValueError(f'{name}={method!r} is not supported; allowed={list(allowed)}')
+
+
+def derive_layers(data: np.ndarray, method: str, axis: int=-1) -> np.ndarray:
+    """
+    Reduces multiple layers (e.g., plate bottom/top) into a single value.
+
+    Parameters
+    ----------
+    data : (..., nlayer, ...) float np.ndarray
+        the data to reduce
+    method : str
+        'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
+    axis : int; default=-1
+        the layer axis
+
+    Returns
+    -------
+    data2 : np.ndarray
+        data with the layer axis removed
+
+    Notes
+    -----
+    NaN values are ignored.  A single layer gives 0.0 for
+    'Difference' and 'Std. Dev.'.
+    """
+    method = _check_method(method, DERIVATION_METHODS, 'derivation')
+    if axis < 0:
+        axis += data.ndim
+    if method == 'Absolute Max':
+        # abs_nan_min_max has a single-column shortcut that assumes axis=1
+        data = np.moveaxis(data, axis, -1)
+        if data.shape[-1] == 1:
+            return data[..., 0].copy()
+        return get_abs_max(np.nanmin(data, axis=-1), np.nanmax(data, axis=-1),
+                           dtype=data.dtype)
+    return DERIVATION_MAP[method](data, axis)
+
+
+def combine_at_nodes(node_id: np.ndarray, values: np.ndarray,
+                  method: str) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Combines the element-corner values at each node into a single value
+    (e.g., nodal averaging).
+
+    Parameters
+    ----------
+    node_id : (n,) int np.ndarray
+        the node id of each element-corner value (e.g., element_node[:, 1])
+    values : (n,) or (n, m) float np.ndarray
+        the element-corner values; each column is combined independently
+    method : str
+        'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
+
+    Returns
+    -------
+    nids : (nnode,) int np.ndarray
+        the sorted unique node ids
+    nodal_values : (nnode,) or (nnode, m) float np.ndarray
+        the combined values
+
+    Notes
+    -----
+    Vectorized with ``ufunc.reduceat``, so it's O(n log n) instead of the
+    previous dict-of-lists loop.  NaN values are ignored; an all-NaN node
+    gives NaN.  'Std. Dev.' is the population standard deviation (ddof=0),
+    which matches ``np.nanstd``.
+    """
+    method = _check_method(method, NODAL_COMBINE_METHODS, 'nodal_combine')
+    node_id = np.asarray(node_id)
+    values = np.asarray(values)
+    assert len(node_id) == len(values), (len(node_id), values.shape)
+    dtype = values.dtype
+
+    isort = np.argsort(node_id, kind='stable')
+    nids, istart, counts = np.unique(node_id[isort], return_index=True, return_counts=True)
+    if len(nids) == 0:
+        return nids, values[:0].copy()
+    vals = values[isort]
+
+    with np.errstate(invalid='ignore', divide='ignore'):
+        if method in {'Max', 'Min', 'Absolute Max', 'Difference'}:
+            # fmax/fmin ignore nan
+            maxi = np.fmax.reduceat(vals, istart, axis=0)
+            mini = np.fmin.reduceat(vals, istart, axis=0)
+            if method == 'Max':
+                out = maxi
+            elif method == 'Min':
+                out = mini
+            elif method == 'Difference':
+                out = maxi - mini
+            else:
+                out = get_abs_max(mini, maxi, dtype=dtype)
+        else:
+            # upcast to avoid float32 underflow/accuracy issues
+            vals64 = vals.astype('float64')
+            is_nan = np.isnan(vals64)
+            vals0 = np.where(is_nan, 0.0, vals64)
+            nvalid = np.add.reduceat(~is_nan, istart, axis=0)
+            mean = np.add.reduceat(vals0, istart, axis=0) / nvalid
+            if method == 'Mean':
+                out = mean
+            else:  # Std. Dev.
+                dev = np.where(is_nan, 0.0, vals64 - np.repeat(mean, counts, axis=0))
+                out = np.sqrt(np.add.reduceat(dev ** 2, istart, axis=0) / nvalid)
+    return nids, out.astype(dtype, copy=False)
+
+
+def filter_ids(all_element_id: np.ndarray,
+               eids: np.ndarray) -> tuple[np.ndarray, np.ndarray, int, bool]:
+    """
+    Filters a set of element ids to the ones in all_element_id.
+
+    Returns
+    -------
+    intersect_eids : (n,) int np.ndarray
+        the kept element ids
+    ieid_filter : (n,) int np.ndarray
+        the index into eids of the kept ids (empty if not is_filter)
+    nelement_filtered : int
+        the number of kept ids
+    is_filter : bool
+        True if any ids were removed
+
+    Notes
+    -----
+    eids must be sorted.
+    """
+    neids = len(eids)
+    is_filter = False
+    intersect_eids = np.intersect1d(all_element_id, eids)
+    if neids == len(intersect_eids):
+        return intersect_eids, np.array([], dtype='int32'), neids, is_filter
+
+    is_filter = True
+    ieid_filter = np.searchsorted(eids, intersect_eids)
+    nelement_filtered = len(intersect_eids)
+    return intersect_eids, ieid_filter, nelement_filtered, is_filter
+
+
+def _subcase_id(key: int | tuple) -> int:
+    return key if isinstance(key, int) else key[0]
+
+
+def _get_results_object(op2_model: OP2, is_stress: bool, prefix: str):
+    if prefix == 'modal_contribution':
+        return op2_model.op2_results.modal_contribution
+    if prefix == '':
+        return op2_model.op2_results.stress if is_stress else op2_model.op2_results.strain
+    raise NotImplementedError(f'prefix={prefix!r}')  # pragma: no cover
+
+
+def get_plate_cases(op2_model: OP2, key: int | tuple,
+                    is_stress: bool, prefix: str='',
+                    element_id: Optional[np.ndarray]=None) -> list[RealPlateArray]:
+    """
+    Gets the real CTRIA3/CQUAD4/CTRIA6/CQUAD8/CTRIAR/CQUADR stress/strain
+    results for a subcase.
+
+    Parameters
+    ----------
+    op2_model : OP2
+        the results
+    key : int | tuple
+        the subcase id or full OP2 results key
+    is_stress : bool
+        stress or strain
+    prefix : str; default=''
+        ''                   : stress/strain
+        'modal_contribution' : modal_contribution.stress/strain
+    element_id : (n,) int np.ndarray; default=None -> all
+        only keep cases that have at least one of these elements
+    """
+    results = _get_results_object(op2_model, is_stress, prefix)
+    word = 'stress' if is_stress else 'strain'
+    names = ['ctria3', 'cquad4', 'ctria6', 'cquad8', 'ctriar', 'cquadr']
+    cases = []
+    for name in names:
+        result_dict = getattr(results, f'{name}_{word}')
+        if key not in result_dict:
+            continue
+        case = result_dict[key]
+        if case.is_complex:
+            continue
+        if element_id is not None:
+            eids = np.unique(case.element_node[:, 0])
+            if len(np.intersect1d(element_id, eids)) == 0:
+                continue
+        cases.append(case)
+    return cases
+
+
+def get_solid_cases(op2_model: OP2, key: int | tuple,
+                    is_stress: bool, prefix: str='',
+                    element_id: Optional[np.ndarray]=None) -> list[RealSolidArray]:
+    """
+    Gets the real CTETRA/CPENTA/CHEXA stress/strain results for a subcase.
+
+    See get_plate_cases for the parameters.
+    """
+    results = _get_results_object(op2_model, is_stress, prefix)
+    word = 'stress' if is_stress else 'strain'
+    cases = []
+    for name in ['ctetra', 'cpenta', 'chexa']:
+        result_dict = getattr(results, f'{name}_{word}')
+        if key not in result_dict:
+            continue
+        case = result_dict[key]
+        if case.is_complex:
+            continue
+        if element_id is not None:
+            eids = np.unique(case.element_node[:, 0])
+            if len(np.intersect1d(element_id, eids)) == 0:
+                continue
+        cases.append(case)
+    return cases
+
+
+def get_composite_cases(op2_model: OP2, key: int | tuple,
+                        is_stress: bool,
+                        element_id: Optional[np.ndarray]=None) -> list[RealCompositePlateArray]:
+    """
+    Gets the real CTRIA3/CQUAD4/... composite (PCOMP/PCOMPG) stress/strain
+    results for a subcase.
+
+    Notes
+    -----
+    Strength ratio tables (OESCP/OESTRCP) are skipped.
+    See get_plate_cases for the parameters.
+    """
+    results = _get_results_object(op2_model, is_stress, '')
+    word = 'stress' if is_stress else 'strain'
+    names = ['ctria3', 'cquad4', 'ctria6', 'cquad8', 'ctriar', 'cquadr']
+    cases = []
+    for name in names:
+        result_dict = getattr(results, f'{name}_composite_{word}')
+        if key not in result_dict:
+            continue
+        case = result_dict[key]
+        if case.is_complex or case.table_name_str in {'OESCP', 'OESTRCP'}:
+            continue
+        if element_id is not None:
+            eids = np.unique(case.element_layer[:, 0])
+            if len(np.intersect1d(element_id, eids)) == 0:
+                continue
+        cases.append(case)
+    return cases
+
+
+def get_eid_to_nid_map(bdf_model: BDF) -> dict[int, list[int]]:
+    """
+    Gets the element id -> node ids (used to spoof nodal data for
+    centroidal-only plates).
+
+    Parameters
+    ----------
+    bdf_model : BDF
+        the standard BDF (``elements`` dict) or the vectorized BDF
+        (``shell_element_cards`` with element_id/nodes arrays)
+
+    Notes
+    -----
+    The vectorized BDF is duck-typed, so nothing from pyNastran.dev is imported.
+    For the vectorized BDF, only shell elements are included (it's only used
+    for plates).
+    """
+    if hasattr(bdf_model, 'shell_element_cards'):
+        eid_to_nid_map = {}
+        for card in bdf_model.shell_element_cards:
+            if card.n == 0:
+                continue
+            for eid, nids in zip(card.element_id.tolist(), card.nodes.tolist()):
+                eid_to_nid_map[eid] = nids
+        return eid_to_nid_map
+    return {eid: elem.node_ids for eid, elem in bdf_model.elements.items()}
+
+
+class _StressStrainData:
+    """common methods for PlateStressStrainData and SolidStressStrainData"""
+    _results: dict[str, int] = {}
+
+    def __init__(self) -> None:
+        self.is_stress = True
+        self.is_von_mises = True
+        self.times = np.zeros(0)
+        # centroidal element ids; (nelement,)
+        self.element_id = np.zeros(0, dtype='int32')
+        # (nelement_node, 2) [eid, nid] for each corner value; no centroid rows
+        self.element_node = np.zeros((0, 2), dtype='int32')
+        self.node_id = np.zeros(0, dtype='int32')
+        self.centroid_data = np.zeros(0, dtype='float32')
+        self.node_data = np.zeros(0, dtype='float32')
+
+    @property
+    def result_names(self) -> list[str]:
+        """the supported result names for get_result"""
+        return list(self._results) + ['abs_principal', 'von_mises', 'max_shear']
+
+    @property
+    def ntimes(self) -> int:
+        return self.centroid_data.shape[0]
+
+    def _result_name(self, result: int | str) -> int | str:
+        """gets the column (int) or derived result name (str)"""
+        if isinstance(result, (int, np.integer)):
+            return int(result)
+        name = result.strip().lower().replace(' ', '_').replace('.', '')
+        name = _ALIASES.get(name, name)
+        if name in self._results:
+            return self._results[name]
+        if name in {'fiber_distance', 'fiber_curvature'}:
+            raise ValueError(f'result={result!r} is not available; the plate output is '
+                             f'{[key for key in self._results if key.startswith("fiber")][0]!r} '
+                             '(STRAIN(FIBER) vs STRAIN(STRCUR) are different quantities)')
+        stored_column = self.centroid_data.shape[-1] - 1
+        if name == 'von_mises' and self.is_von_mises:
+            return stored_column
+        if name == 'max_shear' and not self.is_von_mises:
+            return stored_column
+        if name in {'abs_principal', 'von_mises', 'max_shear'}:
+            return name
+        raise ValueError(f'result={result!r} is not supported; allowed={self.result_names}')
+
+    def _element_mask(self, eids: np.ndarray,
+                      element_id: Optional[np.ndarray]) -> Optional[np.ndarray]:
+        if element_id is None:
+            return None
+        return np.isin(eids, element_id)
+
+
+class PlateStressStrainData(_StressStrainData):
+    """
+    Plate (CTRIA3/CQUAD4/...) stress/strain with layer derivation and
+    nodal averaging.
+
+    Attributes
+    ----------
+    element_id : (nelement,) int np.ndarray
+        the element ids of centroid_data; ordered by result type
+        (CTRIA3, CQUAD4, ...), so not necessarily sorted
+    centroid_data : (ntime, nelement, 2, 8) float np.ndarray
+        the centroidal data; [bottom/top, result]
+    element_node : (nelement_node, 2) int np.ndarray
+        the [element id, node id] of each corner value in node_data
+    node_data : (ntime, nelement_node, 2, 8) float np.ndarray
+        the corner data; centroidal-only elements (e.g., CQUAD4 w/o BILIN)
+        use the centroidal value at each corner
+    layer_names : tuple[str, str]
+        ('bottom', 'top') for fiber distance output
+        ('membrane', 'curvature') for strain curvature output
+
+    Notes
+    -----
+    STRAIN(FIBER) gives the strains at the bottom/top fibers (Z1/Z2) and
+    column 0 is the fiber distance.  STRAIN(STRCUR) gives two different
+    quantities: row 0 is the membrane strain (column 0 = 0.0) and row 1 is
+    the curvature (column 0 = -1.0), so column 0 is 'fiber_curvature' and
+    the rows can't be derived together (different units).  The angle,
+    principal, and von Mises values of the curvature row are of the
+    curvatures.  Use curvature_to_fiber to get the fiber strains.
+    """
+
+    def __init__(self, cases: list[RealPlateArray],
+                 eid_to_nid_map: Optional[dict[int, list[int]]]=None,
+                 element_id: Optional[np.ndarray]=None):
+        """
+        Parameters
+        ----------
+        cases : list[RealPlateArray]
+            the plate stress or strain results for a single subcase
+        eid_to_nid_map : dict[int, list[int]]; default=None
+            element id -> node ids; required for nodal results of
+            centroidal-only output (e.g., CTRIA3); see get_eid_to_nid_map
+        element_id : (n,) int np.ndarray; default=None -> all
+            the elements to keep (must be sorted)
+        """
+        super().__init__()
+        assert len(cases) > 0, 'no plate cases found'
+        case0 = cases[0]
+        self.is_stress = case0.is_stress
+        self.is_fiber_distance = case0.is_fiber_distance
+        self.is_von_mises = case0.is_von_mises
+        self.times = case0._times
+        if self.is_fiber_distance:
+            self.layer_names = ('bottom', 'top')
+            self._results = {'fiber_distance': 0, **PLATE_RESULTS}
+        else:
+            self.layer_names = ('membrane', 'curvature')
+            self._results = {'fiber_curvature': 0, **PLATE_RESULTS}
+        out = setup_plate_centroid_node_data(cases, eid_to_nid_map, element_id)
+        (self.element_id, self.centroid_data, self.element_node, self.node_data,
+         self.is_corner_output) = out
+        self.node_id = np.unique(self.element_node[:, 1])
+        assert len(np.unique(self.element_id)) == len(self.element_id)
+
+    @classmethod
+    def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
+                 is_stress: bool=True,
+                 bdf_model: Optional[BDF]=None,
+                 eid_to_nid_map: Optional[dict[int, list[int]]]=None,
+                 element_id: Optional[np.ndarray]=None,
+                 prefix: str='') -> PlateStressStrainData:
+        """
+        Loads the plate stress/strain from an OP2.
+
+        Parameters
+        ----------
+        op2_model : OP2
+            the results
+        subcase_id : int | tuple
+            the subcase id or full OP2 results key
+        is_stress : bool; default=True
+            stress or strain
+        bdf_model / eid_to_nid_map : BDF / dict; default=None
+            the element connectivity; needed for location='node' when
+            elements only have centroidal output (e.g., CTRIA3)
+        element_id : (n,) int np.ndarray; default=None -> all
+            the elements to keep
+        prefix : str; default=''
+            '' or 'modal_contribution'
+        """
+        if element_id is not None:
+            element_id = np.unique(element_id)
+        if eid_to_nid_map is None and bdf_model is not None:
+            eid_to_nid_map = get_eid_to_nid_map(bdf_model)
+        cases = get_plate_cases(op2_model, subcase_id, is_stress, prefix=prefix,
+                                element_id=element_id)
+        if len(cases) == 0:
+            word = 'stress' if is_stress else 'strain'
+            raise RuntimeError(f'no real plate {word} results found for subcase={subcase_id}')
+        return cls(cases, eid_to_nid_map, element_id=element_id)
+
+    def curvature_to_fiber(self, bdf_model: Optional[BDF]=None,
+                           fiber_distance: Optional[tuple[np.ndarray, np.ndarray]]=None,
+                           ) -> PlateStressStrainData:
+        """
+        Converts STRAIN(STRCUR) output to STRAIN(FIBER) output.
+
+        Parameters
+        ----------
+        bdf_model : BDF; default=None
+            the model; used to calculate the fiber distances (see
+            get_plate_fiber_distances)
+        fiber_distance : (z_centroid, z_node); default=None
+            the fiber distances, if bdf_model isn't given
+            z_centroid : (nelement, 2) float np.ndarray; [bottom, top]
+            z_node : (nelement_node, 2) float np.ndarray; [bottom, top]
+
+        Returns
+        -------
+        fiber : PlateStressStrainData
+            a copy with is_fiber_distance=True; layers are bottom/top
+
+        Notes
+        -----
+        Validated against NX 2412 (FIBER vs STRCUR of the same model) to
+        float32 precision for CQUAD4 (BILIN centroid + corners) and CTRIA3,
+        von Mises and MAXS, default and explicit Z1/Z2, ZOFFS, and corner
+        thicknesses (T1-T4):
+
+         - strain(z) = membrane - z * curvature; for exx, eyy, and exy
+           (engineering shear strain/curvature).  The -1.0 in column 0 of
+           the curvature row is this sign.
+         - z is the fiber distance from the element mid-surface; ZOFFS
+           doesn't change it
+         - the angle, principal, and von Mises/max shear columns are
+           recalculated from the fiber strains
+        """
+        assert not self.is_stress, 'STRCUR is only for strain'
+        assert not self.is_fiber_distance, 'the plate output is already at the fibers'
+        if fiber_distance is None:
+            if bdf_model is None:
+                raise ValueError('bdf_model or fiber_distance is required')
+            fiber_distance = get_plate_fiber_distances(
+                bdf_model, self.element_id, self.element_node, self.is_corner_output)
+        z_centroid, z_node = fiber_distance
+        assert z_centroid.shape == (len(self.element_id), 2), z_centroid.shape
+        assert z_node.shape == (len(self.element_node), 2), z_node.shape
+
+        fiber = copy.copy(self)
+        fiber.is_fiber_distance = True
+        fiber.layer_names = ('bottom', 'top')
+        fiber._results = {'fiber_distance': 0, **PLATE_RESULTS}
+        fiber.centroid_data = curvature_to_fiber_data(self.centroid_data, z_centroid, self.is_von_mises)
+        fiber.node_data = curvature_to_fiber_data(self.node_data, z_node, self.is_von_mises)
+        return fiber
+
+    def _layer_index(self, layer: str | int | tuple[int, ...]) -> list[int]:
+        if isinstance(layer, (tuple, list)):
+            ilayer = [int(i) for i in layer]
+        elif isinstance(layer, (int, np.integer)):
+            ilayer = [int(layer)]
+        else:
+            layer_lower = layer.lower()
+            if layer_lower in {'both', 'all'}:
+                ilayer = [0, 1]
+            elif layer_lower in self.layer_names:
+                ilayer = [self.layer_names.index(layer_lower)]
+            else:
+                raise ValueError(f'layer={layer!r} is not supported; '
+                                 f'allowed={["both"] + list(self.layer_names)}')
+        assert all(i in (0, 1) for i in ilayer), ilayer
+        return ilayer
+
+    def _compute(self, data: np.ndarray, iresult: int | str) -> np.ndarray:
+        """data : (n, nlayer, nresult) -> (n, nlayer)"""
+        if isinstance(iresult, int):
+            return data[..., iresult].copy()
+        if iresult == 'abs_principal':
+            omax = data[..., 5]
+            omin = data[..., 6]
+            return get_abs_max(omin, omax, dtype=omin.dtype)
+        if iresult == 'von_mises':
+            return von_mises_2d(data[..., 1], data[..., 2], data[..., 3], self.is_stress)
+        if iresult == 'max_shear':
+            return max_shear(data[..., 5], data[..., 6], self.is_stress)
+        raise RuntimeError(iresult)  # pragma: no cover
+
+    def get_result(self, result: str | int,
+                   itime: int=0,
+                   location: str='centroid',
+                   layer: str | int | tuple[int, ...]='both',
+                   derivation: Optional[str]='Absolute Max',
+                   nodal_combine: str='Mean',
+                   element_id: Optional[np.ndarray]=None,
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets a derived/averaged plate stress/strain.
+
+        Parameters
+        ----------
+        result : str | int
+            'xx', 'yy', 'xy', 'theta', 'max_principal', 'min_principal',
+            'abs_principal', 'von_mises', 'max_shear', and
+            'fiber_distance' (FIBER) or 'fiber_curvature' (STRCUR)
+            (see result_names) or a raw column index
+        itime : int; default=0
+            the time/mode/load step index
+        location : str; default='centroid'
+            'centroid' : elemental values
+            'node'     : the corner values are combined using nodal_combine
+        layer : str | int | tuple[int]; default='both'
+            'both', 'bottom', 'top'
+            ('membrane'/'curvature' for STRAIN(STRCUR); 'both' requires
+            derivation=None since they have different units)
+        derivation : str | None; default='Absolute Max'
+            how the selected layers are reduced to one value
+            ('Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.')
+            None: don't reduce; the layer axis is kept
+        nodal_combine : str; default='Mean'
+            how the element corner values at a node are combined
+            (same methods as derivation); only used for location='node'
+        element_id : (n,) int np.ndarray; default=None -> all
+            subset of elements to use; for location='node', only the nodes
+            on these elements are returned and only these elements are
+            averaged
+
+        Returns
+        -------
+        ids : (n,) int np.ndarray
+            element ids (centroid) or node ids (node)
+        values : (n,) or (n, nlayer) float np.ndarray
+            the values; (n, nlayer) if derivation is None
+        """
+        iresult = self._result_name(result)
+        ilayer = self._layer_index(layer)
+        if not self.is_fiber_distance and len(ilayer) > 1 and derivation is not None:
+            raise ValueError('the membrane strain and curvature have different units; '
+                             "use layer='membrane', layer='curvature', or derivation=None")
+        location = location.lower()
+        if location in {'centroid', 'element'}:
+            ids = self.element_id
+            data = self.centroid_data[itime][:, ilayer, :]
+        elif location in {'node', 'corner'}:
+            ids = self.element_node[:, 1]
+            data = self.node_data[itime][:, ilayer, :]
+        else:
+            raise ValueError(f'location={location!r} is not supported; allowed=[centroid, node]')
+
+        mask = self._element_mask(
+            self.element_id if location in {'centroid', 'element'} else self.element_node[:, 0],
+            element_id)
+        if mask is not None:
+            ids = ids[mask]
+            data = data[mask, :, :]
+
+        # derive (per layer)
+        values = self._compute(data, iresult)
+        assert values.ndim == 2, values.shape
+        if derivation is not None:
+            values = derive_layers(values, derivation, axis=1)
+
+        if location in {'node', 'corner'}:
+            ids, values = combine_at_nodes(ids, values, nodal_combine)
+        return ids, values
+
+
+class SolidStressStrainData(_StressStrainData):
+    """
+    Solid (CTETRA/CPENTA/CHEXA) stress/strain with nodal averaging.
+
+    Attributes
+    ----------
+    element_id : (nelement,) int np.ndarray
+        the element ids of centroid_data; ordered by result type
+        (CTETRA, CPENTA, CHEXA), so not necessarily sorted
+    centroid_data : (ntime, nelement, 10) float np.ndarray
+    element_node : (nelement_node, 2) int np.ndarray
+        the [element id, node id] of each corner value in node_data
+    node_data : (ntime, nelement_node, 10) float np.ndarray
+    """
+    _results = SOLID_RESULTS
+
+    def __init__(self, cases: list[RealSolidArray],
+                 element_id: Optional[np.ndarray]=None):
+        super().__init__()
+        assert len(cases) > 0, 'no solid cases found'
+        case0 = cases[0]
+        self.is_stress = case0.is_stress
+        self.is_von_mises = case0.is_von_mises
+        self.times = case0._times
+        out = setup_solid_centroid_node_data(cases, element_id)
+        self.element_id, self.centroid_data, self.element_node, self.node_data = out
+        self.node_id = np.unique(self.element_node[:, 1])
+
+    @classmethod
+    def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
+                 is_stress: bool=True,
+                 element_id: Optional[np.ndarray]=None,
+                 prefix: str='') -> SolidStressStrainData:
+        """
+        Loads the solid stress/strain from an OP2.
+
+        See PlateStressStrainData.from_op2 for the parameters.
+        """
+        if element_id is not None:
+            element_id = np.unique(element_id)
+        cases = get_solid_cases(op2_model, subcase_id, is_stress, prefix=prefix,
+                                element_id=element_id)
+        if len(cases) == 0:
+            word = 'stress' if is_stress else 'strain'
+            raise RuntimeError(f'no real solid {word} results found for subcase={subcase_id}')
+        return cls(cases, element_id=element_id)
+
+    def _compute(self, data: np.ndarray, iresult: int | str) -> np.ndarray:
+        """data : (n, nresult) -> (n,)"""
+        if isinstance(iresult, int):
+            return data[:, iresult].copy()
+        if iresult == 'abs_principal':
+            return get_abs_max(data[:, 8], data[:, 6], dtype=data.dtype)
+        if iresult == 'von_mises':
+            # oxx, oyy, ozz, txy, tyz, txz
+            return von_mises_3d(data[:, 0], data[:, 1], data[:, 2],
+                                data[:, 3], data[:, 4], data[:, 5], self.is_stress)
+        if iresult == 'max_shear':
+            return max_shear(data[:, 6], data[:, 8], self.is_stress)
+        raise RuntimeError(iresult)  # pragma: no cover
+
+    def get_result(self, result: str | int,
+                   itime: int=0,
+                   location: str='centroid',
+                   nodal_combine: str='Mean',
+                   element_id: Optional[np.ndarray]=None,
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets a derived/averaged solid stress/strain.
+
+        Parameters
+        ----------
+        result : str | int
+            'xx', 'yy', 'zz', 'xy', 'yz', 'xz', 'max_principal',
+            'mid_principal', 'min_principal', 'abs_principal', 'von_mises',
+            'max_shear' (see result_names) or a raw column index
+        itime : int; default=0
+            the time/mode/load step index
+        location : str; default='centroid'
+            'centroid' : elemental values
+            'node'     : the corner values are combined using nodal_combine
+        nodal_combine : str; default='Mean'
+            'Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.'
+        element_id : (n,) int np.ndarray; default=None -> all
+            subset of elements to use
+
+        Returns
+        -------
+        ids : (n,) int np.ndarray
+            element ids (centroid) or node ids (node)
+        values : (n,) float np.ndarray
+        """
+        iresult = self._result_name(result)
+        location = location.lower()
+        if location in {'centroid', 'element'}:
+            ids = self.element_id
+            eids = self.element_id
+            data = self.centroid_data[itime]
+        elif location in {'node', 'corner'}:
+            ids = self.element_node[:, 1]
+            eids = self.element_node[:, 0]
+            data = self.node_data[itime]
+        else:
+            raise ValueError(f'location={location!r} is not supported; allowed=[centroid, node]')
+
+        mask = self._element_mask(eids, element_id)
+        if mask is not None:
+            ids = ids[mask]
+            data = data[mask, :]
+
+        values = self._compute(data, iresult)
+        if location in {'node', 'corner'}:
+            ids, values = combine_at_nodes(ids, values, nodal_combine)
+        return ids, values
+
+
+class CompositeStressStrainData(_StressStrainData):
+    """
+    Composite plate (PCOMP/PCOMPG) stress/strain with ply derivation.
+
+    Composite output is per ply at the element centroid, so there is no
+    nodal averaging.
+
+    Attributes
+    ----------
+    element_id : (nelement,) int np.ndarray
+        the sorted element ids
+    ply_id : (nply,) int np.ndarray
+        the sorted unique ply ids over all elements (PCOMP: 1, 2, ...;
+        PCOMPG: the global ply ids)
+    centroid_data : (ntime, nelement, nply, 9) float np.ndarray
+        [o11, o22, t12, t1z, t2z, angle, major, minor, ovm/max_shear];
+        NaN where an element doesn't have that ply
+    """
+    _results = COMPOSITE_RESULTS
+
+    def __init__(self, cases: list[RealCompositePlateArray],
+                 element_id: Optional[np.ndarray]=None):
+        """
+        Parameters
+        ----------
+        cases : list[RealCompositePlateArray]
+            the composite stress or strain results for a single subcase
+            (e.g., CTRIA3 and CQUAD4)
+        element_id : (n,) int np.ndarray; default=None -> all
+            the elements to keep
+        """
+        super().__init__()
+        assert len(cases) > 0, 'no composite cases found'
+        case0 = cases[0]
+        self.is_stress = case0.is_stress
+        self.is_von_mises = case0.is_von_mises
+        self.times = case0._times
+        out = setup_composite_data(cases, element_id)
+        self.element_id, self.ply_id, self.centroid_data = out
+        self.element_node = np.zeros((0, 2), dtype=self.element_id.dtype)
+        self.node_id = np.zeros(0, dtype=self.element_id.dtype)
+        self.node_data = np.zeros((self.ntimes, 0) + self.centroid_data.shape[2:],
+                                  dtype=self.centroid_data.dtype)
+
+    @classmethod
+    def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
+                 is_stress: bool=True,
+                 element_id: Optional[np.ndarray]=None) -> CompositeStressStrainData:
+        """
+        Loads the composite plate stress/strain from an OP2.
+
+        See PlateStressStrainData.from_op2 for the parameters.
+        """
+        if element_id is not None:
+            element_id = np.unique(element_id)
+        cases = get_composite_cases(op2_model, subcase_id, is_stress, element_id=element_id)
+        if len(cases) == 0:
+            word = 'stress' if is_stress else 'strain'
+            raise RuntimeError(f'no real composite {word} results found for subcase={subcase_id}')
+        return cls(cases, element_id=element_id)
+
+    def _ply_index(self, ply: str | int | tuple[int, ...]) -> np.ndarray:
+        """ply ids -> column index"""
+        if isinstance(ply, str):
+            if ply.lower() not in {'all', 'both'}:
+                raise ValueError(f'ply={ply!r} is not supported; use "all" or ply ids')
+            return np.arange(len(self.ply_id))
+        ply_ids = np.atleast_1d(np.asarray(ply, dtype=self.ply_id.dtype))
+        iply = np.searchsorted(self.ply_id, ply_ids)
+        iply_clip = np.minimum(iply, len(self.ply_id) - 1)
+        is_missing = self.ply_id[iply_clip] != ply_ids
+        if is_missing.any():
+            raise ValueError(f'ply ids={ply_ids[is_missing].tolist()} were not found; '
+                             f'available ply ids={self.ply_id.tolist()}')
+        return iply
+
+    def _compute(self, data: np.ndarray, iresult: int | str) -> np.ndarray:
+        """
+        data : (n, nply, nresult) -> (n, nply)
+
+        Missing plies are NaN; derived results are only calculated for the
+        plies that exist (von_mises_2d rejects NaN).
+        """
+        if isinstance(iresult, int):
+            return data[..., iresult].copy()
+        out = np.full(data.shape[:2], np.nan, dtype=data.dtype)
+        is_ply = np.isfinite(data[..., 0])
+        datai = data[is_ply]  # (nply_valid, nresult)
+        if iresult == 'abs_principal':
+            out[is_ply] = get_abs_max(datai[:, 7], datai[:, 6], dtype=data.dtype)
+        elif iresult == 'von_mises':
+            out[is_ply] = von_mises_2d(datai[:, 0], datai[:, 1], datai[:, 2], self.is_stress)
+        elif iresult == 'max_shear':
+            out[is_ply] = max_shear(datai[:, 6], datai[:, 7], self.is_stress)
+        else:  # pragma: no cover
+            raise RuntimeError(iresult)
+        return out
+
+    def get_result(self, result: str | int,
+                   itime: int=0,
+                   ply: str | int | tuple[int, ...]='all',
+                   derivation: Optional[str]='Absolute Max',
+                   element_id: Optional[np.ndarray]=None,
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets a derived composite stress/strain at the element centroids.
+
+        Parameters
+        ----------
+        result : str | int
+            '11', '22', '12', '1z', '2z', 'theta', 'max_principal',
+            'min_principal', 'abs_principal', 'von_mises', 'max_shear'
+            (aliases: 'o11', 't12', 'e11', 'major', ...) or a raw column index
+        itime : int; default=0
+            the time/mode/load step index
+        ply : str | int | tuple[int]; default='all'
+            'all' or the ply id(s) to use (not 0-based indices)
+        derivation : str | None; default='Absolute Max'
+            how the selected plies are reduced to one value
+            ('Absolute Max', 'Mean', 'Max', 'Min', 'Difference', 'Std. Dev.')
+            None: don't reduce; returns one column per selected ply
+        element_id : (n,) int np.ndarray; default=None -> all
+            subset of elements to use
+
+        Returns
+        -------
+        eids : (n,) int np.ndarray
+            the element ids
+        values : (n,) or (n, nply) float np.ndarray
+            the values; (n, nply) if derivation is None
+
+        Notes
+        -----
+        A ply id that no element has raises a ValueError.  Elements with
+        fewer plies are NaN for the missing plies; the derivation ignores
+        NaN, so each element is reduced over the selected plies it has.  An
+        element with none of the selected plies gives NaN.
+        """
+        iresult = self._result_name(result)
+        iply = self._ply_index(ply)
+        eids = self.element_id
+        data = self.centroid_data[itime][:, iply, :]
+        mask = self._element_mask(eids, element_id)
+        if mask is not None:
+            eids = eids[mask]
+            data = data[mask, :, :]
+        values = self._compute(data, iresult)
+        if derivation is not None:
+            # an element with none of the selected plies is all NaN -> NaN
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)
+                values = derive_layers(values, derivation, axis=1)
+        return eids, values
+
+
+def curvature_to_fiber_data(data: np.ndarray, z: np.ndarray,
+                             is_von_mises: bool) -> np.ndarray:
+    """
+    Converts STRAIN(STRCUR) data to STRAIN(FIBER) data.
+
+    Parameters
+    ----------
+    data : (ntime, n, 2, 8) float np.ndarray
+        [membrane/curvature, (fiber_curvature, exx, eyy, exy, angle, emax, emin, evm/max_shear)]
+    z : (n, 2) float np.ndarray
+        the bottom/top fiber distances
+    is_von_mises : bool
+        the last column is von Mises (True) or max shear (False)
+
+    Returns
+    -------
+    fiber_data : (ntime, n, 2, 8) float np.ndarray
+        [bottom/top, (fiber_distance, exx, eyy, exy, angle, emax, emin, evm/max_shear)]
+
+    Notes
+    -----
+    strain(z) = membrane - z * curvature (validated against NX 2412)
+    """
+    ntime, n, nlayer, nresult = data.shape
+    assert nlayer == 2 and nresult == 8, data.shape
+    membrane = data[:, :, 0, 1:4].astype('float64')   # (ntime, n, 3)
+    curvature = data[:, :, 1, 1:4].astype('float64')
+    fiber_data = np.zeros(data.shape, dtype='float64')
+    for ilayer in range(2):
+        zi = z[np.newaxis, :, ilayer, np.newaxis]     # (1, n, 1)
+        strain = membrane - zi * curvature
+        exx, eyy, exy = strain[..., 0], strain[..., 1], strain[..., 2]
+        emax, emin = principal_2d(exx, eyy, exy, is_stress=False)
+        out = fiber_data[:, :, ilayer, :]
+        out[..., 0] = z[np.newaxis, :, ilayer]
+        out[..., 1:4] = strain
+        # engineering shear strain -> tan(2 theta) = exy / (exx - eyy)
+        out[..., 4] = np.degrees(0.5 * np.arctan2(exy, exx - eyy))
+        out[..., 5] = emax
+        out[..., 6] = emin
+        if is_von_mises:
+            out[..., 7] = von_mises_2d(exx, eyy, exy, is_stress=False)
+        else:
+            out[..., 7] = max_shear(emax, emin, is_stress=False)
+    return fiber_data.astype(data.dtype)
+
+
+def get_plate_fiber_distances(bdf_model: BDF,
+                              element_id: np.ndarray,
+                              element_node: np.ndarray,
+                              is_corner_output: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the bottom/top fiber distances used by Nastran for plate output.
+
+    Parameters
+    ----------
+    bdf_model : BDF
+        the model (PSHELL properties)
+    element_id : (nelement,) int np.ndarray
+        the centroid element ids
+    element_node : (nelement_node, 2) int np.ndarray
+        the [eid, nid] corner rows
+    is_corner_output : (nelement_node,) bool np.ndarray
+        False: the corner row is a copy of the centroid (uses the centroid z)
+
+    Returns
+    -------
+    z_centroid : (nelement, 2) float np.ndarray
+    z_node : (nelement_node, 2) float np.ndarray
+
+    Notes
+    -----
+    Validated against NX 2412:
+     - PSHELL Z1/Z2 are used if given
+     - blank Z1/Z2 -> -t/2, t/2 where t is the local thickness: the corner
+       thickness (T1-T4) at a corner and the mean corner thickness at the
+       centroid; blank Ti -> PSHELL T
+     - ZOFFS doesn't change the fiber distances
+
+    pyNastran fills a blank Z1/Z2 with -T/2, T/2 when the PSHELL is read, so
+    an explicit Z1=-T/2, Z2=T/2 is treated as blank.  That's only different
+    when the element has corner thicknesses.
+
+    TODO: not validated: TFLAG=1 (Ti = Ti * T), explicit Z1/Z2 with corner
+          thicknesses, CQUAD8/CTRIA6/CQUADR/CTRIAR; PCOMP is not supported
+    """
+    def element_z(eid: int) -> tuple[np.ndarray, dict[int, np.ndarray]]:
+        elem = bdf_model.elements[eid]
+        prop = bdf_model.properties[elem.pid]
+        if prop.type != 'PSHELL':
+            raise NotImplementedError(f'fiber distances for eid={eid} with {prop.type}')
+        t = prop.t
+        ncorner = _NCORNER[elem.type]
+        node_ids = elem.node_ids[:ncorner]
+        thicknesses = []
+        for icorner in range(ncorner):
+            ti = getattr(elem, f'T{icorner+1}')
+            if ti is None:
+                ti = t
+            elif elem.tflag == 1:
+                ti = ti * t
+            thicknesses.append(ti)
+        thicknesses = np.array(thicknesses, dtype='float64')
+        is_default = (t is not None and np.isclose(prop.z1, -t / 2) and np.isclose(prop.z2, t / 2))
+        if is_default:
+            tmean = thicknesses.mean()
+            zc = np.array([-tmean / 2, tmean / 2])
+            znodes = {nid: np.array([-ti / 2, ti / 2]) for nid, ti in zip(node_ids, thicknesses)}
+        else:
+            zc = np.array([prop.z1, prop.z2], dtype='float64')
+            znodes = {nid: zc for nid in node_ids}
+        return zc, znodes
+
+    cache = {}
+    z_centroid = np.zeros((len(element_id), 2), dtype='float64')
+    for i, eid in enumerate(element_id.tolist()):
+        cache[eid] = element_z(eid)
+        z_centroid[i] = cache[eid][0]
+
+    z_node = np.zeros((len(element_node), 2), dtype='float64')
+    for i, ((eid, nid), is_corner) in enumerate(zip(element_node.tolist(), is_corner_output)):
+        zc, znodes = cache[eid]
+        z_node[i] = znodes[nid] if is_corner else zc
+    return z_centroid, z_node
+
+
+def setup_composite_data(cases: list[RealCompositePlateArray],
+                         all_element_id: Optional[np.ndarray]=None,
+                         ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Stacks the composite results into an (element, ply) grid.
+
+    Returns
+    -------
+    element_id : (nelement,) int np.ndarray
+        the sorted element ids
+    ply_id : (nply,) int np.ndarray
+        the sorted unique ply ids
+    data : (ntime, nelement, nply, nresult) float np.ndarray
+        NaN where an element doesn't have that ply
+
+    Notes
+    -----
+    Unlike femutils.utils.pivot_table, this doesn't assume element_layer
+    is sorted, so stacked CTRIA3/CQUAD4 results are safe.
+    """
+    element_layer = np.vstack([case.element_layer for case in cases])
+    data = np.hstack([case.data for case in cases])
+    if all_element_id is not None:
+        mask = np.isin(element_layer[:, 0], all_element_id)
+        element_layer = element_layer[mask, :]
+        data = data[:, mask, :]
+    if len(element_layer) == 0:
+        raise IndexError('no composite elements found')
+    element_id, ieid = np.unique(element_layer[:, 0], return_inverse=True)
+    ply_id, iply = np.unique(element_layer[:, 1], return_inverse=True)
+    ntime, unused_nrow, nresult = data.shape
+    data2 = np.full((ntime, len(element_id), len(ply_id), nresult), np.nan, dtype=data.dtype)
+    data2[:, ieid, iply, :] = data
+    return element_id, ply_id, data2
+
+
+def setup_plate_centroid_node_data(cases: list[RealPlateArray],
+                                   eid_to_nid_map: Optional[dict[int, list[int]]],
+                                   all_element_id: Optional[np.ndarray]=None,
+                                   ) -> tuple[np.ndarray, np.ndarray,
+                                              np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Splits the plate results into centroidal and corner data.
+
+    Parameters
+    ----------
+    cases : list[RealPlateArray]
+        the plate results
+    eid_to_nid_map : dict[int, list[int]] | None
+        needed for centroidal-only output (e.g., CTRIA3)
+    all_element_id : (nelement_all,) int array; default=None -> all
+        the element ids to keep
+
+    Returns
+    -------
+    centroid_eids : (nelement, ) int array
+        the element ids
+    centroid_data : (ntime, nelement, nlayer, nresult) float array
+        nlayer = 2
+    element_node : (nelement_node, 2) int array
+        [eid, nid] for each corner; the centroid rows are removed
+    node_data : (ntime, nelement_node, nlayer, nresult) float array
+    is_corner_output : (nelement_node, ) bool array
+        True: Nastran corner output (BILIN)
+        False: the centroidal value copied to the corner
+
+    Notes
+    -----
+    Centroidal-only output (CTRIA3 or CQUAD4 without BILIN) is spoofed as
+    corner data by using the centroidal value at each corner node.  Only
+    the corner nodes (3 for trias, 4 for quads) are used.
+    """
+    centroid_elements_list = []
+    centroid_data_list = []
+    element_node_list = []
+    node_data_list = []
+    is_corner_list = []
+    nlayer = 2
+    for case in cases:
+        ntime, nelement_nnode_nlayer, nresult = case.data.shape
+        if case.is_bilinear():
+            nnode = case.nnodes_per_element
+            nelement = len(case.element_node) // (nlayer * nnode)
+            eids_og = case.element_node[0::nlayer*nnode, 0]
+            if all_element_id is None:
+                eids, nelement_filtered, is_filter = eids_og, nelement, False
+            else:
+                eids, ieid_filter, nelement_filtered, is_filter = filter_ids(all_element_id, eids_og)
+            if nelement_filtered == 0:
+                continue
+
+            # [nelement, nnode, nlayer, 2]; the layers have the same (eid, nid)
+            element_node_4d = case.element_node.reshape(nelement, nnode, nlayer, 2)
+            data_5d = case.data.reshape(ntime, nelement, nnode, nlayer, nresult)
+            if is_filter:
+                element_node_4d = element_node_4d[ieid_filter, ...]
+                data_5d = data_5d[:, ieid_filter, ...]
+            element_nodei = element_node_4d[:, 1:, 0, :].reshape(nelement_filtered*(nnode-1), 2)
+            centroid_datai = data_5d[:, :, 0, :, :].copy()
+            node_datai = data_5d[:, :, 1:, :, :].reshape(
+                ntime, nelement_filtered*(nnode-1), nlayer, nresult)
+        else:
+            # centroidal-only output
+            nelement = nelement_nnode_nlayer // nlayer
+            eids_og = case.element_node[::nlayer, 0]
+            if all_element_id is None:
+                eids, nelement_filtered, is_filter = eids_og, nelement, False
+            else:
+                eids, ieid_filter, nelement_filtered, is_filter = filter_ids(all_element_id, eids_og)
+            if nelement_filtered == 0:
+                continue
+            centroid_datai = case.data.reshape(ntime, nelement, nlayer, nresult)
+            if is_filter:
+                centroid_datai = centroid_datai[:, ieid_filter, :, :]
+            centroid_datai = centroid_datai.copy()
+
+            if eid_to_nid_map is None:
+                # no connectivity -> no nodal results for this element type
+                element_nodei = np.zeros((0, 2), dtype=case.element_node.dtype)
+                node_datai = np.zeros((ntime, 0, nlayer, nresult), dtype=case.data.dtype)
+            else:
+                ncorner = _NCORNER.get(case.element_name, len(eid_to_nid_map[eids[0]]))
+                nids = np.array([eid_to_nid_map[eid][:ncorner] for eid in eids])
+                element_nodei = np.column_stack([np.repeat(eids, ncorner), nids.ravel()])
+                node_datai = np.repeat(centroid_datai, ncorner, axis=1)
+
+        centroid_elements_list.append(eids)
+        centroid_data_list.append(centroid_datai)
+        element_node_list.append(element_nodei)
+        node_data_list.append(node_datai)
+        is_corner_list.append(np.full(len(element_nodei), case.is_bilinear()))
+
+    if len(centroid_elements_list) == 0:
+        raise IndexError('no plate elements found')
+    centroid_eids = np.hstack(centroid_elements_list)
+    centroid_data = np.hstack(centroid_data_list)
+    element_node = np.vstack(element_node_list)
+    node_data = np.hstack(node_data_list)
+    is_corner_output = np.hstack(is_corner_list)
+    return centroid_eids, centroid_data, element_node, node_data, is_corner_output
+
+
+def setup_solid_centroid_node_data(cases: list[RealSolidArray],
+                                   all_element_id: Optional[np.ndarray]=None,
+                                   ) -> tuple[np.ndarray, np.ndarray,
+                                              np.ndarray, np.ndarray]:
+    """
+    Splits the solid results into centroidal and corner data.
+
+    Returns
+    -------
+    centroid_eids : (nelement, ) int array
+    centroid_data : (ntime, nelement, nresult) float array
+    element_node : (nelement_node, 2) int array
+        [eid, nid] for each corner; the centroid rows are removed
+    node_data : (ntime, nelement_node, nresult) float array
+    """
+    centroid_data_list = []
+    centroid_elements_list = []
+    node_data_list = []
+    element_node_list = []
+    for case in cases:
+        ntime, unused_nelement_nnode, nresult = case.data.shape
+        nnode = case.nnodes_per_element
+        if nnode == 1:
+            # TODO: centroidal-only solid output
+            raise NotImplementedError('centroidal solid elements')
+        nelement = len(case.element_node) // nnode
+        eids_og = case.element_node[0::nnode, 0]
+        if all_element_id is None:
+            nelement_filtered, is_filter = nelement, False
+        else:
+            unused_eids, ifilter, nelement_filtered, is_filter = filter_ids(all_element_id, eids_og)
+        if nelement_filtered == 0:
+            continue
+        element_node_3d = case.element_node.reshape(nelement, nnode, 2)
+        data = case.data.reshape(ntime, nelement, nnode, nresult)
+        if is_filter:
+            element_node_3d = element_node_3d[ifilter, :, :]
+            data = data[:, ifilter, :, :]
+        nnodal_node = nelement_filtered * (nnode - 1)
+        centroid_elements_list.append(element_node_3d[:, 0, 0])
+        centroid_data_list.append(data[:, :, 0, :].copy())
+        element_node_list.append(element_node_3d[:, 1:, :].reshape(nnodal_node, 2))
+        node_data_list.append(data[:, :, 1:, :].reshape(ntime, nnodal_node, nresult))
+
+    if len(centroid_elements_list) == 0:
+        raise IndexError('no solid elements found')
+    centroid_eids = np.hstack(centroid_elements_list)
+    centroid_data = np.hstack(centroid_data_list)
+    element_node = np.vstack(element_node_list)
+    node_data = np.hstack(node_data_list)
+    return centroid_eids, centroid_data, element_node, node_data
