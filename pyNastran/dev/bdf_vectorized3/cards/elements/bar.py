@@ -195,7 +195,8 @@ def get_bar_vector(elem, xyz1: np.ndarray,
     Notes
     -----
     x is a direction, so it is only rotated (no origin offset) and the
-    CD frame is treated as rectangular.
+    cylindrical/spherical CD frame uses the local (r, theta, z/phi) axes
+    at GA (verified with NX Nastran 2412).
     """
     # if self.g0:
     #     v = xyz[self.g0] - xyz[self.Ga()]
@@ -242,9 +243,9 @@ def get_bar_vector(elem, xyz1: np.ndarray,
             cd1i = cd1[is_cd1]
 
             # x is a direction vector: rotate it, but don't add the origin
-            # (transform_offset_xyz_to_global_xyz adds the origin)
-            cd1_ref: COORD = coords.slice_card_by_id(cd1i, sort_ids=False)
-            vi = cd1_ref.transform_xyz_to_global_assuming_rectangular(x_vector)
+            # (transform_offset_xyz_to_global_xyz adds the origin);
+            # cylindrical/spherical CD use the local axes at GA
+            vi = coords.transform_cd_vector_to_global(x_vector, cd1i, xyz1[is_cd1, :])
             v[is_cd1, :] = vi
 
             #v[is_cd1, :] = coords.transform_local_xyz_to_global(x_vector, cd1[is_cd1])
@@ -877,9 +878,9 @@ class CBAR(Element):
             icd1_vector = is_rotate_wa_g & (cd1 != 0)
             cd1_vector = cd1[icd1_vector]
             if np.any(icd1_vector):
-                cd1_ref = coords.slice_card_by_id(cd1_vector, sort_ids=False)
                 wai1 = wa[icd1_vector, :]
-                wai2 = cd1_ref.transform_xyz_to_global_assuming_rectangular(wai1)
+                wai2 = coords.transform_cd_vector_to_global(
+                    wai1, cd1_vector, xyz1[icd1_vector, :])
                 # print('eids.shape =', self.element_id.shape)
                 # print('len(cd1_vector) =', len(cd1_vector))
                 # print('icd1_vector.shape =', icd1_vector.shape)
@@ -914,9 +915,9 @@ class CBAR(Element):
             if np.any(icd2_vector):
                 # MasterModelTaxi
                 # wb = cd2_ref.transform_node_to_global_assuming_rectangular(wb)
-                cd2_ref = coords.slice_card_by_id(cd2_vector, sort_ids=False)
                 wbi1 = wb[icd2_vector, :]
-                wbi2 = cd2_ref.transform_xyz_to_global_assuming_rectangular(wbi1)
+                wbi2 = coords.transform_cd_vector_to_global(
+                    wbi1, cd2_vector, xyz2[icd2_vector, :])
                 wb[icd2_vector, :] = wbi2
             del cd2_vector, icd2_vector
         # elif offt_end_b == 'B':

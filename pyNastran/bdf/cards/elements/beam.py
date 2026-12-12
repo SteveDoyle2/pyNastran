@@ -597,35 +597,6 @@ class CBEAM(LineElement):
         centroid2 = (centroid * mass_per_length + nsm_centroid * nsm_per_length) / total_mass
         return centroid2
 
-    def center_of_mass_xform(self):
-        """
-        A          B
-        *----------*
-        ^          ^
-        | wa       | wb
-        |          |
-        1----------2
-
-        1-2 are the nodes of the bar
-        A-B defines the axis of the shear center
-
-
-             ^ z
-        +--+ |
-        |  | |
-        |  | 2---> y
-        |  +--+
-        |     |
-        +-----+
-
-        """
-        node1, node2 = self.nodes_ref
-        cda = node1.cid_ref
-        cdb = node2.cid_ref
-        ga = node1.get_position() + cda.transform_node_to_global_assuming_rectangular(self.wa)
-        gb = node2.get_position() + cdb.transform_node_to_global_assuming_rectangular(self.wb)
-        return (ga + gb) / 2.
-
     def get_axes(self, model: BDF) -> tuple[bool, tuple[Any, Any, Any, Any, Any, Any]]:
         """
         Gets the axes of a CBAR/CBEAM, while respecting the OFFT flag.

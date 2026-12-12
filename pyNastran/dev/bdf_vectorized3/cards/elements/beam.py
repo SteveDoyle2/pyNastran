@@ -738,9 +738,9 @@ class CBEAM(Element):
             icd1_vector = is_rotate_wa_g & (cd1 != 0)
             cd1_vector = cd1[icd1_vector]
             if np.any(icd1_vector):
-                cd1_ref = coords.slice_card_by_id(cd1_vector)
                 wai1 = wa[icd1_vector, :]
-                wai2 = cd1_ref.transform_xyz_to_global_assuming_rectangular(wai1)
+                wai2 = coords.transform_cd_vector_to_global(
+                    wai1, cd1_vector, xyz1[icd1_vector, :])
                 #print('eids.shape =', self.element_id.shape)
                 #print('len(cd1_vector) =', len(cd1_vector))
                 #print('icd1_vector.shape =', icd1_vector.shape)
@@ -775,9 +775,9 @@ class CBEAM(Element):
             if np.any(icd2_vector):
                 # MasterModelTaxi
                 #wb = cd2_ref.transform_node_to_global_assuming_rectangular(wb)
-                cd2_ref = coords.slice_card_by_id(cd2_vector)
                 wbi1 = wb[icd2_vector, :]
-                wbi2 = cd2_ref.transform_xyz_to_global_assuming_rectangular(wbi1)
+                wbi2 = coords.transform_cd_vector_to_global(
+                    wbi1, cd2_vector, xyz2[icd2_vector, :])
                 wb[icd2_vector, :] = wbi2
             del cd2_vector, icd2_vector
         #elif offt_end_b == 'B':

@@ -9,7 +9,7 @@ defines:
 """
 # pylint: disable=R0904,R0902,E1101,E1103,C0111,C0302,C0103,W0101
 from __future__ import annotations
-from typing import cast, Optional, Any, TYPE_CHECKING
+from typing import Optional, Any, TYPE_CHECKING
 
 import numpy as np
 from numpy.linalg import norm
@@ -23,7 +23,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     double)
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
-from pyNastran.bdf.cards.coordinate_systems import CORD2R, Coord
+from pyNastran.bdf.cards.coordinate_systems import Coord
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float, NDArray33float
     from cpylog import SimpleLogger
@@ -2187,8 +2187,8 @@ def rotate_v_wa_wb(model: BDF, elem: CBAR | CBEAM,
         # end A
         # global - cid != 0
         if cd1 != 0:
-            cd1_ref = cast(CORD2R, cd1_ref)
-            v = cd1_ref.transform_node_to_global_assuming_rectangular(v)
+            # cylindrical/spherical: local (r, theta, z/phi) axes at GA
+            v = cd1_ref.transform_cd_vector_to_global(v, xyz1)
     elif offt_vector == 'B':
         # basic - cid = 0
         pass
@@ -2208,7 +2208,7 @@ def rotate_v_wa_wb(model: BDF, elem: CBAR | CBEAM,
     #ia = n1
     if offt_end_a == 'G':
         if cd1 != 0:
-            wa = cd1_ref.transform_node_to_global_assuming_rectangular(wa)
+            wa = cd1_ref.transform_cd_vector_to_global(wa, xyz1)
     elif offt_end_a == 'B':
         pass
     elif offt_end_a == 'O':
@@ -2228,7 +2228,7 @@ def rotate_v_wa_wb(model: BDF, elem: CBAR | CBEAM,
     if offt_end_b == 'G':
         if cd2 != 0:
             # MasterModelTaxi
-            wb = cd2_ref.transform_node_to_global_assuming_rectangular(wb)
+            wb = cd2_ref.transform_cd_vector_to_global(wb, xyz2)
     elif offt_end_b == 'B':
         pass
     elif offt_end_b == 'O':

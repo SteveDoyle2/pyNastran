@@ -17,6 +17,7 @@ from pyNastran.femutils.coord_transforms import (
     rtz_to_xyz_array as cylindrical_to_rectangular,
     rtp_to_xyz_array as spherical_to_rectangular, # xxx to xyz transforms
     #rtz_to_rtp_array, rtp_to_rtz_array, # rtp/rtz and rtz/rtp transforms
+    cylindrical_rotation_matrix, spherical_rotation_matrix,
 )
 
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
@@ -1132,6 +1133,64 @@ class COORD(VectorizedBaseCard):
         xyz2 = np.einsum('ni,nij->nj', xyz, xform)
         assert xyz.shape == xyz2.shape, (xyz.shape, xyz2.shape)
         return xyz2
+
+    def transform_cd_vector_to_global(self, vector: np.ndarray,
+                                      coord_id: np.ndarray,
+                                      xyz_cid0: np.ndarray) -> np.ndarray:
+        """
+        Transforms vectors defined in displacement (CD) frames at points
+        to the basic frame.  This is used by CBAR/CBEAM/CBUSH/CGAP
+        orientation vectors (x) and CBAR/CBEAM offsets (wa/wb).
+
+        Parameters
+        ----------
+        vector : (n, 3) float ndarray
+            the vector components in the CD frame at each point
+        coord_id : (n, ) int ndarray
+            the CD frame of each point
+        xyz_cid0 : (n, 3) float ndarray
+            the points (e.g., GA) in the basic frame
+
+        Returns
+        -------
+        vector : (n, 3) float ndarray
+            the vectors in the basic frame
+
+        Notes
+        -----
+        For a cylindrical/spherical frame, the components are along the
+        local (r, theta, z) / (r, theta, phi) unit vectors at the point,
+        not the frame's fixed xyz axes (verified with NX Nastran 2412
+        for CBAR/CBEAM x/wa/wb and CBUSH x, including frames nested
+        2 levels deep).  A point on the cylindrical axis (or spherical
+        origin) uses theta=0 (and phi=0).
+        """
+        self.check_missing_ids(coord_id)
+        vector = np.asarray(vector, dtype='float64')
+        icoord = np.searchsorted(self.coord_id, coord_id)
+        T = self.T[icoord, :, :]  # rows are i, j, k
+        coord_type = self.coord_type[icoord]
+
+        # vector in the coord's local rectangular axes
+        vector_local = vector.copy()
+        is_cyl = (coord_type == 'C')
+        is_sph = (coord_type == 'S')
+        if np.any(is_cyl | is_sph):
+            dxyz = xyz_cid0 - self.origin[icoord, :]
+            xyz_local = np.einsum('nij,nj->ni', T, dxyz)
+            x, y, z = xyz_local[:, 0], xyz_local[:, 1], xyz_local[:, 2]
+            phi_xy = np.arctan2(y, x)
+            if np.any(is_cyl):
+                xform = cylindrical_rotation_matrix(phi_xy[is_cyl])
+                vector_local[is_cyl, :] = np.einsum('nij,nj->ni', xform, vector[is_cyl, :])
+            if np.any(is_sph):
+                r = np.linalg.norm(xyz_local[is_sph, :], axis=1)
+                ratio = np.divide(z[is_sph], r, out=np.ones(len(r)), where=(r > 0.))
+                theta = np.arccos(np.clip(ratio, -1., 1.))
+                xform = spherical_rotation_matrix(theta, phi_xy[is_sph])
+                vector_local[is_sph, :] = np.einsum('nij,nj->ni', xform, vector[is_sph, :])
+        vector_global = np.einsum('ni,nij->nj', vector_local, T)
+        return vector_global
 
     def transform_node_to_local_xyz(self, node_id: np.ndarray, cid: int) -> np.ndarray:
         xyz_cid0 = self.transform_node_to_global_xyz(node_id)
