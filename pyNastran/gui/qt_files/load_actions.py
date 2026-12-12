@@ -109,6 +109,14 @@ class LoadActions(BaseGui):
             gui.name = name
             gui._reset_model(name)
 
+            # clear out old data (before the alt grid loop below, which
+            # overwrites name)
+            if name == 'main':
+                # the Fluent/Cart3D loaders refill this
+                gui.cfd_regions_obj.clear()
+                # the section planes are for the old model
+                gui.clipping_obj.clear()
+
             # reset alt grids
             names = gui.alt_grids.keys()
             for name in names:
@@ -122,9 +130,6 @@ class LoadActions(BaseGui):
                 return
 
             # clear out old data
-            if name == 'main':
-                # the Fluent/Cart3D loaders refill this
-                gui.cfd_regions_obj.clear()
             if gui.model_type is not None:
                 clear_name = 'clear_' + gui.model_type
                 try:

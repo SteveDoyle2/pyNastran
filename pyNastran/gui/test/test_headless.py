@@ -15,7 +15,8 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import (
     create_headless_gui, take_screenshots, load_model, save_views, get_case_titles,
     get_case_info, find_case, highlight_ids, mark_min_max, cmd_line,
-    parse_clip, save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS)
+    save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS)
+from pyNastran.gui.menus.clipping.clip_utils import parse_clip
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')

@@ -48,7 +48,6 @@ import os
 import sys
 import argparse
 import json
-import re
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -62,6 +61,8 @@ from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.arg_handling import determine_format, get_inputs
 from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
 from pyNastran.gui.utils.colormaps import colormap_keys
+from pyNastran.gui.menus.clipping.clip_utils import (
+    parse_clip, keep_mask, get_clippable_mappers, add_mapper_planes, remove_mapper_planes)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -499,42 +500,6 @@ def load_camera(gui: MainWindow, camera: str | os.PathLike | dict[str, Any],
     vtk_camera.Modified()
 
 
-def parse_clip(clip: str) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Parses a section (clipping) plane into the (origin, normal) of the kept side
-
-    Parameters
-    ----------
-    clip : str
-        'x>100', 'y<0', 'z>=-5' : keep that side of an axis plane
-        'ox,oy,oz,nx,ny,nz' : keep the side the normal points to
-
-    Returns
-    -------
-    origin, normal : (3, ) float ndarray
-        the kept points have (xyz - origin) @ normal >= 0
-    """
-    text = clip.replace(' ', '')
-    match = re.fullmatch(r'([xyzXYZ])(>=?|<=?)([-+0-9.eE]+)', text)
-    if match:
-        axis, sign, value = match.groups()
-        origin = np.zeros(3)
-        normal = np.zeros(3)
-        iaxis = 'xyz'.index(axis.lower())
-        origin[iaxis] = float(value)
-        normal[iaxis] = 1. if sign.startswith('>') else -1.
-        return origin, normal
-    values = text.split(',')
-    if len(values) != 6:
-        raise ValueError(f"clip={clip!r} must be like 'x>100' or 'ox,oy,oz,nx,ny,nz'")
-    origin = np.array(values[:3], dtype='float64')
-    normal = np.array(values[3:], dtype='float64')
-    length = np.linalg.norm(normal)
-    if length == 0.:
-        raise ValueError(f'clip={clip!r} has a zero normal')
-    return origin, normal / length
-
-
 def set_clip_planes(gui: MainWindow, clips: list[str]) -> list[tuple[Any, vtkPlane]]:
     """
     Cuts the geometry actors (main model, caero, ...) with section planes
@@ -547,39 +512,20 @@ def set_clip_planes(gui: MainWindow, clips: list[str]) -> list[tuple[Any, vtkPla
     Returns
     -------
     mapper_planes : list[(mapper, vtkPlane)]
-        remove them with ``mapper.RemoveClippingPlane(plane)``
+        remove them with ``remove_mapper_planes``
 
     Notes
     -----
     The mappers clip on the GPU, so the model is only cut in the picture
-    (results, groups, and min/max are unchanged).  Highlights and labels
-    aren't clipped.
+    (results, groups, and min/max are unchanged).  The edges, arrows, and
+    contour lines are cut too; highlights and labels aren't.
     """
-    planes = []
-    for clip in clips:
-        origin, normal = parse_clip(clip)
-        plane = vtkPlane()
-        plane.SetOrigin(*origin)
-        plane.SetNormal(*normal)
-        planes.append(plane)
-    mapper_planes = []
-    for actor in gui.geometry_actors.values():
-        # coordinate system axes (vtkAxesActor) have no mapper and aren't cut
-        mapper = actor.GetMapper() if hasattr(actor, 'GetMapper') else None
-        if mapper is None:
-            continue
-        for plane in planes:
-            mapper.AddClippingPlane(plane)
-            mapper_planes.append((mapper, plane))
-    return mapper_planes
+    return add_mapper_planes(get_clippable_mappers(gui), clips)
 
 
 def _clipped_bounds(xyz: np.ndarray, clips: Optional[list[str]]) -> Optional[tuple[float, ...]]:
     """the bounds of the points on the kept sides of the clip planes (None: all clipped)"""
-    keep = np.ones(len(xyz), dtype='bool')
-    for clip in clips or []:
-        origin, normal = parse_clip(clip)
-        keep &= (xyz - origin) @ normal >= 0.
+    keep = keep_mask(xyz, clips or [])
     if not keep.any():
         return None
     xyz_min = xyz[keep].min(axis=0)
@@ -1242,8 +1188,7 @@ def save_views(gui: MainWindow,
     finally:
         # leave the GUI reusable
         gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
-        for mapper, plane in mapper_planes:
-            mapper.RemoveClippingPlane(plane)
+        remove_mapper_planes(mapper_planes)
         for setter, *args in reversed(restore):
             setter(*args)
         _set_actor_state(gui, actor_state)

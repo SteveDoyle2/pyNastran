@@ -24,6 +24,7 @@ from qtpy.QtWidgets import (
 #QKeySequence = QtGui.QKeySequence
 MenuTuple = tuple[QMenu, tuple[str, ...]]
 
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 from vtkmodules.vtkCommonDataModel import vtkSelection, vtkSelectionNode
 from vtkmodules.vtkRenderingCore import vtkImageActor, vtkProperty
@@ -1135,31 +1136,22 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
     def on_set_edge_visibility(self, is_edges_visible: bool,
                                render: bool=True) -> None:
+        """shows/hides the main model edges (see ``apply_edge_settings``)"""
         self.settings.is_edges_visible = is_edges_visible
-        self.edge_actor.SetVisibility(is_edges_visible)
-        # cart3d edge color isn't black...
-        #self.edge_actor.GetProperty().SetColor(0, 0, 0)
-        self.edge_actor.Modified()
-        #self.widget.Update()
-        #self._update_camera()
+        self.apply_edge_settings()
         if render:
             self.Render()
-        #self.refresh()
         self.log_command(f'self.on_set_edge_visibility(is_edges_visible={is_edges_visible}, render={render})')
 
     def on_set_edge_color(self, is_edges_black: bool,
                           render: bool=True) -> None:
-        self.settings.is_edges_black = is_edges_black
+        """
+        Sets the main model edges to black (fast) or the result color (slow)
 
-        prop = self.edge_actor.GetProperty()
-        if is_edges_black:
-            prop.EdgeVisibilityOn()
-            self.edge_mapper.SetLookupTable(self.color_function_black)
-        else:
-            prop.EdgeVisibilityOff()
-            self.edge_mapper.SetLookupTable(self.color_function)
-        self.edge_actor.Modified()
-        prop.Modified()
+        See ``apply_edge_settings``
+        """
+        self.settings.is_edges_black = is_edges_black
+        self.apply_edge_settings()
         if render:
             self.vtk_interactor.Render()
         self.log_command(f'self.on_set_edge_color(is_edges_black={is_edges_black}, render={render})')
@@ -1192,6 +1184,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         # keep the CFD Regions menu's hidden regions hidden
         ishow = self.cfd_regions_obj.filter_ids_to_show(ishow)
+        # keep the Clipping menu's clipped elements hidden
+        ishow = self.clipping_obj.filter_ids_to_show(ishow)
         self.show_ids_mask(ishow)
 
     def hide_eids(self, eids: np.ndarray) -> None:
@@ -1255,6 +1249,55 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             self._update_ids_mask(ids_to_show, flip_flag, show_flag=True, render=False)
             self._update_ids_mask(ids_to_show, False, show_flag=True, render=True)
             self._show_flag = True
+        self._update_glyph_points(ids_to_show)
+
+    def _update_glyph_points(self, ids_to_show: np.ndarray) -> None:
+        """
+        Draws the nodal arrows (e.g., SPC forces) only on the shown elements' nodes
+
+        Parameters
+        ----------
+        ids_to_show : (n, ) int ndarray
+            the 0-based shown cells
+
+        Notes
+        -----
+        The glyphs are built from self.grid, not the masked grid, so without
+        this a group still shows the arrows of the hidden nodes.  The point
+        extraction is a live pipeline on self.grid, so a new vector result
+        or a deflection updates it.  When everything is shown, self.grid is
+        used directly, so nodes without elements (e.g., CONM2 only) keep
+        their arrows.
+        """
+        if not hasattr(self, 'glyphs'):
+            return
+        ids_to_show = np.unique(np.asarray(ids_to_show, dtype='int64'))
+        if len(ids_to_show) == self.nelements:
+            self.glyphs.SetInputData(self.grid)
+            self._glyph_point_extract = None
+            return
+
+        cells = self.grid.GetCells()
+        offsets = vtk_to_numpy(cells.GetOffsetsArray())
+        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+        is_shown = np.zeros(len(offsets) - 1, dtype='bool')
+        is_shown[ids_to_show] = True
+        is_shown_connectivity = np.repeat(is_shown, np.diff(offsets))
+        ipoints = np.unique(connectivity[is_shown_connectivity])
+
+        selection_node = vtkSelectionNode()
+        selection_node.SetFieldType(vtkSelectionNode.POINT)
+        selection_node.SetContentType(vtkSelectionNode.INDICES)
+        selection_node.SetSelectionList(numpy_to_vtk_idtype(ipoints))
+        selection = vtkSelection()
+        selection.AddNode(selection_node)
+
+        extract = vtkExtractSelection()
+        extract.SetInputData(0, self.grid)
+        extract.SetInputData(1, selection)
+        self.glyphs.SetInputConnection(extract.GetOutputPort())
+        # holds a reference
+        self._glyph_point_extract = extract
 
     def hide_ids_mask(self, ids_to_hide: np.ndarray):
         """masks the specific 0-based element ids"""
@@ -1274,6 +1317,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self._update_ids_mask(ids_to_hide, flip_flag, show_flag=False, render=False)
         self._update_ids_mask(ids_to_hide, False, show_flag=False, render=True)
         self._show_flag = False
+        ids_to_show = np.setdiff1d(np.arange(self.nelements), ids_to_hide)
+        self._update_glyph_points(ids_to_show)
 
     def _show_ids_mask(self, ids_to_show):
         """

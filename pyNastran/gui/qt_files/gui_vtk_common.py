@@ -266,12 +266,6 @@ class GuiVTKCommon(GuiQtCommon):
         create_text([5, 5], 'Word2', text_size=corner_text_size)  # text actor 3
 
         self.get_edges()
-        if self.settings.is_edges_visible:
-            prop = self.edge_actor.GetProperty()
-            prop.EdgeVisibilityOn()
-        else:
-            prop = self.edge_actor.GetProperty()
-            prop.EdgeVisibilityOff()
 
     def get_edges(self) -> None:
         """Create the edge actor"""
@@ -285,6 +279,37 @@ class GuiVTKCommon(GuiQtCommon):
             color_function,
             is_edges_visible=self.settings.is_edges_visible)
         self.rend.AddActor(edge_actor)
+        self.apply_edge_settings()
+
+    def apply_edge_settings(self) -> None:
+        """
+        Shows/hides the main model edges (settings.is_edges_visible/is_edges_black)
+
+        Notes
+        -----
+        Black edges (the default) use the main actor's EdgeVisibility, so
+        the GPU draws them with the faces: there's no extra geometry and
+        only the surface edges of solids are drawn.
+
+        The edges colored by the result need the vtkExtractEdges actor,
+        which has every edge (including the inside of solid models).  For
+        1M CHEXAs, that's ~1 s to build (on the first show and after each
+        deflection/group change) and ~3M lines that render 4-5x slower than
+        the model, so it's only shown in that mode.  An invisible actor
+        isn't rendered, so its pipeline isn't run.
+        """
+        settings = self.settings
+        is_visible = settings.is_edges_visible
+        is_black = settings.is_edges_black
+
+        prop = self.geom_actor.GetProperty()
+        prop.SetEdgeVisibility(is_visible and is_black)
+        prop.SetEdgeColor(0., 0., 0.)
+
+        self.edge_actor.SetVisibility(is_visible and not is_black)
+        self.edge_mapper.SetLookupTable(
+            self.color_function_black if is_black else self.color_function)
+        self.edge_actor.Modified()
 
     #---------------------------------------------------------------------------
     # properties
@@ -525,7 +550,10 @@ class GuiVTKCommon(GuiQtCommon):
         if update_groups and name not in self.groups:
             self.groups[name] = group
         eids = group.element_ids
-        if hasattr(self, 'selection'):
+        # without groups (e.g., headless), the element mask is built on the
+        # first group that hides something; 'main' doesn't need it
+        is_subset = len(np.setdiff1d(self.element_ids, eids)) > 0
+        if hasattr(self, 'selection') or is_subset:
             self.show_eids(eids)
         assert isinstance(name, str), name
         self.group_active = name
