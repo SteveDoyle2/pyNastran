@@ -833,7 +833,8 @@ class GuiQtCommon(GuiAttributes):
                                min_value: Optional[int | float]=None,
                                max_value: Optional[int | float]=None,
                                show_msg: bool=True,
-                               update: bool=True) -> int:
+                               update: bool=True,
+                               reset_sidebar_args: bool=True) -> int:
         """
         Forces the result to cycle regardless of whether or not the
         icase value is the same.  You'd do this when you've just
@@ -844,6 +845,10 @@ class GuiQtCommon(GuiAttributes):
         update : bool; default=True
             True:  normal operation
             False: dont update legend/render
+        reset_sidebar_args : bool; default=True
+            True:  reset the result's sidebar options (derivation, transform,
+                   nodal combine, layers) to the defaults
+            False: keep the options the user picked (used by animations)
 
         """
         assert case is not False, case
@@ -853,7 +858,8 @@ class GuiQtCommon(GuiAttributes):
         if found_cases:
             icase = self._set_case(case, self.icase, explicit=explicit, cycle=True,
                                    min_value=min_value, max_value=max_value,
-                                   show_msg=show_msg, update=update)
+                                   show_msg=show_msg, update=update,
+                                   reset_sidebar_args=reset_sidebar_args)
             assert icase is not False, case
         else:
             icase = None
@@ -934,7 +940,8 @@ class GuiQtCommon(GuiAttributes):
                   max_value: Optional[int | float]=None,
                   is_legend_shown: Optional[bool]=None,
                   show_msg: bool=True,
-                  update: bool=True) -> Optional[int]:
+                  update: bool=True,
+                  reset_sidebar_args: bool=True) -> Optional[int]:
         """
         Internal method for doing results updating
         Called by the Sidebar and used for cycle_results_explicit
@@ -970,6 +977,10 @@ class GuiQtCommon(GuiAttributes):
         update : bool; default=True
             True:  normal operation
             False: dont update legend/render
+        reset_sidebar_args : bool; default=True
+            True:  call ``obj.set_sidebar_args`` (empty sidebar_kwargs
+                   resets the derivation/transform/nodal combine/layers)
+            False: keep the result object's current options
 
         """
         if sidebar_kwargs is None:
@@ -1037,7 +1048,8 @@ class GuiQtCommon(GuiAttributes):
             sidebar_kwargs,
             ('is_checked_fringe', 'is_checked_disp', 'is_checked_vector'),
         )
-        obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+        if reset_sidebar_args:
+            obj.set_sidebar_args(i, resname, **sidebar_kwargs)
         res_widget = self.res_widget
         res_widget.set_methods_table_visible(is_methods_visible)
         res_widget.set_coord_transform_visible(is_coord_visible, coords)

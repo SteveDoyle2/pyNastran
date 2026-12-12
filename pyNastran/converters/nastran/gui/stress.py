@@ -24,11 +24,10 @@ from pyNastran.converters.nastran.gui.result_objects.layered_table_results impor
     LayeredTableResults)
 
 from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-    PlateStrainStressResults2, get_real_plate_cases, plate_cases_to_iresult, _get_plates)
+    PlateStrainStressResults2, plate_cases_to_iresult, _get_plates)
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
-    SolidStrainStressResults2, get_real_solid_cases, solid_cases_to_iresult,
-    # _get_solids,
-)
+    SolidStrainStressResults2, solid_cases_to_iresult)
+from pyNastran.op2.tools.nodal_averaging import get_plate_cases, get_solid_cases
 from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
     CompositeStrainStressResults2, get_composite_methods, _composite_method_map)
 from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMap, KeyMap
@@ -822,9 +821,9 @@ def get_plate_stress_strains2(cases: CasesDict,
         (isubcase, analysis_code, sort_method, count, ogs,
          superelement_adaptivity_index, pval_step)
     """
-    plate_cases, subcase_id = get_real_plate_cases(
-        element_id, model, key, is_stress, prefix,
-        require_results=False)
+    plate_cases = get_plate_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = key if isinstance(key, int) else key[0]
 
     if len(plate_cases) == 0:
         return icase
@@ -1255,10 +1254,9 @@ def get_solid_stress_strains2(cases: CasesDict,
          superelement_adaptivity_index, pval_step)
 
     """
-    solid_cases, subcase_id = get_real_solid_cases(
-        element_id, model,
-        key, is_stress, prefix,
-        require_results=False)
+    solid_cases = get_solid_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = key if isinstance(key, int) else key[0]
 
     if len(solid_cases) == 0:
         return icase

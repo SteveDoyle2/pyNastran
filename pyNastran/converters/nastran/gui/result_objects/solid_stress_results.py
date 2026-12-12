@@ -3,14 +3,8 @@ from __future__ import annotations
 import numpy as np
 from typing import Optional, Any, TYPE_CHECKING
 
-from pyNastran.utils.mathematics import get_abs_max
-from pyNastran.op2.stress_reduction import max_shear, von_mises_3d
-
-#from pyNastran.femutils.utils import abs_nan_min_max # , pivot_table,  # abs_min_max
-#from pyNastran.bdf.utils import write_patran_syntax_dict
-
-from .nodal_averaging import nodal_average, nodal_combine_map
-from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon, filter_ids
+from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
+from pyNastran.op2.tools.nodal_averaging import SolidStressStrainData, get_solid_cases
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.op2 import OP2
@@ -83,12 +77,6 @@ class SolidStrainStressResults2(VectorResultsCommon):
             #set_max_min: bool=False,
             uname=uname)
 
-        self.centroid_data = np.zeros((0, 0, 0), dtype='float32')
-        self.node_data = np.zeros((0, 0, 0), dtype='float32')
-        self.element_node = np.zeros((0, 2), dtype='int32')
-        self.inode = np.zeros(0, dtype='int32')
-        self.ielement_centroid = np.zeros(0, dtype='int32')
-
         self.layer_indices = (-1, )  # All
         i = -1
         name = ''
@@ -128,39 +116,19 @@ class SolidStrainStressResults2(VectorResultsCommon):
         #linked_scale_factor = False
         #location = 'node'
 
-        out = setup_centroid_node_data(cases, element_id)
-        centroid_eids, centroid_data, element_node, node_data = out
+        # the GUI-independent data/nodal averaging object
+        self.data = SolidStressStrainData(cases, element_id)
 
-        self.centroid_eids = centroid_eids
-        # [ntimes, nelements, nresults]
-        self.centroid_data = centroid_data
+        # index of the result ids into the full element/node arrays
+        self.inode = np.searchsorted(node_id, self.data.node_id)
+        self.ielement_centroid = np.searchsorted(element_id, self.data.element_id)
+        assert np.array_equal(element_id[self.ielement_centroid], self.data.element_id)
 
-        self.element_node = element_node
-        self.node_data = node_data
-
-        #common_eids = np.intersect1d(self.centroid_eids, element_id)
-        #if len(common_eids) == 0:
-            #raise IndexError('no solid elements found...')
-        #elif len(common_eids) != len(self.centroid_eids):
-            #icommon = np.searchsorted(common_eids, self.centroid_eids)
-            ##self.centroid_data = self.centroid_data[:, icommon, :]
-            #raise RuntimeError('some common elements were found...but some are missing')
-
-        nids = np.unique(self.element_node[:, 1])
-        self.inode = np.searchsorted(node_id, nids)
-        self.ielement_centroid = np.searchsorted(element_id, self.centroid_eids)
-
-        assert np.array_equal(element_id[self.ielement_centroid], self.centroid_eids)
         # dense -> no missing nodes in the results set
         self.is_dense = (
-            (len(element_id) == len(self.centroid_eids)) and
-            (len(node_id) == len(nids)))
-        #self.is_dense = False
-
-        #self.xyz = xyz
-        #assert len(self.xyz.shape) == 2, self.xyz.shape
-        #self.location = 'centroid'
-        ntimes = self.centroid_data.shape[0]
+            (len(element_id) == len(self.data.element_id)) and
+            (len(node_id) == len(self.data.node_id)))
+        ntimes = self.data.ntimes
         if self.is_stress:
             self.headers = ['SolidStress2'] * ntimes
         else:
@@ -205,15 +173,16 @@ class SolidStrainStressResults2(VectorResultsCommon):
                        #is_variable_data_format: bool=False,
                        #prefix='stress',
                        require_results: bool=True):
-        """the intention of this method is to not use the gui"""
-        assert is_stress, is_stress
-        solid_cases, subcase_id = get_real_solid_cases(
-            element_id,
-            model_results,
-            subcase_id,
-            is_stress=is_stress,
-            prefix='',
-            require_results=require_results)
+        """
+        Builds the GUI result object without the GUI.
+
+        For scripting, prefer pyNastran.op2.tools.nodal_averaging.SolidStressStrainData,
+        which doesn't need the GUI case tuples.
+        """
+        solid_cases = get_solid_cases(
+            model_results, subcase_id, is_stress, element_id=element_id)
+        if len(solid_cases) == 0 and require_results:
+            raise RuntimeError('no results found')
 
         # get the xyzs
         out = model.get_xyz_in_coord_array(
@@ -457,7 +426,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
 
     def get_case_tuple(self, itime: int, result_name: str,
                        ) -> tuple[int, int | str, str]:
-        assert itime <= self.centroid_data.shape[0]
+        assert itime <= self.data.ntimes
         result_name = result_name.lower()
         if result_name in self.result_dict:
             iresult = result_name
@@ -505,97 +474,15 @@ class SolidStrainStressResults2(VectorResultsCommon):
 
     def _get_centroid_result(self, itime: int,
                              iresult: int | str) -> np.ndarray:
-        """
-        Centroid
-        Derive and no Averaging
-        """
-        ioxx = 0
-        ioyy = 1
-        iozz = 2
-        itxy = 3
-        ityz = 4
-        itxz = 5
-        imax = 6
-        imin = 8
-        ## nodal_combine == 'Centroid':
-        centroid_data = self.centroid_data
-        if iresult == 'abs_principal': # abs max; should be good
-            omax = centroid_data[itime, :, imax]
-            omin = centroid_data[itime, :, imin]
-            data = get_abs_max(omin, omax, dtype=omin.dtype)
-
-        elif iresult == 'von_mises':
-            # von mises
-            #Derive
-            oxx = centroid_data[itime, :, ioxx]
-            oyy = centroid_data[itime, :, ioyy]
-            ozz = centroid_data[itime, :, iozz]
-            txy = centroid_data[itime, :, itxy]
-            txz = centroid_data[itime, :, itxz]
-            tyz = centroid_data[itime, :, ityz]
-            data = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, self.is_stress)
-        elif iresult == 'max_shear': #  probably wrong
-            # not checked for strain
-            omax = centroid_data[itime, :, imax]
-            omin = centroid_data[itime, :, imin]
-            data = max_shear(omax, omin, self.is_stress)
-        else:
-            data = centroid_data[itime, :, iresult].copy()
+        """Centroid; derive and no averaging"""
+        unused_eids, data = self.data.get_result(iresult, itime, location='centroid')
         return data
 
     def _get_nodal_result(self, itime: int,
                           iresult: int | str) -> np.ndarray:
-        ioxx = 0
-        ioyy = 1
-        iozz = 2
-        itxy = 3
-        ityz = 4
-        itxz = 5
-        imax = 6
-        imin = 8
-        ## Corner
-        ## TODO: consider implementing Average/Derive
-        # ----------------------------------------------------------
-        # setup
-        nodal_combine_func = nodal_combine_map[self.nodal_combine]
-
-        element_node = self.element_node
-        nids = np.unique(element_node[:, 1])
-        #ids = np.arange(len(unode_id))
-
-        #inid = self.inode   # this is the global mapper
-        #inid = np.searchsorted(unode_id, nids)
-        #nid_to_inid_map = {nid: inidi for nid, inidi in zip(nids, inid)}
-        nid_to_inid_map = {nid: i for i, nid in enumerate(nids)}
-
-        ## Derive/Average
-        node_data = self.node_data
-        if isinstance(iresult, int):
-            datai = node_data[itime, :, iresult]
-        elif iresult == 'von_mises':
-            oxx = node_data[itime, :, ioxx]
-            oyy = node_data[itime, :, ioyy]
-            ozz = node_data[itime, :, iozz]
-            txy = node_data[itime, :, itxy]
-            txz = node_data[itime, :, itxz]
-            tyz = node_data[itime, :, ityz]
-            datai = von_mises_3d(oxx, oyy, ozz, txy, tyz, txz, self.is_stress)
-        elif iresult == 'max_shear':
-            omax = node_data[itime, :, imax]
-            omin = node_data[itime, :, imin]
-            datai = max_shear(omax, omin, self.is_stress)
-        elif iresult == 'abs_principal':
-            data_max = node_data[itime, :, imax]
-            data_min = node_data[itime, :, imin]
-            datai = get_abs_max(data_min, data_max, dtype=data_min.dtype)
-            assert datai.shape == data_min.shape
-        else:  # pragma: no cover
-            raise NotImplementedError(iresult)
-
-        data = nodal_average(
-            nodal_combine_func,
-            element_node, datai,
-            nids, nid_to_inid_map)
+        """Corner; derive, then combine at the nodes"""
+        unused_nids, data = self.data.get_result(
+            iresult, itime, location='node', nodal_combine=self.nodal_combine)
         return data
 
     #def _get_complex_data(self, itime: int) -> np.ndarray:
@@ -635,10 +522,10 @@ class SolidStrainStressResults2(VectorResultsCommon):
     def get_location_arrays(self) -> tuple[np.ndarray, np.ndarray]:
         if self.layer_indices == (0, ):  # Centroid
             all_ids = self.element_id
-            ids = np.unique(self.element_node[:, 0])
+            ids = np.unique(self.data.element_id)
         elif self.layer_indices == (1, ):  # Corner
             all_ids = self.node_id
-            ids = np.unique(self.element_node[:, 1])
+            ids = self.data.node_id
         return all_ids, ids
 
     def get_fringe_result(self, itime: int,
@@ -771,68 +658,6 @@ def get_solid_result(result_dict: dict[int | str, Any],
     results = result_dict[iresult]
     return results[index]
 
-def setup_centroid_node_data(cases: list[RealSolidArray],
-                             element_id: np.ndarray) -> tuple[np.ndarray, np.ndarray,
-                                                              np.ndarray, np.ndarray]:
-    # setup the node mapping
-    centroid_data_list = []
-    centroid_elements_list = []
-
-    node_data_list = []
-    element_node_list = []
-    for case in cases:
-        ntime, nelement_nnode, nresults = case.data.shape
-        ueids = np.unique(case.element_node[:, 0])
-        nelementi = len(ueids)
-        nnode = case.nnodes_per_element
-        if case.nnodes_per_element > 1:
-            eids_og = case.element_node[0::nnode, 0]
-            nelement = len(case.element_node) // nnode
-            nnodal_node = nelement * (nnode - 1)
-
-            eids, ifilter, nelement_filtered, is_filter = filter_ids(element_id, eids_og)
-            if nelement_filtered == 0:
-                continue
-            nnodal_node_filtered = nelement_filtered * (nnode - 1)
-            element_node_3d = case.element_node.reshape(nelement, nnode, 2)
-            data = case.data.copy().reshape(ntime, nelement, nnode, nresults)
-            if is_filter:
-                element_node_3d = element_node_3d[ifilter, :, :]
-                data = data[:, ifilter, :, :]
-            element_node = element_node_3d[:, 1:, :].reshape(nnodal_node_filtered, 2)
-            eids = element_node_3d[:, 0, 0]
-
-            centroid_elements_list.append(eids)
-            #nodal_elements.append(case.element_node[1::nnodes_per_element, 0])
-            assert nelement == nelementi, (nelement, nelementi)
-            node_data = data[:, :, 1:, :]
-            node_data2 = node_data.reshape(ntime, nnodal_node_filtered, nresults)
-        else:
-            eids_og = case.element_node[:, 0]
-            eids, ifilter, nelement_filtered, is_filter = filter_ids(element_id, eids_og)
-            if nelement_filtered == 0:
-                continue
-            centroid_elements_list.append(case.element_node)
-            data = case.data.reshape(ntime, nelementi, 1, nresults)
-            node_data = data
-            raise NotImplementedError('centroidal solid elements')
-        # slice off the centroid
-        centroid_datai = data[:, :, 0, :]
-        centroid_data_list.append(centroid_datai)
-
-        node_data_list.append(node_data2)
-        element_node_list.append(element_node)
-
-    centroid_eids = np.hstack(centroid_elements_list)
-    # [ntimes, nelements, nresults]
-    centroid_data = np.hstack(centroid_data_list)
-
-    element_node = np.vstack(element_node_list)
-    node_data = np.hstack(node_data_list)
-
-    #intersect_eids, ieid_filter, nelement_filtered, is_filter = filter_ids(element_id, centroid_eids)
-    return centroid_eids, centroid_data, element_node, node_data
-
 def solid_cases_to_iresult(solid_cases: list,
                            is_stress: bool) -> tuple[dict[int, tuple[str, str]],
                                                      str, int | str]:
@@ -880,71 +705,3 @@ def solid_cases_to_iresult(solid_cases: list,
         }
         word = 'Strain'
     return iresult_to_title_annotation_map, word, max_sheari
-
-
-def get_real_solid_cases(element_id: np.ndarray,
-                         model: OP2,
-                         key: int,
-                         is_stress: bool=True,
-                         prefix: str='',
-                         require_results: bool=True) -> tuple[list, int]:
-    assert isinstance(require_results, bool), require_results
-    solids, word, subcase_id, analysis_code = _get_solids(
-        model, key, is_stress, prefix)
-    #assert len(solids) > 0, solids
-
-    solid_cases = []
-    for solid_case in solids:
-        if solid_case.is_complex:
-            continue
-        solid_eids = np.unique(solid_case.element_node[:, 0])
-        common_eids = np.intersect1d(element_id, solid_eids)
-        if len(common_eids) == 0:
-            continue
-        solid_cases.append(solid_case)
-
-    #assert len(solid_cases) > 0, solid_cases
-    return solid_cases, subcase_id
-
-def _get_solids(results: OP2,
-                key,
-                is_stress: bool,
-                prefix: str) -> tuple[str, list, int, int]:
-    if isinstance(key, tuple):
-        analysis_code = key[1]
-        #print("***stress eids=", eids)
-        subcase_id = key[0]
-    else:
-        subcase_id = key
-        analysis_code = -1
-    #if prefix == 'modal_contribution':
-        #results = model.op2_results.modal_contribution
-        #preword = 'Modal Contribution '
-    #elif prefix == '':
-        #results = model
-        #preword = ''
-    #else:  # pragma: no cover
-        #raise NotImplementedError(prefix)
-
-    if is_stress:
-        stress = results.op2_results.stress
-        cards = [
-            stress.ctetra_stress, stress.cpenta_stress, stress.chexa_stress, # stress.cpyram_stress,
-        ]
-        word = 'Stress'
-    else:
-        strain = results.op2_results.strain
-        cards = [
-            strain.ctetra_strain, strain.cpenta_strain, strain.chexa_strain, # strain.cpyram_strain,
-        ]
-        word = 'Strain'
-    cards = [card for card in cards if card]
-    #assert len(cards) > 0, cards
-
-    cards2 = []
-    for result in cards:
-        if key not in result:
-            continue
-        cards2.append(result[key])
-    #assert len(cards2) > 0, cards2
-    return cards2, word, subcase_id, analysis_code

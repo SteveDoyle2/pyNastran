@@ -1991,9 +1991,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             #
             # min/max value is used only for the time plot
             # it's assumed to be a displacement result, so the fringe=displacement
+            #
+            # keep the derivation/transform/etc. the user picked (#810)
             self.cycle_results_explicit(icase_disp, explicit=True,
                                         min_value=min_value, max_value=max_value,
-                                        show_msg=False)
+                                        show_msg=False, reset_sidebar_args=False)
 
         #-----------------------------------------------------------------------
         if icase_disp is not None:
@@ -2016,15 +2018,14 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if icase_fringe is not None and icase_fringe != icase_fringe0:
             is_valid = self.on_fringe(icase_fringe,
                                       update_legend_window=False, show_msg=False)
-            if is_legend_shown:
-                # TODO: sort of a hack for the animation
-                # the fringe always shows the legend, but we may not want that
-                # just use whatever is active
-                self.show_legend()
-
             if not is_valid:
                 self.log_error(f'Invalid Fringe Case {icase_fringe:d}')
                 return False
+
+        # on_fringe (and cycle_results_explicit) always turn the legend on,
+        # so restore a hidden legend; otherwise it reappears in the gif (#598)
+        if not is_legend_shown and self.scalar_bar.is_shown:
+            self.hide_legend()
 
         is_valid = self.animation_update_fringe(
             icase_fringe, animate_fringe, normalized_fringe_scale)
@@ -2051,7 +2052,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 return is_valid
 
             #icase = data.icase
-            result_type = data.result_type
+            legend_title = data.legend_title
             location = data.location
             min_value = data.min_value
             max_value = data.max_value
@@ -2071,7 +2072,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             settings: Settings = self.settings
             is_legend_shown = self.scalar_bar.is_shown
             is_horizontal = settings.is_horizontal_scalar_bar
-            self.update_scalar_bar(result_type, min_value, max_value,
+            self.update_scalar_bar(legend_title, min_value, max_value,
                                    data_format,
                                    nlabels=nlabels, labelsize=labelsize,
                                    ncolors=ncolors, colormap=colormap,
@@ -2201,11 +2202,18 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                     min_value, max_value)
                 if not is_valid:
                     return is_failed
+                # same as AnimationCallback; don't reload the case every frame
+                icase_fringe0 = icase_fringe
+                icase_disp0 = icase_disp
+                icase_vector0 = icase_vector
                 if gif_filename is not None:
                     png_filename = fmt % istep
                     self.on_take_screenshot(fname=png_filename, magnify=magnify,
                                             show_msg=False)
                     png_filenames.append(png_filename)
+            if gif_filename is None:
+                # every frame was valid and there's no gif to write
+                is_failed = False
         else:
             for istep in isteps:
                 png_filename = fmt % istep
