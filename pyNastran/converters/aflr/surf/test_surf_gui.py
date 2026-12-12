@@ -15,6 +15,9 @@ from pyNastran.converters.nastran.nastran_to_surf import nastran_to_surf, read_b
 from pyNastran.converters.aflr.surf.surf_io import SurfIO
 from pyNastran.gui.testing_methods import FakeGUIMethods
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 model_path = os.path.join(PKG_PATH, 'converters', 'tecplot', 'models')
 nastran_path = os.path.join(PKG_PATH, '..', 'models')
@@ -34,7 +37,7 @@ class TestSurfGui(unittest.TestCase):
         """tests two_blade_wake_sym_extended.surf"""
         ugrid_filename = os.path.join(PKG_PATH, 'converters', 'aflr', 'ugrid', 'models',
                                       'two_blade_wake_sym_extended.surf')
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         test = SurfGui()
         test.log = log
         test.on_load_geometry(ugrid_filename, geometry_format='surf', stop_on_failure=True)

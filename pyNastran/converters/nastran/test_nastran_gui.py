@@ -33,6 +33,9 @@ from pyNastran.bdf.errors import DuplicateIDsError
 from pyNastran.gui import (
     USE_NEW_TERMS_ as USE_NEW_TERMS)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 USE_OLD_TERMS = not USE_NEW_TERMS
 from pyNastran.gui.testing_methods import FakeGUIMethods
 
@@ -1228,6 +1231,35 @@ class TestNastranGUI(unittest.TestCase):
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'acssn108presvar.bdf'
         test.load_nastran_geometry(bdf_filename)
 
+    def test_aero_scaled_node_actors(self):
+        """
+        bah_plane with model units = m and display units = in
+
+        Tests (rtol=1e-5; float32 vtk points):
+         - SPLINE structure points and rigid lines/nodes are scaled to the
+           display units like the main mesh (they used to stay unscaled, so
+           they were drawn 39x too close to the origin and looked hidden)
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')
+        m_to_in = 1.0 / 0.0254
+        test = NastranGUI()
+        other_settings = test.settings.other_settings
+        other_settings.units_model_in = ('m', 'N', 's', 'Pa')
+        other_settings.units_length = 'in'
+        test.load_nastran_geometry(bdf_filename)
+
+        model = read_bdf(bdf_filename, debug=None)
+        names = ['all_spline_points', 'spline2_801_structure_points',
+                 'rigid_dependent', 'rigid_independent', 'rigid_lines']
+        for name in names:
+            grid = test.alt_grids[name]
+            nids = np.unique(test.follower_nodes[name])
+            xyz_expected = np.array([model.nodes[nid].get_position() for nid in nids]) * m_to_in
+            npoints = grid.GetNumberOfPoints()
+            xyz_actual = np.array([grid.GetPoint(i) for i in range(npoints)])
+            assert np.allclose(xyz_actual.min(axis=0), xyz_expected.min(axis=0), rtol=1e-5), name
+            assert np.allclose(xyz_actual.max(axis=0), xyz_expected.max(axis=0), rtol=1e-5), name
+
     def test_aero(self):
         """tests the bah_plane"""
         bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')
@@ -1827,7 +1859,9 @@ class TestNastranGUI(unittest.TestCase):
         test = NastranGUI()
         test.load_nastran_geometry(bdf_filename)
         total_length = test.model.get_length_breakdown()[100]
-        assert np.allclose(total_length, 100.)
+        # eid 10: 50 between the grids; eid 11: between the offset ends
+        # (0, 0, 0) + (-5, 0, 20) and (50, 0, 0) + (0, 0, 30)
+        assert np.allclose(total_length, 50. + np.hypot(55., 10.)), total_length
 
     def test_gui_thermal_01(self):
         """tests thermal"""
@@ -1958,13 +1992,13 @@ class TestZaeroGui(unittest.TestCase):
     def test_gui_zaero_model_1(self):
         bdf_filename = MODEL_PATH / 'aero' / 'zona' / 'f16_ma41.bdf'
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_filename)
 
     def test_gui_zona_model_2(self):
         bdf_file = get_zaero_model()
         test = NastranGUI()
-        test.log = SimpleLogger(level='error', encoding='utf-8')
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_file)
 
 #def test_bottle():  # pragma: no cover

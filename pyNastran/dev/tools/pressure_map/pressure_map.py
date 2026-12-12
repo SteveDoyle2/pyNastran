@@ -286,17 +286,20 @@ For V-tails (e.g., an F-35), canted fins, or dihedral, put the surface's
 aero regions and boxes in a group and rotate them about x into the XY (or
 XZ) plane::
 
+    # V-tail canted 40 deg up from horizontal on each side
     panel_groups = {
-        'vtail_left':  {'regions': [3], 'eids': left_eids,  'x_rotation': -40.},
-        'vtail_right': {'regions': [4], 'eids': right_eids, 'x_rotation': -140.},
+        'vtail_pos_y': {'regions': [3], 'eids': pos_y_eids, 'x_rotation': -40.},
+        'vtail_neg_y': {'regions': [4], 'eids': neg_y_eids, 'x_rotation': 40.},
     }
 
  - x_rotation is in degrees, right-handed about +x through the origin
    (positive takes +y toward +z).  It is applied to the group's aero
    elements, boxes, and the reference point.  Pick it so the boxes' normals
    end up along z (or y); the log reports each group's "max tilt from XY"
-   / "from XZ", which should be ~0.  Left and right surfaces need separate
-   groups (+angle / -angle, or 180 deg apart, depending on box normals).
+   / "from XZ", which should be ~0.  The +y and -y surfaces need separate
+   groups: -cant and +cant.  Adding 180 deg (e.g., -140 instead of +40)
+   flattens the same plane with the box normals flipped; the loads are
+   identical, since each box's normal sign is applied after mapping.
  - Only rotations about x are supported, since the box chord must stay
    along x (node order check, quarter-chord moment center).
  - Each group is mapped on its own: its aero regions only load its boxes,
@@ -341,14 +344,14 @@ Known errors in the written loads:
    aero force distribution within each box, so it matches the aero total
    even when the deck's moment doesn't; the difference shrinks with box
    size.
- - Tilted boxes (dihedral theta): p = Fz / A, but Nastran applies p
-   normal to the box, so the box's vertical force is Fz*cos(theta) (1.5%
-   low at 10 deg) and it also gets a side force Fz*sin(theta).  That side
-   force is in addition to the Fy already sent to the y-panels, so the
-   deck's total side force is roughly doubled.  The logged balance
-   assumes [0, 0, Fz] and doesn't show this.  Workaround: put a constant
-   dihedral surface in a panel group rotated by -dihedral (exact).
-   TODO: handle varying dihedral (one group per dihedral break for now).
+ - Tilted boxes (dihedral, V-tails, canted fins) belong in panel_groups,
+   rotated by -theta, which is exact.  Use one group per dihedral break.
+   A tilted box left in the 'default' group is mapped as if flat: p =
+   Fz / A, but Nastran applies p normal to the box, so it carries
+   Fz*cos(theta) vertically (1.5% low at 10 deg) plus a side force
+   Fz*sin(theta) on top of the Fy already sent to the y-panels.  The
+   logged balance assumes [0, 0, Fz] and doesn't show this; check the
+   logged "max tilt" instead.
 """
 
 from __future__ import annotations
@@ -568,6 +571,7 @@ def pressure_map(
     log: Optional[SimpleLogger] = None,
     panel_map_method: str = "nearest_aerobox_refined_3d",
     panel_groups: dict[str, dict] | None = None,
+    map_directions: str = "yz",
 ) -> BDF:
     """
     Maps CFD Cp onto a structural model and writes the load deck.
@@ -600,20 +604,20 @@ def pressure_map(
         the sid for the element ids to map
         -1: use all elements
         1+: grab the eids defined on the PLOAD, PLOAD2, or PLOAD4
-    aero_filename: str
-        path to input aero filename:
-          - cart3d: triq
+    aero_filename : PathLike | Cart3D | Fluent | FLD
+        aero file, or an already-loaded aero model:
+          - cart3d: tri/triq
           - fluent: vrt, cel, daten
-          - fld: fld, csv, PRESS txt (point cloud; see ``read_fld``)
-    nastran_filename:  str
-        path to output nastran filename
-    aero_format: str
+          - fld: fld, csv, or PRESS txt (point cloud; see ``read_fld``)
+    nastran_filename : PathLike | BDF
+        structural model to map onto
+    aero_format : str
         cart3d, fluent, tecplot, fld
-        fld: method='full_model', map_type='pressure' only.  The file's
-        pressure column is used in place of Cp, so the written PLOAD2 is
-        qinf*p; use qinf=1.0 to write the file's (dimensional) pressure.
-        See ``pressure_map_fld_to_structure_model``.
-    map_type: str
+        fld: method='full_model' and map_type='pressure' only.  The file
+        holds pressure, not Cp, so the PLOAD2 is qinf*p; qinf=1.0 writes
+        the file's pressure as-is.  See
+        ``pressure_map_fld_to_structure_model``.
+    map_type : str
         pressure, force, force_moment (ignored for method='LCP')
     method : str
         full_model, panel_model, LCP
@@ -700,28 +704,38 @@ def pressure_map(
     panel_groups : dict[str, dict] | None; default=None
         panel_model only: aero regions + panels mapped in a frame rotated
         about x (e.g., V-tails); see ``pressure_map_to_panel_model``
-
+    map_directions : str; default='yz'
+        panel_model only: which box passes to run.  'z' maps only Fz onto
+        z-panels, 'y' only Fy onto y-panels; the other component is
+        dropped.  See ``pressure_map_to_panel_model``
     +-------------------+----------+-------+---------------+
     | method / map_type | pressure | force | force_moment  |
     +===================+==========+=======+===============+
     | full_model        |    x     |   x   |     TODO      |
     +-------------------+----------+-------+---------------+
-    | panel_model       |   NOTE   | NOTE  |      x        |
+    | panel_model       |  error   | error |     x (1)     |
     +-------------------+----------+-------+---------------+
-    | LCP               |          |       |      x        |
+    | LCP               |  x (2)   | x (2) |     x (2)     |
     +-------------------+----------+-------+---------------+
-    *NOTE: panel_model outputs pressure/force/moment as sid=1,2,3. Select what you want.
-    LCP writes FORCE (force_sid) + MOMENT (moment_sid) on GRIDs.
+    | full_model (fld)  |    x     |  NIE  |      NIE      |
+    +-------------------+----------+-------+---------------+
+    (1) writes PLOAD2s: pressure (pressure_sid), force (force_sid) and
+        moment (moment_sid), plus Cp (cp_sid, cp_signed_sid).
+        Only pressure_sid is a real load.
+    (2) map_type is ignored; always writes FORCE (force_sid) +
+        MOMENT (moment_sid) on GRIDs, combined by LOAD (load_sid).
+    error = RuntimeError; NIE = NotImplementedError
+    aero_format='fld' only supports method='full_model'.
 
-    TODO: add support for excluding y/z pressure mapping
-    TODO: panel_model: dihedral boxes outside a rotated panel group have a
-          cos(theta) / side force error; see the module docstring
-          "panel_model" section
+    panel_model: put tilted (dihedral) surfaces in panel_groups; boxes
+    left in the 'default' group are mapped as flat.  See the module
+    docstring "panel_model" section.
     """
     # assert pressure_filename != 'pressure.bdf', pressure_filename
     assert aero_format in {"cart3d", "fluent", "tecplot", "fld"}, aero_format
     assert map_type in {"pressure", "force", "force_moment"}, aero_format
     assert method in ["full_model", "panel_model", "LCP"], method
+    assert len(map_directions) > 0 and set(map_directions) <= {"y", "z"}, map_directions
     if aero_format == "fld" and (method != "full_model" or map_type != "pressure"):
         # a point cloud has no areas/normals, so force/panel/LCP can't be built
         raise NotImplementedError(
@@ -776,13 +790,14 @@ def pressure_map(
             f"method='full_model', map_type='force'; method={method!r}"
         )
 
-    log.info(f"pressure_map; method={method!r}")
-    if aero_format == "fld":
+    log.info(f"pressure_map; aero_format={aero_format!r} method={method!r}")
+    if aero_format == "fld" and method == "full_model":
         pressure_model = pressure_map_fld_to_structure_model(
             aero_model,
             structure_model,
             structure_eids,
             reference_point,
+            map_type=map_type,
             qinf=qinf,
             pressure_units=pressure_units,
             pressure_sid=pressure_sid,
@@ -816,6 +831,7 @@ def pressure_map(
             fdtype=fdtype,
             panel_map_method=panel_map_method,
             panel_groups=panel_groups,
+            map_directions=map_directions,
         )
     # elif method == 'strip_model':
     # make the strips
@@ -872,7 +888,7 @@ def pressure_map(
             fdtype=fdtype,
         )
     else:
-        expected = ["panel_model", "full_model"]
+        expected = ["panel_model", "full_model", "LCP"]
         raise RuntimeError(f"method={method}; expected={list(expected)}")
 
     if method == "LCP":
@@ -1398,12 +1414,17 @@ def pressure_map_to_panel_model(
 
     Parameters
     ----------
+    map_directions : str; default='yz'
+        box passes to run: 'z' (z-panels carry Fz), 'y' (y-panels carry
+        Fy), or 'yz' (both).  A component whose pass is skipped is
+        dropped, not moved to the other boxes.
     panel_groups : dict[str, dict] | None; default=None
         Maps some aero regions onto some panels in a rotated frame::
 
+            # V-tail canted 40 deg up from horizontal on each side
             panel_groups = {
-                'vtail_left':  {'regions': [3], 'eids': left_eids,  'x_rotation': -40.},
-                'vtail_right': {'regions': [4], 'eids': right_eids, 'x_rotation': 40.},
+                'vtail_pos_y': {'regions': [3], 'eids': pos_y_eids, 'x_rotation': -40.},
+                'vtail_neg_y': {'regions': [4], 'eids': neg_y_eids, 'x_rotation': 40.},
             }
 
         regions : list[int]
@@ -3582,8 +3603,8 @@ def map_panel_force_moment_centroid(
         #     Fx is always zero; these are pressure-only panels with no
         #     in-plane shear capability.
         #     z-panels: [0, 0, Fz]    y-panels: [0, Fy, 0]
-        # TODO: on a tilted (dihedral) box, Nastran applies this normal to the
-        #       box: vertical force * cos(theta) plus an extra side force
+        #     Tilted (dihedral) boxes must be in a rotated panel_groups
+        #     group, so they're flat here; a tilted 'default' box isn't.
         pressure = force / structure_area
         if panel_dim == "z":
             pressurei = pressure[2]
@@ -3721,6 +3742,7 @@ def pressure_map_fld_to_structure_model(
     structure_model: BDF,
     structure_eids: np.ndarray,
     reference_point: np.ndarray | None = None,
+    map_type: str = 'pressure',
     qinf: float = 1.0,
     pressure_units: str = "",
     pressure_sid: int = 1,
@@ -3728,53 +3750,56 @@ def pressure_map_fld_to_structure_model(
     fdtype: str = "float64",
 ) -> BDF:
     """
-    Maps an FLD point-cloud pressure onto structural shells as PLOAD2s.
+    Maps FLD point-cloud pressures onto shell elements as PLOAD2s.
 
-    Each mapped shell element gets PLOAD2 p = qinf * p_fld, where p_fld is
-    the pressure of the aero point nearest the element centroid.  Every
-    value is written, including negative (suction) and zero pressures.
+    Each shell gets p = qinf * p_fld, where p_fld is the pressure at the
+    FLD point nearest the element centroid.  Every value is written,
+    including negative (suction) and zero pressures.
 
     Parameters
     ----------
     fld_model : FLD
-        point cloud; ``fld_model.xyzp`` is (npoints, 4) = [x, y, z, p] in
-        structure length units (already scaled by ``get_aero_model``)
+        ``fld_model.xyzp`` is (npoints, 4) = [x, y, z, p], with xyz already
+        in structure units (``get_aero_model`` applies aero_xyz_scale)
     structure_model : BDF
-        the structure (cross-referenced)
+        cross-referenced structural model
     structure_eids : (nelements,) int np.ndarray
-        element ids to load
+        element ids to load; non-shells are skipped
     reference_point : (3,) float np.ndarray; default=None -> [0, 0, 0]
-        moment reference point for the logged structure sum
+        moment reference point for the logged load sum
+    map_type : str; default='pressure'
+        must be 'pressure'
     qinf : float; default=1.0
-        scale on the FLD pressure.  1.0 writes the file's pressure as-is.
+        scale on p_fld; 1.0 writes the file's pressure as-is
     pressure_units : str; default=''
-        label for the card comment/log only
+        label for the card comment and log; not a conversion
     pressure_sid : int; default=1
         PLOAD2 load id
     xyz_units : str; default=''
-        label for the log only
+        label for the log; not a conversion
     fdtype : str; default='float64'
         float type
 
     Returns
     -------
     bdf_model_out : BDF
-        model holding only the PLOAD2 cards (under pressure_sid)
+        holds only the PLOAD2 cards (under pressure_sid)
 
     Notes
     -----
-    - An FLD file has no aero elements (no area/normal), so unlike the
-      Cart3D/Fluent full_model path there's no aero-vs-structure force
-      balance; only the structure total sum(p*A*n) is logged.  No Cp
-      PLOAD2s are written, since the FLD value is a pressure, not Cp.
-    - Line/spring elements (CBAR, CBUSH, ...) in structure_eids are
-      skipped (zero area), rather than loaded at the origin.
-    - The pressure acts along the structural element normal; the FLD has
-      no normal to reconcile a flipped shell against.
-    - The nearest-point distance range is logged.  A max distance much
-      larger than the element size usually means aero_xyz_scale is wrong
-      or the point cloud doesn't cover the structure.
+    - An FLD has points only (no areas or normals), so there is no
+      aero-vs-structure force balance.  Only the mapped load,
+      F = sum(p*A*n) and its moment, is logged.
+    - No Cp PLOAD2s (cp_sid) are written; the FLD value is a pressure.
+    - Line/spring elements (CBAR, CROD, CBUSH, ...) get no load.  The
+      Cart3D/Fluent full_model path loads them at the origin instead.
+    - Pressure acts along the structural element normal.  The FLD has no
+      normal, so a flipped shell is not detected.
+    - The min/max nearest-point distance is logged.  A max much larger
+      than the element size usually means aero_xyz_scale is wrong or the
+      point cloud doesn't cover the structure.
     """
+    assert map_type == 'pressure', map_type
     log = structure_model.log
     if reference_point is None:
         reference_point = np.zeros(3, dtype=fdtype)

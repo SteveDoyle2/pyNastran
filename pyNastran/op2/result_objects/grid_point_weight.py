@@ -6,6 +6,7 @@ from typing import TextIO, BinaryIO, cast
 import numpy as np
 
 from pyNastran.utils import object_attributes, object_methods
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import _write_table_header, Date
 from pyNastran.op2.op2_interface.write_utils import get_title_subtitle_label
 #from pyNastran.op2.writer.utils import fix_table3_types
@@ -212,10 +213,7 @@ class GridPointWeight:
                        new_result: bool,
                        table_name: bytes,
                        itable: int=-3) -> None:
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -297,7 +295,6 @@ class GridPointWeight:
                   date: Date,
                   endian: bytes=b'<') -> int:
         itable = -1
-        import inspect
         #allowed_tables = [
             #'OUGV1', 'BOUGV1', 'BOPHIG', 'BOPG1',
             #'OUPV1',
@@ -311,9 +308,7 @@ class GridPointWeight:
         #assert self.table_name in allowed_tables, self.table_name
         table_name = 'OGPWG'
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         subtable_name = b'OGPWG'
         if itable == -1:

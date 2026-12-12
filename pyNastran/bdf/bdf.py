@@ -34,7 +34,7 @@ from pyNastran.utils import PathLike, object_attributes, check_path, deprecated 
 from .utils import parse_patran_syntax
 from .bdf_interface.add_methods import _get_add_tag
 from .bdf_interface.utils import (
-    _parse_pynastran_header, to_fields, to_fields_line0,
+    _parse_pynastran_header, to_fields, to_fields_line0, wrap_free_field_lines,
     parse_executive_control_deck,
     fill_dmigs, _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
@@ -121,7 +121,7 @@ from .cards.deqatn import DEQATN
 from .cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5, FREQs,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
 from .cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from .cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -192,7 +192,7 @@ from .cards.bdf_tables import (TABLED1, TABLED2, TABLED3, TABLED4,
 from .cards.contact.contact_common import BCONP, BCPARA
 from .cards.contact.msc import BCBODY
 from .cards.contact.nx_contact import (
-    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG, BFRIC,
+    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG, BFRIC,
     BCTPARM)
 from .cards.contact.nx_glue import BGPARM, BGADD, BGSET
 from .cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
@@ -435,7 +435,7 @@ MISSING_CARDS = {
 
     # loads
     'FORCDST', 'PLOADX', 'PLOADB3', 'PLOADG', 'QBDY4', 'SLOADN1',
-    'TEMPP1', 'TTEMP', 'RGYRO', 'PLOADE1', 'RCROSSC', 'LOADCYT',
+    'TEMPP1', 'TTEMP', 'RGYRO', 'PLOADE1', 'LOADCYT',
     'TEMPN1',
 
     # boundaries
@@ -477,7 +477,7 @@ MISSING_CARDS = {
     'DAMPING', 'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
-    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROP', 'BCPROPS', 'BCBMRAD',
+    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROPS', 'BCBMRAD',
     'BGPARM', 'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
     'DELETE', 'RENAME',
     'ITER', 'GROUP', 'LIST',
@@ -885,7 +885,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'TSTEPNL', 'TSTEP1',  # tstepnls
             'TF',  # transfer_functions
             'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',  # nolins
-            'RCROSS',  # rcrosses
+            'RCROSS', 'RCROSSC',  # rcrosses
             'MFLUID',  # mfluids
             'ELIST',  # elists
             'TIC',  # initial conditions - sid (set ID)
@@ -986,6 +986,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCTSET',  # bctsets
             'BSURF',    ## bsurf   - source/target_id to shell eid
             'BSURFS',   ## bsurfs  - source/target_id to solid eid
+            'BCPROP',   ## bcprop  - source/target_id to shell pid
             'BCONP',  # bconp
             'BLSEG',  # blseg
             'BFRIC',  # bfric
@@ -1292,18 +1293,18 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         Parameters
         ----------
-        nparse_errors : int
+        nparse_errors : int; default=100
             how many parse errors should be stored
-            (default=0; all=None; no storage=0)
-        stop_on_parsing_error : bool
+        stop_on_parsing_error : bool; default=True
             should an error be raised if there
-            are parsing errors (default=True)
-        nxref_errors : int
-            how many cross-reference errors
-            should be stored (default=0; all=None; no storage=0)
-        stop_on_xref_error : bool
+            are parsing errors
+        nxref_errors : int; default=100
+            how many cross-reference errors are stored before a
+            CrossReferenceError (listing all of them) is raised;
+            0 raises the first error itself
+        stop_on_xref_error : bool; default=True
             should an error be raised if there
-            are cross-reference errors (default=True)
+            are cross-reference errors
 
         """
         assert isinstance(nparse_errors, int), type(nparse_errors)
@@ -2325,7 +2326,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         card_name = _get_card_name(card_lines, self.active_filename)
-        fields = to_fields(card_lines, card_name)
+        fields = self._to_fields(card_lines, card_name)
         if self._is_dynamic_syntax:
             fields = [
                 print_field_16(_parse_dynamic_syntax(field, self.dict_of_vars, self.log))
@@ -2374,7 +2375,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             if is_list:
                 fields = card_lines
             else:
-                fields = to_fields(card_lines, card_name)
+                fields = self._to_fields(card_lines, card_name)
 
             # apply OPENMDAO syntax
             if self._is_dynamic_syntax:
@@ -2392,6 +2393,28 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 card = wipe_empty_fields(fields)
             card_obj = BDFCard(card, has_none=False)
         return card_obj, card
+
+    def _to_fields(self, card_lines: list[str], card_name: str) -> list[str]:
+        """
+        ``to_fields`` that follows ``is_strict_card_parser``
+
+        Strict: an overlong free-field line raises CardParseSyntaxError.
+        Lax: the line is split into continuation lines the way NX Nastran
+        does (see ``wrap_free_field_lines``) and a warning is logged.
+        """
+        try:
+            return to_fields(card_lines, card_name)
+        except CardParseSyntaxError:
+            if self.is_strict_card_parser:
+                raise
+            wrapped_lines = wrap_free_field_lines(card_lines)
+            if wrapped_lines == card_lines:
+                raise  # not an overlong free-field line
+            self.log.warning(
+                f'lax: {card_name} has an overlong free-field line; split it into '
+                f'continuation lines like NX Nastran:\n'
+                f'  {card_lines}\n  -> {wrapped_lines}')
+            return to_fields(wrapped_lines, card_name)
 
     def _parse_dynamic_syntax(self, key: str) -> dict[str, Any]:
         return _parse_dynamic_syntax(key, self.dict_of_vars, self.log)
@@ -2870,6 +2893,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'NOLIN3': (NOLIN3, add_methods.add_nolin_object),
             'NOLIN4': (NOLIN4, add_methods.add_nolin_object),
             'RCROSS': (RCROSS, add_methods.add_rcross_object),
+            'RCROSSC': (RCROSSC, add_methods.add_rcross_object),
             'MFLUID': (MFLUID, add_methods.add_mfluid_object),
             'ELIST': (ELIST, add_methods.add_elist_object),
             'TIC': (TIC, add_methods.add_tic_object),
@@ -2931,6 +2955,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCTPARA': (BCTPARA, add_methods.add_bctpara_object),
             'BSURF': (BSURF, add_methods.add_bsurf_object),
             'BSURFS': (BSURFS, add_methods.add_bsurfs_object),
+            'BCPROP': (BCPROP, add_methods.add_bcprop_object),
 
             'RADCAV': (RADCAV, add_methods.add_radcav_object),
             #'RADLST': (RADLST, add_methods.add_radcav_object), # TestOP2.test_bdf_op2_thermal_02
@@ -2982,10 +3007,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             #'SEUSET1': (SEUSET1, add_methods.add_seuset_object),
 
             # BCTSET
-            'ROTORG': (ROTORG, add_methods.add_rotor_object),
-            'ROTORD': (ROTORD, add_methods.add_rotor_object),
+            'ROTORG': (ROTORG, add_methods.add_rotorg_object),
+            'ROTORD': (ROTORD, add_methods.add_rotord_object),
 
-            'DAREA': (DAREA, add_methods.add_darea_object),
             'DPHASE': (DPHASE, add_methods.add_dphase_object),
             'DELAY': (DELAY, add_methods.add_delay_object),
 
@@ -3037,6 +3061,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'NSML': self._prepare_nsml,
             'PVISC': self._prepare_pvisc,
             'PELAS': self._prepare_pelas,
+            'DAREA': self._prepare_darea,
             'PDAMP': self._prepare_pdamp,
 
             'TEMPD': self._prepare_tempd,
@@ -3397,6 +3422,20 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             self._add_methods.add_mass_object(elem)
         return elements
 
+    def _prepare_darea(self, unused_card: list[str], card_obj: BDFCard, comment: str='') -> list[DAREA]:
+        """
+        adds a DAREA
+
+        A DAREA may define 2 (P, C, A) triples; both are added (and merged
+        under the same SID by add_darea_object).
+        """
+        dareas = [DAREA.add_card(card_obj, icard=0, comment=comment)]
+        if card_obj.field(5):
+            dareas.append(DAREA.add_card(card_obj, icard=1))
+        for darea in dareas:
+            self._add_methods.add_darea_object(darea)
+        return dareas
+
     def _prepare_pelas(self, unused_card: list[str], card_obj: BDFCard, comment: str='') -> list[PELAS]:
         """adds a PELAS"""
         properties = [PELAS.add_card(card_obj, icard=0, comment=comment)]
@@ -3580,23 +3619,45 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         card_name: str = card_name.upper()
-        card_obj, unused_card = self.create_card_object(
+        card_obj, card = self.create_card_object(
             card_lines, card_name,
             is_list=is_list, has_none=has_none)
-        self._add_card_helper(card_obj, card_name, card_name, ifile,
+        self._add_card_helper(card_obj, card, card_name, ifile,
                               comment=comment)
         return card_obj
 
     def add_card_lax(self, card_lines: list[str], card_name: str,
                      comment: str='', ifile=None, is_list: bool=True, has_none: bool=True) -> Any:
-        """see ``add_card``"""
+        """
+        see ``add_card``
+
+        For ZAERO models, a card that fails to parse is logged as a warning
+        and kept as a rejected card (written back verbatim) instead of
+        stopping the read; ZONA's own examples break ZAERO's rules.
+        """
         card_name: str = card_name.upper()
         #if card_name not in self.card_count:
-        card_obj, unused_card = self.create_card_object(
-            card_lines, card_name,
-            is_list=is_list, has_none=has_none)
-        self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
-                                  comment=comment)
+        if not self.is_zaero:
+            card_obj, unused_card = self.create_card_object(
+                card_lines, card_name,
+                is_list=is_list, has_none=has_none)
+            self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
+                                      comment=comment)
+            return card_obj
+
+        try:
+            card_obj, unused_card = self.create_card_object(
+                card_lines, card_name,
+                is_list=is_list, has_none=has_none)
+            self._add_card_helper_lax(card_obj, card_name, card_name, ifile,
+                                      comment=comment)
+        except Exception as error:  # lax ZAERO: a bad card is a warning + rejected card, not a crash
+            self.log.warning(
+                f'lax ZAERO: rejecting {card_name}; {type(error).__name__}: {error}\n'
+                f'  {card_lines}')
+            if not is_list:
+                self.reject_lines.append([_format_comment(comment)] + card_lines)
+            return None
         return card_obj
 
     def add_card_fields(self, card_lines: list[str], card_name: str,
@@ -3625,7 +3686,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         card_name = card_name.upper()
         card_obj, card = self.create_card_object(card_lines, card_name,
                                                  is_list=True, has_none=has_none)
-        self._add_card_helper(card_obj, card, card_name, comment)
+        self._add_card_helper(card_obj, card, card_name, None, comment=comment)
 
     def add_card_lines(self, card_lines: list[str], card_name: str,
                        comment: str='', has_none: bool=True):
@@ -3648,7 +3709,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         card_name = card_name.upper()
         card_obj, card = self.create_card_object(card_lines, card_name,
                                                  is_list=False, has_none=has_none)
-        self._add_card_helper(card_obj, card, card_name, comment)
+        self._add_card_helper(card_obj, card, card_name, None, comment=comment)
 
     def get_xyz_in_coord_no_xref(self, cid: int=0, fdtype: str='float64',
                                  sort_ids: bool=True) -> tuple[np.ndarray, np.ndarray]:
@@ -3793,13 +3854,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 print(card)
                 print(card_obj)
                 raise RuntimeError(f'_prepare_{card_name.lower()} needs to implement obj')
-            elif isinstance(obj, list):
-                for obji in obj:
-                    obji.ifile = ifile
-            elif obj == -1:
-                pass
             else:
-                obj.ifile = ifile
+                _set_ifile(obj, ifile)
 
         else:
             self.reject_cards.append(card_obj)
@@ -3871,6 +3927,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             card_class, add_card_function = self._card_parser[card_name]
             try:
                 class_instance = card_class.add_card(card_obj, comment=comment)
+                # source file, so xref/parse errors can name the INCLUDE
+                class_instance.ifile = ifile
                 add_card_function(class_instance)
             except TypeError:
                 # this should never be turned on, but is useful for testing
@@ -3895,7 +3953,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
             try:
-                add_card_function(card, card_obj, comment=comment)
+                obj = add_card_function(card, card_obj, comment=comment)
+                _set_ifile(obj, ifile)
             except (SyntaxError, AssertionError, KeyError, ValueError) as exception:
                 #raise
                 # WARNING: Don't catch RuntimeErrors or a massive memory leak can occur
@@ -4981,6 +5040,22 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self.cards_to_read.update(REMOVED_CARDS)  # add
 
 
+def _set_ifile(obj: Any, ifile: int | None) -> None:
+    """
+    Records the source file index on the card(s) a ``_prepare_*`` parser made.
+
+    Notes
+    -----
+    The prepare parsers return a card, a list of cards (e.g. SPOINTs), -1
+    (nothing to tag), or None (they added the card themselves).
+    """
+    if obj is None or (isinstance(obj, int) and obj == -1):
+        return
+    objs = obj if isinstance(obj, list) else [obj]
+    for obji in objs:
+        obji.ifile = ifile
+
+
 def _echo_card(card, card_obj):
     """echos a card"""
     try:
@@ -5207,8 +5282,9 @@ def save_traceback_file(model: BDF, card_obj: BDFCard, card: list[str],
                         ifile: int, exception) -> None:
     var_list = traceback.format_exception_only(type(exception), exception)
     model.log.error(card_obj)
-    if ifile is not None:
-        assert isinstance(ifile, int), f'ifile={ifile} type={type(ifile)}'
+    # a StringIO deck has no active_filenames entry
+    if ifile is not None and ifile < len(model.active_filenames):
+        assert isinstance(ifile, (int, np.integer)), f'ifile={ifile} type={type(ifile)}'
         filename = model.active_filenames[ifile]
         model.log.error(f' - {filename}')
         # print(f'var_listA: {var_list}')

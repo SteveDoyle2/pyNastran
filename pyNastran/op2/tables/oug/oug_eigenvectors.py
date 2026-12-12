@@ -147,36 +147,43 @@ class RealEigenvectorArray(RealTableArray):
         """(ndof, nmodes) -> (nmodes, nnodes, 6)"""
         self.data = self.phi_to_data(phi)
 
-    def mac(self, obj: RealEigenvectorArray,
-            common_nodes: Optional[np.array]=None) -> np.ndarray:
+    def mac(self, obj: RealEigenvectorArray | ComplexEigenvectorArray,
+            common_nodes: Optional[np.ndarray]=None) -> np.ndarray:
         """
         Gets the modal assurance criterion (MAC)
 
+        MAC[i, j] = |phi1_i^H phi2_j|^2 / ((phi1_i^H phi1_i) (phi2_j^H phi2_j))
+
         Parameters
         ----------
-        obj : RealEigenvectorArray
+        obj : RealEigenvectorArray | ComplexEigenvectorArray
             defines the phi2 matrix
+        common_nodes : (nnodes,) int array; default=None
+            sorted node ids to compare (both objects must have them);
+            None: all nodes (both objects must have the same nodes)
 
         Returns
         -------
-        mac_matrix: (nmodes1, nnodes2) float array
-            the MAC matrix
+        mac_matrix: (nmodes1, nmodes2) float array
+            the MAC matrix; 1.0 for parallel shapes, 0.0 for orthogonal ones
 
-        It is important to note that the mode shapes should be normalized
-        before calculating the MAC. Also, the number of degrees of
-        freedom (rows) in both mode shape matrices must be the same.
-
+        Notes
+        -----
+        The MAC does not depend on how the modes are scaled (mass, max, or
+        unit normalized) or on their sign, so no normalization is needed.
+        The number of degrees of freedom (rows) in both mode shape matrices
+        must be the same.  For complex modes, phi^H is the conjugate
+        transpose, so the MAC stays real and in [0, 1].
         """
         phi1 = self.get_phi(common_nodes)
         phi2 = obj.get_phi(common_nodes)
         ndof1, nmodes1 = phi1.shape
         ndof2, nmodes2 = phi2.shape
         assert ndof1 == ndof2, (ndof1, ndof2)
-        mac_matrix = np.zeros((nmodes1, nmodes2), dtype='float64')
-        for i in range(nmodes1):
-            for j in range(nmodes2):
-                #mac_matrix[i, j]= np.abs(phia[:, i].T @ phib[:, j])**2 / ((phia[:, i].T @ phia[:, i]) * (phib[:, j].T @ phib[:, j]))
-                mac_matrix[i, j] = np.abs(phi1[:, i].T @ phi2[:, j])**2 / ((phi1[:, i].T @ phi1[:, i]) * (phi2[:, j].T @ phi2[:, j]))
+        cross = phi1.conj().T @ phi2  # (nmodes1, nmodes2)
+        norm1 = np.einsum('ij,ij->j', phi1.conj(), phi1).real  # |phi1_i|^2
+        norm2 = np.einsum('ij,ij->j', phi2.conj(), phi2).real
+        mac_matrix = np.abs(cross)**2 / np.outer(norm1, norm2)
         return mac_matrix
 
     def write_f06(self, f06_file, header=None, page_stamp='PAGE %s',

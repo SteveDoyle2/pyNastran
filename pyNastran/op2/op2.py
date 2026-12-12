@@ -1134,10 +1134,8 @@ class OP2(OP2_Scalar, OP2Writer):
                 self.log.error(f'result_type = {result_type}')
                 raise
 
-            try:
-                case_keys = sorted(case_keys)  # TODO: causes DeprecationWarning
-            except TypeError:
-                self.log.error(f'result.keys() = {case_keys}')
+            # keys mix int subcases (static) and tuples (e.g. STATSUB preload + SOL 112)
+            case_keys = sorted(case_keys, key=lambda key: key if isinstance(key, tuple) else (key,))
 
             if len(result) == 0:
                 continue
@@ -1671,16 +1669,16 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     exclude_results / include_results : list[str] / str; default=None
         a list of result types to exclude/include
         one of these must be None
-        build_dataframe : bool; default=False
-            builds a pandas DataFrame for op2 objects
-            None: True if in iPython, False otherwise
-    skip_undefined_matrices : bool; default=False
-         True : prevents matrix reading crashes
-        debug : bool/None; default=True
-            used to set the logger if no logger is passed in
-                True:  logs debug/info/warning/error messages
-                False: logs info/warning/error messages
-                None:  logs warning/error messages
+    build_dataframe : bool; default=False
+        builds a pandas DataFrame for op2 objects
+        None: True if in iPython, False otherwise
+    skip_undefined_matrices : bool; default=True
+        True : prevents matrix reading crashes
+    debug : bool/None; default=True
+        used to set the logger if no logger is passed in
+            True:  logs debug/info/warning/error messages
+            False: logs info/warning/error messages
+            None:  logs warning/error messages
     log : Log()
         a logging object to write debug messages to
         (.. seealso:: import logging)

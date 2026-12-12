@@ -16,9 +16,16 @@
 
 name: Upload Python Package
 
+# A release is just a git tag: "Draft a new release" on GitHub, tag it
+# v1.5.0a1 (check "Set as a pre-release" for a/b/rc) and Publish. The tag sets
+# the version (see pyNastran/git_version.py); nothing in the code is edited.
+#
+# 'published' fires for releases and pre-releases (including drafts published
+# later). Don't add 'prereleased': it fires too, so a pre-release would upload
+# twice and the second upload fails ("File already exists").
 on:
   release:
-    types: [created]
+    types: [published]
   # Build and check without publishing, to rehearse a release.
   workflow_dispatch:
 
@@ -35,6 +42,11 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        # all history and tags; the version comes from the nearest tag
+        fetch-depth: 0
+        # history without old file contents (fastest); see main.yml
+        filter: blob:none
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -48,6 +60,13 @@ jobs:
         python -m build --wheel --sdist --verbose .
         twine check dist/*
         ls dist
+    - name: Check the version matches the release tag
+      if: github.event_name == 'release'
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: |
+        # v1.5.0a1 -> pynastran-1.5.0a1-py3-none-any.whl
+        ls "dist/pynastran-${TAG#v}-py3-none-any.whl"
     - name: Publish
       if: github.event_name == 'release'
       uses: pypa/gh-action-pypi-publish@release/v1

@@ -1,11 +1,16 @@
 """tests bdf_renumber"""
 import os
 import unittest
+
+import numpy as np
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.mesh_utils.bdf_renumber import bdf_renumber
 
 import pyNastran
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'test')
@@ -83,7 +88,7 @@ class TestRenumber(unittest.TestCase):
         bdf_filename = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm.dat')
         bdf_filename_renumber = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm_renumber.dat')
         bdf_filename_check = os.path.join(MODEL_PATH, 'iSat', 'ISat_Dploy_Sm_check.dat')
-        log = SimpleLogger('error')
+        log = SimpleLogger(level=LOG_LEVEL)
         check_renumber(bdf_filename, bdf_filename_renumber, bdf_filename_check, log=log)
 
     def test_renumber_03(self):
@@ -101,7 +106,7 @@ class TestRenumber(unittest.TestCase):
 
     def test_renumber_05(self):
         """renumbers a deck in a couple ways"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         bdf_filename_out1 = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero1.out')
         bdf_filename_out2 = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero2.out')
@@ -122,6 +127,37 @@ class TestRenumber(unittest.TestCase):
         read_bdf(bdf_filename_out1, log=log)
         read_bdf(bdf_filename_out2, log=log)
         read_bdf(bdf_filename_out3, log=log)
+
+    def test_renumber_dmig(self):
+        """renumbers the grid ids on a DMIG (SPOINTs are left alone)
+
+        Tests:
+         - DMIG GCi/GCj grid ids follow the GRID renumbering (10->1, 20->2)
+         - SPOINT 100 (comp 0) keeps its id
+         - the assembled matrix is unchanged
+        Tolerances: exact (atol=0)
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_grid(10, [0., 0., 0.])
+        model.add_grid(20, [1., 0., 0.])
+        model.add_spoint([100])
+        GCj = [(10, 1), (10, 1), (20, 1), (100, 0)]
+        GCi = [(10, 1), (20, 1), (20, 1), (100, 0)]
+        dmig = model.add_dmig('KDMIG', 6, 2, None, GCj, GCi, [1.e4, -1.e4, 1.e4, 5.])
+        K0 = dmig.get_matrix(apply_symmetry=True)[0]
+
+        bdf_filename_out = os.path.join(UNIT_PATH, 'tmp_renumber_dmig.bdf')
+        model2, unused_mapper = bdf_renumber(model, bdf_filename_out, starting_id_dict={'nid': 1}, log=log)
+        model3 = read_bdf(bdf_filename_out, punch=True, log=log)
+        os.remove(bdf_filename_out)
+        for modeli in (model2, model3):
+            dmig = modeli.dmig['KDMIG']
+            assert dmig.GCj.tolist() == [[1, 1], [1, 1], [2, 1], [100, 0]], dmig.GCj
+            assert dmig.GCi.tolist() == [[1, 1], [2, 1], [2, 1], [100, 0]], dmig.GCi
+            K, rows, unused_cols = dmig.get_matrix(apply_symmetry=True)
+            assert np.array_equal(K, K0)
+            assert [tuple(int(v) for v in rows[i]) for i in range(3)] == [(1, 1), (2, 1), (100, 0)]
 
     #def test_renumber_06(self):
         #dirname = os.path.join(UNIT_PATH, 'obscure')

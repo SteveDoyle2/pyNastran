@@ -32,6 +32,7 @@ from pyNastran.gui.utils.qt.checks.qlineedit import QLINEEDIT_GOOD, QLINEEDIT_ER
 
 from pyNastran.gui.menus.menu_utils import eval_float_from_string
 from pyNastran.gui.gui_objects.settings import (
+    FLUENT_PRESSURE_TYPES,
     FONT_SIZE, FONT_SIZE_MIN, FONT_SIZE_MAX,
     MAGNIFY,
     COORD_SCALE, COORD_TEXT_SCALE,
@@ -159,6 +160,7 @@ class PreferencesWindow(PyDialog):
 
         self._cart3d_fluent_include = data['cart3d_fluent_include']
         self._cart3d_fluent_remove = data['cart3d_fluent_remove']
+        self._fluent_pressure_type = data['fluent_pressure_type']
 
         self._sref = data['sref']
         self._cref = data['cref']
@@ -465,6 +467,14 @@ class PreferencesWindow(PyDialog):
         remove_str = ' '.join(str(val) for val in self._cart3d_fluent_remove)
         self.cart3d_fluent_regions_include = QLineEdit(include_str)
         self.cart3d_fluent_regions_remove = QLineEdit(remove_str)
+        self.fluent_pressure_type_label = QLabel('Fluent "Pressure" is:')
+        self.fluent_pressure_type_pulldown = make_combo_box(
+            list(FLUENT_PRESSURE_TYPES), self._fluent_pressure_type)
+        tip = ('What the Fluent "Pressure" column holds (applied on the next load):\n'
+               ' - pressure: a dimensional (gauge) pressure in the model input units\n'
+               ' - cp: a pressure coefficient (no unit conversion; sum with q)')
+        self.fluent_pressure_type_label.setToolTip(tip)
+        self.fluent_pressure_type_pulldown.setToolTip(tip)
         length_units = self._units_length
         self.sref_label = QLabel(f'Reference Area, Sref ({length_units}\u00B2)')
         self.cref_label = QLabel(f'Reference Chord, cref ({length_units})')
@@ -789,6 +799,9 @@ class PreferencesWindow(PyDialog):
         irow += 1
         vbox_other.addWidget(self.region_remove_label, irow, 0)
         vbox_other.addWidget(self.cart3d_fluent_regions_remove, irow, 1)
+        irow += 1
+        vbox_other.addWidget(self.fluent_pressure_type_label, irow, 0)
+        vbox_other.addWidget(self.fluent_pressure_type_pulldown, irow, 1)
         irow += 1
 
         vbox_other.addWidget(self.sref_label, irow, 0)
@@ -1494,6 +1507,7 @@ class PreferencesWindow(PyDialog):
             self.out_data['max_clip'] = max(clipping_min_value, clipping_max_value)
             self.out_data['cart3d_fluent_include'] = cart3d_fluent_include
             self.out_data['cart3d_fluent_remove'] = cart3d_fluent_remove
+            self.out_data['fluent_pressure_type'] = self.fluent_pressure_type_pulldown.currentText()
 
             self.out_data['nastran_real_modes_to_include'] = nastran_real_modes_to_include
             self.out_data['nastran_complex_modes_to_include'] = nastran_complex_modes_to_include
@@ -1517,6 +1531,8 @@ class PreferencesWindow(PyDialog):
             #self.win_parent.element_picker_size = self._picker_size / 100.
         if passed and self.win_parent is not None:
             self.win_parent.clipping_obj.apply_clipping(self.out_data)
+            # live; Regions (Include)/(Remove) don't need a reload
+            self.win_parent.cfd_regions_obj.apply_settings()
             if self.format_checkboxes and hasattr(self.win_parent, 'update_formats'):
                 self.win_parent.update_formats()
             self.win_parent._save_settings()
@@ -1732,6 +1748,7 @@ def main():  # pragma: no cover
         #other
         'cart3d_fluent_include': (),
         'cart3d_fluent_remove': (3,),
+        'fluent_pressure_type': 'pressure',
         'sref': 1.0,
         'bref': 1.0,
         'cref': 1.0,

@@ -12,6 +12,9 @@ from pyNastran.converters.cart3d.cart3d import Cart3D
 from pyNastran.converters.nastran.nastran_to_cart3d import (
     nastran_to_cart3d, nastran_to_cart3d_filename)
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'cart3d', 'models')
@@ -28,7 +31,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_01(self):
         """tests the ascii three plugs model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'threePlugs.a.tri')
 
         test = Cart3dGUI()
@@ -37,7 +40,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_02(self):
         """tests the binary three plugs model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'threePlugs.bin.tri')
 
         test = Cart3dGUI()
@@ -46,7 +49,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_geometry_03(self):
         """tests the business jet model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'business_jet', 'bJet.a.tri')
 
         test = Cart3dGUI()
@@ -55,7 +58,7 @@ class TestCart3dGUI(unittest.TestCase):
 
     def test_cart3d_bcs(self):
         """tests the power cube model"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         geometry_filename = os.path.join(MODEL_PATH, 'power_cube', 'Components.i.tri')
 
         test = Cart3dGUI()
@@ -63,7 +66,7 @@ class TestCart3dGUI(unittest.TestCase):
         test.model.load_cart3d_geometry(geometry_filename)
 
     def test_cart3d_results(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             "5 3 6\n"
             "0. 0. 0.\n"
@@ -129,7 +132,7 @@ class TestCart3dGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             geometry_filename = _write_flat_plate_cp(dirname)
             test = Cart3dGUI()
-            test.log = get_logger(level='warning', encoding='utf-8')
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
             test.model.load_cart3d_geometry(geometry_filename)
 
         cf, cm, region_dict = test.model.force_moment_coefficients
@@ -155,7 +158,7 @@ class TestCart3dGUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             geometry_filename = _write_flat_plate_cp(dirname)
             test = Cart3dGUI()
-            test.log = get_logger(level='warning', encoding='utf-8')
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
             other_settings = test.settings.other_settings
             other_settings.units_model_in = ('m', 'N', 's', 'Pa')
             other_settings.units_length = 'in'
@@ -179,8 +182,47 @@ class TestCart3dGUI(unittest.TestCase):
         assert np.allclose(region_dict[2][0], cf_tris[2])
         assert np.allclose(region_dict[2][1], cm_tris[2])
 
+    def test_cart3d_cfd_regions(self):
+        """
+        CFD Regions menu on the 3-triangle flat plate
+
+        Tests:
+         - Preferences Regions (Remove) is applied as a visibility mask
+         - set_visible_regions changes the visible regions live
+         - sum_loads of the shown regions (Cp, nodal -> centroidal average)
+           about a point in the global frame, for region 1, 2, and 1+2
+         - the result kinds: Cp is cp; Pressure (p/(rho*a^2)) is nondimensional
+        Tolerance: np.allclose defaults (rtol=1e-5, atol=1e-8)
+        """
+        cf_tris, centroids = _flat_plate_expected()
+        with tempfile.TemporaryDirectory() as dirname:
+            geometry_filename = _write_flat_plate_cp(dirname)
+            test = Cart3dGUI()
+            test.log = get_logger(level=LOG_LEVEL, encoding='utf-8')
+            test.settings.other_settings.cart3d_fluent_remove = (2,)
+            test.model.load_cart3d_geometry(geometry_filename)
+        cfd = test.cfd_regions_obj
+        assert np.array_equal(cfd.region_ids, [1, 2]), cfd.region_ids
+        assert np.array_equal(cfd.visible_regions, [1]), cfd.visible_regions
+        cfd.set_visible_regions([1, 2])
+        assert np.array_equal(cfd.visible_regions, [1, 2]), cfd.visible_regions
+        assert 'Cp' in cfd.pressures, list(cfd.pressures)
+        expected_kinds = {'Cp': 'cp', 'Pressure': 'nondimensional'}
+        for name, kind in cfd.pressure_kinds.items():
+            assert kind == expected_kinds[name], (name, kind)
+
+        xyz_sum = np.array([2., 1., 0.])
+        q = 3.0
+        moments = np.cross(centroids - xyz_sum, q * cf_tris)
+        for region_ids, itri in [([1], [0, 1]), ([2], [2]), ([1, 2], [0, 1, 2])]:
+            cfd.set_visible_regions(region_ids)
+            force, moment = cfd.sum_loads(xyz_sum, pressure_name='Cp', scale=q)
+            assert np.allclose(force, q * cf_tris[itri].sum(axis=0)), (region_ids, force)
+            assert np.allclose(moment, moments[itri].sum(axis=0)), (region_ids, moment)
+        assert 'cfd_summation_point' in test.geometry_actors
+
     def test_nastran_to_cart3d_01(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'
@@ -212,7 +254,7 @@ class TestCart3dGUI(unittest.TestCase):
         os.remove(cart3d_filename_out)
 
     def test_nastran_to_cart3d_02(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'
@@ -244,7 +286,7 @@ class TestCart3dGUI(unittest.TestCase):
         os.remove(cart3d_filename_out)
 
     def test_nastran_to_cart3d_03(self):
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = (
             'SOL 101\n'
             'CEND\n'

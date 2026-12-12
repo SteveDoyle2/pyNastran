@@ -30,7 +30,9 @@ INPUT_FORMAT_TO_EXTENSION = {
     # an extension should not be added to this list if it is
     # shared with another type
     'nastran': ['.bdf', '.ecd', '.nas', '.op2', '.pch', '.blk', '.neu'],  # '.dat'
-    'h5nastran': ['.h5'],
+    # MSC h5; MainWindow loads h5 with nastran3 (h5nastran isn't in its format list)
+    # a pyNastran BDF/OP2 h5 needs '-f nastran'
+    'nastran3': ['.h5'],
     #'nastran2': ['.bdf', '.ecd', '.nas',],
 
     'stl': ['.stl'],

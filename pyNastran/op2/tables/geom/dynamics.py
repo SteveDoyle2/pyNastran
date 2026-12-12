@@ -893,7 +893,7 @@ class DYNAMICS(GeomCommon):
             assert flag1 in {-1, 0}, (flag1, flag2)
             assert flag2 in {-1, 0,  1}, (flag1, flag2)
             v1 = v1 if flag1 == 0 else None
-            v2 = v2 if flag2 == 0 else None
+            v2 = v2 if flag2 != -1 else None  # flag2=1: V2 specified
 
             op2.add_eigrl(sid, v1=v1, v2=v2, nd=nd, msglvl=msglvl,
                            maxset=maxset, shfscl=shfscl,

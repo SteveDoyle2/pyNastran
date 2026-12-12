@@ -7,6 +7,7 @@ from typing import TextIO, Optional
 import numpy as np
 
 from pyNastran.utils.mathematics import get_abs_max
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes, view_dtype, view_idtype_as_fdtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
@@ -831,7 +832,7 @@ class RealPlateArray(OES_Object):
             # tan(2*theta) = 2*txy / (oyy-oxx)
             # https://www.engapplets.vt.edu/Mohr/java/nsfapplets/MohrCircles2-3D/Theory/theory.htm
             # tan(2*theta) = 2*txy / (oxx-oyy)
-            theta2 = np.degrees(np.atan2(2 * txy, oyy - oxx))
+            theta2 = np.degrees(np.arctan2(2 * txy, oyy - oxx))
             theta = theta2 / 2
         else:
             # https://www.simscale.com/docs/simwiki/fea-finite-element-analysis/principal-stress-and-principal-strain/
@@ -844,10 +845,10 @@ class RealPlateArray(OES_Object):
             # https://en.wikipedia.org/wiki/Mohr%27s_circle
             # https://web1.eng.famu.fsu.edu/~woates/template/Kaushik%20Bhattacharya%27s%20Group_files/teaching/MoMI/Chapter15.pdf
             # https://users.ox.ac.uk/~kneabz/Stress8_ht08.pdf
-            theta2 = np.degrees(np.atan2(txy, oxx - oyy)) # -50 vs -79
+            theta2 = np.degrees(np.arctan2(txy, oxx - oyy)) # -50 vs -79
 
             # https://users.ox.ac.uk/~kneabz/Stress8_ht08.pdf
-            # theta2_shear = np.degrees(np.atan2(oxx - oyy, -txy)) # -50 vs -79
+            # theta2_shear = np.degrees(np.arctan2(oxx - oyy, -txy)) # -50 vs -79
             theta = theta2 / 2
 
 
@@ -1139,11 +1140,8 @@ class RealPlateArray(OES_Object):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         from struct import Struct
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)

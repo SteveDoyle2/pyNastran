@@ -118,7 +118,7 @@ dependencies = [
     #"numpy==1.23.2; python_version=='3.11' and platform_python_implementation != 'PyPy'",
     #"numpy>=1.26.0,<1.27; python_version=='3.12'",
     'numpy>1.25,<3',
-    'scipy>1.8,<2',
+    'scipy>=1.9.2,<2',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'matplotlib>3.6,<4',
     'cpylog>=1.6.0',
     'docopt-ng>=0.9.0',
@@ -132,7 +132,7 @@ dependencies = [
 #]
 
 nogui = [
-    'pandas>=1.4,<3.0',
+    'pandas>=1.5,<4.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'h5py; python_version < "3.15"',     # no Python 3.15 wheels yet
 ]
 gui_pyqt5 = [
@@ -217,33 +217,10 @@ requires = [
 build-backend = "setuptools.build_meta"
 
 
-# setuptools_scm gets the git version
-# - Old: pyNastran-0.0.0-py3-none-any.whl
-# - New: pyNastran-1.4.0+dev.<git>-py3-none-any.whl
-# the block, version_file, or local_scheme does this...
-# - Block Only:   pyNastran-1.1.0.post2275+<git>-py3-none-any.whl
-# - Local_scheme: same...
-#
-# Conclusion:
-# - "pip wheel ." pulls the version from setup.py
-# - invents a version if setup.py doesn't exist
-# - version_file doesn't seem to do a lot
-# - the version comes from the __init__.py regardless of
-#   setup.py being directly called or not
-[tool.setuptools_scm]
-version_file = "pyNastran/_version.py"
-local_scheme = 'no-local-version'
-# doesn's seem to have any effect
-version_scheme = 'post-release'  # 1.4.0
-#version_scheme = 'only-version'  # 1.4.0
-
-#"calver-by-date" = "setuptools_scm.version:calver_by_date"
-#"guess-next-dev" = "setuptools_scm.version:guess_next_dev_version"
-#"no-guess-dev"
-#"only-version"
-#"post-release"
-#"python-simplified-semver"
-#"release-branch-semver"
+# per git: setuptools_scm is configured in setup.py, which
+# uses the rule in pyNastran/git_version.py (shared with pyNastran.__version__):
+# - HEAD on tag v1.5.0a1 -> 1.5.0a1
+# - commits past the tag -> 1.5.0a2.dev20261210+g1a2b3c4d5
 
 
 # alternate way to get the git version?

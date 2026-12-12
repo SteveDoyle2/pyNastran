@@ -54,7 +54,8 @@ def add_remove_mesh(bdf_filename: PathLike,
             if isinstance(root_group, (list, dict)):
                 if len(root_group) == 0 and len(modeli_group) == 0:
                     continue
-            log.debug(slot_name)
+            #ncards = len(modeli_group) if isinstance(modeli_group, (list, dict)) else 1
+            #log.debug(f'{add_remove} {slot_name}: n={ncards}')
 
             if add_remove == 'add':
                 if slot_name in dict_list_groups:
@@ -65,12 +66,10 @@ def add_remove_mesh(bdf_filename: PathLike,
 
                 elif slot_name in string_groups:
                     for idi, card_lines in modeli_group.items():
-                        log.debug(slot_name, card_lines[0])
                         root_group[idi] = card_lines
                 else:
                     # CQUAD4, CONM2
                     for idi, card_lines in modeli_group.items():
-                        log.debug(slot_name, card_lines[0])
                         root_group[idi] = card_lines
             else:
                 # remove
@@ -88,8 +87,5 @@ def add_remove_mesh(bdf_filename: PathLike,
                     for idi, card_lines in modeli_group.items():
                         if not isinstance(card_lines, list):  # CORD2R
                             continue
-                        print(card_lines)
-                        msgi = str((slot_name, card_lines[0]))
-                        log.debug(msgi)
                         del root_group[idi]
     #for

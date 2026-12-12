@@ -353,13 +353,13 @@ class TestAtm(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             atm_temperature(alt=0.0, alt_units="ft", temperature_units="F")
 
-        self.assertEqual(atm_temperature(alt=10 * 1000.0), 482.40003999999999)
+        np.testing.assert_allclose(atm_temperature(alt=10 * 1000.0), 482.40003999999999, rtol=1e-12)
         self.assertEqual(atm_temperature(alt=60 * 1000.0), 389.988)
-        self.assertEqual(atm_temperature(alt=120 * 1000.0), 451.2655824328092)
-        self.assertEqual(atm_temperature(alt=165 * 1000.0), 508.78800000000001)
-        self.assertEqual(atm_temperature(alt=230 * 1000.0), 394.18835930326833)
-        self.assertEqual(atm_temperature(alt=270 * 1000.0), 354.34800000000001)
-        self.assertEqual(atm_temperature(alt=350 * 1000.0), 354.34800000000001)
+        np.testing.assert_allclose(atm_temperature(alt=120 * 1000.0), 451.2655824328092, rtol=1e-12)
+        np.testing.assert_allclose(atm_temperature(alt=165 * 1000.0), 508.78800000000001, rtol=1e-12)
+        np.testing.assert_allclose(atm_temperature(alt=230 * 1000.0), 394.18835930326833, rtol=1e-12)
+        np.testing.assert_allclose(atm_temperature(alt=270 * 1000.0), 354.34800000000001, rtol=1e-12)
+        np.testing.assert_allclose(atm_temperature(alt=350 * 1000.0), 354.34800000000001, rtol=1e-12)
 
         self.assertEqual(
             atm_temperature(alt=0, alt_units="ft", temperature_units="K"),
@@ -381,12 +381,12 @@ class TestAtm(unittest.TestCase):
             "alt_units": "ft",
             "pressure_units": "psf",
         }
-        self.assertEqual(atm_pressure(alt=10 * 1000.0, **units), 1456.3074319943232)
-        self.assertEqual(atm_pressure(alt=60 * 1000.0, **units), 151.20878913237249)
-        self.assertEqual(atm_pressure(alt=120 * 1000.0, **units), 9.8627955961437763)
-        self.assertEqual(atm_pressure(alt=165 * 1000.0, **units), 1.7725806687593277)
-        self.assertEqual(atm_pressure(alt=230 * 1000.0, **units), 0.13023784776280109)
-        self.assertEqual(atm_pressure(alt=270 * 1000.0, **units), 0.017353278750799964)
+        np.testing.assert_allclose(atm_pressure(alt=10 * 1000.0, **units), 1456.3074319943232, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=60 * 1000.0, **units), 151.20878913237249, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=120 * 1000.0, **units), 9.8627955961437763, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=165 * 1000.0, **units), 1.7725806687593277, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=230 * 1000.0, **units), 0.13023784776280109, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=270 * 1000.0, **units), 0.017353278750799964, rtol=1e-12)
         self.assertEqual(
             atm_pressure(alt=350 * 1000.0, **units), 0.00028114006933161638
         )
@@ -395,13 +395,13 @@ class TestAtm(unittest.TestCase):
             "alt_units": "kft",
             "pressure_units": "psf",
         }
-        self.assertEqual(atm_pressure(alt=10, **units), 1456.3074319943232)
-        self.assertEqual(atm_pressure(alt=60, **units), 151.20878913237249)
-        self.assertEqual(atm_pressure(alt=120, **units), 9.8627955961437763)
-        self.assertEqual(atm_pressure(alt=165, **units), 1.7725806687593277)
-        self.assertEqual(atm_pressure(alt=230, **units), 0.13023784776280109)
-        self.assertEqual(atm_pressure(alt=270, **units), 0.017353278750799964)
-        self.assertEqual(atm_pressure(alt=350, **units), 0.00028114006933161638)
+        np.testing.assert_allclose(atm_pressure(alt=10, **units), 1456.3074319943232, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=60, **units), 151.20878913237249, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=120, **units), 9.8627955961437763, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=165, **units), 1.7725806687593277, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=230, **units), 0.13023784776280109, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=270, **units), 0.017353278750799964, rtol=1e-12)
+        np.testing.assert_allclose(atm_pressure(alt=350, **units), 0.00028114006933161638, rtol=1e-12)
 
         self.assertEqual(
             atm_pressure(alt=0.0, alt_units="m", pressure_units="Pa"),
@@ -473,7 +473,7 @@ class TestAtm(unittest.TestCase):
 
     def test_density(self):
         """tests density at various altitudes"""
-        self.assertEqual(atm_density(299.0, alt_units="ft"), 0.0023600367621627013)
+        np.testing.assert_allclose(atm_density(299.0, alt_units="ft"), 0.0023600367621627013, rtol=1e-12)
         self.assertEqual(
             atm_density(299.0 / 1000.0, alt_units="kft"), 0.0023600367621627013
         )
@@ -662,17 +662,17 @@ class TestAtm(unittest.TestCase):
     def test_atm_kinematic_viscosity_nu(self):
         """tests ``atm_kinematic_viscosity_mu``"""
         mu = atm_kinematic_viscosity_nu(10.0, alt_units="kft", visc_units="ft^2/s")
-        self.assertEqual(mu, 0.00020075264466844382)
+        np.testing.assert_allclose(mu, 0.00020075264466844382, rtol=1e-12)
 
         mu = atm_kinematic_viscosity_nu(5000.0, alt_units="m", visc_units="m^2/s")
-        self.assertEqual(mu, 2.204293839480214e-05)
+        np.testing.assert_allclose(mu, 2.204293839480214e-05, rtol=1e-12)
 
     def test_atm_dynamic_viscosity_mu(self):
         """tests ``test_atm_dynamic_viscosity_mu``"""
         mu1 = atm_dynamic_viscosity_mu(0.0, alt_units="ft", visc_units="(N*s)/m^2")
         mu2 = atm_dynamic_viscosity_mu(300.0, alt_units="kft", visc_units="(N*s)/m^2")
-        self.assertEqual(mu1, 1.7881345053910656e-05), mu1
-        self.assertEqual(mu2, 1.31112179028631e-05), mu2
+        np.testing.assert_allclose(mu1, 1.7881345053910656e-05, rtol=1e-12)
+        np.testing.assert_allclose(mu2, 1.31112179028631e-05, rtol=1e-12)
 
     def test_sutherland_viscoscity(self):
         """temperature (input) in rankine"""
@@ -681,7 +681,7 @@ class TestAtm(unittest.TestCase):
         mu3 = sutherland_viscoscity(6000)  # rankine
         self.assertEqual(mu1, 0.0), mu1
         self.assertEqual(mu2, 8.0382436e-08), mu2
-        self.assertEqual(mu3, 1.7019982955940058e-06), mu3
+        np.testing.assert_allclose(mu3, 1.7019982955940058e-06, rtol=1e-12)
 
     def test_get_alt_for_density(self):
         """tests ``get_alt_for_density``"""

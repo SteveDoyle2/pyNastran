@@ -20,7 +20,7 @@ import numpy as np
 from cpylog import SimpleLogger
 
 import pyNastran
-from pyNastran.op2.op2 import read_op2
+from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_shear import (
     ComplexShearStressArray, ComplexShearStrainArray)
 from pyNastran.op2.tables.oes_stressStrain.utils_cshear import (
@@ -59,6 +59,8 @@ MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()
 
 from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexSpringForceArray
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 
 class TestComplexBarFixes(unittest.TestCase):
@@ -185,6 +187,35 @@ class TestWriteOp2Constructed(unittest.TestCase):
         bar = RealBarStressArray.add_static_case('OES1X1', 'CBAR', element, data, isubcase=1)
         nbytes = self._write_op2_result(bar)
         assert nbytes > 100, f'expected >100 bytes, got {nbytes}'
+
+    def test_bar_stress_add_transient_case_round_trip(self):
+        """RealBarStressArray.add_transient_case -> OP2().write_op2 -> read_op2.
+
+        Regression: ``_add_case`` set num_wide=17, but a real CBAR stress
+        record is 16 words (eid + 15 floats), so the file did not read back.
+        Data: 2 CBAR elements, 3 time steps, 15 columns; exact float32 match.
+        """
+        element = np.array([10, 11], dtype='int32')
+        times = np.array([0.0, 0.1, 0.2], dtype='float32')
+        data = np.random.rand(3, 2, 15).astype('float32')
+        bar = RealBarStressArray.add_transient_case(
+            'OES1X', 'CBAR', element, data, isubcase=1, times=times, is_msc=False)
+        assert bar.num_wide == 16, bar.num_wide
+
+        model = OP2(debug=None)
+        model.set_mode('nx')
+        model.op2_results.stress.cbar_stress[1] = bar
+        fd, out_file = tempfile.mkstemp(suffix='.op2')
+        os.close(fd)
+        try:
+            model.write_op2(out_file)
+            model2 = read_op2(out_file, debug=None)
+            bar2 = model2.op2_results.stress.cbar_stress[1]
+            assert np.array_equal(bar2.element, element)
+            assert np.allclose(bar2._times, times)
+            assert np.array_equal(bar2.data, data)
+        finally:
+            os.remove(out_file)
 
     def test_write_real_shear_stress(self):
         """RealShearStressArray.write_op2 produces valid binary for a 2-element static case.
@@ -411,6 +442,39 @@ class TestWriteOp2Displacements(unittest.TestCase):
             modes=modes, eigenvalues=eigns, mode_cycles=cycles)
         assert disp.ntimes == 3
         assert self._write(disp) > 100
+
+    def test_eigenvector_modal_round_trip(self):
+        """RealEigenvectorArray.add_modal_case writes table_code=7 and reads back as eigenvectors.
+
+        Data: 2 GRID nodes, 3 modes, 6 DOF columns.
+        Tests: the OUGV1 default table_code (1) read back as displacements.
+        Tolerances: exact (float32 data, int modes).
+        """
+        node_gridtype = np.array([[10, 1], [20, 1]], dtype='int32')
+        modes = np.array([1, 2, 3], dtype='int32')
+        eigns = np.array([100., 400., 900.], dtype='float32')
+        cycles = np.sqrt(eigns) / (2 * np.pi)
+        data = np.random.rand(3, 2, 6).astype('float32')
+        eig = RealEigenvectorArray.add_modal_case(
+            'OUGV1', node_gridtype, data, isubcase=1,
+            modes=modes, eigenvalues=eigns, mode_cycles=cycles, is_msc=False)
+        assert eig.table_code == 7, eig.table_code
+
+        model = OP2(debug=None)
+        model.set_mode('nx')
+        model.eigenvectors[1] = eig
+        fd, out_file = tempfile.mkstemp(suffix='.op2')
+        os.close(fd)
+        try:
+            model.write_op2(out_file)
+            model2 = read_op2(out_file, debug=None)
+            assert len(model2.displacements) == 0
+            eig2 = model2.eigenvectors[1]
+            assert np.array_equal(eig2.modes, modes)
+            assert np.array_equal(eig2.node_gridtype, node_gridtype)
+            assert np.array_equal(eig2.data, data)
+        finally:
+            os.remove(out_file)
 
     def test_complex_displacement_freq(self):
         """ComplexDisplacementArray.add_freq_case + write_op2.
@@ -1951,7 +2015,7 @@ class TestXmcTables(unittest.TestCase):
         """OES1XMC/OSTR1XMC/OEF1XMC are read as their base tables."""
         op2_filename = MODEL_PATH / 'bugs' / 'xmc_tables' / 'xmc_20elem.op2'
         op2_filename_out = MODEL_PATH / 'bugs' / 'xmc_tables' / 'xmc_20elem_out.op2'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, write_f06=True,
             log=log, stop_on_failure=True, binary_debug=False, quiet=True)
@@ -1996,6 +2060,74 @@ class TestXmcTables(unittest.TestCase):
 
         cweld_force = model.op2_results.force.cweld_force[isubcase]
         assert cweld_force.nelements == 4
+
+
+class TestOp2Doptprm44Words(unittest.TestCase):
+    """Tests for 44-word DOPTPRM and STABDER/FLUTTER DRESP1 in EDOM table."""
+
+    def test_aerobeam_doptprm_and_dresp1(self):
+        """OP2Geom reads aero/aerobeam.op2 (44-word DOPTPRM + STABDER/FLUTTER DRESP1)."""
+        from pyNastran.op2.op2_geom import read_op2_geom
+        op2_filename = MODEL_PATH / 'aero' / 'aerobeam.op2'
+        model = read_op2_geom(op2_filename, debug=False)
+        assert model.doptprm is not None
+        assert model.doptprm.params.get('DESMAX') == 25
+        assert model.doptprm.params.get('P1') == 2
+        assert model.doptprm.params.get('P2') == 15
+        assert 1401 in model.dresps and model.dresps[1401].response_type == 'STABDER'
+        assert 16 in model.dresps and model.dresps[16].response_type == 'FLUTTER'
+        assert len(model.nodes) == 14
+        assert len(model.elements) == 7
+
+
+class TestOp2PElementCardSkip(unittest.TestCase):
+    """Tests that unsupported p-element geometry cards are skipped cleanly."""
+
+    def test_pelement_op2_geom_files(self):
+        """OP2Geom skips PVAL/PFACE/FEFACE/GMCURV/GMSURF instead of raising UnsupportedCard."""
+        from pyNastran.op2.op2_geom import read_op2_geom
+        for fname, min_nodes in [
+            ('cc508a.op2', 80),
+            ('cqra00366.op2', 0),
+            ('phsflux2.op2', 363),
+        ]:
+            op2_filename = MODEL_PATH / 'other' / fname
+            model = read_op2_geom(op2_filename, xref=False, debug=False)
+            assert len(model.nodes) >= min_nodes
+
+
+class TestOp2StdispAndMonitor(unittest.TestCase):
+    """Tests for STDISP, AEMONPT, and MONITOR table reading in op2_reader.py."""
+
+    def test_aero_loads_op2(self):
+        """OP2 reads aero/loads.op2 containing STDISP, AEMONPT, and MONITOR tables."""
+        op2_filename = MODEL_PATH / 'aero' / 'loads.op2'
+        model = read_op2(op2_filename, debug=False)
+        assert len(model.monitor_data) == 5
+        assert 'SDT' in model.matrices
+        assert 'ADSPT' in model.matrices
+class TestGridPointForcesKaaxWhitelist(unittest.TestCase):
+    """Tests for KAAX DMIG element name support in GridPointForces."""
+
+    def test_check_element_names_allows_kaax(self):
+        """_check_element_names accepts padded and stripped KAAX names."""
+        from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import (
+            _check_element_names, RealGridPointForcesArray)
+
+        _check_element_names(np.array(['KAAX    ', 'KAAX'], dtype='U8'))
+
+        node_element = np.array([[1, 0], [1, 0]], dtype='int32')
+        element_names = np.array(['KAAX    ', '*TOTALS*'], dtype='U8')
+        data = np.zeros((1, 2, 6), dtype='float32')
+        obj = RealGridPointForcesArray.add_static_case(
+            'OGPFB1', node_element, element_names, data, isubcase=1)
+        obj.finalize()
+        f06 = StringIO()
+        obj.write_f06(f06, header=['', ''])
+        assert 'KAAX' in f06.getvalue()
+
+        with self.assertRaises(ValueError):
+            _check_element_names(np.array(['UNKNOWN '], dtype='U8'))
 
 
 if __name__ == '__main__':  # pragma: no cover

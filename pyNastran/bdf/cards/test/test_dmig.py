@@ -9,6 +9,9 @@ from pyNastran.bdf.bdf import BDF, BDFCard, read_bdf, DMI, DMIG, fill_dmigs
 from pyNastran.bdf.cards.test.utils import save_load_deck, get_matrices
 from pyNastran.bdf.bdf_interface.utils import fill_dmigs
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, "bdf", "cards", "test")
@@ -331,7 +334,7 @@ DMI         W2GJ       1       1 1.54685.1353939.1312423.0986108.0621382
         save_load_deck(model2)
 
     def test_dmi_wkk_diagonal(self):
-        log = SimpleLogger(level="warning")
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         nrows = 100
         GCi = np.arange(1, nrows + 1, dtype="int32")
@@ -374,8 +377,13 @@ DMI         W2GJ       1       1 1.54685.1353939.1312423.0986108.0621382
         """
         # column 1: rows 1-5=1.0, rows 6-8=0.0, rows 9-10=2.0, row 11=3.0
         # use "0." (float) not "0" (int) for zero values
+        # rows 6-7 are on their own continuation; a free-field line holds at
+        # most 10 fields (see TestNastranFreeFieldDifferences in test_utils.py)
         data = (
-            "DMI,ZRO,0,2,1,0,,11,1\nDMI,ZRO,1,1,1.0,1.0,1.0,1.0,1.0,0.,0.\n,0.,9,2.0,2.0,11,3.0\n"
+            "DMI,ZRO,0,2,1,0,,11,1\n"
+            "DMI,ZRO,1,1,1.0,1.0,1.0,1.0,1.0\n"
+            ",0.,0.\n"
+            ",0.,9,2.0,2.0,11,3.0\n"
         )
         import tempfile
 
@@ -1542,6 +1550,25 @@ class TestMatrixLineLength(unittest.TestCase):
                            Complex=cplx)
             card_str = str(model.dmig[f"DMIG{tin}"])
             self._check_line_length(card_str, "DMIG", tin, is_large_field)
+
+    def test_add_dmij(self):
+        """add_dmij builds a j-set W2GJ (IFO=9, NCOL=1) keyed by (box id, comp)
+
+        Tests:
+         - add_dmij doesn't raise (it used to pass an unsupported nrows to DMIJ)
+         - GCi keeps the (box id, 3) row labels; values survive a write/read
+        Tolerances: exact
+        """
+        model = BDF(debug=None)
+        boxes = [1000, 1001, 2000]
+        dmij = model.add_dmij('W2GJ', 9, 1, 1, [(1, 0)] * 3, [(b, 3) for b in boxes],
+                              [0.01, 0.02, 0.03])
+        assert dmij.GCi.tolist() == [[1000, 3], [1001, 3], [2000, 3]], dmij.GCi
+        model2 = save_load_deck(model, run_renumber=False, run_remove_unused=False,
+                                run_mirror=False, run_convert=False)
+        dmij2 = model2.dmij['W2GJ']
+        assert dmij2.matrix_form == 9 and dmij2.ncols == 1
+        assert np.array_equal(dmij2.Real, [0.01, 0.02, 0.03])
 
     def test_dmij_line_length(self):
         """DMIJ write_card must not exceed 72 chars per line for all TIN values."""

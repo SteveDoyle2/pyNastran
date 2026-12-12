@@ -29,6 +29,15 @@ class CaseControlTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             decode_lines(clines)
 
+    def test_remove_parameter(self):
+        """remove_parameter deletes a parameter and ignores a missing one"""
+        deck = CaseControlDeck(['SUBCASE 1', '  DLOAD = 3', '  TSTEP = 1'])
+        subcase = deck.subcases[1]
+        subcase.remove_parameter('DLOAD')
+        subcase.remove_parameter('DLOAD')   # missing: no KeyError
+        assert 'DLOAD' not in subcase
+        assert 'TSTEP' in subcase
+
     def test_case_control_null_1(self):
         model = BDF(debug=False)
         model.create_subcases()
@@ -843,6 +852,20 @@ class CaseControlTest(unittest.TestCase):
         bdf_file.seek(0)
         msg = bdf_file.readlines()
         print(msg)
+
+    def test_case_control_long_key_type(self):
+        """A long KEY-type entry with commas (MEFFMASS with every option) is written wrapped
+        at the commas; each line is short (the whole entry is longer than a line), and the
+        wrapped text reads back and writes the same."""
+        lines = ['SUBCASE 1',
+                 '  MEFFMASS(PLOT,GRID=0,PARTFAC,MEFFM,SUMMARY) = YES']
+        deck = CaseControlDeck(lines, log=None)
+        text = str(deck)
+        assert all(len(line) < 72 for line in text.splitlines()), text
+        for option in ('MEFFMASS(PLOT', 'GRID=0', 'PARTFAC', 'MEFFM', 'SUMMARY) = YES'):
+            assert option in text, (option, text)
+        deck2 = CaseControlDeck(text.splitlines(), log=None)
+        assert str(deck2) == text, (str(deck2), text)
 
 def compare_lines(self, lines, lines_expected, has_endline):
     i = 0

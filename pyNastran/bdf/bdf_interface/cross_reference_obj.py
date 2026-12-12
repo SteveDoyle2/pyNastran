@@ -13,6 +13,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF, GRID
     from pyNastran.bdf.cards.base_card import BaseCard
 
+# what a card's cross_reference raises for a bad/missing reference; these are
+# stored and reported together, anything else is a bug and propagates
+XREF_ERRORS = (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError)
+
 
 class CrossReference:
     def __init__(self, model: BDF) -> None:
@@ -26,6 +30,8 @@ class CrossReference:
         self._stored_xref_errors = []
         self._nxref_errors = 100
         self._stop_on_xref_error = True
+        # True during safe_cross_reference: stored errors are logged, never raised
+        self._is_safe_xref = False
 
     def set_error_storage(self, nparse_errors: int=100,
                           stop_on_parsing_error: bool=True,
@@ -37,18 +43,16 @@ class CrossReference:
 
         Parameters
         ----------
-        nparse_errors : int
-            how many parse errors should be stored
-            (default=0; all=None; no storage=0)
-        stop_on_parsing_error : bool
+        nparse_errors : int; default=100
+            unused (see BDF.set_error_storage)
+        stop_on_parsing_error : bool; default=True
+            unused (see BDF.set_error_storage)
+        nxref_errors : int; default=100
+            how many cross-reference errors are stored before a
+            CrossReferenceError is raised; 0 raises the first error itself
+        stop_on_xref_error : bool; default=True
             should an error be raised if there
-            are parsing errors (default=True)
-        nxref_errors : int
-            how many cross-reference errors
-            should be stored (default=0; all=None; no storage=0)
-        stop_on_xref_error : bool
-            should an error be raised if there
-            are cross-reference errors (default=True)
+            are cross-reference errors
 
         """
         #assert isinstance(nparse_errors, int), type(nparse_errors)
@@ -58,40 +62,88 @@ class CrossReference:
         #self._stop_on_parsing_error = stop_on_parsing_error
         self._stop_on_xref_error = stop_on_xref_error
 
+    def _xref_error_message(self) -> str:
+        """every stored cross-reference error (file, error, card)"""
+        model = self.model
+        filename_note = ''
+        if model.bdf_filename and not isinstance(model.bdf_filename, StringIO):
+            filename_note = f' in {os.path.abspath(model.bdf_filename)!r}'
+        msg = f'There are cross-reference errors{filename_note}.\n\n'
+        for (card, lines) in self._stored_xref_errors:
+            fname = _add_file(model, card)
+            an_error = ''.join(lines)
+            msg += '%s%scard:\n%s\n' % (fname, an_error, card)
+        return msg.rstrip()
+
     def pop_xref_errors(self) -> None:
-        """raises an error if there are cross-reference errors"""
-        is_error = False
-        #self.model
-        #self.model.log
-        if self._stop_on_xref_error:
-            model = self.model
-            if self._ixref_errors == 1 and self._nxref_errors == 0:
-                raise
-            if self._stored_xref_errors:
-                filename_note = ''
-                if model.bdf_filename and not isinstance(model.bdf_filename, StringIO):
-                    filename_note = f' in {os.path.abspath(model.bdf_filename)!r}'
-                msg = f'There are cross-reference errors{filename_note}.\n\n'
-                for (card, lines) in self._stored_xref_errors:
-                    fname = _add_file(self.model, card)
-                    an_error = ''.join(lines)
-                    msg += '%s%scard:\n%s\n' % (fname, an_error, card)
-                    is_error = True
+        """raises a CrossReferenceError if there are cross-reference errors"""
+        if self._stop_on_xref_error and self._stored_xref_errors:
+            raise CrossReferenceError(self._xref_error_message())
 
-                if is_error and self._stop_on_xref_error:
-                    raise CrossReferenceError(msg.rstrip())
+    def clear_xref_errors(self) -> None:
+        """removes the stored cross-reference errors (keeps the storage settings)"""
+        self._ixref_errors = 0
+        self._stored_xref_errors = []
 
-    def _store_xref_error(self, error, card: BaseCard) -> None:
-        """stores cross-reference errors and raises the errors when the threshold is reached"""
+    def log_xref_errors(self) -> None:
+        """
+        Logs (as a warning) and clears the stored cross-reference errors.
+
+        Used by safe_cross_reference, which skips bad references instead of
+        raising.
+        """
+        if self._stored_xref_errors:
+            self.model.log.warning(self._xref_error_message())
+        self.clear_xref_errors()
+
+    def _store_xref_error(self, error: Exception, card: BaseCard) -> None:
+        """
+        Stores a cross-reference error and raises the stored errors
+        (CrossReferenceError) once there are more than ``nxref_errors``.
+
+        Notes
+        -----
+        nxref_errors=0 raises ``error`` itself (no storage).  Nothing is
+        raised during safe_cross_reference.
+        """
+        if self._stop_on_xref_error and self._nxref_errors == 0 and not self._is_safe_xref:
+            raise error
         self._ixref_errors += 1
-        #line = traceback.format_exc()
         lines = traceback.format_exception_only(type(error), error)
-        #lines2 = [line.replace(r'\\n', '\n').rstrip() for line in lines]
-        #self.model.log.warning(lines)
-        #self.model.log.warning(lines2)
         self._stored_xref_errors.append((card, lines))
-        if self._ixref_errors > self._nxref_errors:
+        if self._ixref_errors > self._nxref_errors and not self._is_safe_xref:
             self.pop_xref_errors()
+
+    def _xref_card(self, card: BaseCard, *args) -> bool:
+        """
+        Cross-references one card; a bad reference is stored (see
+        _store_xref_error), so every bad card is found in one pass.
+
+        Returns
+        -------
+        is_valid : bool
+            the card cross-referenced
+        """
+        try:
+            card.cross_reference(self.model, *args)
+        except XREF_ERRORS as error:
+            self._store_xref_error(error, card)
+            return False
+        return True
+
+    def _safe_xref_card(self, card: BaseCard, xref_errors: dict[str, list]) -> None:
+        """
+        safe_cross_reference of one card; cards without one are cross
+        referenced normally.  Either way, a card that still raises is stored,
+        not raised (see log_xref_errors).
+        """
+        try:
+            if hasattr(card, 'safe_cross_reference'):
+                card.safe_cross_reference(self.model, xref_errors)
+            else:
+                card.cross_reference(self.model)
+        except XREF_ERRORS as error:
+            self._store_xref_error(error, card)
 
     def cross_reference_constraints(self) -> None:
         """
@@ -99,31 +151,16 @@ class CrossReference:
         SUPORT1, SESUPORT cards.
         """
         model = self.model
-        for spcadds in model.spcadds.values():
-            for spcadd in spcadds:
-                spcadd.cross_reference(model)
-        for spcs in model.spcs.values():
-            for spc in spcs:
-                spc.cross_reference(model)
-        for spcoffs in model.spcoffs.values():
-            for spcoff in spcoffs:
-                spcoff.cross_reference(model)
-
-        for mpcadds in model.mpcadds.values():
-            for mpcadd in mpcadds:
-                mpcadd.cross_reference(model)
-        for mpcs in model.mpcs.values():
-            for mpc in mpcs:
-                mpc.cross_reference(model)
-
+        for card_dict in (model.spcadds, model.spcs, model.spcoffs, model.mpcadds, model.mpcs):
+            for cards in card_dict.values():
+                for card in cards:
+                    self._xref_card(card)
         for suport in model.suport:
-            suport.cross_reference(model)
-
-        for unused_suport1_id, suport1 in model.suport1.items():
-            suport1.cross_reference(model)
-
+            self._xref_card(suport)
+        for suport1 in model.suport1.values():
+            self._xref_card(suport1)
         for se_suport in model.se_suport:
-            se_suport.cross_reference(model)
+            self._xref_card(se_suport)
 
     def safe_cross_reference_constraints(self) -> None:
         """
@@ -132,34 +169,24 @@ class CrossReference:
         """
         model = self.model
         xref_errors = defaultdict(list)
-        for spcadds in model.spcadds.values():
-            for spcadd in spcadds:
-                spcadd.safe_cross_reference(model, xref_errors)
-        for spcs in model.spcs.values():
-            for spc in spcs:
-                spc.safe_cross_reference(model, xref_errors)
-        for spcoffs in model.spcoffs.values():
-            for spcoff in spcoffs:
-                spcoff.safe_cross_reference(model, xref_errors)
-
-        for mpcadds in model.mpcadds.values():
-            for mpcadd in mpcadds:
-                mpcadd.safe_cross_reference(model, xref_errors)
-        for mpcs in model.mpcs.values():
-            for mpc in mpcs:
-                mpc.safe_cross_reference(model, xref_errors)
-
-        for suport in model.suport:
-            suport.safe_cross_reference(model, xref_errors)
-
-        for unused_suport1_id, suport1 in model.suport1.items():
-            suport1.safe_cross_reference(model, xref_errors)
-
-        for se_suport in model.se_suport:
-            se_suport.safe_cross_reference(model, xref_errors)
+        cards = []
+        for card_dict in (model.spcadds, model.spcs, model.spcoffs, model.mpcadds, model.mpcs):
+            for cards_in_set in card_dict.values():
+                cards.extend(cards_in_set)
+        cards.extend(model.suport)
+        cards.extend(model.suport1.values())
+        cards.extend(model.se_suport)
+        for card in cards:
+            self._safe_xref_card(card, xref_errors)
+        self._show_safe_xref_errors('constraints', xref_errors)
 
     def cross_reference_sets(self) -> None:
         """cross references the SET objects"""
+        for set_obj in self._set_cards():
+            self._xref_card(set_obj)
+
+    def _set_cards(self) -> list:
+        """ASET, BSET, CSET, OMIT, QSET, RVDOF, superelement sets, and USETs"""
         model = self.model
         set_lists = [
             model.asets, model.bsets, model.csets, model.omits,
@@ -169,46 +196,23 @@ class CrossReference:
             model.se_qsets,
         ]
         set_dicts = [model.se_sets, model.se_usets,]
-        names = ['aset', 'bset', 'cset', 'omit', 'qset', 'rvdof', 'sebset', 'secset', 'seqset']
-        assert len(names) == len(set_lists), (names, set_lists)
-        for name, set_list in zip(names, set_lists):
-            assert isinstance(set_list, list), (name, set_list)
-            for set_obj in set_list:
-                set_obj.cross_reference(model)
-
+        cards = []
+        for set_list in set_lists:
+            assert isinstance(set_list, list), set_list
+            cards.extend(set_list)
         for set_dict in set_dicts:
             assert isinstance(set_dict, dict), set_dict
-            for set_obj in set_dict.values():
-                set_obj.cross_reference(model)
-
-        for unused_name, set_objs in model.usets.items():
-            for set_obj in set_objs:
-                set_obj.cross_reference(model)
+            cards.extend(set_dict.values())
+        for set_objs in model.usets.values():
+            cards.extend(set_objs)
+        return cards
 
     def safe_cross_reference_sets(self) -> None:
         """cross references the SET objects"""
-        model = self.model
-        set_lists = [
-            model.asets, model.bsets, model.csets, model.omits,
-            model.qsets, model.rvdofs,
-            # superelements
-            model.se_bsets, model.se_csets,
-            model.se_qsets,
-        ]
-        set_dicts = [model.se_sets, model.se_usets,]
-        for set_list in set_lists:
-            assert isinstance(set_list, list), set_list
-            for set_obj in set_list:
-                set_obj.cross_reference(model)
-
-        for set_dict in set_dicts:
-            assert isinstance(set_dict, dict), set_dict
-            for set_obj in set_dict.values():
-                set_obj.cross_reference(model)
-
-        for unused_name, set_objs in model.usets.items():
-            for set_obj in set_objs:
-                set_obj.cross_reference(model)
+        xref_errors = defaultdict(list)
+        for set_obj in self._set_cards():
+            self._safe_xref_card(set_obj, xref_errors)
+        self._show_safe_xref_errors('sets', xref_errors)
 
     def cross_reference_aero(self, check_caero_element_ids: bool=False) -> None:
         """
@@ -216,56 +220,26 @@ class CrossReference:
           - CAEROx, PAEROx, SPLINEx, AECOMP, AELIST, AEPARM, AESTAT, AESURF, AESURFS
         """
         model = self.model
-        model.log
         model.zaero.cross_reference()
 
-        for caero in model.caeros.values():
-            caero.cross_reference(model)
-
-        for paero in model.paeros.values():
-            paero.cross_reference(model)
-
-        for csschd in model.csschds.values():
-            csschd.cross_reference(model)
-
-        for spline in model.splines.values():
-            spline.cross_reference(model)
-
-        for aecomp in model.aecomps.values():
-            aecomp.cross_reference(model)
-
-        for aelist in model.aelists.values():
-            aelist.cross_reference(model)
-
-        for aeparam in model.aeparams.values():
-            aeparam.cross_reference(model)
-
+        cards = []
+        for card_dict in (model.caeros, model.paeros, model.csschds, model.splines,
+                          model.aecomps, model.aelists, model.aeparams):
+            cards.extend(card_dict.values())
         #for aestat in self.aestats.values():
             #aestat.cross_reference(self)
-
         for aelinks in model.aelinks.values():
-            for aelink in aelinks:
-                aelink.cross_reference(model)
-
-        for aesurf in model.aesurf.values():
-            aesurf.cross_reference(model)
-
-        for aesurfs in model.aesurfs.values():
-            aesurfs.cross_reference(model)
-
-        for flutter in model.flutters.values():
-            flutter.cross_reference(model)
-
-        for monitor_point in model.monitor_points:
-            monitor_point.cross_reference(model)
-
+            cards.extend(aelinks)
+        for card_dict in (model.aesurf, model.aesurfs, model.flutters):
+            cards.extend(card_dict.values())
+        cards.extend(model.monitor_points)
         if model.aero:
-            model.aero.cross_reference(model)
+            cards.append(model.aero)
         if model.aeros:
-            model.aeros.cross_reference(model)
-
-        for trim in model.trims.values():
-            trim.cross_reference(model)
+            cards.append(model.aeros)
+        cards.extend(model.trims.values())
+        for card in cards:
+            self._xref_card(card)
 
         if len(model.caeros) and 'WKK' in model.dmi:
             check_caero_element_ids = True
@@ -305,72 +279,24 @@ class CrossReference:
         model = self.model
         xref_errors = defaultdict(list)
         model.zaero.safe_cross_reference(xref_errors)
-        for caero in model.caeros.values():
-            caero.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('caeros', xref_errors)
-
-        xref_errors = defaultdict(list)
-        for paero in model.paeros.values():
-            paero.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('paeros', xref_errors)
-
-        for trim in model.trims.values():
-            trim.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('trims', xref_errors)
-
-        xref_errors = defaultdict(list)
-        for csschd in model.csschds.values():
-            csschd.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('csschds', xref_errors)
-
-        xref_errors = defaultdict(list)
-        for spline in model.splines.values():
-            spline.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('splines', xref_errors)
-
-        for aecomp in model.aecomps.values():
-            aecomp.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('aecomps', xref_errors)
-
-        for aelist in model.aelists.values():
-            aelist.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('aelists', xref_errors)
-
-        for aeparam in model.aeparams.values():
-            aeparam.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('aeparams', xref_errors)
-
+        self._show_safe_xref_errors('zaero', xref_errors)
+        groups = [
+            ('caeros', model.caeros.values()), ('paeros', model.paeros.values()),
+            ('trims', model.trims.values()), ('csschds', model.csschds.values()),
+            ('splines', model.splines.values()), ('aecomps', model.aecomps.values()),
+            ('aelists', model.aelists.values()), ('aeparams', model.aeparams.values()),
+            ('aelinks', [aelink for aelinks in model.aelinks.values() for aelink in aelinks]),
+            ('aesurf', model.aesurf.values()), ('aesurfs', model.aesurfs.values()),
+            ('flutters', model.flutters.values()), ('monitor_points', model.monitor_points),
+            ('aero', [model.aero] if model.aero else []),
+            ('aeros', [model.aeros] if model.aeros else []),
+        ]
         #for aestat in model.aestats):
             #aestat.safe_cross_reference(self)
-
-        for aelinks in model.aelinks.values():
-            for aelink in aelinks:
-                aelink.cross_reference(model)
-
-        xref_errors = defaultdict(list)
-        for aesurf in model.aesurf.values():
-            aesurf.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('aesurf', xref_errors)
-
-        for aesurfs in model.aesurfs.values():
-            aesurfs.safe_cross_reference(model, xref_errors)
-
-        for flutter in model.flutters.values():
-            flutter.safe_cross_reference(model, xref_errors)
-
-        xref_errors = defaultdict(list)
-        for monitor_point in model.monitor_points:
-            monitor_point.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('monitor_points', xref_errors)
-
-        if model.aero:
-            xref_errors = defaultdict(list)
-            model.aero.safe_cross_reference(model, xref_errors)
-            self._show_safe_xref_errors('aero', xref_errors)
-        if model.aeros:
-            xref_errors = defaultdict(list)
-            model.aeros.safe_cross_reference(model, xref_errors)
-            self._show_safe_xref_errors('aeros', xref_errors)
+        for word, cards in groups:
+            for card in cards:
+                self._safe_xref_card(card, xref_errors)
+            self._show_safe_xref_errors(word, xref_errors)
 
         if 0:  # only support CAERO1
             ncaeros = len(self.caeros)
@@ -411,53 +337,51 @@ class CrossReference:
         # CORD2x: links the rid to coordinate systems
         # CORD1x: links g1,g2,g3 to grid points
         model = self.model
-        for coord in model.coords.values():
-            coord.cross_reference(model)
-
-        for coord in model.coords.values():
-            coord.setup()
+        valid = [coord for coord in model.coords.values() if self._xref_card(coord)]
+        # a coord that failed to cross-reference can't be set up
+        for coord in valid:
+            try:
+                coord.setup()
+            except XREF_ERRORS as error:
+                self._store_xref_error(error, coord)
 
     def safe_cross_reference_coordinates(self) -> None:
         """
         Links up all the coordinate cards to other coordinate cards and nodes
          - CORD1R, CORD1C, CORD1S
          - CORD2R, CORD2C, CORD2S
+
+        Notes
+        -----
+        A coord with a missing RID or grid is skipped by setup (stored and
+        logged), since it has no orientation.
         """
         # CORD2x: links the rid to coordinate systems
         # CORD1x: links g1,g2,g3 to grid points
         model = self.model
-        xref_errors = {}
+        xref_errors = defaultdict(list)
         for coord in model.coords.values():
-            coord.safe_cross_reference(model, xref_errors)
+            self._safe_xref_card(coord, xref_errors)
+        bad_cids = {cid for errors in xref_errors.values() for cid, unused_id in errors}
+        self._show_safe_xref_errors('coords', xref_errors)
 
         for coord in model.coords.values():
-            coord.setup()
+            if coord.cid in bad_cids:
+                continue
+            try:
+                coord.setup()
+            except XREF_ERRORS as error:
+                self._store_xref_error(error, coord)
 
     def cross_reference_nodes(self) -> None:
         """Links the nodes to coordinate systems"""
         model = self.model
-        model.log
         grdset = model.grdset
         for node in model.nodes.values():
-            try:
-                node.cross_reference(model, grdset)
-            except Exception:
-                model.log.error("Couldn't cross reference GRID.\n%s" % (str(node)))
-                raise
-
+            self._xref_card(node, grdset)
         for point in model.points.values():
-            try:
-                point.cross_reference(model)
-            except Exception:
-                model.log.error("Couldn't cross reference POINT.\n%s" % (str(point)))
-                raise
-
+            self._xref_card(point)
         # SPOINTs, EPOINTs don't need xref
-
-        # GRDPNT for mass calculations
-        #if model.has_key()
-        #for param_key, param in self.params:
-            #if
 
     def safe_cross_reference_nodes(self) -> None:
         """Links the nodes to coordinate systems"""
@@ -465,23 +389,14 @@ class CrossReference:
         model = self.model
         grdset = model.grdset
         for node in model.nodes.values():
-            node.safe_cross_reference(model, xref_errors, grdset)
-
-        for point in model.points.values():
             try:
-                point.cross_reference(model)
-            except Exception:
-                model.log.error("Couldn't cross reference POINT.\n%s" % (str(point)))
-                raise
-
+                node.safe_cross_reference(model, xref_errors, grdset)
+            except XREF_ERRORS as error:
+                self._store_xref_error(error, node)
+        for point in model.points.values():
+            self._safe_xref_card(point, xref_errors)
         # SPOINTs, EPOINTs don't need xref
-
-        # GRDPNT for mass calculations
-        #if model.has_key()
-        #for param_key, param in self.params:
-            #if
         self._show_safe_xref_errors('nodes', xref_errors)
-
 
     def cross_reference_masses(self) -> None:
         """
@@ -490,24 +405,13 @@ class CrossReference:
         """
         model = self.model
         for mass in model.masses.values():
-            try:
-                mass.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mass)
-
+            self._xref_card(mass)
         for prop in model.properties_mass.values():
-            try:
-                prop.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, prop)
-
-        for nsms in model.nsms.values():
-            for nsm in nsms:
-                nsm.cross_reference(model)
-
-        for nsmadds in model.nsmadds.values():
-            for nsmadd in nsmadds:
-                nsmadd.cross_reference(model)
+            self._xref_card(prop)
+        for card_dict in (model.nsms, model.nsmadds):
+            for cards in card_dict.values():
+                for card in cards:
+                    self._xref_card(card)
 
     def safe_cross_reference_masses(self) -> None:
         """
@@ -517,42 +421,22 @@ class CrossReference:
         xref_errors = defaultdict(list)
         model = self.model
         for mass in model.masses.values():
-            try:
-                mass.safe_cross_reference(model, xref_errors)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mass)
-
+            self._safe_xref_card(mass, xref_errors)
         for prop in model.properties_mass.values():
-            try:
-                prop.safe_cross_reference(model, xref_errors)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, prop)
-
-        for nsms in model.nsms.values():
-            for nsm in nsms:
-                try:
-                    nsm.safe_cross_reference(model, xref_errors)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, nsm)
-
-        for nsmadds in model.nsmadds.values():
-            for nsmadd in nsmadds:
-                try:
-                    nsmadd.safe_cross_reference(model, xref_errors)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, nsmadd)
+            self._safe_xref_card(prop, xref_errors)
+        for card_dict in (model.nsms, model.nsmadds):
+            for cards in card_dict.values():
+                for card in cards:
+                    self._safe_xref_card(card, xref_errors)
+        self._show_safe_xref_errors('masses', xref_errors)
 
     def cross_reference_elements(self) -> None:
         """
         Links the elements to nodes, properties (and materials depending on
         the card).
         """
-        model = self.model
-        for elem in model.elements.values():
-            try:
-                elem.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, elem)
+        for elem in self.model.elements.values():
+            self._xref_card(elem)
 
     def safe_cross_reference_elements(self) -> None:
         """
@@ -563,15 +447,12 @@ class CrossReference:
         xref_errors = defaultdict(list)
         missing_safe_xref = set()
         for elem in model.elements.values():
-            if hasattr(elem, 'safe_cross_reference'):
-                elem.safe_cross_reference(model, xref_errors)
-            else:
-                elem.cross_reference(model)
+            if not hasattr(elem, 'safe_cross_reference'):
                 missing_safe_xref.add(elem.type)
-
+            self._safe_xref_card(elem, xref_errors)
 
         for elem in model.rigid_elements.values():
-            elem.safe_cross_reference(model, xref_errors)
+            self._safe_xref_card(elem, xref_errors)
 
         self._show_safe_xref_errors('elements', xref_errors)
         if missing_safe_xref:
@@ -579,364 +460,174 @@ class CrossReference:
                              str(list(missing_safe_xref)))
 
     def cross_reference_rigid_elements(self) -> None:
+        """Links the rigid elements and plot elements to nodes"""
         model = self.model
         for elem in model.rigid_elements.values():
-            try:
-                elem.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, elem)
-
+            self._xref_card(elem)
         for elem in model.plotels.values():
-            try:
-                elem.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, elem)
+            self._xref_card(elem)
 
     def cross_reference_properties(self) -> None:
         """Links the properties to materials"""
-        model = self.model
-        for prop in model.properties.values():
-            try:
-                prop.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, prop)
+        for prop in self.model.properties.values():
+            self._xref_card(prop)
 
     def safe_cross_reference_properties(self) -> None:
         """Links the properties to materials"""
-        xref_errors = {}
-        model = self.model
-        for prop in model.properties.values():
-            if hasattr(prop, 'safe_cross_reference'):
-                try:
-                    prop.safe_cross_reference(model, xref_errors)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, prop)
-            else:
-                try:
-                    prop.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, prop)
+        xref_errors = defaultdict(list)
+        for prop in self.model.properties.values():
+            self._safe_xref_card(prop, xref_errors)
+        self._show_safe_xref_errors('properties', xref_errors)
 
     def cross_reference_materials(self) -> None:
         """
         Links the materials to materials (e.g. MAT1, CREEP)
         often this is a pass statement
         """
+        for mat in self._material_cards():
+            self._xref_card(mat)
+
+    def _material_cards(self) -> list:
+        """materials, CREEP, then the MATSx/MATTx cards that depend on them"""
         model = self.model
-        for mat in model.materials.values():  # MAT1
-            try:
-                mat.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mat)
-
-        for mat in model.creep_materials.values():  # CREEP
-            try:
-                mat.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mat)
-
-        # CREEP - depends on MAT1
+        cards = list(model.materials.values()) + list(model.creep_materials.values())
         data = [model.MATS1, model.MATS3, model.MATS8,
                 model.MATT1, model.MATT2, model.MATT3, model.MATT4, model.MATT5,
                 model.MATT8, model.MATT9, model.MATT11]
         for material_deps in data:
-            for mat in material_deps.values():
-                try:
-                    mat.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, mat)
+            cards.extend(material_deps.values())
+        return cards
 
     def safe_cross_reference_materials(self) -> None:
         """
         Links the materials to materials (e.g. MAT1, CREEP)
         often this is a pass statement
         """
-        model = self.model
         xref_errors = defaultdict(list)
-        missing_safe_xref = set()
-        for mat in model.materials.values():  # MAT1
-            #if hasattr(mat, 'safe_cross_reference'):
-            try:
-                mat.safe_cross_reference(model, xref_errors)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mat)
-            # else:
-            #     missing_safe_xref.add(mat.type)
-            #     try:
-            #         mat.cross_reference(model)
-            #     except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-            #         self._store_xref_error(error, mat)
-
-        for mat in model.creep_materials.values():  # CREEP
-            try:
-                mat.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, mat)
-
-        # CREEP - depends on MAT1
-        data = [model.MATS1, model.MATS3, model.MATS8,
-                model.MATT1, model.MATT2, model.MATT3, model.MATT4, model.MATT5,
-                model.MATT8, model.MATT9, model.MATT11]
-        for material_deps in data:
-            for mat in material_deps.values():
-                #if hasattr(mat, 'safe_cross_reference'):
-                try:
-                    mat.safe_cross_reference(model, xref_errors)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, mat)
-                # else:
-                #     missing_safe_xref.add(mat.type)
-                #     try:
-                #         mat.cross_reference(model)
-                #     except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                #         self._store_xref_error(error, mat)
-
+        for mat in self._material_cards():
+            self._safe_xref_card(mat, xref_errors)
         self._show_safe_xref_errors('materials', xref_errors)
-        if missing_safe_xref:
-            model.log.warning('These cards dont support safe_xref; %s' %
-                             str(list(missing_safe_xref)))
 
-    def _show_safe_xref_errors(self, elements_word: str, xref_errors: bool) -> None:
-        """helper method to show errors"""
+    def _show_safe_xref_errors(self, elements_word: str,
+                               xref_errors: dict[str, list[tuple]]) -> None:
+        """
+        Logs the safe cross-reference errors as a warning, then clears them,
+        so a shared xref_errors dict doesn't repeat them under a later word.
+        """
         if xref_errors:
             msg = 'Failed to safe xref %s\n' % elements_word
             for key, eids_pids in sorted(xref_errors.items()):
-                eids = [eid_pid[0] for eid_pid in eids_pids]
-                eids.sort()
+                eids = sorted(eid_pid[0] for eid_pid in eids_pids)
                 pids = [eid_pid[1] for eid_pid in eids_pids]
                 try:
                     upids = np.unique(pids).tolist()
                 except TypeError:
-                    print(msg)
-                    print('key = %s' % key)
-                    print(' - keys   = %s' % eids)
-                    print(' - values = %s' % pids)
-                    print("Make sure you don't have Nones in the values")
+                    self.model.log.error(
+                        f'{msg}key = {key}\n - keys   = {eids}\n - values = {pids}\n'
+                        "Make sure you don't have Nones in the values")
                     raise
                 msg += 'missing %r for %s = %s\n' % (key, elements_word, eids)
                 msg += '%s = %s\n' % (key, upids)
             self.model.log.warning(msg.rstrip())
+            xref_errors.clear()
 
     def cross_reference_loads(self) -> None:
         """Links the loads to nodes, coordinate systems, and other loads."""
+        for card in self._load_cards():
+            self._xref_card(card)
+
+    def _load_cards(self) -> list:
+        """load combinations, loads, dynamic loads, and their supporting cards"""
         model = self.model
-        for (unused_lid, load_combinations) in model.load_combinations.items():
-            for load_combination in load_combinations:
-                try:
-                    load_combination.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, load_combination)
-
-        for (unused_lid, loads) in model.loads.items():
-            for load in loads:
-                try:
-                    load.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._store_xref_error(error, load)
-
-        for (unused_lid, sid) in model.dloads.items():
-            for load in sid:
-                #self.log.debug("  dloadi load=%s" % (load))
-                try:
-                    load.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    self._ixref_errors += 1
-                    var = traceback.format_exception_only(type(error), error)
-                    self._stored_xref_errors.append((load, var))
-                    if self._ixref_errors > self._nxref_errors:
-                        self.pop_xref_errors()
-
-        for unused_lid, sid in model.dload_entries.items():
-            for load in sid:
-                #self.log.debug("  dloadi load=%s" % (load))
-                try:
-                    load.cross_reference(model)
-                except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                    #raise
-                    self._store_xref_error(error, load)
-
-        for unused_key, darea in model.dareas.items():
-            try:
-                darea.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, darea)
-
-        for unused_key, tic in model.tics.items():
-            try:
-                tic.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, tic)
-
-        for unused_key, elist in model.elists.items():
-            try:
-                elist.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, elist)
-
+        cards = []
+        for card_dict in (model.load_combinations, model.loads, model.dloads,
+                          model.dload_entries):
+            for cards_in_set in card_dict.values():
+                cards.extend(cards_in_set)
+        for card_dict in (model.dareas, model.tics, model.elists, model.dphases, model.delays):
+            cards.extend(card_dict.values())
         for slot in (model.nolins, model.rcrosses, model.mfluids):
-            for unused_key, cards in slot.items():
-                for card in cards:
-                    try:
-                        card.cross_reference(model)
-                    except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                        self._store_xref_error(error, card)
-
-        for unused_key, dphase in model.dphases.items():
-            try:
-                dphase.cross_reference(model)
-            except (SyntaxError, RuntimeError, AssertionError, KeyError, ValueError) as error:  # pragma: no cover
-                self._store_xref_error(error, dphase)
+            for cards_in_set in slot.values():
+                cards.extend(cards_in_set)
+        return cards
 
     def safe_cross_reference_loads(self) -> None:
         """
         Links the loads to nodes, coordinate systems, and other loads.
         """
-        model = self.model
         xref_errors = defaultdict(list)
-        for unused_lid, load_combinations in model.load_combinations.items():
-            for load_combination in load_combinations:
-                try:
-                    load_combination.safe_cross_reference(model, xref_errors)
-                except TypeError:  # pragma: no cover
-                    print(load_combination)
-                    raise
+        for card in self._load_cards():
+            self._safe_xref_card(card, xref_errors)
         self._show_safe_xref_errors('loads', xref_errors)
-
-        for unused_lid, loads in model.loads.items():
-            for load in loads:
-                load.safe_cross_reference(model, xref_errors)
-        self._show_safe_xref_errors('loads', xref_errors)
-
-        for unused_lid, sid in model.dloads.items():
-            for load in sid:
-                load.safe_cross_reference(model, xref_errors)
-
-        for unused_lid, sid in model.dload_entries.items():
-            for load in sid:
-                load.safe_cross_reference(model, xref_errors)
-
-        for unused_key, darea in model.dareas.items():
-            darea.safe_cross_reference(model, xref_errors)
-
-        for unused_key, dphase in model.dphases.items():
-            dphase.safe_cross_reference(model, xref_errors)
-
-        for unused_key, tic in model.tics.items():
-            tic.safe_cross_reference(model, xref_errors)
-
-        for unused_key, elist in model.elists.items():
-            elist.safe_cross_reference(model, xref_errors)
-
-        for slot in (model.nolins, model.rcrosses, model.mfluids):
-            for unused_key, cards in slot.items():
-                for card in cards:
-                    card.safe_cross_reference(model, xref_errors)
 
     def cross_reference_optimization(self) -> None:
-        """cross references the optimization objects"""
-        model = self.model
-        remove_missing_optimization = True
-        dconstrs_to_remove = []
+        """
+        cross references the optimization objects
 
-        for unused_key, deqatn in model.dequations.items():
-            deqatn.cross_reference(model)
-        for unused_key, dresp in model.dresps.items():
-            dresp.cross_reference(model)
+        Notes
+        -----
+        A DCONSTR that fails to cross-reference is removed with a warning,
+        not reported as an error.
+        """
+        model = self.model
+        dconstrs_to_remove = []
+        for deqatn in model.dequations.values():
+            self._xref_card(deqatn)
+        for dresp in model.dresps.values():
+            self._xref_card(dresp)
 
         for key, dconstrs in model.dconstrs.items():
             for i, dconstr in enumerate(dconstrs):
                 try:
                     dconstr.cross_reference(model)
-                except:
-                    if not remove_missing_optimization:
-                        raise
+                except XREF_ERRORS as error:
+                    model.log.warning(f'removing DCONSTR (xref failed: {error})\n{dconstr}')
                     dconstrs_to_remove.append((key, i))
 
-        for unused_key, dvcrel in model.dvcrels.items():
-            dvcrel.cross_reference(model)
-        for unused_key, dvmrel in model.dvmrels.items():
-            dvmrel.cross_reference(model)
-        for unused_key, dvprel in model.dvprels.items():
-            dvprel.cross_reference(model)
-        for unused_key, desvar in model.desvars.items():
-            desvar.cross_reference(model)
-        for unused_key, topvar in model.topvar.items():
-            topvar.cross_reference(model)
+        for card_dict in (model.dvcrels, model.dvmrels, model.dvprels, model.desvars,
+                          model.topvar):
+            for card in card_dict.values():
+                self._xref_card(card)
 
-        for key, i in dconstrs_to_remove:
+        # reversed, so earlier indices stay valid
+        for key, i in reversed(dconstrs_to_remove):
             del model.dconstrs[key][i]
 
     def safe_cross_reference_optimization(self) -> None:
         """cross references the optimization objects"""
-        #self._cross_reference_optimization()
-        #return
         model = self.model
         xref_errors = defaultdict(list)
-        for unused_key, deqatn in model.dequations.items():
-            deqatn = cast(DEQATN, deqatn)
-            deqatn.safe_cross_reference(model, xref_errors)
-
-        for unused_key, dresp in model.dresps.items():
-            dresp.safe_cross_reference(model, xref_errors)
-
-        for unused_key, dconstrs in model.dconstrs.items():
-            for dconstr in dconstrs:
-                dconstr = cast(DCONSTR, dconstr)
-                if hasattr(dconstr, 'safe_cross_reference'):
-                    dconstr.safe_cross_reference(model, xref_errors)
-                else:  # pragma: no cover
-                    dconstr.cross_reference(model)
-
-        for unused_key, dvcrel in model.dvcrels.items():
-            if hasattr(dvcrel, 'safe_cross_reference'):
-                dvcrel.safe_cross_reference(model, xref_errors)
-            else:  # pragma: no cover
-                dvcrel.cross_reference(model)
-
-        for unused_key, dvmrel in model.dvmrels.items():
-            if hasattr(dvmrel, 'safe_cross_reference'):
-                dvmrel.safe_cross_reference(model, xref_errors)
-            else:  # pragma: no cover
-                dvmrel.cross_reference(model)
-
-        for unused_key, dvprel in model.dvprels.items():
-            if hasattr(dvprel, 'safe_cross_reference'):
-                dvprel.safe_cross_reference(model, xref_errors)
-            else:  # pragma: no cover
-                dvprel.cross_reference(model)
-
-        for unused_key, desvar in model.desvars.items():
-            desvar = cast(DESVAR, desvar)
-            desvar.safe_cross_reference(model, xref_errors)
-
-        for unused_key, topvar in model.topvar.items():
-            topvar.safe_cross_reference(model, xref_errors)
+        cards = list(model.dequations.values()) + list(model.dresps.values())
+        for dconstrs in model.dconstrs.values():
+            cards.extend(dconstrs)
+        for card_dict in (model.dvcrels, model.dvmrels, model.dvprels, model.desvars,
+                          model.topvar):
+            cards.extend(card_dict.values())
+        for card in cards:
+            self._safe_xref_card(card, xref_errors)
+        self._show_safe_xref_errors('optimization', xref_errors)
 
     def cross_reference_bolts(self) -> None:
+        """cross references the BOLT, BOLTFOR, BOLTSEQ, BOLTLD, BOLTFRC cards"""
         model = self.model
         for bolt_dict in (model.bolt, model.boltfor, model.boltseq,
                           model.boltld, model.boltfrc):
             for bolt in bolt_dict.values():
-                bolt.cross_reference(model)
+                self._xref_card(bolt)
 
     def cross_reference_contact(self) -> None:
         """cross references the contact objects"""
         model = self.model
         contact_dicts = [
             model.bcrparas, model.bctadds, model.bctparas,
-            model.bctsets, model.bsurf, model.bsurfs,
+            model.bctsets, model.bsurf, model.bsurfs, model.bcprop,
             model.bconp, model.blseg, model.bfric,
             model.bgadds, model.bgsets, model.bctparms,
             model.bcbodys, model.bcparas, model.bgparm,]
 
         for contact_dict in contact_dicts:
             for contact in contact_dict.values():
-                contact.cross_reference(model)
-
-        for blseg in model.blseg.values():
-            blseg.cross_reference(model)
-        for bconp in model.bconp.values():
-            bconp.cross_reference(model)
+                self._xref_card(contact)
 
         # bgset
         # bctset
@@ -952,31 +643,11 @@ class CrossReference:
     def cross_reference_superelements(self) -> None:
         """cross references the superelement objects"""
         model = self.model
-        for unused_seid, csuper in model.csuper.items():
-            csuper.cross_reference(model)
-        for unused_seid, csupext in model.csupext.items():
-            csupext.cross_reference(model)
-
-        for unused_seid, sebulk in model.sebulk.items():
-            sebulk.cross_reference(model)
-        for unused_seid, sebndry in model.sebndry.items():
-            sebndry.cross_reference(model)
-        for unused_seid, seconct in model.seconct.items():
-            seconct.cross_reference(model)
-        for unused_seid, seelt in model.seelt.items():
-            seelt.cross_reference(model)
-        for unused_seid, seexcld in model.seexcld.items():
-            seexcld.cross_reference(model)
-        for unused_seid, selabel in model.selabel.items():
-            selabel.cross_reference(model)
-        for unused_seid, seloc in model.seloc.items():
-            seloc.cross_reference(model)
-        for unused_seid, seload in model.seload.items():
-            seload.cross_reference(model)
-        for unused_seid, sempln in model.sempln.items():
-            sempln.cross_reference(model)
-        for unused_seid, setree in model.setree.items():
-            setree.cross_reference(model)
+        for card_dict in (model.csuper, model.csupext, model.sebulk, model.sebndry,
+                          model.seconct, model.seelt, model.seexcld, model.selabel,
+                          model.seloc, model.seload, model.sempln, model.setree):
+            for card in card_dict.values():
+                self._xref_card(card)
 
         #'senqset',
         #'se_sets', 'se_usets',
@@ -984,7 +655,7 @@ class CrossReference:
     def safe_cross_reference_superelements(
             self, create_superelement_geometry: bool=False) -> None:
         model = self.model
-        xref_errors = {}
+        xref_errors = defaultdict(list)
         seloc_missing = []
         for seid, seloc in model.seloc.items():
             super_key = ('SUPER', seid, '')
@@ -1038,6 +709,7 @@ class CrossReference:
                 seload.safe_cross_reference(model, xref_errors)
             for unused_seid, setree in model.setree.items():
                 setree.safe_cross_reference(model, xref_errors)
+            self._show_safe_xref_errors('superelements', xref_errors)
         except KeyError:
             if not create_superelement_geometry:
                 raise
@@ -1108,8 +780,10 @@ def _check_caero_box_overlap(model: BDF) -> int:
 def _add_file(model: BDF, obj: BaseCard) -> str:
     """adds the tag of the active file"""
     msg = ''
-    if obj is not None and hasattr(obj, 'ifile'):
-        filename = model.active_filenames[obj.ifile]
+    ifile = getattr(obj, 'ifile', None)
+    # ifile is None for cards added in code (not read from a file)
+    if isinstance(ifile, (int, np.integer)) and 0 <= ifile < len(model.active_filenames):
+        filename = model.active_filenames[ifile]
         # tag = f' ({obj.type}={obj.eid:d})' if hasattr(obj, 'eid') else ''
         # msg = f'file[{obj.ifile:d}]={filename}{tag}\n'
         #msg += f'active: {model.active_filenames}\n'

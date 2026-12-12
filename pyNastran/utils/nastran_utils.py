@@ -81,11 +81,13 @@ def run_nastran(bdf_filename: PathLike,
         keywords=keywords, log=log)
     assert os.path.exists(bdf_filename), print_bad_path(bdf_filename)
 
-    # resolve everything before any chdir so relative paths stay valid
     bdf_filename_str = os.path.abspath(bdf_filename)
     bdf_directory = os.path.dirname(bdf_filename_str)
     base = os.path.splitext(os.path.basename(bdf_filename_str))[0]
-    op2_filename = os.path.splitext(bdf_filename_str)[0] + '.op2'
+
+    # Nastran writes its outputs to its working directory
+    out_directory = bdf_directory if run_in_bdf_dir else os.getcwd()
+    op2_filename = os.path.join(out_directory, base + '.op2')
     nastran_cmd_str = _resolve_nastran_cmd(nastran_cmd, required=run)
 
     # match the command line ("nastran old=no model.bdf" from the bdf dir)
@@ -104,27 +106,22 @@ def run_nastran(bdf_filename: PathLike,
         else:
             print(msg2)
 
-    pwd = os.getcwd()
-    switch_dir = run_in_bdf_dir
-    if switch_dir:
-        os.chdir(bdf_directory)
-
+    # run Nastran in out_directory with cwd, so the working directory never changes
     return_code = None
-    try:
-        if run and (not os.path.exists(op2_filename) or run_if_op2_exists):
-            return_code = subprocess.call(call_args)
+    if run and (not os.path.exists(op2_filename) or run_if_op2_exists):
+        return_code = subprocess.call(call_args, cwd=out_directory)
 
-        if run and cleanup:
-            # outputs land in the current working directory
-            exts = ['.asg', '.asm', '.f04', '.log', '.plt', '.mon1', '.mon2']
-            for ext in exts:
-                fname = base + ext
-                if os.path.exists(fname):
+    if run and cleanup:
+        # outputs land in the current working directory
+        exts = ['.asg', '.asm', '.f04', '.log', '.plt', '.mon1', '.mon2']
+        for ext in exts:
+            fname = os.path.join(out_directory, base + ext)
+            if os.path.exists(fname):
+                if log:
+                    log.info(f'removing {fname}')
+                else:
                     print(f'removing {fname}')
-                    os.remove(fname)
-    finally:
-        if switch_dir:
-            os.chdir(pwd)
+                os.remove(fname)
     return return_code, call_args
 
 

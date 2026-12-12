@@ -1124,12 +1124,10 @@ class GEOM3:
         return len(data)
 
     def read_pface(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('PFACE')
         self.op2.log.info('geom skipping PFACE in GEOM3')
         return len(data)
 
     def read_pedge(self, data: bytes, n: int) -> int:  # pragma: no cover
-        raise UnsupportedCard('PEDGE')
         self.op2.log.info('geom skipping PEDGE in GEOM3')
         return len(data)
 

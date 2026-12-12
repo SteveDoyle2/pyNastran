@@ -39,6 +39,8 @@ except ImportError:  # pragma: no cover
 
 from pyNastran.f06.dev.flutter.gui.gui_flutter_plot import FlutterGui
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 AERO_PATH = (PKG_PATH / '..' / 'models' / 'aero').resolve()
 F06_0012 = AERO_PATH / '2_mode_flutter' / '0012_flutter.f06'  # PKNL; 1 subcase; 2 modes
@@ -97,6 +99,11 @@ class TestFlutterPlotGui(unittest.TestCase):
         if save_filename is None:
             save_filename = self.json_filename
         gui = FlutterGui(save_filename=str(save_filename))
+        # the gui logs at debug level; the subtests trigger expected errors
+        if pyNastran.IS_CI:
+            gui.log.disable()
+        else:
+            gui.log.level = LOG_LEVEL
         self.guis.append(gui)
         return gui
 

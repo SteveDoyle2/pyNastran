@@ -42,6 +42,7 @@ from pyNastran.op4.test.op4_unit_tests import *
 
 #utils
 from pyNastran.utils.test.all_tests import *
+from pyNastran.test_git_version import *
 from pyNastran.femutils.test.all_tests import *
 
 # converters

@@ -11,6 +11,10 @@ from pyNastran.bdf.mesh_utils.inertia_relief import (
     add_inertia_relief_cards, get_grid_loads, inertia_relief_from_model)
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
 from pyNastran.femutils.inertia_relief import inertia_relief
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 def _moment_residual(
@@ -45,7 +49,7 @@ class TestInrel(unittest.TestCase):
           (atol=1e-8), as do its get_grid_loads per-grid loads (atol=1e-8),
           and it never references a LOAD
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = _build_inrel_bdf_model(log)
         xyz = np.array([model.nodes[nid].get_position() for nid in sorted(model.nodes)])
         p0 = np.zeros(3)

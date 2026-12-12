@@ -392,6 +392,9 @@ class GetCard(GetMethods):
                     raise RuntimeError(f'{card_type} is not in the card_count; keys={keys}')
                 out[card_type] = []
                 continue
+            if card_type == 'ENDDATA':
+                # ENDDATA is in card_count (it controls writing), but isn't a card
+                continue
 
             #print('card_type=%r' % card_type)
             try:

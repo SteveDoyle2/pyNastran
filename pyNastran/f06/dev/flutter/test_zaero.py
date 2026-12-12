@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import unittest
 import numpy as np
+from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.f06.parse_geom import parse_f06_geom
@@ -10,6 +11,9 @@ from pyNastran.f06.dev.flutter.read_zaero_aic import read_zaero_aic, write_zaero
 from pyNastran.f06.dev.flutter.op2_to_zaero import nastran_to_zaero_f06
 
 PKG_PATH = Path(pyNastran.__path__[0])
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+LOG = SimpleLogger(level=LOG_LEVEL)
 MODEL_DIR = PKG_PATH / "bdf" / "cards" / "aero" / "examples" / "flutter"
 BDF_MODEL_DIR = PKG_PATH / '..' / 'models'
 
@@ -72,7 +76,7 @@ class TestZaero(unittest.TestCase):
 
     def test_zaero_case1_out(self):
         zaero_out_filename = MODEL_DIR / "case1" / "ha145e.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
 
@@ -93,39 +97,39 @@ class TestZaero(unittest.TestCase):
 
     def test_zaero_case2_out(self):
         zaero_out_filename = MODEL_DIR / "case2" / "crop.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
 
     def test_zaero_case3_out(self):
         zaero_out_filename = MODEL_DIR / "case3" / "ha145fb.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
 
     def test_zaero_case4_f06(self):
         f06_filename = MODEL_DIR / "case4" / "ha145g.f06"
-        system_lines, exec_lines, case_lines, bulk_lines = parse_f06_geom(f06_filename)
+        system_lines, exec_lines, case_lines, bulk_lines = parse_f06_geom(f06_filename, log=LOG)
 
     def test_zaero_case4_out(self):
         zaero_out_filename = MODEL_DIR / "case4" / "ha145g.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
 
     def test_zaero_case5_out(self):
         zaero_out_filename = MODEL_DIR / "case5" / "f16ma41.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
 
     def test_zaero_case6_out_trim(self):
         zaero_out_filename = MODEL_DIR / 'case6' / 'agard_trim.out'
-        responses, data_dict = read_zaero_out(zaero_out_filename)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG)
         assert len(responses) == 0, responses
         assert len(data_dict) == 3, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
@@ -142,14 +146,14 @@ class TestZaero(unittest.TestCase):
 
     def test_zaero_case6_out_tran(self):
         zaero_out_filename = MODEL_DIR / "case6" / "agardztran.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
 
     def test_zaero_case7_out(self):
         zaero_out_filename = MODEL_DIR / "case7" / "agardztaw.out"
-        responses, data_dict = read_zaero_out(zaero_out_filename, debug=None)
+        responses, data_dict = read_zaero_out(zaero_out_filename, log=LOG, debug=None)
         assert len(responses) == 1, responses
         assert len(data_dict) == 2, data_dict
         assert isinstance(data_dict["matrices"], dict), data_dict
@@ -157,7 +161,7 @@ class TestZaero(unittest.TestCase):
     def test_nastran_to_zaero(self):
         op2_filename = BDF_MODEL_DIR / "plate_py" / "plate_py.op2"
         bdf_filename = BDF_MODEL_DIR / "plate_py" / "plate_py.dat"
-        nastran_to_zaero_f06(op2_filename, bdf_filename=bdf_filename)
+        nastran_to_zaero_f06(op2_filename, bdf_filename=bdf_filename, log=LOG)
         # nastran_to_zaero_f06(op2_filename, bdf_filename=None)
 
 if __name__ == "__main__":  # pragma: no cover

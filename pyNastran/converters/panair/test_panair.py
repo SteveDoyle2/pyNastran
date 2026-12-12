@@ -5,6 +5,9 @@ from cpylog import get_logger
 import pyNastran
 from pyNastran.converters.panair.panair_grid import PanairGrid
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, 'converters', 'panair')
 
@@ -13,7 +16,7 @@ class TestPanair(unittest.TestCase):
 
     def test_panair_io_01(self):
         """test the M100 model"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         in_filename = os.path.join(TEST_PATH, 'M100', 'M100.inp')
         out_filename = os.path.join(TEST_PATH, 'M100', 'M100_out.inp')
         #with open(infile_name, 'w') as f:
@@ -64,7 +67,7 @@ class TestPanair(unittest.TestCase):
 
     def test_panair_io_03(self):
         """tests the SWB model"""
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         in_filename = os.path.join(TEST_PATH, 'SWB', 'SWB.inp')
         #out_filename = os.path.join(TEST_PATH, 'M100', 'M100_out.inp')
 

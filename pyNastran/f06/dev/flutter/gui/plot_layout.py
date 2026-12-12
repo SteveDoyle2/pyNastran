@@ -1250,7 +1250,7 @@ class PlotLayout(QHBoxLayout):
         png_filename0, png_filename = get_png_filename(
             base, x_plot_type, plot_type,
             parent.export_to_png)
-        print(f'png_filename={png_filename}')
+        self.log.debug(f'png_filename={png_filename}')
         try:
             if plot_type == 'zimmerman':
                 axes = fig.add_subplot(111)

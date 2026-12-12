@@ -28,7 +28,7 @@ from pyNastran.bdf.mesh_utils.cmd_line.bdf_cmd_line import (
     cmd_line, CMD_MAPS)
 
 from pyNastran.bdf.mesh_utils.mirror_mesh import (
-    write_bdf_symmetric, bdf_mirror, bdf_mirror_plane)
+    write_bdf_symmetric, bdf_mirror, bdf_mirror_plane, _asymmetrically_mirror_coords)
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 from pyNastran.bdf.mesh_utils.make_half_model import make_half_model
@@ -56,6 +56,9 @@ import pyNastran.bdf.mesh_utils.bdf_remove_comments
 import pyNastran.bdf.mesh_utils.cleanup_model
 import pyNastran.bdf.mesh_utils.normals
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 
 TEST_DIR = (Path(__file__) / '..').resolve()
 PKG_PATH = Path(pyNastran.__path__[0])
@@ -71,7 +74,7 @@ DIRNAME = Path(os.path.dirname(__file__))
 class TestRbeTools(unittest.TestCase):
 
     def test_rbe2_to_rbe3_to_rbe2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.sol = 101
         model.add_grid(1, [0., 0., 0.])
@@ -125,7 +128,7 @@ class TestRbeTools(unittest.TestCase):
             os.remove(fname)
 
     def test_merge_rbe2(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [0., 0., 0.])
@@ -170,7 +173,7 @@ class TestMeshUtilsCmdLine(unittest.TestCase):
 
     def test_cmdline_solid_dof(self):
         bdf_filename = TEST_DIR / 'solid_dof.bdf'
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -249,7 +252,7 @@ class TestMeshUtilsCmdLine(unittest.TestCase):
         | /   |
         1-----2
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -410,7 +413,7 @@ class TestMeshUtils(unittest.TestCase):
         | /   |
         1-----2
         """
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=True, log=log, mode='msc')
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -436,7 +439,7 @@ class TestMeshUtils(unittest.TestCase):
         assert coplanar_elements == {2, 3}, coplanar_elements
 
     def test_force_to_pressures(self):
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         model = BDF(debug=False, log=log, mode='msc')
         model.add_grid(1, [0., 0., 0.])
@@ -587,7 +590,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_bdf_split_by_file(self):
         """tests ```bdf split_by_file```"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
         bdf_filename_out = BWB_PATH / 'bwb_saero.split_file.bdf'
         a_csv = BWB_PATH / 'fileA.csv'
@@ -644,7 +647,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_breakdown_01(self):
         """run the various breakdowns"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
 
         model = read_bdf(bdf_filename, log=log)
@@ -662,7 +665,7 @@ class TestMeshUtils(unittest.TestCase):
         two locations agree and an error when they don't.  Element/property/
         material ids are still renumbered out of each other's way.
         """
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
 
         def make_deck(nids, xyzs):
             """3 grids in a row wired with CRODs; every deck reuses eid/pid/mid"""
@@ -727,7 +730,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_merge_01(self):
         """merges multiple bdfs into a single deck"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename1 = BWB_PATH / 'bwb_saero.bdf'
         bdf_filename2 = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
         bdf_filename3 = os.path.join(MODEL_PATH, 'solid_bending', 'solid_bending.bdf')
@@ -761,7 +764,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_export_mcids(self):
         """creates material coordinate systems"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'bwb' / 'bwb_saero.bdf'
         csv_filename = MODEL_PATH / 'bwb' / 'mcids.csv'
         export_mcids(bdf_filename, csv_filename,
@@ -1027,7 +1030,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_mirror(self):
         """tests bdf mirroring"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         pid_pshell = 10
         pid_psolid = 11
         mid1 = 100
@@ -1105,6 +1108,36 @@ class TestMeshUtils(unittest.TestCase):
         assert len(model2.mpcs[42]) == 4, model2.mpcs[42]
         os.remove(out_filename)
 
+    def test_mirror_canted_coord(self) -> None:
+        """
+        Tests asymmetrically mirroring a canted (non axis-aligned) CORD2R
+        (e.g., an AESURF hinge on a canted vertical tail).
+
+        Checks (atol=1e-12), for plane='xz' and 'xy':
+         - origin, i, j are the reflections of the original
+         - k = i x j = -reflect(k) (right-handed)
+        """
+        log = SimpleLogger(level='error')
+        i = np.array([0.8447, -0.1112, -0.5236])
+        j0 = np.array([0.5353, 0.1755, 0.8263])
+        k = np.cross(i, j0)
+        k /= np.linalg.norm(k)
+        i = i / np.linalg.norm(i)
+        j = np.cross(k, i)
+        origin = np.array([1440., 310.12, 70.])
+        for plane, iplane in [('xz', 1), ('xy', 2)]:
+            model = BDF(log=log)
+            model.add_cord2r(10, origin, origin + k, origin + i)
+            mirror_model = BDF(log=log)
+            _asymmetrically_mirror_coords(model, mirror_model, {10}, 100, plane=plane)
+            coord = mirror_model.coords[110]
+            reflect = np.ones(3)
+            reflect[iplane] = -1.
+            assert np.allclose(coord.origin, origin * reflect, atol=1e-12), (plane, coord.origin)
+            assert np.allclose(coord.i, i * reflect, atol=1e-12), (plane, coord.i)
+            assert np.allclose(coord.j, j * reflect, atol=1e-12), (plane, coord.j)
+            assert np.allclose(coord.k, -k * reflect, atol=1e-12), (plane, coord.k)
+
     def test_mirror_tetra(self):
         """tests mirroring a chexa"""
         model = BDF(debug=False, log=None, mode='msc')
@@ -1171,7 +1204,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_mirror_bwb(self):
         """mirrors the BDF (we care about the aero cards)"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         bdf_filename = BWB_PATH / 'bwb_saero.bdf'
         model = bdf_mirror(bdf_filename, plane='xz', log=log)[0]
         model.uncross_reference()
@@ -1181,7 +1214,7 @@ class TestMeshUtils(unittest.TestCase):
 
     def test_pierce_model(self):
         """tests pierce_shell_model"""
-        log = SimpleLogger(level='error')
+        log = SimpleLogger(level=LOG_LEVEL)
         pid = 10
         mid1 = 100
         model = BDF(log=log)

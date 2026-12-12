@@ -85,7 +85,7 @@ from pyNastran.bdf.cards.deqatn import DEQATN
 from pyNastran.bdf.cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
 from pyNastran.bdf.cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from pyNastran.bdf.cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -164,7 +164,7 @@ from pyNastran.bdf.cards.bdf_tables import (TABLED1, TABLED2, TABLED3, TABLED4,
 from pyNastran.bdf.cards.contact.msc import BCBODY
 from pyNastran.bdf.cards.contact.contact_common import BCONP, BCPARA
 from pyNastran.bdf.cards.contact.nx_contact import (
-    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG, BFRIC,
+    BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG, BFRIC,
     BCTPARM, )
 from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
 from pyNastran.bdf.cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
@@ -625,6 +625,7 @@ CARD_MAP = {
     'NOLIN3': NOLIN3,
     'NOLIN4': NOLIN4,
     'RCROSS': RCROSS,
+    'RCROSSC': RCROSSC,
     'MFLUID': MFLUID,
     'ELIST': ELIST,
     'TIC': TIC,
@@ -692,6 +693,7 @@ CARD_MAP = {
     'BCRPARA': BCRPARA,
     'BSURF': BSURF,
     'BSURFS': BSURFS,
+    'BCPROP': BCPROP,
 
     # nx contact
     'BCTADD': BCTADD,
@@ -4102,6 +4104,26 @@ class AddContact:
         bsurf = BSURF(sid, eids, comment=comment)
         self._add_methods.add_bsurf_object(bsurf)
         return bsurf
+
+    def add_bcprop(self, contact_id: int, pids: list[int],
+                   comment: str='') -> BCPROP:
+        """
+        Creates a BCPROP card, a contact/glue region of all shells that
+        use the given PSHELL/PCOMP/PCOMPG ids
+
+        Parameters
+        ----------
+        contact_id : int
+            contact/glue region id (unique among BSURF/BSURFS/BCPROP/...)
+        pids : list[int]
+            shell property ids
+        comment : str; default=''
+            a comment for the card
+
+        """
+        bcprop = BCPROP(contact_id, pids, comment=comment)
+        self._add_methods.add_bcprop_object(bcprop)
+        return bcprop
 
     def add_bctset(self, csid, sids, tids, frictions, min_distances,
                    max_distances, comment='', sol=101) -> BCTSET:
@@ -7593,7 +7615,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
 
     def add_tload1(self, sid: int, excite_id: int, tid: int | float,
                    delay: int | float=0, Type: str='LOAD',
-                   us0: float=0.0, vs0: float=0.0,
+                   us0: float | None=None, vs0: float | None=None,
                    comment: str='') -> TLOAD1:
         """
         Creates a TLOAD1 card, which defines a load based on a table
@@ -7618,12 +7640,10 @@ class AddCards(AddCoords, AddContact, AddBolts,
             2/VELO
             3/ACCE
             4, 5, 6, 7, 12, 13 - MSC only
-        us0 : float; default=0.
+        us0 : float; default=None (blank != 0.0)
             Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
+        vs0 : float; default=None (blank != 0.0)
             Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
         comment : str; default=''
             a comment for the card
 
@@ -7635,7 +7655,8 @@ class AddCards(AddCoords, AddContact, AddBolts,
 
     def add_tload2(self, sid, excite_id, delay=0, Type='LOAD', T1=0., T2=None,
                    frequency=0., phase=0., c=0., b=0.,
-                   us0=0., vs0=0., comment='') -> TLOAD2:
+                   us0: float | None=None, vs0: float | None=None,
+                   comment: str='') -> TLOAD2:
         """
         Creates a TLOAD2 card, which defines a exponential time load
 
@@ -7670,12 +7691,10 @@ class AddCards(AddCoords, AddContact, AddBolts,
             Exponential coefficient.
         b : float; default=0.
             Growth coefficient.
-        us0 : float; default=0.
+        us0 : float; default=None (blank != 0.0)
             Factor for initial displacements of the enforced degrees-of-freedom
-            MSC only
-        vs0 : float; default=0.
+        vs0 : float; default=None (blank != 0.0)
             Factor for initial velocities of the enforced degrees-of-freedom
-            MSC only
         comment : str; default=''
             a comment for the card
 
@@ -9390,7 +9409,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
                     max_iter=10, conv='PW', eps_u=1.e-2, eps_p=1.e-3,
                     eps_w=1.e-6, max_div=2, max_qn=10, max_ls=2,
                     fstress=0.2, max_bisect=5, adjust=5, mstep=None,
-                    rb=0.6, max_r=32., utol=0.1, rtol_b=20.,
+                    rb=None, max_r=None, utol=0.1, rtol_b=20.,
                     min_iter=None, comment='') -> TSTEPNL:
         """Creates a TSTEPNL card"""
         tstepnl = TSTEPNL(sid, ndt, dt, no, method=method, kstep=kstep,
@@ -9403,8 +9422,8 @@ class AddCards(AddCoords, AddContact, AddBolts,
         return tstepnl
 
     def add_nlparm(self, nlparm_id, ninc=None, dt=0.0, kmethod='AUTO', kstep=5,
-                   max_iter=25, conv='PW', int_out='NO', eps_u=0.01,
-                   eps_p=0.01, eps_w=0.01, max_div=3, max_qn=None, max_ls=4,
+                   max_iter=25, conv='PW', int_out='NO', eps_u=None,
+                   eps_p=None, eps_w=None, max_div=3, max_qn=None, max_ls=4,
                    fstress=0.2, ls_tol=0.5, max_bisect=5, max_r=20., rtol_b=20.,
                    comment='') -> NLPARM:
         """Creates an NLPARM card"""
@@ -9477,7 +9496,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
     def add_rotorg(self, sid, nids, comment='') -> ROTORG:
         """Creates a ROTORG card"""
         rotor = ROTORG(sid, nids, comment=comment)
-        self._add_methods.add_rotor_object(rotor)
+        self._add_methods.add_rotorg_object(rotor)
         return rotor
 
     def add_rotord(self, sid, rstart, rstep, numstep,
@@ -9492,7 +9511,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
                        runit=runit, funit=funit, zstein=zstein, orbeps=orbeps,
                        roprt=roprt, sync=sync, etype=etype, eorder=eorder,
                        threshold=threshold, maxiter=maxiter, comment=comment)
-        self._add_methods.add_rotor_object(rotor)
+        self._add_methods.add_rotord_object(rotor)
         return rotor
 
     def add_bulk_lines(self, lines: list[str]) -> None:
@@ -9723,15 +9742,36 @@ class AddCards(AddCoords, AddContact, AddBolts,
         return dmiax
 
     def add_dmij(self, name: str, form: int,
-                 tin: int,
-                 nrows: int, ncols: int,
+                 tin: int, ncols: int,
                  GCj: np.ndarray, GCi: np.ndarray,
                  Real: np.ndarray, Complex=None,
                  tout: int=0,
                  polar: int=0,
                  comment: str='') -> DMIJ:
-        """Creates a DMIJ card"""
-        dmij = DMIJ(name, form, tin, nrows, ncols,
+        """
+        Creates a DMIJ card (j-set matrix: rows are (aero box id, comp))
+
+        Parameters
+        ----------
+        name : str
+            the name of the matrix (e.g., W2GJ, FA2J, or an AEDW/AEPRESS name)
+        form : int
+            1=square, 2/9=rectangular, 6=symmetric
+        tin : int
+            1/2=real single/double; 3/4=complex single/double
+        ncols : int | None
+            number of columns (used for form=9)
+        GCj / GCi : list[(int, int)]
+            the (column id, comp) / (row box id, comp) per term
+        Real / Complex : list[float]
+            the real / imaginary values per term
+
+        Notes
+        -----
+        The number of rows is always the js-set size, so (unlike DMI) there is
+        no nrows argument.
+        """
+        dmij = DMIJ(name, form, tin, ncols,
                     GCj, GCi,
                     Real, Complex=Complex,
                     tout=tout, polar=polar, comment=comment)
@@ -10017,6 +10057,38 @@ class AddCards(AddCoords, AddContact, AddBolts,
                         curid=curid, comment=comment)
         self._add_methods.add_rcross_object(rcross)
         return rcross
+
+    def add_rcrossc(self, sid: int, rtype1: str | None, id1: int, comp1: int,
+                    ply1: int | None, rtype2: str | None, id2: int, comp2: int,
+                    ply2: int | None, curid: int | None=None,
+                    comment: str='') -> RCROSSC:
+        """
+        Creates an RCROSSC card (composite ply cross-PSD / cross-correlation
+        output pair).
+
+        Parameters
+        ----------
+        sid : int
+            case control RCROSS id
+        rtype1 / rtype2 : str or None
+            DISP, VELO, ACCEL, OLOAD, SPCF, MPCF, STRESS, STRAIN, FORCE,
+            PRESS; None takes the other one
+        id1 / id2 : int
+            element, grid, or scalar point id
+        comp1 / comp2 : int
+            component/item code
+        ply1 / ply2 : int or None
+            ply number (None/0 = not a ply response; not both)
+        curid : int; default=None
+            optional curve id
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rcrossc = RCROSSC(sid, rtype1, id1, comp1, ply1, rtype2, id2, comp2, ply2,
+                          curid=curid, comment=comment)
+        self._add_methods.add_rcross_object(rcrossc)
+        return rcrossc
 
 #----------------------------------------------------------------------------------
     # parametric

@@ -1,9 +1,13 @@
 import os
 import unittest
+from io import StringIO
 
 import numpy as np
 
+from pyNastran.bdf.cards.test.test_bars import (
+    BAR_CD_FRAME_CASES, BAR_CD_FRAME_EXPECTED, bar_cd_frame_deck)
 from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.dev.bdf_vectorized3.cards.elements.bar import get_bar_vector
 from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
 
 from pyNastran.bdf.bdf import BDFCard # , CBAR, PBAR, PBARL, GRID, MAT1 # BDF,
@@ -15,6 +19,33 @@ from pyNastran.bdf.field_writer_8 import print_card_8
 
 class TestBars(unittest.TestCase):
     """test CBAR/PBAR/PBARL classes"""
+    def test_bar_cd_frame_vectors(self):
+        """
+        Tests the CBAR/CBEAM/CBUSH orientation vector (v) and CBAR/CBEAM
+        offsets (wa/wb) when GA/GB use rectangular, cylindrical, spherical
+        and nested (2 levels deep) CD frames, OFFT='GGG'/'BGG'/'GOO', and G0.
+
+        Expected values are NX Nastran 2412 verified
+        (see pyNastran.bdf.cards.test.test_bars.BAR_CD_FRAME_EXPECTED);
+        atol=1e-9 on the basic-frame vectors.
+        """
+        model = BDF(debug=None)
+        model.read_bdf(StringIO(bar_cd_frame_deck()), punch=True)
+        for elem in [model.cbar, model.cbeam, model.cbush]:
+            xyz1, xyz2 = elem.get_xyz()
+            if elem.type == 'CBUSH':
+                v, cd = get_bar_vector(elem, xyz1)
+                wa = wb = np.full(v.shape, np.nan)
+            else:
+                v, ihat, jhat, khat, wa, wb = elem.get_axes(xyz1, xyz2)
+            for eid, vi, wai, wbi in zip(elem.element_id, v, wa, wb):
+                v_expected, wa_expected, wb_expected = BAR_CD_FRAME_EXPECTED[eid]
+                msg = f'eid={eid} {BAR_CD_FRAME_CASES[eid]}'
+                assert np.allclose(vi, v_expected, atol=1e-9), f'{msg}\nv={vi}'
+                if wa_expected is not None:
+                    assert np.allclose(wai, wa_expected, atol=1e-9), f'{msg}\nwa={wai}'
+                    assert np.allclose(wbi, wb_expected, atol=1e-9), f'{msg}\nwb={wbi}'
+
     def test_pbar_1(self):
         """tests the PBAR BDF add"""
         pid = 1510998

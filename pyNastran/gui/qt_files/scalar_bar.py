@@ -361,11 +361,50 @@ class ScalarBar:
                                     nlabels=nlabels, ncolors=ncolors)
 
         self.update_labels(labels, min_value, max_value)
+        self.set_out_of_range_colors(
+            settings.above_range_color if settings.use_above_range_color else None,
+            settings.below_range_color if settings.use_below_range_color else None)
         self.min_value = min_value
         self.max_value = max_value
 
         self.set_visibility(is_shown)
         self.scalar_bar.Modified()
+
+    def set_out_of_range_colors(self,
+                                above_color: tuple[float, float, float] | None,
+                                below_color: tuple[float, float, float] | None) -> None:
+        """
+        Colors values above/below the legend range and adds legend swatches.
+
+        Parameters
+        ----------
+        above_color / below_color : (r, g, b) floats in [0, 1] or None
+            None turns that side off (values clamp to the end color)
+
+        Notes
+        -----
+        The lookup table is a vtkColorTransferFunction spanning
+        min_value..max_value, so ``SetUseAboveRangeColor`` colors anything
+        past max_value; VTK clamps to the end color otherwise.  The swatch is
+        only drawn when the lookup table also uses the range color.
+        """
+        color_function = self.color_function
+        scalar_bar = self.scalar_bar
+        sides = (
+            (above_color, color_function.SetUseAboveRangeColor, color_function.SetAboveRangeColor,
+             scalar_bar.SetDrawAboveRangeSwatch, scalar_bar.SetAboveRangeAnnotation, 'above'),
+            (below_color, color_function.SetUseBelowRangeColor, color_function.SetBelowRangeColor,
+             scalar_bar.SetDrawBelowRangeSwatch, scalar_bar.SetBelowRangeAnnotation, 'below'),
+        )
+        for color, set_use, set_color, set_swatch, set_annotation, label in sides:
+            is_used = color is not None
+            set_use(is_used)
+            set_swatch(is_used)
+            if is_used:
+                set_color(*[float(value) for value in color])
+                set_annotation(label)
+        color_function.Modified()
+        scalar_bar.Modified()
 
     def update_labels(self, labels: dict[int, str] | None,
                       min_value: float, max_value: float) -> None:

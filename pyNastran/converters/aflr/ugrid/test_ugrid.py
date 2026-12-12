@@ -13,6 +13,9 @@ from pyNastran.converters.aflr.ugrid.ugrid3d_to_tecplot import (
     ugrid_to_tecplot, ugrid3d_to_tecplot_filename, read_ugrid)
 from pyNastran.converters.format_converter import cmd_line_format_converter
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = pyNastran.__path__[0]
 UGRID_PATH = os.path.join(PKG_PATH, 'converters', 'aflr', 'ugrid', 'models')
 TECPLOT_PATH = os.path.join(PKG_PATH, 'converters', 'tecplot', 'models')
@@ -26,7 +29,7 @@ class TestUgrid(unittest.TestCase):
         """tests solid_bending.bdf"""
         nastran_filename1 = os.path.join(NASTRAN_PATH, 'solid_bending', 'solid_bending.bdf')
         ugrid_filename = os.path.join(NASTRAN_PATH, 'solid_bending', 'solid_bending.b8.ugrid')
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
 
         unused_ugrid_model = nastran_to_ugrid(
             nastran_filename1, ugrid_filename_out=ugrid_filename,
@@ -83,7 +86,7 @@ class TestUgrid(unittest.TestCase):
     def test_ugrid3d_gui_box(self):
         """simple UGRID3D box model"""
         ugrid_filename = os.path.join(UGRID_PATH, 'box.b8.ugrid')
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         tecplot_filename2 = os.path.join(UGRID_PATH, 'box.plt')
         tecplot_filename3 = os.path.join(UGRID_PATH, 'slice.plt')
 

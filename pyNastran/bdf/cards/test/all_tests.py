@@ -9,6 +9,7 @@ from pyNastran.bdf.cards.test.test_sets import *
 from pyNastran.bdf.cards.test.test_superelements import *
 from pyNastran.bdf.cards.test.test_deqatn import *
 from pyNastran.bdf.cards.test.test_dynamic import *
+from pyNastran.bdf.cards.test.test_dynamic_loads import *
 
 # standard elements
 from pyNastran.bdf.cards.test.test_bolt_nx import *
@@ -36,6 +37,7 @@ from pyNastran.bdf.cards.test.test_tables import *
 from pyNastran.bdf.cards.test.test_thermal import *
 from pyNastran.bdf.cards.test.test_axisymmetric import *
 from pyNastran.bdf.cards.test.test_base_card import *
+from pyNastran.bdf.cards.test.test_cards_utils import *
 
 if __name__ == "__main__":  # pragma: no cover
     import unittest

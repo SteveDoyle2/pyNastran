@@ -3,6 +3,11 @@ import os
 import unittest
 import numpy as np
 from cpylog import SimpleLogger
+
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 np.set_printoptions(suppress=True, precision=3)
 
 import pyNastran
@@ -19,7 +24,7 @@ from pyNastran.op2.op2 import read_op2 # OP2,
 bdf = BDF(debug=False)
 TEST_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(TEST_PATH, '..', 'models')
-log = SimpleLogger(level='warning')
+log = SimpleLogger(level=LOG_LEVEL)
 
 
 class TestLoads(unittest.TestCase):
@@ -258,7 +263,7 @@ class TestLoads(unittest.TestCase):
 
     def test_pload2(self):
         """tests a PLOAD4"""
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         sid = 1
         pressure = 2.
@@ -1010,7 +1015,7 @@ class TestLoads(unittest.TestCase):
         +-----+--+--+---S  -> x
         1     2  9  10  11
         """
-        log = SimpleLogger(level='debug')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log)
         model.add_grid(1, [0., 0., 0.])
         model.add_grid(2, [1., 0., 0.])
@@ -1294,7 +1299,7 @@ class TestLoads(unittest.TestCase):
 
     def test_sload(self):
         """tests SLOAD"""
-        log = SimpleLogger(level='warning')
+        log = SimpleLogger(level=LOG_LEVEL)
         model = BDF(log=log)
         model.add_spoint([11, 12])
         sid = 14

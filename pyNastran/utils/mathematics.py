@@ -27,8 +27,7 @@ Multi-segment beams are IntegratedLineProperty objects.
 from math import sqrt, ceil
 from typing import Any
 
-from numpy import (float32, float64, complex64, complex128,
-                   allclose)
+from numpy import allclose
 import numpy as np
 from numpy.linalg import norm  # type: ignore
 
@@ -350,14 +349,15 @@ def list_print(list_a,
             return 'None'
         if isinstance(a, str):
             return a
-        for i, j in ((float, float_fmt), (float32, float_fmt),
-                     (float64, float_fmt), (int, '%3i')):
+        # np.integer/np.floating cover np.int64, np.float32, etc.
+        # (np.int64 is not an int)
+        for i, j in (((float, np.floating), float_fmt), ((int, np.integer), '%3i')):
             if isinstance(a, i):
                 if abs(a) < tol:
                     return zero_fmt
                 return j % (0. if abs(a) < tol else a)
 
-        if isinstance(a, (complex, complex64, complex128)):
+        if isinstance(a, (complex, np.complexfloating)):
             return '%4s%4s' % ('0' if abs(a.real) < 1e-8 else '%.4g' % a.real,
                                '' if abs(a.imag) < 1e-8 else '%+.4gj' % a.imag)
         try:

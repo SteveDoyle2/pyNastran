@@ -714,7 +714,7 @@ def cmd_line_plot_optimization(argv=None, plot: bool=True, show: bool=True,
     data = docopt(msg, version=ver, argv=argv[1:])
     f06_filename = data['F06_FILENAME']
 
-    plot_sol_200(f06_filename, show=True)
+    plot_sol_200(f06_filename, show=show, log=log)
 
 
 def cmd_line(argv=None, plot: bool=True, show: bool=True,

@@ -55,6 +55,9 @@ BACKGROUND_COLOR = GREY_FLOAT
 BACKGROUND_COLOR2 = GREY_FLOAT
 
 HIGHLIGHT_COLOR = ORANGE_FLOAT
+# legend colors for values outside min/max (off by default)
+ABOVE_RANGE_COLOR = HOT_PINK_FLOAT
+BELOW_RANGE_COLOR = (0.3, 0.3, 0.3)  # dark grey; NaN is white
 HIGHLIGHT_OPACITY = 0.9
 HIGHLIGHT_POINT_SIZE = 12.0
 HIGHLIGHT_LINE_WIDTH = 5.0
@@ -160,7 +163,12 @@ NASTRAN_OPTIONAL_ARRAY_KEYS = [
     'nastran_real_modes_to_include',
     'nastran_complex_modes_to_include']
 
+# what Fluent's 'Pressure' column holds (the header doesn't say):
+#  - pressure: a dimensional (gauge) pressure in units_model_in[-1]
+#  - cp: a pressure coefficient (nondimensional; no unit conversion)
+FLUENT_PRESSURE_TYPES = ('pressure', 'cp')
 OTHER_STRING_KEYS = [
+    'fluent_pressure_type',
     'units_length', 'units_force', 'units_moment',
     'units_stress', 'units_pressure',
     'units_displacement',
@@ -183,6 +191,7 @@ class OtherSettings:
     def reset_settings(self) -> None:
         self.cart3d_fluent_include: tuple[int, ...] = ()
         self.cart3d_fluent_remove: tuple[int, ...] = ()
+        self.fluent_pressure_type = 'pressure'
         self.sref = 1.0
         self.cref = 1.0
         self.bref = 1.0
@@ -203,6 +212,7 @@ class OtherSettings:
         """from preferences"""
         self.cart3d_fluent_include = out_data['cart3d_fluent_include']
         self.cart3d_fluent_remove = out_data['cart3d_fluent_remove']
+        self.fluent_pressure_type = out_data['fluent_pressure_type']
 
         self.sref = out_data['sref']
         self.cref = out_data['cref']
@@ -244,6 +254,8 @@ class OtherSettings:
                 self, settings, setting_keys, [key],
                 default=default, save=False, auto_type=str)
             setattr(self, key, value)
+        if self.fluent_pressure_type not in FLUENT_PRESSURE_TYPES:
+            self.fluent_pressure_type = 'pressure'
 
         for key in OTHER_LIST_INT_KEYS:
             default = getattr(self, key)
@@ -632,6 +644,12 @@ class Settings:
         # string
         self.colormap = 'jet'  # 'viridis'
 
+        # colors for values outside the legend min/max
+        self.use_above_range_color = False
+        self.above_range_color = ABOVE_RANGE_COLOR  # rgb floats
+        self.use_below_range_color = False
+        self.below_range_color = BELOW_RANGE_COLOR  # rgb floats
+
         # format name -> is_enabled; only formats that differ from
         # the default (see formats.is_format_enabled_by_default) are stored,
         # so the DEV formats follow the DEV flag unless the user changes them
@@ -711,6 +729,10 @@ class Settings:
             'coord_text_scale': self.coord_text_scale,
             # str
             'colormap': self.colormap,
+            'use_above_range_color': self.use_above_range_color,
+            'above_range_color': self.above_range_color,
+            'use_below_range_color': self.use_below_range_color,
+            'below_range_color': self.below_range_color,
 
             'font_size': self.font_size,
             'annotation_size': self.annotation_size,  # int
@@ -922,6 +944,17 @@ class Settings:
         _set_setting(self, settings, setting_keys, ['colormap'], default=DEFAULT_COLORMAP, save=True)
         if self.colormap not in COLORMAPS:
             self.colormap = DEFAULT_COLORMAP
+        # legend colors for values outside min/max
+        _set_setting(self, settings, setting_keys, ['use_above_range_color'],
+                     default=False, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['above_range_color'],
+                     default=ABOVE_RANGE_COLOR, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['use_below_range_color'],
+                     default=False, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['below_range_color'],
+                     default=BELOW_RANGE_COLOR, save=True, auto_type=float)
+        self.above_range_color = force_color_ranged(self.above_range_color, ABOVE_RANGE_COLOR)
+        self.below_range_color = force_color_ranged(self.below_range_color, BELOW_RANGE_COLOR)
         # general gui sizing
         screen_shape = _set_setting(self, settings, setting_keys, ['screen_shape'],
                                     default=screen_shape_default, save=False, auto_type=int)
@@ -1125,7 +1158,7 @@ class Settings:
                 follower_actor.Modified()
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
             self.parent.log_command(f'self.settings.set_annotation_size({size})')
 
     def set_coord_scale(self, coord_scale: float, render: bool=True) -> None:
@@ -1164,14 +1197,14 @@ class Settings:
             #print(f'coord_scale coord_id={unused_coord_id} scale={scale} lw={linewidth}')
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def scale_coord(self, magnify: float, render: bool=True) -> None:
         """internal method for scaling the coordinate system size"""
         for unused_coord_id, axes in self.parent.axes.items():
             axes.SetScale(magnify)
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def update_coord_text_scale(self, coord_text_scale: Optional[float]=None,
                                 render: bool=True) -> None:
@@ -1182,7 +1215,7 @@ class Settings:
         update_axes_text_size(self.parent.axes, coord_text_scale,
                               width=1.0, height=0.25)
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def set_annotation_color(self, color: ColorFloat,
                              render: bool=True) -> None:
@@ -1225,7 +1258,7 @@ class Settings:
                 prop.SetColor(*color)
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
         self.parent.log_command('self.settings.set_annotation_color(%s, %s, %s)' % color)
 
     #---------------------------------------------------------------------------
@@ -1277,6 +1310,47 @@ class Settings:
             self.parent.vtk_interactor.Render()
         if not quiet:
             self.parent.log_command('self.settings.set_background_color2(%s, %s, %s)' % color)
+
+    def set_out_of_range_colors(self,
+                                use_above_range_color: bool,
+                                above_range_color: ColorFloat,
+                                use_below_range_color: bool,
+                                below_range_color: ColorFloat,
+                                render: bool=True,
+                                quiet: bool=False) -> None:
+        """
+        Sets the legend colors for values above max/below min.
+
+        Parameters
+        ----------
+        use_above_range_color / use_below_range_color : bool
+            False clamps that side to the end color of the colormap
+        above_range_color / below_range_color : (r, g, b) floats in [0, 1]
+            the color (kept even when the side is off)
+        render : bool; default=True
+            rerender
+        quiet : bool; default=False
+            don't log the command
+        """
+        above_range_color = tuple(float(value) for value in above_range_color)
+        below_range_color = tuple(float(value) for value in below_range_color)
+        for name, color in (('above_range_color', above_range_color),
+                            ('below_range_color', below_range_color)):
+            if len(color) != 3 or min(color) < 0. or max(color) > 1.:
+                raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+        self.use_above_range_color = bool(use_above_range_color)
+        self.above_range_color = above_range_color
+        self.use_below_range_color = bool(use_below_range_color)
+        self.below_range_color = below_range_color
+        self.parent.scalar_bar.set_out_of_range_colors(
+            above_range_color if self.use_above_range_color else None,
+            below_range_color if self.use_below_range_color else None)
+        if render:
+            self.parent.vtk_interactor.Render()
+        if not quiet:
+            self.parent.log_command(
+                f'self.settings.set_out_of_range_colors({self.use_above_range_color}, '
+                f'{above_range_color}, {self.use_below_range_color}, {below_range_color})')
 
     def set_highlight_color(self, color: ColorFloat, render: bool=True) -> None:
         """

@@ -104,14 +104,15 @@ PLATE_STRESS_STRAIN_KEYS = [
 COMP_PLATE_STRESS_STRAIN_KEYS = BASE_STRESS_STRAIN
 
 
-def cmd_line_flutter_combine(argv=None, quiet: bool=False, log=None):
+def cmd_line_envelope(argv=None, quiet: bool=False, log=None) -> None:
+    """the interface to ``op2 envelope`` on the command line"""
     import sys
     if argv is None:
         argv = sys.argv
 
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('modal_combine', help='')
+    parser.add_argument('envelope', help='')
     parser.add_argument('bdf_filename', help='input bdf')
     parser.add_argument('op2_filename', help='input op2')
 

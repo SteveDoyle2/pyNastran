@@ -50,7 +50,7 @@ dict_cards = [
     'nxstrats',
     'phbdys', 'points',
     'radcavs', 'radmtx',
-    'rotors',
+    'rotors', 'rotorgs',
     'spcoffs', 'spoints', 'suport1',
     'tables_d', 'tables_m', 'tables_sdamping', 'random_tables',
     'tempds', 'tics',

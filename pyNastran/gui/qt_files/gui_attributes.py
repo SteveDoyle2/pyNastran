@@ -41,6 +41,7 @@ from pyNastran.gui.utils.qt.pydialog import make_font
 from pyNastran.gui.menus.legend.legend_object import LegendObject
 from pyNastran.gui.menus.highlight.highlight_object import HighlightObject, MarkObject
 from pyNastran.gui.menus.preferences.preferences_object import PreferencesObject
+from pyNastran.gui.menus.cfd_regions.cfd_regions_object import CfdRegionsObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
 if IS_MATPLOTLIB:
@@ -144,6 +145,7 @@ class GuiAttributes:
         self.highlight_obj = HighlightObject(self)
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
+        self.cfd_regions_obj = CfdRegionsObject(self)
         if IS_CUTTING_PLANE:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
@@ -1269,6 +1271,7 @@ class GuiAttributes:
         self.highlight_obj.set_font_size(font_size)
         self.mark_obj.set_font_size(font_size)
         self.clipping_obj.set_font_size(font_size)
+        self.cfd_regions_obj.set_font_size(font_size)
         if self._modify_groups_window_shown:
             self._modify_groups_window.set_font_size(font_size)
         self.preferences_obj.set_font_size(font_size)

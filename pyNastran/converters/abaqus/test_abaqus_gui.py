@@ -8,6 +8,9 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.converters.abaqus.abaqus_io import AbaqusIO
 #from pyNastran.converters.abaqus.abaqus import read_abaqus
 from pyNastran.converters.abaqus.test_unit_abaqus import make_model
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, 'converters', 'abaqus', 'models')
 
@@ -25,7 +28,7 @@ class TestAbaqusGui(unittest.TestCase):
         abaqus_filename = os.path.join(MODEL_PATH, 'abaqus.inp')
         with open(abaqus_filename, 'w') as abaqus_file:
             abaqus_file.write('\n'.join(lines))
-        log = get_logger(level='error', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
 
         test = AbaqusGui()
         test.log = log
@@ -36,7 +39,7 @@ class TestAbaqusGui(unittest.TestCase):
     def test_abaqus_gui_2(self):
         """two hex blocks with duplicate node ids"""
         abaqus_filename = os.path.join(MODEL_PATH, 'single_block.inp')
-        log = get_logger(level='error', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
 
         test = AbaqusGui()
         test.log = log
@@ -46,7 +49,7 @@ class TestAbaqusGui(unittest.TestCase):
     def test_abaqus_gui_xform(self):
         """test_xform.inp"""
         abaqus_filename = os.path.join(MODEL_PATH, 'test_xform.inp')
-        log = get_logger(level='error', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
 
         test = AbaqusGui()
         test.log = log

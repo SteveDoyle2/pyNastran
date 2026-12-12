@@ -166,7 +166,7 @@ dynamic_loads = {
     'DPHASE',  ## dphases
     'TF',  ## transfer_functions
     'TIC', ## initial conditions - sid (set ID)
-    'RCROSS',  ## rcrosses
+    'RCROSS', 'RCROSSC',  ## rcrosses
     'MFLUID',  ## mfluids
     'ELIST',  ## elists
 }
@@ -352,6 +352,7 @@ cards_to_read = [
     'BCTADD',  ## bctadds
     'BCTSET',  ## bctsets
     'BSURF',  ## bsurf
+    'BCPROP',  ## bcprop
     'BSURFS',  ## bsurfs
     'BCONP', ## bconp
     'BLSEG', ## blseg

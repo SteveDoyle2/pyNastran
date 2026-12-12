@@ -1,11 +1,41 @@
 """
 Defines methods for the op2 & hdf5 writer
 """
+import sys
 from struct import Struct, pack
-from typing import BinaryIO, TextIO
+from typing import Any, BinaryIO, TextIO
 
 import numpy as np
 #from pyNastran.utils.numpy_utils import integer_float_types
+
+
+class TrashWriter:
+    """A do-nothing file: the OP2 writer's ASCII debug stream when it is not wanted."""
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def write(self, data):
+        pass
+
+    def close(self):
+        pass
+
+
+def write_caller(fascii: TextIO, obj: Any, method: str) -> None:
+    """
+    Writes ``<class>.<method>: <caller of method>`` to the ASCII debug stream.
+
+    Notes
+    -----
+    Skipped for a TrashWriter (the usual case): the stream is only for
+    debugging, and this runs per table per time step. ``sys._getframe`` is
+    used instead of ``inspect.getouterframes``, which reads source files
+    (~30 ms per call; 12 minutes for a 3001-step transient OP2).
+    """
+    if isinstance(fascii, TrashWriter):
+        return
+    caller_name = sys._getframe(2).f_code.co_name
+    fascii.write(f'{obj.__class__.__name__}.{method}: {caller_name}\n')
 
 
 def set_table3_field(str_fields, ifield: int, value):

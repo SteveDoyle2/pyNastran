@@ -10,6 +10,7 @@ if IS_MATPLOTLIB:
     from pyNastran.utils.plot.utils import ax2d_to_maximax_minimin
 
 
+@unittest.skipUnless(IS_MATPLOTLIB, 'matplotlib is not installed')
 class TestPlot(unittest.TestCase):
     def test_plot_time(self):
         fig = plt.figure()

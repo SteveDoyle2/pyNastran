@@ -79,7 +79,7 @@ ftp://161.24.15.247/Nastran2011/seminar/SEC04-DMAP_MODULES.pdf
 Datablock	Type	Description
 EFMFSMS	Matrix	6 x 1 Total Effective mass matrix
 EFMASSS	Matrix	6 x 6 Effective mass matrix
-RBMASS	Matrix	6 x 6 Rigid body mass matrix
+RBMASSS	Matrix	6 x 6 Rigid body mass matrix
 EFMFACS	Matrix	6 X N Modal effective mass fraction matrix
 MPFACS	Matrix	6 x N Modal participation factor matrix
 MEFMASS	Matrix	6 x N Modal effective mass matrix
@@ -366,7 +366,8 @@ SATK_STR_PARAMS1 = {
 STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'PRTMAXIM',
     b'POSTEXT', b'PRTMAXIM', b'AUTOSPC', b'OGEOM', b'PRGPST',
-    b'RESVEC', b'RESVINER', b'RVMASS', b'ALTRED', b'OGPS', b'OIBULK', b'OMACHPR',
+    b'RESVEC', b'RESVINER', b'RVMASS', b'RVMTV', b'ALTRED', b'OGPS', b'OIBULK',
+    b'OMACHPR',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',
@@ -374,7 +375,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'PRTRESLT', b'SRCOMPS', b'CHECKOUT', b'SEMAP', b'AESMETH', b'RESVALT',
     b'ROTSYNC', b'SYNCDAMP', b'PRGPOST', b'WMODAL', b'SDAMPUP',
     b'COLPHEXA', b'CHKOUT', b'CTYPE', b'DBNAME', b'VUHEXA', b'VUPENTA', b'VUTETRA',
-    b'MESH', b'OPTION', b'PRINT', b'SENAME', b'MECHFIX', b'RMXTRAN', b'FLEXINV',
+    b'MESH', b'OPTION', b'PRINT', b'SENAME', b'MECHFIX', b'MECHPRT', b'RMXTRAN', b'FLEXINV',
     b'ADSTAT', b'ACOUT', b'ACSYM', b'ACTYPE', b'ADBX', b'AUTOSEEL',
     b'RDSPARSE',
     b'SPARSEDR',
@@ -450,7 +451,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
     @property
     def rigid_body_mass_matrix(self):
         """6x6 matrix"""
-        return self.matrices['RBMASS']
+        return self.matrices['RBMASSS']
 
     @property
     def modal_effective_mass_fraction(self):
@@ -750,6 +751,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'RADCONS': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Constraint Mode'], # Displacement Constraint Mode (OUG)
             b'RADEFFM': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Effective Inertia Mode'], # Displacement Effective Inertia Mode (OUG)
             b'RADEATC': [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Displacement Equivalent Inertia Attachment mode'], # Displacement Equivalent Inertia Attachment mode (OUG)
+            # TODO: RADNATC (U3 USET + PARAM,RSATT,YES + PARAM,RSOPT,1 in NX 2412 SOL 103) is
+            #       skipped; it needs a RADNATC storage class like RADEATC
+            b'RADNATC': [self._table_passer, self._table_passer, 'Displacement Nodal Attachment Mode'],
 
             # broken - isat_launch_100hz.op2 - wrong numwide
             # ply strains (per NX DMAP: Q = ply strains)

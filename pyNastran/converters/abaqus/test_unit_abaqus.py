@@ -11,6 +11,9 @@ from pyNastran.converters.abaqus.abaqus_to_nastran import abaqus_to_nastran_file
 from pyNastran.converters.abaqus.nastran_to_abaqus import nastran_to_abaqus_filename
 from pyNastran.converters.format_converter import cmd_line_format_converter
 
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
+
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / 'converters' / 'abaqus' / 'models'
 NASTRAN_MODEL_PATH = PKG_PATH / '..' / 'models'
@@ -19,7 +22,7 @@ NASTRAN_MODEL_PATH = PKG_PATH / '..' / 'models'
 class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_1(self):
         """plate conversion"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #log = get_logger(level='debug', encoding='utf-8')
         nastran_filename = os.path.join(NASTRAN_MODEL_PATH, 'plate', 'plate.bdf')
         abaqus_inp_filename = os.path.join(MODEL_PATH, 'plate_out.inp')
@@ -31,7 +34,7 @@ class TestAbaqus(unittest.TestCase):
 
     def test_abaqus_to_nastran_2(self):
         """plate conversion"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #nastran_filename = os.path.join(MODEL_PATH, 'plate.inp')
         abaqus_inp_filename = MODEL_PATH / 'in.inp'
         #nastran_to_abaqus_filename(nastran_filename, abaqus_inp_filename)
@@ -42,7 +45,7 @@ class TestAbaqus(unittest.TestCase):
 
     def test_abaqus_to_nastran_3(self):
         """ctetra4 conversion"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #nastran_filename = os.path.join(MODEL_PATH, 'plate.inp')
         abaqus_inp_filename = os.path.join(MODEL_PATH, 'test_bracket.inp')
         #nastran_to_abaqus_filename(nastran_filename, abaqus_inp_filename)
@@ -53,7 +56,7 @@ class TestAbaqus(unittest.TestCase):
 
     def test_abaqus_to_nastran_4(self):
         """ctetra4 conversion"""
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #nastran_filename = os.path.join(MODEL_PATH, 'plate.inp')
         abaqus_inp_filename = os.path.join(MODEL_PATH, 'test_bracket_separate.inp')
         #nastran_to_abaqus_filename(nastran_filename, abaqus_inp_filename)
@@ -65,7 +68,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_1(self):
         """simple test"""
         lines = make_model()
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = read_abaqus(lines, log=log, debug=False)
         str(model)
         abaqus_inp_filename = os.path.join(MODEL_PATH, 'spike.inp')
@@ -83,7 +86,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_2(self):
         """two hex blocks with duplicate node ids"""
         abaqus_filename = os.path.join(MODEL_PATH, 'single_block.inp')
-        log = get_logger(level='error', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
 
         model = read_abaqus(abaqus_filename, log=log, debug=False)
         str(model)
@@ -91,7 +94,7 @@ class TestAbaqus(unittest.TestCase):
         os.remove('spike.inp')
 
     def test_abaqus_3(self):  # pragma: no cover
-        log = get_logger(level='debug', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         lines = [
             '*part, name=test\n'
             '*NODE, NSET=NALL\n'
@@ -138,7 +141,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_5(self):
         """convert to nastran small field"""
         abaqus_filename = os.path.join(MODEL_PATH, 'solid2.inp')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'solid2.bdf')
 
         argv = ['format_converter', 'abaqus', abaqus_filename,
@@ -149,7 +152,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_6(self):
         """convert to nastran small field"""
         abaqus_filename = os.path.join(MODEL_PATH, 'test_xform.inp')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         bdf_filename = os.path.join(MODEL_PATH, 'test_xform.bdf')
 
         argv = ['format_converter', 'abaqus', abaqus_filename,
@@ -160,7 +163,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_pload4_chexa8(self):
         abaqus_filename = os.path.join(MODEL_PATH, 'pload4_chexa8.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'pload4_chexa8.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['format_converter', 'abaqus', abaqus_filename,
                 'nastran', bdf_filename, '--encoding', 'utf-8-sig']
         cmd_line_format_converter(argv=argv, quiet=True, log=log)
@@ -169,7 +172,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_force_cquad4(self):
         abaqus_filename = os.path.join(MODEL_PATH, 'force_cquad4.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'force_cquad4.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['format_converter', 'abaqus', abaqus_filename,
                 'nastran', bdf_filename, '--encoding', 'utf-8-sig']
         cmd_line_format_converter(argv=argv, quiet=True, log=log)
@@ -178,7 +181,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_grav_chexa8(self):
         abaqus_filename = os.path.join(MODEL_PATH, 'grav_chexa8.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'grav_chexa8.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['format_converter', 'abaqus', abaqus_filename,
                 'nastran', bdf_filename, '--encoding', 'utf-8-sig']
         cmd_line_format_converter(argv=argv, quiet=True, log=log)
@@ -187,7 +190,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_pload4_chexa20(self):
         abaqus_filename = os.path.join(MODEL_PATH, 'pload4_chexa20.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'pload4_chexa20.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['format_converter', 'abaqus', abaqus_filename,
                 'nastran', bdf_filename, '--encoding', 'utf-8-sig']
         cmd_line_format_converter(argv=argv, quiet=True, log=log)
@@ -196,7 +199,7 @@ class TestAbaqus(unittest.TestCase):
     def test_abaqus_to_nastran_force_chexa8(self):
         abaqus_filename = os.path.join(MODEL_PATH, 'force_chexa8.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'force_chexa8.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         #argv = ['format_converter', 'abaqus', abaqus_filename,
                 #'nastran', bdf_filename, '--encoding', 'utf-8-sig']
         #cmd_line_format_converter(argv=argv, quiet=True, log=log)
@@ -211,7 +214,7 @@ class TestAbaqus(unittest.TestCase):
         """
         abaqus_filename = os.path.join(MODEL_PATH, 'b31h.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'b31h.bdf')
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['abaqus_to_nastran', abaqus_filename, bdf_filename, '--encoding', 'utf-8-sig']
         cmd_abaqus_to_nastran(argv, log=log, quiet=True)
         #os.remove(bdf_filename)
@@ -223,7 +226,7 @@ class TestAbaqus(unittest.TestCase):
         """
         abaqus_filename = os.path.join(MODEL_PATH, 'beam_frequency_attached.inp')
         bdf_filename = os.path.join(MODEL_PATH, 'beam_frequency_attached.bdf')
-        log = get_logger(level='debug', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         argv = ['abaqus_to_nastran', abaqus_filename, bdf_filename, '--encoding', 'utf-8-sig']
         cmd_abaqus_to_nastran(argv, log=log, quiet=True)
 
@@ -259,7 +262,7 @@ class TestAbaqus(unittest.TestCase):
           #'1,3,4,2.0',
           #'*end step',
         ]
-        log = get_logger(level='warning', encoding='utf-8')
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
         model = read_abaqus(lines, log=log, debug=False)
         str(model)
         abaqus_inp_filename = os.path.join(MODEL_PATH, 'composite.inp')

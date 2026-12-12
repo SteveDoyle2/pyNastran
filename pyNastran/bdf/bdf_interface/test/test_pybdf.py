@@ -13,6 +13,10 @@ from pyNastran.bdf.bdf_interface.pybdf import (
     MissingDeckSections,
     lines_to_decks2,
 )
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 
 class TestPyBDF(unittest.TestCase):
@@ -91,7 +95,7 @@ class TestPyBDF(unittest.TestCase):
              [0, 4],
              [0, 5],
              ])
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         out = _lines_to_decks(lines, ilines, punch, log,
                               keep_enddata=False, consider_superelements=False)
         (system_lines, executive_control_lines, case_control_lines,
@@ -348,7 +352,7 @@ class TestPyBDF(unittest.TestCase):
         bdf_filename.write('\n'.join(main_lines))
         bdf_filename.seek(0)
 
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         iline = None
         punch = None
         decks = lines_to_decks2(main_lines, iline, punch, log)
@@ -393,7 +397,7 @@ class TestPyBDF(unittest.TestCase):
             'GRID,1',
             'ENDDATA',
         ]
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         iline = None
         punch = None
         decks = lines_to_decks2(main_lines, iline, punch, log)
@@ -409,7 +413,7 @@ class TestPyBDF(unittest.TestCase):
         assert len(additional_deck_lines[('MASSID', 2, 'CAT DOG')]) == 3
 
     def test_line_to_decks_super_1(self):
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         read_includes = True
         dumplines = False
         encoding = None
@@ -506,7 +510,7 @@ class TestPyBDF(unittest.TestCase):
             'GRID,1',        # SUPER=0
             'ENDDATA',       # SUPER=0
         ]
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         iline = None
         punch = None
         decks = lines_to_decks2(main_lines, iline, punch, log)
@@ -536,7 +540,7 @@ class TestPyBDF(unittest.TestCase):
             'GRID,1',        # SUPER=0
             'ENDDATA',       # SUPER=0
         ]
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         iline = None
         punch = None
         with self.assertRaises(AssertionError):
@@ -568,7 +572,7 @@ class TestPyBDF(unittest.TestCase):
             'GRID,1',        # SUPER=0
             'ENDDATA',       # SUPER=0
         ]
-        log = get_logger(log=None, level='debug', encoding='utf-8')
+        log = get_logger(log=None, level=LOG_LEVEL, encoding='utf-8')
         iline = None
         punch = None
         with self.assertRaises(AssertionError):

@@ -5,6 +5,7 @@ import numpy as np
 
 import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf, CrossReferenceError
+from pyNastran.bdf.cards.dynamic import TIC, remove_close_frequencies
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.remove_unused import remove_unused
 
@@ -195,13 +196,13 @@ class TestDynamic(unittest.TestCase):
         sid = 3
         excite_id = 30
         tload2 = model.add_tload2(sid, excite_id, delay=0, Type='LOAD',
-                                  T1=0., T2=None, frequency=0., phase=0.,
+                                  T1=0., T2=1., frequency=0., phase=0.,
                                   c=0., b=0., us0=0., vs0=0., comment='tload2')
         tload2 = model.add_tload2(sid, excite_id, delay=1., Type='D',
-                                  T1=0., T2=None, frequency=0., phase=0.,
+                                  T1=0., T2=1., frequency=0., phase=0.,
                                   c=0., b=0., us0=0., vs0=0., comment='')
         tload2 = model.add_tload2(sid, excite_id, delay=2, Type='V',
-                                  T1=0., T2=None, frequency=0., phase=0.,
+                                  T1=0., T2=1., frequency=0., phase=0.,
                                   c=0., b=0., us0=0., vs0=0., comment='')
         tload2 = model.add_tload2(sid, excite_id, delay=0, Type='A',
                                   T1=0., T2=1., frequency=0., phase=0.,
@@ -316,7 +317,7 @@ class TestDynamic(unittest.TestCase):
         model.add_grid(nid, [0., 0., 0.])
 
         delay_id = 2
-        nodes = 100
+        nodes = nid  # DELAY nodes are cross-referenced
         components = 2
         delays = 1.5
         delay = model.add_delay(delay_id, nodes, components, delays)
@@ -418,7 +419,7 @@ class TestDynamic(unittest.TestCase):
         model.add_darea(excite_id, nid, c, scale, comment='darea')
 
         delay_id = 2
-        nodes = 100
+        nodes = nid  # DELAY nodes are cross-referenced
         components = 2
         delays = 1.5
         delay = model.add_delay(delay_id, nodes, components, delays)
@@ -512,7 +513,8 @@ class TestDynamic(unittest.TestCase):
         nodes = 4
         components = 6
         phase_leads = 2.0
-        delay = model.add_dphase(sid, nodes, components, phase_leads)
+        # the ACSRCE references dphase=4
+        delay = model.add_dphase(dphase, nodes, components, phase_leads)
 
         tid = power
         x1 = 1.
@@ -677,7 +679,9 @@ class TestDynamic(unittest.TestCase):
         assert np.allclose(loads, loads_expected)
 
         loads = tload1b.get_load_at_time(time, scale=1.)
-        loads_expected = np.hstack([0., y[:-1]])
+        # NX evaluates F(t - tau) for t < tau too (TABLED2 EXTRAP=0 -> linear
+        # extrapolation: F(-0.1) = -F(0.1)); it is not zeroed
+        loads_expected = np.hstack([-y[1], y[:-1]])
         assert np.allclose(loads, loads_expected)
 
         save_load_deck(model, run_renumber=False)
@@ -721,17 +725,18 @@ class TestDynamic(unittest.TestCase):
             tload_id, excite_id, delay=0, Type='LOAD', T1=0.15, T2=0.5,
             frequency=2., phase=0., c=0., b=0., us0=0., vs0=0., comment='')
         loads = tload2.get_load_at_time(time, scale=1.)
-        val = -0.8090169943749472
-        val2 = 0.30901699437494723
-        assert np.allclose(loads, [0., 0., val, val, val2, 1., 0., 0., 0., 0., 0.])
+        # NX uses the shifted time t~ = t - T1 - tau
+        tt = time - 0.15
+        is_active = (0.15 <= time) & (time <= 0.5)
+        assert np.allclose(loads, np.where(is_active, np.cos(2 * np.pi * 2. * tt), 0.))
 
         tload_id = 16
         tload2 = model.add_tload2(
             tload_id, excite_id, delay=0, Type='LOAD', T1=0.15, T2=0.5,
             frequency=10., phase=45., c=0., b=0., us0=0., vs0=0., comment='')
         loads = tload2.get_load_at_time(time, scale=1.)
-        val = 0.5 ** 0.5 # sqrt(1/2)
-        assert np.allclose(loads, [0., 0., val, val, val, val, 0., 0., 0., 0., 0.])
+        expected = np.cos(2 * np.pi * 10. * tt + np.radians(45.))
+        assert np.allclose(loads, np.where(is_active, expected, 0.))
 
         tload_id = 17
         tload2 = model.add_tload2(
@@ -739,18 +744,18 @@ class TestDynamic(unittest.TestCase):
             frequency=10., phase=45., c=3., b=5., us0=0., vs0=0., comment='')
         loads = tload2.get_load_at_time(time, scale=1.)
         #print(loads)
-        loads_expected = np.array([0.0, 0.0, 0.0004122984191627603, 0.004226260954591647, 0.02404021442968808, 0.09903227290017788, 0.0, 0.0, 0.0, 0.0, 0.0], dtype='float64')
-        assert np.allclose(loads, loads_expected)
+        expected = tt ** 5 * np.exp(3. * tt) * np.cos(2 * np.pi * 10. * tt + np.radians(45.))
+        assert np.allclose(loads, np.where(is_active, expected, 0.))
 
         #------------------------------------------------
-        # phase int
-        # delay int
+        # delay int (DELAY id with a single value for all DOFs)
+        # P is a real phase angle on NX (never a DPHASE id)
         tload_id = 26
         delay_id = 15
         dphase_id = 45
         tload2 = model.add_tload2(
             tload_id, excite_id, delay=delay_id, Type='LOAD', T1=0.15, T2=0.5,
-            frequency=10., phase=dphase_id, c=0., b=0., us0=0., vs0=0., comment='')
+            frequency=10., phase=45., c=0., b=0., us0=0., vs0=0., comment='')
 
         delay = 0.15
         phase = 45.
@@ -783,9 +788,10 @@ class TestDynamic(unittest.TestCase):
 
         model.cross_reference()
         loads = tload2.get_load_at_time(time, scale=1.)
-        val = 0.5 ** 0.5 # sqrt(1/2)
-        with self.assertRaises(AssertionError):
-            assert np.allclose(loads, [0., 0., val, val, val, val, 0., 0., 0., 0., 0.])
+        tt = time - 0.15 - delay  # t~ = t - T1 - tau
+        is_active = (0.15 + delay <= time) & (time <= 0.5 + delay)
+        expected = np.cos(2 * np.pi * 10. * tt + np.radians(45.))
+        assert np.allclose(loads, np.where(is_active, expected, 0.))
 
         model.cross_reference()
         #save_load_deck(model)
@@ -817,8 +823,8 @@ class TestDynamic(unittest.TestCase):
             model.pop_xref_errors()
         model.uncross_reference()
         model.reset_errors()
-        with self.assertRaises(KeyError):
-            model.safe_cross_reference()
+        # safe xref logs the bad reference instead of raising
+        model.safe_cross_reference()
         model.reset_errors()
 
         model.add_grid(2, [0., 0., 0.])
@@ -857,8 +863,8 @@ class TestDynamic(unittest.TestCase):
             model.pop_xref_errors()
         model.uncross_reference()
         model.reset_errors()
-        with self.assertRaises(KeyError):
-            model.safe_cross_reference()
+        # safe xref logs the bad reference instead of raising
+        model.safe_cross_reference()
         model.reset_errors()
 
         model.add_grid(2, [0., 0., 0.])
@@ -1118,6 +1124,62 @@ TABLED1, 29, LINEAR, LINEAR
         remove_unused(model2)
         self.assertEqual(sorted(model2.nodes), [50, 51, 52, 101])
 
+    def test_rcrossc(self) -> None:
+        """
+        Tests the RCROSSC card (composite ply pairs).
+
+        Tests:
+         - parsing the two NX QRG examples (RTYPE2-PLY2 in fields 3-6 and CURID in
+           field 9 of the continuation)
+         - the written card puts them there (accepted by NX 2412)
+         - add_rcrossc; RCROSSC shares model.rcrosses with RCROSS (same SID)
+         - validate rejects PLY1 = PLY2 = blank and a negative ply
+         - write (8/16) and write/read round trip (save_load_deck)
+         - remove_unused keeps the DISP/PRESS grids, not the STRESS ids
+        Tolerances: exact (ids/strings)
+        """
+        model = BDF(debug=None)
+        for nid in [50, 101, 150, 999]:
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_card(['RCROSSC', 20, 'DISP', 50, 2, None, None, None, None,
+                        None, 'STRESS', 150, 8, 2, None, None, 4],
+                       'RCROSSC', comment='rcrossc')
+        model.add_card(['RCROSSC', 200, 'PRESS', 101, 1, None, None, None, None,
+                        None, 'STRESS', 150, 8, 2, None, None, 4],
+                       'RCROSSC')
+        model.add_rcross(20, 'DISP', 50, 2, None, 50, 3)
+        rcrossc = model.add_rcrossc(20, 'STRESS', 150, 3, 1, None, 150, 4, 3, curid=0)
+        self.assertIsNone(rcrossc.curid)
+        self.assertEqual([card.type for card in model.rcrosses[20]],
+                         ['RCROSSC', 'RCROSS', 'RCROSSC'])
+        card = model.rcrosses[20][0]
+        self.assertEqual((card.ply1, card.rtype2, card.ply2, card.curid),
+                         (None, 'STRESS', 2, 4))
+        self.assertEqual(rcrossc.response_types_ids(), [('STRESS', 150), ('STRESS', 150)])
+
+        model.validate()
+        lines = model.rcrosses[20][0].write_card(size=8).rstrip().split('\n')
+        self.assertEqual(lines[-2].split(), ['RCROSSC', '20', 'DISP', '50', '2'])
+        self.assertEqual(lines[-1][16:48].split(), ['STRESS', '150', '8', '2'])
+        self.assertEqual(lines[-1][64:72].strip(), '4')
+        for cards in model.rcrosses.values():
+            for card in cards:
+                card.write_card(size=8)
+                card.write_card(size=16)
+        for ply1, ply2 in ((None, 0), (1, -1)):
+            bad = card.__class__(1, 'STRESS', 1, 3, ply1, 'STRESS', 2, 3, ply2)
+            with self.assertRaises(AssertionError):
+                bad.validate()
+
+        model2 = save_load_deck(model, run_remove_unused=False)
+        self.assertEqual([card.type for card in model2.rcrosses[20]],
+                         ['RCROSSC', 'RCROSS', 'RCROSSC'])
+        card2 = model2.rcrosses[20][2]
+        self.assertEqual((card2.ply1, card2.rtype2, card2.comp2, card2.ply2),
+                         (1, None, 4, 3))
+        remove_unused(model2)
+        self.assertEqual(sorted(model2.nodes), [50, 101])
+
     def test_elist(self) -> None:
         """
         Tests the ELIST card.
@@ -1275,6 +1337,190 @@ TABLED1, 29, LINEAR, LINEAR
         self.assertEqual(sorted(model2.elists), [3, 4, 5])
 
 
+    def test_freq4_freq5_regression(self) -> None:
+        """
+        Tests FREQ4/FREQ5 parsing and excitation frequencies (NX QRG)
+
+        Tests:
+         - FREQ5: F1 isn't overwritten by F2; blank F1/F2 -> 0.0/1e20
+         - FREQ4: excitation frequencies (not modes) are filtered to
+           [F1, F2]; even NFM -> NFM+1; no frequencies -> empty array
+        Tolerances: np.allclose defaults
+        """
+        model = BDF(debug=None)
+        freq5 = model.add_card(['FREQ5', 6, 20.0, 200.0, 1.0, 0.6, 0.8], 'FREQ5')
+        freq5 = model.frequencies[6][0]
+        assert (freq5.f1, freq5.f2) == (20.0, 200.0), (freq5.f1, freq5.f2)
+        assert np.allclose(freq5.get_frequencies(np.array([10., 50., 300.])),
+                           [30., 40., 50., 180.])
+        model.add_card(['FREQ5', 7, None, None, 1.0], 'FREQ5')
+        freq5b = model.frequencies[7][0]
+        assert (freq5b.f1, freq5b.f2) == (0.0, 1e20), (freq5b.f1, freq5b.f2)
+
+        model.add_card(['FREQ4', 8, 20.0, 200.0, 0.30, 4], 'FREQ4')
+        freq4 = model.frequencies[8][0]
+        freqs = freq4.get_frequencies(np.array([100.]))
+        assert np.allclose(freqs, [70., 85., 100., 115., 130.]), freqs  # NFM=4 -> 5
+
+        # mode at 18 is outside [20, 200], but 1.3*18=23.4 is inside;
+        # mode at 195 is inside, but 1.3*195=253.5 is outside
+        freqs = freq4.get_frequencies(np.array([18., 195.]))
+        assert np.allclose(freqs, [20.7, 23.4, 136.5, 165.75, 195.]), freqs
+        freqs = freq4.get_frequencies(np.array([5.]))
+        assert len(freqs) == 0, freqs
+        save_load_deck(model, run_convert=False, run_op2_writer=False)
+
+    def test_delay_dphase_tic_regression(self) -> None:
+        """
+        Tests DELAY/DPHASE/TIC merging & cross-referencing
+
+        Tests:
+         - DELAY/DPHASE with 3+ pairs in one SID write all pairs after xref
+         - DELAY is cross-referenced (model.Nodes)
+         - DPHASE blank component -> 0 (SPOINT/EPOINT)
+         - TIC component=-1 (IC(MODAL); G is a mode number) isn't xref'd
+        """
+        model = BDF(debug=None)
+        for nid in (21, 8, 30):
+            model.add_grid(nid, [0., 0., 0.])
+        model.add_spoint([40])
+        model.add_card(['DELAY', 5, 21, 6, 4.25, 8, 6, 8.1], 'DELAY')
+        model.add_card(['DELAY', 5, 30, 1, 1.0], 'DELAY')
+        model.add_card(['DPHASE', 4, 21, 6, 2.1, 8, 6, 7.2], 'DPHASE')
+        model.add_card(['DPHASE', 4, 30, 1, 1.0], 'DPHASE')
+        model.add_card(['DPHASE', 6, 40, None, 1.0], 'DPHASE')
+        assert model.dphases[6].components == [0], model.dphases[6].components
+
+        model.add_card(['TIC', 1, 21, 2, 5.0, -6.0], 'TIC')
+        model.add_card(['TIC', 1, 3, -1, 0.1, 0.0], 'TIC')  # mode 3
+
+        model.cross_reference()
+        delay = model.delays[5]
+        dphase = model.dphases[4]
+        assert delay.nodes_ref is not None
+        assert delay.node_ids == [21, 8, 30], delay.node_ids
+        assert dphase.node_ids == [21, 8, 30], dphase.node_ids
+        assert delay.write_card().count('DELAY') == 3
+        assert dphase.write_card().count('DPHASE') == 3
+        tic = model.tics[1]
+        assert tic.node_ids == [21, 3], tic.node_ids
+        assert tic.nodes_ref[1] is None
+        model.uncross_reference()
+        assert delay.nodes == [21, 8, 30], delay.nodes
+        model.safe_cross_reference()
+        save_load_deck(model, run_convert=False, run_renumber=False,
+                       run_remove_unused=False, run_op2_writer=False)
+
+    def test_rotor_regression(self) -> None:
+        """
+        Tests ROTORG/ROTORD parsing
+
+        Tests:
+         - ROTORG QRG example with continuation rows -> 83 grids
+         - ROTORD SID=1 and ROTORG RSETID=1 don't clash (model.rotorgs)
+         - ROTORD blank RSPEED -> 1.0; cross_reference doesn't crash
+        """
+        model = BDF(debug=None)
+        model.add_card(['ROTORG', 1, 1, 2], 'ROTORG')
+        model.add_card(['ROTORG', 1, 3], 'ROTORG')  # merged
+        assert model.rotorgs[1].nids == [1, 2, 3], model.rotorgs[1].nids
+        card = ['ROTORG', 14, 101, 'THRU', 190, 'BY', 5, None, None,
+                46, 23, 57, 82, 9, 16, None, None,
+                201, 'THRU', 255, None, None, None, None, None,
+                93, 94, 95, 97]
+        rotorg = model.add_card(card, 'ROTORG')
+        rotorg = model.rotorgs[14]
+        nids = rotorg.nids
+        expected = (list(range(101, 191, 5)) + [46, 23, 57, 82, 9, 16] +
+                    list(range(201, 256)) + [93, 94, 95, 97])
+        assert len(nids) == 83, len(nids)
+        assert nids == expected, nids
+
+        rotord = ['ROTORD', 1, 0., 100., 10, None, None, None, None,
+                  None, None, None, None, None, None, None, None,
+                  1, 14, None, None, None, None, None, None]
+        model.add_card(rotord, 'ROTORD')
+        rotord = model.rotors[1]
+        assert rotord.rspeeds == [1.0], rotord.rspeeds
+        rotord.cross_reference(model)
+        assert rotord.rspeeds_ref == [1.0], rotord.rspeeds_ref
+        assert 14 not in model.rotors
+        save_load_deck(model, run_convert=False, run_renumber=False,
+                       run_remove_unused=False, run_op2_writer=False,
+                       run_mirror=False)
+
+    def test_freq_api_regression(self) -> None:
+        """
+        Tests that all FREQi cards have get_frequencies(natural_freq)
+
+        Tests:
+         - FREQ/FREQ1/FREQ2 return their freqs (natural_freq is unused)
+         - FREQ3/FREQ4/FREQ5 aren't FREQ subclasses (no freqs attribute),
+           so a FREQ followed by a FREQ5 with the same SID isn't merged
+        """
+        model = BDF(debug=None)
+        model.add_card(['FREQ', 1, 1., 2.], 'FREQ')
+        model.add_card(['FREQ1', 1, 3., 1., 1], 'FREQ1')
+        model.add_card(['FREQ5', 1, 0., 100., 1.0], 'FREQ5')
+        model.add_card(['FREQ', 1, 5.], 'FREQ')
+        freqs = model.frequencies[1]
+        assert [freq.type for freq in freqs] == ['FREQ', 'FREQ1', 'FREQ5'], freqs
+        natural_freq = np.array([10.])
+        all_freqs = np.unique(np.hstack([
+            freq.get_frequencies(natural_freq) for freq in freqs]))
+        assert np.allclose(all_freqs, [1., 2., 3., 4., 5., 10.]), all_freqs
+        assert not hasattr(freqs[2], 'freqs')
+
+    def test_tstepnl_nlparm_regression(self) -> None:
+        """
+        Tests TSTEPNL/NLPARM blank vs explicit fields
+
+        Tests:
+         - TSTEPNL NX KDAMP (line 3, field 9) and KUPDATE (line 4)
+         - TSTEPNL MSC MINITER (integer in line 3, field 9)
+         - TSTEPNL blank RB/MAXR -> None -> blank; explicit values kept
+         - NLPARM blank EPSU/EPSP/EPSW -> None -> blank; explicit kept
+        """
+        model = BDF(debug=None)
+        card = ['TSTEPNL', 250, 100, .01, 1, None, 2, 10, 'PW',
+                1.E-2, 1.E-3, 1.E-6, 2, 10, 2, .02, None,
+                5, 5, 0, 0.75, 16.0, 0.1, 20., 'YES',
+                'FULL']
+        model.add_card(card, 'TSTEPNL')
+        tstepnl = model.tstepnls[250]
+        assert tstepnl.kdamp == 'YES', tstepnl.kdamp
+        assert tstepnl.kupdate == 'FULL', tstepnl.kupdate
+        assert tstepnl.min_iter is None, tstepnl.min_iter
+        fields = tstepnl.repr_fields()
+        assert fields[-2:] == ['YES', 'FULL'], fields
+        assert fields[20:22] == [0.75, 16.0], fields  # rb, max_r
+
+        card = ['TSTEPNL', 251, 100, .01, 1, 'ITER', 7, 10, 'PW',
+                None, None, None, None, None, None, None, None,
+                None, None, None, 0.6, 32., None, None, 3]
+        model.add_card(card, 'TSTEPNL')
+        tstepnl = model.tstepnls[251]
+        assert tstepnl.min_iter == 3, tstepnl.min_iter
+        assert tstepnl.kdamp is None, tstepnl.kdamp
+        fields = tstepnl.repr_fields()
+        assert fields[20:22] == [0.6, 32.], fields
+
+        model.add_card(['TSTEPNL', 252, 100, .01], 'TSTEPNL')
+        tstepnl = model.tstepnls[252]
+        assert (tstepnl.rb, tstepnl.max_r) == (None, None), (tstepnl.rb, tstepnl.max_r)
+        assert tstepnl.repr_fields()[20:22] == [None, None]
+
+        model.add_card(['NLPARM', 10, 10], 'NLPARM')
+        nlparm = model.nlparms[10]
+        assert (nlparm.eps_u, nlparm.eps_p, nlparm.eps_w) == (None, None, None)
+        assert nlparm.repr_fields()[9:12] == [None, None, None]
+        nlparm = model.add_nlparm(11, eps_u=0.01, eps_p=0.01, eps_w=0.01)
+        fields = nlparm.repr_fields()
+        assert fields[9:12] == [0.01, 0.01, 0.01], fields
+        model.validate()
+        save_load_deck(model, run_convert=False, run_op2_writer=False)
+
+
 def _add_quads(model: BDF, eids: list[int]) -> None:
     """adds one unit CQUAD4 per element id (with a PSHELL/MAT1)"""
     model.add_mat1(1, 3.0e7, None, 0.3)
@@ -1286,6 +1532,42 @@ def _add_quads(model: BDF, eids: list[int]) -> None:
         model.add_grid(nid + 2, [1., 1., float(eid)])
         model.add_grid(nid + 3, [0., 1., float(eid)])
         model.add_cquad4(eid, 1, [nid, nid + 1, nid + 2, nid + 3])
+
+
+class TestDynamicReviewFixes(unittest.TestCase):
+    def test_freq_tic_review_fixes(self):
+        """
+        Regression tests (exact unless noted) for:
+         - FREQ4 NFM=1 gives fN (was (1-FSPD) fN)
+         - PARAM,DFREQ: FREQ/FREQ3/FREQ4/FREQ5 drop frequencies closer than
+           DFREQ*(fmax-fmin) (QRG FREQ remark 2, FREQ3 remark 5)
+         - FREQ5 accepts a list
+         - TIC with a scalar u0/v0 and several nodes writes every node;
+           an integer u0 works
+        """
+        model = BDF(debug=None)
+        freq4 = model.add_freq4(1, 0., 1e20, 0.1, 1)
+        assert np.array_equal(freq4.get_frequencies(np.array([100., 200.])), [100., 200.])
+        freq4 = model.add_freq4(2, 0., 1e20, 0.1, 2)  # NFM=2 -> 3; rtol=1e-12
+        assert np.allclose(freq4.get_frequencies([100.]), [90., 100., 110.], rtol=1e-12)
+
+        freq = model.add_freq(3, [1., 1. + 1e-9, 2.])
+        assert np.array_equal(freq.get_frequencies(), [1., 2.])
+        assert len(freq.get_frequencies(dfreq=0.)) == 3
+        freq3 = model.add_freq3(4, 20., 200., 'LINEAR', 10)
+        assert len(freq3.get_frequencies(np.array([50., 50. + 1e-6]))) == 19
+        freq5 = model.add_freq5(5, [1.0], f1=0., f2=1e3)
+        assert np.array_equal(freq5.get_frequencies([100.]), [100.])
+        # the lower of two close frequencies is kept
+        assert np.array_equal(remove_close_frequencies([1., 2., 2. + 1e-6, 3.]), [1., 2., 3.])
+
+        tic = model.add_tic(1, [1, 2], [1, 2])
+        assert tic.write_card().count('TIC') == 2, tic.write_card()
+        tic = model.add_tic(2, 5, 1, u0=1, v0=0)
+        assert tic.raw_fields() == ['TIC', 2, 5, 1, 1., 0.], tic.raw_fields()
+        assert TIC._init_from_empty().write_card().count('TIC') == 2
+        with self.assertRaises(AssertionError):
+            TIC(3, [1, 2], [1], u0=0., v0=0.)
 
 
 if __name__ == '__main__':  # pragma: no cover

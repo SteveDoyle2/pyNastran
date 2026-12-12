@@ -20,6 +20,7 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
                    pressure_units: str='',
                    regions_to_include=None,
                    regions_to_remove=None,
+                   log_force_moment: bool=True,
                    log: Optional[SimpleLogger]=None) -> tuple[Any, list[str]]:
     """
     Loads (or accepts) an aero surface model and scales its xyz to
@@ -31,9 +32,9 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
         a file path, or an already-loaded model.  Tecplot must be a path.
     aero_format : str
         'cart3d', 'fluent', 'tecplot', 'fld'
-        fld: Femap/Simcenter point-cloud field (.fld, .csv, or PRESS
-        .txt; see ``read_fld``).  It has no elements, so no aero
-        force/moment sum is logged.
+        fld: point cloud of [x, y, z, pressure] (.fld, .csv, or PRESS
+        .txt; see ``read_fld``).  It has no elements, so the aero
+        force/moment sum is skipped.
     aero_xyz_scale : float; default=1.0
         xyz_structure = aero_xyz_scale * xyz_aero, applied IN PLACE.
           39.3701    aero m  -> structure in
@@ -57,6 +58,11 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
     regions_to_include / regions_to_remove : list[int]; default=None
         log only; limits the logged force/moment sum to these regions
         (same meaning as in pressure_map).  The model isn't filtered.
+    log_force_moment : bool; default=True
+        log the aero force/moment sum (below); False skips it (it
+        recomputes every element's area/normal, ~seconds on a 1e6
+        element mesh), e.g., when the caller rotates the model and
+        pressure_map logs the sum again
 
     Before returning, logs the aero force/moment sum over the aero
     elements (F = sum(qinf*Cp*A*n), M = sum((c - reference_point) x F))
@@ -92,11 +98,12 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
             model = aero_filename
             variables = model.titles[1:]
             # xyz = model.xyz
-            log_aero_force_moment(
-                model, 'fluent', qinf=qinf, reference_point=reference_point,
-                xyz_units=xyz_units_out, pressure_units=pressure_units,
-                regions_to_include=regions_to_include,
-                regions_to_remove=regions_to_remove)
+            if log_force_moment:
+                log_aero_force_moment(
+                    model, 'fluent', qinf=qinf, reference_point=reference_point,
+                    xyz_units=xyz_units_out, pressure_units=pressure_units,
+                    regions_to_include=regions_to_include,
+                    regions_to_remove=regions_to_remove)
             return model, variables
 
     aero_format = aero_format.lower()
@@ -152,11 +159,12 @@ def get_aero_model(aero_filename: PathLike, aero_format: str,
 
     log.info(f'aero xyz range (aero_xyz_scale={aero_xyz_scale}):')
     log_range(log.debug, xyz, xyz_units_out)
-    log_aero_force_moment(
-        model, aero_format, qinf=qinf, reference_point=reference_point,
-        xyz_units=xyz_units_out, pressure_units=pressure_units,
-        regions_to_include=regions_to_include,
-        regions_to_remove=regions_to_remove)
+    if log_force_moment:
+        log_aero_force_moment(
+            model, aero_format, qinf=qinf, reference_point=reference_point,
+            xyz_units=xyz_units_out, pressure_units=pressure_units,
+            regions_to_include=regions_to_include,
+            regions_to_remove=regions_to_remove)
     return model, variables
 
 

@@ -6,6 +6,10 @@ from cpylog import get_logger
 from pyNastran.bdf.bdf import BDF
 #from pyNastran.bdf.test.test_bdf import run_bdf
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran import IS_CI
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if IS_CI else 'warning'
 
 class TestAxi(unittest.TestCase):
     """
@@ -16,7 +20,7 @@ class TestAxi(unittest.TestCase):
 
     """
     def test_cquadx(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         model = BDF(debug=False, log=log, mode='msc')
         model.add_grid(11, [0., 0., 0.])
         model.add_grid(12, [0., 0., 0.])

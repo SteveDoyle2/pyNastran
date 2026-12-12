@@ -291,7 +291,7 @@ class EIGC(Method):
 
         self.G = 0
         self.C = 0
-        if self.method == 'POINT':
+        if self.norm == 'POINT':
             #: Grid or scalar point identification number. Required only if
             #: NORM='POINT'. (Integer>0)
             self.G = grid

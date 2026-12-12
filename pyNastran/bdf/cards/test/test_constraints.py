@@ -1,6 +1,7 @@
 from itertools import count
 import unittest
 from pyNastran.bdf.bdf import BDF, BDFCard, SUPORT, SUPORT1, MPC
+from pyNastran.bdf.errors import CrossReferenceError
 from pyNastran.bdf.cards.test.utils import save_load_deck, read_write_op2_geom
 
 class TestConstraints(unittest.TestCase):
@@ -205,11 +206,14 @@ class TestConstraints(unittest.TestCase):
 
         model.mpcs = {}
         model.add_card(card.split('\n')[1:], 'MPC', is_list=False)
-        with self.assertRaises(KeyError):
+        # every bad reference is reported together (MPCADD and MPC)
+        with self.assertRaises(CrossReferenceError) as context:
             model.cross_reference()
+        self.assertIn('cannot find MPC ID=2', str(context.exception))
+        self.assertIn('required by MPC=1', str(context.exception))
 
         model.add_mpc(2, node_ids, components, coefficients, comment='mpc')
-        with self.assertRaises(KeyError):
+        with self.assertRaises(CrossReferenceError):
             model.cross_reference()
         model.add_grid(2, [0., 0., 0.])
         model.add_grid(3, [0., 0., 0.])
@@ -250,15 +254,20 @@ class TestConstraints(unittest.TestCase):
 
         model.spcs = {}
         model.add_card(card.split('\n')[1:], 'SPC', is_list=False)
-        with self.assertRaises(KeyError):
+        # every bad reference is reported together (SPCADD and SPC)
+        with self.assertRaises(CrossReferenceError) as context:
             model.cross_reference()
+        self.assertIn('cannot find SPC ID=2', str(context.exception))
+        self.assertIn('required by SPC=1', str(context.exception))
 
         model.add_spc(2, node_ids, components, enforced, comment='spc')
-        with self.assertRaises(KeyError):
+        with self.assertRaises(CrossReferenceError):
             model.cross_reference()
         model.add_grid(2, [0., 0., 0.])
         model.add_grid(3, [0., 0., 0.])
         model.add_grid(4, [0., 0., 0.])
+        # a clean pass clears the failed pass's stored errors
+        model.cross_reference()
         check_mpc_spc(model)
         save_load_deck(model)
         read_write_op2_geom(
