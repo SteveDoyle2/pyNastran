@@ -26,6 +26,7 @@ from vtkmodules.vtkFiltersGeometry import vtkUnstructuredGridGeometryFilter
 from vtkmodules.vtkFiltersGeneral import vtkVertexGlyphFilter
 
 #from pyNastran.gui.vtk_rendering_core import vtkActor, vtkActor2D, vtkRenderer, vtkPolyDataMapper
+from pyNastran.utils.numpy_utils import index_of
 from pyNastran.gui.vtk_util import vtk_to_numpy
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 from pyNastran.gui.utils.vtk.vtk_utils import set_vtk_id_filter_name
@@ -189,7 +190,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
     ugrid_node = None
     ugrid_element = None
     if nnodes:
-        point_ids = np.searchsorted(all_nodes, nodes)
+        point_ids = index_of(all_nodes, nodes, name='node')
         point_data: vtkPoints = grid.GetPoints()
         output_data: vtkDataArray = point_data.GetData()
         points_array = vtk_to_numpy(output_data)  # yeah!
@@ -205,7 +206,7 @@ def create_highlighted_ugrids(gui, grid: vtkUnstructuredGrid,
         ugrid_node = ugrid
 
     if nelements:
-        cell_ids = np.searchsorted(all_elements, elements)
+        cell_ids = index_of(all_elements, elements, name='element')
 
         selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
         ugrid = extract_selection_node_from_grid_to_ugrid(grid, selection_node)
@@ -275,7 +276,7 @@ def create_highlighted_actors_old(gui, grid: vtkUnstructuredGrid,
     assert nnodes + nelements > 0
 
     if nnodes:
-        point_ids = np.searchsorted(all_nodes, nodes)
+        point_ids = index_of(all_nodes, nodes, name='node')
         point_data: vtkPoints = grid.GetPoints()
         output_data = point_data.GetData()
         points_array = vtk_to_numpy(output_data)  # yeah!
@@ -294,7 +295,7 @@ def create_highlighted_actors_old(gui, grid: vtkUnstructuredGrid,
         actors.append(actor)
 
     if nelements:
-        cell_ids = np.searchsorted(all_elements, elements)
+        cell_ids = index_of(all_elements, elements, name='element')
 
         selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
         ugrid = extract_selection_node_from_grid_to_ugrid(grid, selection_node)

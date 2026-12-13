@@ -37,6 +37,7 @@ from pyNastran.gui.gui_objects.force_results import ForceResults2
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.bdf.bdf import BDF
+    from pyNastran.bdf.cards.coordinate_systems import Coord
     from pyNastran.op2.op2 import OP2
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings
     from pyNastran.op2.result_objects.table_object import RealTableArray
@@ -105,6 +106,8 @@ class NastranGuiResults(NastranGuiAttributes):
         dim_max = settings.dim_max
         nnodes = self.nnodes
         node_ids = self.node_ids
+        # coordinate systems for the 'Transform' pulldown
+        coords = self.model.coords if self.model is not None else None
 
         icase = _fill_nastran_displacements(
             cases, model, key, icase,
@@ -112,6 +115,7 @@ class NastranGuiResults(NastranGuiAttributes):
             self.xyz_cid0,
             nnodes, node_ids, log,
             dim_max=dim_max,
+            coords=coords,
             stop_on_failure=stop_on_failure,
         )
 
@@ -122,6 +126,7 @@ class NastranGuiResults(NastranGuiAttributes):
             nnodes, node_ids, log,
             dim_max=dim_max,
             prefix='acoustic',
+            coords=coords,
             stop_on_failure=stop_on_failure,
         )
 
@@ -778,20 +783,23 @@ class NastranGuiResults(NastranGuiAttributes):
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, eid_to_nid_map,
-                log, use_new_terms, is_stress=True)
+                log, use_new_terms, is_stress=True,
+                geometry=self.result_geometry)
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, eid_to_nid_map,
                 log, use_new_terms, is_stress=True,
-                 prefix='modal_contribution')
+                 prefix='modal_contribution',
+                geometry=self.result_geometry)
 
         if nastran_settings.composite_plate_stress:
             icase = get_composite_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map,
-                log, is_stress=True)
+                log, is_stress=True,
+                geometry=self.result_geometry)
 
         if nastran_settings.rod_stress:
             icase = get_rod_stress_strains(
@@ -816,7 +824,8 @@ class NastranGuiResults(NastranGuiAttributes):
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, log,
-                use_new_terms, is_stress=True)
+                use_new_terms, is_stress=True,
+                geometry=self.result_geometry)
 
         if nastran_settings.spring_stress:
             icase = get_spring_stress_strains(
@@ -891,7 +900,8 @@ class NastranGuiResults(NastranGuiAttributes):
         if nastran_settings.plate_force:
             icase = get_plate_force(
                 eids, cases, model, times, key, icase,
-                form_dict, header_dict, keys_map, log)
+                form_dict, header_dict, keys_map, log,
+                geometry=self.result_geometry)
 
         if nastran_settings.spring_force:
             icase = get_spring_force(
@@ -948,21 +958,24 @@ class NastranGuiResults(NastranGuiAttributes):
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, eid_to_nid_map,
                 log, use_new_terms,
-                is_stress=False)
+                is_stress=False,
+                geometry=self.result_geometry)
             icase = get_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, eid_to_nid_map,
                 log, use_new_terms,
                 is_stress=False,
-                prefix='modal_contribution')
+                prefix='modal_contribution',
+                geometry=self.result_geometry)
 
         if nastran_settings.composite_plate_strain:
             icase = get_composite_plate_stress_strains2(
                 log, stop_on_failure,
                 cases, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map,
-                log, is_stress=False)
+                log, is_stress=False,
+                geometry=self.result_geometry)
 
         if nastran_settings.rod_strain:
             icase = get_rod_stress_strains(
@@ -987,7 +1000,8 @@ class NastranGuiResults(NastranGuiAttributes):
                 log, stop_on_failure,
                 cases, nids, eids, model, times, key, icase,
                 form_dict, header_dict, keys_map, log,
-                use_new_terms, is_stress=False)
+                use_new_terms, is_stress=False,
+                geometry=self.result_geometry)
 
         if nastran_settings.spring_strain:
             icase = get_spring_stress_strains(
@@ -1321,9 +1335,13 @@ def _fill_nastran_displacements(cases: Cases, model: OP2,
                                 log: SimpleLogger,
                                 dim_max: float=1.0,
                                 prefix: str='',
+                                coords: Optional[dict[int, Coord]]=None,
                                 stop_on_failure: bool=False) -> int:
     """
     loads the nodal displacements/velocity/acceleration/eigenvector/spc/mpc forces
+
+    coords : dict[int, Coord]; default=None
+        the coordinate systems for the 'Transform' pulldown
     """
     if prefix == 'acoustic':
         results = model.op2_results.acoustic
@@ -1373,7 +1391,8 @@ def _fill_nastran_displacements(cases: Cases, model: OP2,
                     xyz_cid0,
                     nnodes, node_ids,
                     log,
-                    dim_max=dim_max)
+                    dim_max=dim_max,
+                    coords=coords)
             except ValueError:
                 if not t123_offset == 3:
                     raise
@@ -1399,7 +1418,8 @@ def _fill_nastran_ith_displacement(result, resname: str,
                                    xyz_cid0: np.ndarray,
                                    nnodes: int, node_ids: np.ndarray,
                                    log: SimpleLogger,
-                                   dim_max: float=1.0) -> int:
+                                   dim_max: float=1.0,
+                                   coords: Optional[dict[int, Coord]]=None) -> int:
     """helper for ``_fill_nastran_displacements`` to unindent the code a bit"""
     if t123_offset == 0:
         title1 = resname + ' T_XYZ'
@@ -1435,7 +1455,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
             dim_max=dim_max,
             data_format='%g', nlabels=None, labelsize=None,
             ncolors=None, colormap='', set_max_min=False,
-            uname=resname)
+            uname=resname, coords=coords)
 
         for itime in range(ntimes):
             # mode = 2; freq = 75.9575 Hz
@@ -1469,7 +1489,7 @@ def _fill_nastran_ith_displacement(result, resname: str,
             dim_max=dim_max,
             data_format='%g', nlabels=None, labelsize=None,
             ncolors=None, colormap='', set_max_min=False,
-            uname=resname)
+            uname=resname, coords=coords)
         for itime in range(ntimes):
             dt = case._times[itime]
             header = _get_nastran_header(case, dt, itime)

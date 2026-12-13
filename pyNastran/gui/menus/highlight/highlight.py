@@ -339,7 +339,6 @@ class HighlightWindow(PyDialog):
         passed = self.on_validate()
         if not passed or self.win_parent is None:
             return passed
-        self.parent().mouse_actions.get_grid_selected(self.model_name)
 
         nodes, unused_flag1 = check_patran_syntax(self.nodes_edit, pound=self._nodes_pound)
         elements, unused_flag2 = check_patran_syntax(
@@ -362,7 +361,7 @@ class HighlightWindow(PyDialog):
 
         gui = self.parent()
         mouse_actions = gui.mouse_actions
-        grid = mouse_actions.get_grid_selected(self.model_name)
+        grid = mouse_actions.get_grid(self.model_name)
 
         actors = create_highlighted_actors(
             gui, grid,

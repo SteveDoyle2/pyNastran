@@ -6,6 +6,7 @@ from pyNastran.gui.gui_objects.vector_results import (
     DispForceVectorResults)  # get_component_indices
 
 if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.bdf.cards.coordinate_systems import Coord
     from pyNastran.op2.result_objects.table_object import (
         RealTableArray, ComplexTableArray)
     from pyNastran.converters.nastran.gui.nastran_io import DisplacementReduced
@@ -26,7 +27,8 @@ class DisplacementResults2(DispForceVectorResults):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='DisplacementResults2'):
+                 uname: str='DisplacementResults2',
+                 coords: Optional[dict[int, Coord]]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -56,6 +58,9 @@ class DisplacementResults2(DispForceVectorResults):
             set default_mins and default_maxs
         uname : str
             some unique name for ...
+        coords : dict[int, Coord]; default=None
+            the coordinate systems for the 'Transform' pulldown;
+            None -> only 'Global'
         """
         methods_txyz_rxyz = ['Tx', 'Ty', 'Tz', 'Rx', 'Ry', 'Rz']
         index_to_base_title_annotation = {
@@ -77,7 +82,8 @@ class DisplacementResults2(DispForceVectorResults):
             nlabels=nlabels, labelsize=labelsize, ncolors=ncolors,
             colormap=colormap,
             set_max_min=set_max_min,
-            uname=uname)
+            uname=uname,
+            coords=coords)
 
         # setup the node mapping
         #node_id # the nodes in the bdf

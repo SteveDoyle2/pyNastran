@@ -1,6 +1,7 @@
 #import os
 import numpy as np
 from pyNastran.utils import PathLike
+from pyNastran.utils.numpy_utils import index_of
 from pyNastran.converters.fluent.fluent import read_fluent
 from pyNastran.converters.tecplot.tecplot import Tecplot
 from pyNastran.converters.tecplot.zone import Zone, TecplotDict
@@ -64,11 +65,11 @@ def fluent_to_tecplot(fluent_filename: PathLike,
         tri_nodes = tris[:, 2:]
 
         unodes = np.unique(tri_nodes.ravel())
-        inid = _index_of(node_id, unodes, 'node')
+        inid = index_of(node_id, unodes, 'node')
         jtri_nodes = np.searchsorted(unodes, tri_nodes)
         #-------------
 
-        ires_tri = _index_of(result_element_id, tri_eids, 'result element')
+        ires_tri = index_of(result_element_id, tri_eids, 'result element')
         res_tri = results[ires_tri, :]
         assert res_tri.ndim == 2, res_tri.shape
         res_tri = np.column_stack((tri_regions, res_tri))
@@ -97,11 +98,11 @@ def fluent_to_tecplot(fluent_filename: PathLike,
         quad_nodes = quads[:, 2:]
 
         unodes = np.unique(quad_nodes.ravel())
-        inid = _index_of(node_id, unodes, 'node')
+        inid = index_of(node_id, unodes, 'node')
         jquad_nodes = np.searchsorted(unodes, quad_nodes)
         #-------------
 
-        ires_quad = _index_of(result_element_id, quad_eids, 'result element')
+        ires_quad = index_of(result_element_id, quad_eids, 'result element')
         res_quad = results[ires_quad, :]
         assert res_quad.ndim == 2, res_quad.shape
         res_quad = np.column_stack((quad_regions, res_quad))
@@ -121,23 +122,3 @@ def fluent_to_tecplot(fluent_filename: PathLike,
     if tecplot_filename:
         tecplot.write_tecplot(tecplot_filename)
     return tecplot
-
-
-def _index_of(ids: np.ndarray, values: np.ndarray, name: str) -> np.ndarray:
-    """
-    Gets the index of each value in ids (ids doesn't need to be sorted).
-
-    Raises
-    ------
-    KeyError
-        a value isn't in ids
-    """
-    isort = np.argsort(ids)
-    sorted_ids = ids[isort]
-    i = np.searchsorted(sorted_ids, values)
-    i = np.clip(i, 0, len(sorted_ids) - 1)
-    is_missing = sorted_ids[i] != values
-    if np.any(is_missing):
-        missing = np.unique(values[is_missing])
-        raise KeyError(f'{name} ids={missing.tolist()} are missing')
-    return isort[i]

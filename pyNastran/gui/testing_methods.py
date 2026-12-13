@@ -149,7 +149,7 @@ class FakeGUIMethods(GuiVTKCommon):
         self.main_grid_mappers = {'main' : GridMapper()}
         if 1:  # pragma: no cover
             #self.scalar_bar_actor = ScalarBar()
-            self.alt_geometry_actor = ScalarBar(self)
+            self.alt_geometry_actor = ScalarBar(settings)
             self.alt_grids = {
                 'main' : self.grid,
             }

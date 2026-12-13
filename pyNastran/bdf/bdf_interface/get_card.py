@@ -119,7 +119,9 @@ class GetCard(GetMethods):
         #}
         out_dict = {}
         for key in card_types:
-            if key in self.card_count:
+            # card_count is only filled by read_bdf; the add_* methods (a model
+            # built in memory) only fill _type_to_id_map
+            if key in self.card_count or self._type_to_id_map.get(key):
                 out_dict[key] = sorted(self._type_to_id_map[key])
             else:
                 if stop_on_missing_card:

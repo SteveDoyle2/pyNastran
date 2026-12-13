@@ -83,7 +83,8 @@ class Group:
     def element_ids(self, eids: np.ndarray) -> None:
         assert isinstance(eids, np.ndarray), eids
         self._element_str = _get_collapsed_text(eids).strip()
-        self._element_ids_cache = eids
+        # a sorted copy (like the text); the caller's array isn't reordered
+        self._element_ids_cache = np.sort(eids)
 
     @property
     def node_ids(self) -> np.ndarray:
@@ -95,7 +96,8 @@ class Group:
     def node_ids(self, nids: np.ndarray) -> None:
         assert isinstance(nids, np.ndarray), nids
         self._node_str = _get_collapsed_text(nids).strip()
-        self._node_ids_cache = nids
+        # a sorted copy (like the text); the caller's array isn't reordered
+        self._node_ids_cache = np.sort(nids)
 
     def __repr__(self) -> str:
         msg = 'Group:\n'
@@ -161,7 +163,8 @@ class NodeGroup:
     def node_ids(self, nids: np.ndarray):
         assert isinstance(nids, np.ndarray), nids
         self._node_str = _get_collapsed_text(nids).strip()
-        self._node_ids_cache = nids
+        # a sorted copy (like the text); the caller's array isn't reordered
+        self._node_ids_cache = np.sort(nids)
 
     def __repr__(self) -> str:
         msg = 'NodeGroup:\n'
@@ -173,8 +176,18 @@ class NodeGroup:
 
 
 def _get_collapsed_text(values: list[int]) -> str:
-    """writes the collapsed text for ``Group`` and ``NodeGroup``"""
-    singles, doubles = collapse_colon_packs(values)
+    """
+    writes the collapsed text for ``Group`` and ``NodeGroup``
+
+    Notes
+    -----
+    ``collapse_colon_packs`` sorts its input in place, so it gets a sorted
+    copy; otherwise ``main_group.element_ids = gui.element_ids`` would
+    reorder the GUI's element ids (nastran3 adds the cells by card type, not
+    by id), so they wouldn't match the vtk cells anymore.
+    """
+    singles, doubles = collapse_colon_packs(np.sort(values) if isinstance(values, np.ndarray)
+                                            else sorted(values))
     text = ' '.join([str(s) for s in singles]) + ' '
     text += ' '.join([''.join([str(doublei) for doublei in double]) for double in doubles])
     return text

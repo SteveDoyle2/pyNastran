@@ -23,7 +23,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.cards.properties.bars import (
     IntegratedLineProperty, LineProperty, _bar_areaL,
     get_beam_sections, split_arbitrary_thickness_section, write_arbitrary_beam_section,
-    plot_arbitrary_section, A_I1_I2_I12, section_torsion_constant)
+    plot_arbitrary_section, A_I1_I2_I12, section_torsion_constant, section_shear_center)
 
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.bdf_interface.assign_type import (
@@ -2064,6 +2064,20 @@ class PBEAML(IntegratedLineProperty):
         """
         js = [section_torsion_constant(self.beam_type, dim) for dim in self.dim]
         return integrate_positive_unit_line(self.xxb, js)
+
+    def shear_center(self, method: str='nx') -> np.ndarray:
+        """
+        (y, z) of the shear center relative to the centroid at each station
+        (see section_shear_center)
+
+        Returns
+        -------
+        yz_shear_center : (nstation, 2) float ndarray
+            NX's PBEAM N1/N2 (centroid relative to the CBEAM axis, which is on
+            the shear center) at each station is the negative of this
+        """
+        return np.array([section_shear_center(self.beam_type, dim, method=method)
+                         for dim in self.dim])
 
     def I11(self):
         i1_list = []

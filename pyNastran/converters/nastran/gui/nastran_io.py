@@ -33,7 +33,6 @@ from numpy.linalg import norm  # type: ignore
 #: we have to call this before vtk; you can't just try-except it
 #: unused_import
 from pyNastran.gui.qt_version import qt_version
-from ...fast.fast_io import FastIO
 
 if qt_version == 'pyqt5':
     import PyQt5
@@ -95,6 +94,8 @@ from pyNastran.bdf.mesh_utils.bdf_renumber import superelement_renumber
 from pyNastran.op2.op2 import OP2
 #from pyNastran.f06.f06_formatting import get_key0
 from pyNastran.op2.result_objects.stress_object import StressObject
+from pyNastran.op2.tools.result_transforms import (
+    ResultGeometry, create_coord, get_solid_cordm, get_shell_material_info)
 
 
 from pyNastran.gui.utils.vtk.vtk_utils import (
@@ -113,6 +114,8 @@ from pyNastran.gui.gui_objects.force_results import ForceResults2
 
 from pyNastran.converters.nastran.gui.types import CasesDict
 from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGroups
+from pyNastran.converters.nastran.gui.element_groups import (
+    get_bdf_property_names, get_bdf_material_names)
 from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import NastranGeometryHelper, get_material_arrays, get_suport_node_ids
@@ -124,6 +127,7 @@ from .utils import (
     get_elements_nelements_unvectorized,  # get_shell_material_coord,
     make_nid_map, store_warning)
 from .menus.setup_model_sidebar import ModelSidebar
+from .menus.create_coord import CreateCoordDialog, parse_coord_point, NODES
 from .nastran_io_utils import (
     get_pcomp_nplies, get_results_to_exclude, build_superelement_model,
     build_normals_quality, create_monpnt,
@@ -139,6 +143,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings
     from pyNastran.gui.main_window import MainWindow
+    from pyNastran.bdf.cards.coordinate_systems import Coord
     from pyNastran.converters.nastran.gui.types import KeysMap, NastranKey, HeaderDict
     #from pyNastran.bdf.bdf import MONPNT1, CORD2R, AECOMP, SET1
 
@@ -193,6 +198,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
     """helper class that doesn't have any pyqt requirements"""
     def __init__(self):
         super().__init__()
+        # the non-modal 'Create Coordinate System' dialog (None -> closed)
+        self._create_coord_dialog: Optional[CreateCoordDialog] = None
         self.clear_nastran()
         self.create_secondary_actors = True
         self.stop_on_failure = False
@@ -208,6 +215,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         self.nid_release_map = {}
         self.normals = None
         self.icd_transform = {}
+        # geometry for the result 'Transform' pulldown; set when loading results
+        self.result_geometry: Optional[ResultGeometry] = None
 
         self.dependents_nodes: set[int] = set([])
         #unused_node_ids = np.zeros((0, 2), dtype='int32')
@@ -276,8 +285,122 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             self.load_nastran_geometry(bdf_filename, name='main', plot=False, is_aero=is_aero)
             self.load_nastran_results(op2_filename)
 
+    def _get_transform_coords(self) -> Optional[dict[int, Coord]]:
+        """the coords shared by the result 'Transform' pulldowns"""
+        if self.model is not None:
+            return self.model.coords
+        if self.result_geometry is not None:
+            return self.result_geometry.coords
+        return None
+
     def on_create_coord(self) -> None:
-        pass
+        """opens the 'Create Coordinate System' dialog"""
+        gui: MainWindow = self.gui
+        coords = self._get_transform_coords()
+        if coords is None:
+            gui.log_error('Load a Nastran model before creating a coordinate system.')
+            return
+        dialog = self._create_coord_dialog
+        if dialog is not None:
+            # already open; it's non-modal, so just bring it to the front
+            dialog.set_coord_ids(list(coords))
+            dialog.raise_()
+            dialog.activateWindow()
+            return
+        # non-modal, so the model can be rotated and the results changed
+        # while it's open
+        dialog = CreateCoordDialog(list(coords), self._create_coord_from_text,
+                                   win_parent=gui)
+        dialog.setModal(False)
+        dialog.finished.connect(self._on_create_coord_closed)
+        self._create_coord_dialog = dialog
+        dialog.show()
+
+    def _on_create_coord_closed(self, unused_result: int) -> None:
+        """the 'Create Coordinate System' dialog was closed"""
+        self._create_coord_dialog = None
+
+    def _create_coord_from_text(self, cid: int, coord_type: str, method: str,
+                                rid: int, texts: list[str]) -> Optional[str]:
+        """
+        Callback for the 'Create Coordinate System' dialog.
+
+        Returns
+        -------
+        error : str or None
+            the error message; None -> the coord was created
+        """
+        try:
+            values = [parse_coord_point(text, method) for text in texts]
+            if method == NODES:
+                node_ids = np.array(values)
+                inode = np.searchsorted(self.node_ids, node_ids)
+                inode[inode == len(self.node_ids)] = 0
+                is_missing = self.node_ids[inode] != node_ids
+                if is_missing.any():
+                    raise ValueError(f'missing node_ids={node_ids[is_missing].tolist()}')
+                values = list(self.xyz_cid0[inode, :])
+            origin, zaxis, xzplane = values
+            self.add_user_coord(cid, coord_type, origin, zaxis, xzplane, rid=rid)
+        except ValueError as error:
+            # bad user input; shown in the dialog
+            return str(error)
+        return None
+
+    def add_user_coord(self, cid: int, coord_type: str,
+                       origin: np.ndarray, zaxis: np.ndarray, xzplane: np.ndarray,
+                       rid: int=0) -> Coord:
+        """
+        Creates a CORD2R/CORD2C/CORD2S, draws it, and adds it to the result
+        'Transform' pulldowns as 'Coord {cid}'.
+
+        Parameters
+        ----------
+        cid : int
+            the new coordinate system id (must not exist)
+        coord_type : str
+            'R', 'C', 'S'
+        origin, zaxis, xzplane : (3, ) float ndarray
+            the CORD2x points in the rid frame
+        rid : int; default=0
+            the reference frame of the points
+
+        Returns
+        -------
+        coord : CORD2R/CORD2C/CORD2S
+            the coord (rid=0)
+
+        Raises
+        ------
+        ValueError
+            no model is loaded or the coord is invalid (see create_coord)
+
+        Notes
+        -----
+        The results reference the model's coords dict, so the new coord is
+        available to every existing result.  Redefining a coord isn't
+        allowed because the transformed results are cached by name.
+        """
+        gui: MainWindow = self.gui
+        coords = self._get_transform_coords()
+        if coords is None:
+            raise ValueError('Load a Nastran model before creating a coordinate system.')
+        coord = create_coord(cid, coord_type, origin, zaxis, xzplane, coords, rid=rid)
+        coords[cid] = coord
+        if self.result_geometry is not None and self.result_geometry.coords is not coords:
+            self.result_geometry.coords[cid] = coord
+
+        cid_types = {'R': 'xyz', 'C': 'Rtz', 'S': 'Rtp'}
+        self._create_coord(gui.settings.dim_max, cid, coord, cid_types[coord_type])
+        gui.log_info(f'created {coord.type} cid={cid}: origin={coord.origin}; '
+                     f'z={coord.k}; x={coord.i}')
+
+        # refresh the 'Transform' pulldown of the active result
+        if gui.result_cases and gui.icase in gui.result_cases:
+            obj, (i, resname) = gui.result_cases[gui.icase]
+            is_coord_visible, transforms = obj.has_coord_transform(i, resname)
+            gui.res_widget.set_coord_transform_visible(is_coord_visible, transforms)
+        return coord
 
     def on_update_geometry_properties_window(self, geometry_properties):
         """updates the 'Edit Geometry Properties' window"""
@@ -743,6 +866,15 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         #self.res_dock.setWidget(self.res_widget)
         if plot:
             gui._finish_results_io2(model_name, [form], cases, reset_labels=reset_labels)
+            try:
+                gui.group_actions.create_groups_by_nastran_model(
+                    get_bdf_property_names(model), get_bdf_material_names(model),
+                    model.model_groups)
+            except Exception as error:
+                # the groups are a convenience; a bad group must not stop the model from loading
+                gui.log_error(f'cannot create the property/material/model groups: {error}')
+                if IS_TESTING:
+                    raise
         else:
             gui._set_results([form], cases)
 
@@ -2628,7 +2760,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                             dim_max=1.0, data_format='%g',
                             is_variable_data_format=False,
                             nlabels=None, labelsize=None, ncolors=None, colormap='',
-                            set_max_min=False, uname='NastranGeometry-ForceResults2')
+                            set_max_min=False, uname='NastranGeometry-ForceResults2',
+                            coords=model.coords)
                         cases[icase] = (force_xyz_res2, (0, 'Force XYZ'))
                         form0.append(('Force XYZ', icase, []))
                         icase += 1
@@ -2659,7 +2792,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                             dim_max=1.0, data_format='%g',
                             is_variable_data_format=False,
                             nlabels=None, labelsize=None, ncolors=None, colormap='',
-                            set_max_min=False, uname='NastranGeometry-MomentResults2')
+                            set_max_min=False, uname='NastranGeometry-MomentResults2',
+                            coords=model.coords)
                         cases[icase] = (moment_xyz_res2, (0, 'Moment XYZ'))
                         form0.append(('Moment XYZ', icase, []))
                         icase += 1
@@ -2688,7 +2822,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         t123_offset=0, dim_max=1.0, data_format='%g',
                         is_variable_data_format=False,
                         nlabels=None, labelsize=None, ncolors=None, colormap='',
-                        set_max_min=False, uname='NastranGeometry-SPCD-TXYZ_ForceResults2')
+                        set_max_min=False, uname='NastranGeometry-SPCD-TXYZ_ForceResults2',
+                            coords=model.coords)
 
                     # enforced_rxyz_res2 = ForceResults2(
                     #     subcase_id,
@@ -2941,6 +3076,13 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         icase, form_optimization = fill_responses(cases, model, icase)
 
         eid_to_nid_map = {eid: elem.nodes for eid, elem in self.model.elements.items()}
+        element_theta_mcid, element_pid, property_ply_theta = get_shell_material_info(self.model)
+        self.result_geometry = ResultGeometry(
+            self.model.coords, self.node_ids, self.xyz_cid0, eid_to_nid_map,
+            element_cordm=get_solid_cordm(self.model),
+            element_theta_mcid=element_theta_mcid,
+            element_pid=element_pid,
+            property_ply_theta=property_ply_theta)
 
         for key in keys:
             unused_is_data, unused_is_static, unused_is_real, times = _get_times(model, key)
@@ -3089,8 +3231,8 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
             gui_actions['nastran'].setVisible(True)
         else:
             #self.menubar.addMenu('&File')
-            self.create_nastran_tools_menu(gui)
-
+            # the Tools menu items (create_nastran_tools_menu) are added at
+            # startup and shown/hidden by format (GuiCommon.update_tools_menu)
             gui.nastran_toolbar = gui.addToolBar('Nastran Toolbar')
             gui.nastran_toolbar.setObjectName('nastran_toolbar')
             #gui.nastran_toolbar.setStatusTip("Show/Hide nastran toolbar")
@@ -3116,29 +3258,23 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
     def create_nastran_tools_menu(self, gui: MainWindow) -> None:
         # if 'dev' not in __version__:
         #     return
-        if not hasattr(self, 'shear_moment_torque_obj'):
-            return
         is_visible = True
-        tools = [
-            # ('script', 'Run Python Script...', 'python48.png', None, 'Runs pyNastranGUI in batch mode', self.on_run_script),
-            ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
-             'Creates a Shear, Moment, Torque Plot', self.shear_moment_torque_obj.set_shear_moment_torque_menu, is_visible),
+        tools = []
+        if hasattr(self, 'shear_moment_torque_obj'):
+            # grid point forces come from nastran/nastran3 models
+            tools.append(
+                # ('script', 'Run Python Script...', 'python48.png', None, 'Runs pyNastranGUI in batch mode', self.on_run_script),
+                ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
+                 'Creates a Shear, Moment, Torque Plot', self.shear_moment_torque_obj.set_shear_moment_torque_menu, is_visible))
             #('cutting_plane', 'Cutting Plane...', 'python48.png', None,
             #('Creates a Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible),
-            ('create_coord', 'Create Coordinate System...', 'coord.png', '', 'Creates a Coordinate System', self.on_create_coord, is_visible),
-        ]
-        items = (
-            'shear_moment_torque',  # 'cutting_plane',
-            #'create_coord',  # not done
-        )
-        gui.menu_tools.setEnabled(True)
-        #gui.menu_tools.setVisible(True)
-        menu_items = {
-            'nastran_tools': (self.menu_tools, items),
-        }
-        icon_path = ''
-        gui._prepare_actions_helper(icon_path, tools, gui.actions, checkables=None)
-        gui._populate_menu(menu_items, actions=gui.actions)
+        tools.append(
+            ('create_coord', 'Create Coordinate System...', '', '',
+             'Creates a coordinate system for the result Transform pulldown',
+             self.on_create_coord, is_visible))
+        gui.add_tools_menu_group('nastran', tools,
+                                 formats={'create_coord': ('nastran',)},
+                                 default_formats=('nastran', 'nastran3'))
 
     def toggle_caero_panels(self):
         """

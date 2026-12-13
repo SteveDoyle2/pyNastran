@@ -1,9 +1,11 @@
 """interface to the ScalarBar"""
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
-from vtkmodules.vtkCommonCore import vtkVariant
-from vtkmodules.vtkRenderingCore import vtkColorTransferFunction, vtkTextProperty
+from vtkmodules.vtkCommonCore import (
+    vtkVariant, vtkLookupTable, vtkDataArray, VTK_FLOAT, VTK_DOUBLE)
+from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.vtkRenderingCore import vtkColorTransferFunction, vtkTextProperty, vtkMapper
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 
 from pyNastran.gui.utils.colormaps import colormap_dict, RGB_MAPS, HSV_MAPS
@@ -53,7 +55,11 @@ class ScalarBar:
         #prop.ShadowOn()
 
         self.color_function = vtkColorTransferFunction()
-        self.color_function.SetNanColor(1., 1., 1.)
+        # the model's colors when the NaN color is translucent (see model_lookup_table)
+        self.lookup_table = vtkLookupTable()
+        # does the model's active fringe have a NaN (set by apply_to_mapper)
+        self.has_nan = False
+        self.set_nan_color(settings.nan_color, settings.nan_opacity)
 
         self.is_shown = True
         self.colormap = 'jet'
@@ -162,46 +168,8 @@ class ScalarBar:
         self.colormap = colormap
         self.colormap_space = colormap_space
         self.is_low_to_high = is_low_to_high
-
-        self.color_function.RemoveAllPoints()
-
-        if colormap_space == 'rgb':
-            self.color_function.SetColorSpaceToRGB()
-        elif colormap_space == 'hsv':
-            self.color_function.SetColorSpaceToHSV()
-        else:  # pragma: no cover
-            raise NotImplementedError(colormap_space)
-
-        if colormap == 'jet':
-            if is_low_to_high:
-                self.color_function.AddRGBPoint(min_value, 0.0, 0.0, 1.0)  # blue
-                self.color_function.AddRGBPoint(max_value, 1.0, 0.0, 0.0)  # red
-            else:
-                self.color_function.AddRGBPoint(min_value, 1.0, 0.0, 0.0)  # red
-                self.color_function.AddRGBPoint(max_value, 0.0, 0.0, 1.0)  # blue
-        else:
-            nvalues = ncolors
-            #nvalues = ncolors + 1
-            #nvalues = ncolors * 2
-            if isinstance(colormap, str):
-                colormap_array = colormap_dict[colormap]
-                ntotal = len(colormap_array)
-
-                i = np.round(np.linspace(0., ntotal-1, num=nvalues)).astype('int32')
-                colormap_array2 = colormap_array[i, :]
-            else:
-                assert isinstance(colormap[0][0], float), colormap
-
-            vals = np.linspace(min_value, max_value, num=nvalues)
-            if is_low_to_high:
-                vals = vals[::-1]
-
-            # AddHSVPoint
-            ## TODO: requires a vtk object
-            #self.color_function.AddRGBPoints(vals, colormap_array)\
-            assert len(vals) == len(colormap_array2)
-            for val, (red, green, blue) in zip(vals, colormap_array2):
-                self.color_function.AddRGBPoint(val, red, green, blue)
+        fill_color_function(self.color_function, min_value, max_value, ncolors,
+                            colormap, colormap_space, is_low_to_high)
 
     def update_position(self, is_horizontal: bool=True) -> None:
         """updates if the scalar bar is horizontal/vertical"""
@@ -366,9 +334,77 @@ class ScalarBar:
             settings.below_range_color if settings.use_below_range_color else None)
         self.min_value = min_value
         self.max_value = max_value
+        self.update_lookup_table()
 
         self.set_visibility(is_shown)
         self.scalar_bar.Modified()
+
+    def set_nan_color(self, color: tuple[float, float, float], opacity: float=1.0) -> None:
+        """
+        Sets the color of values without a value (NaN) on the fringe
+
+        Notes
+        -----
+        With opacity < 1, the color function isn't opaque, so VTK draws the
+        model in its translucent pass (the NaN cells blend / disappear).
+        """
+        self.color_function.SetNanColor(*color)
+        self.color_function.SetNanOpacity(opacity)
+        self.update_lookup_table()
+
+    @property
+    def model_lookup_table(self) -> vtkColorTransferFunction | vtkLookupTable:
+        """
+        The lookup table of the model's fringe: the legend's color function,
+        or a vtkLookupTable sampled from it when the NaN opacity is < 1 and
+        the fringe has a NaN
+
+        Notes
+        -----
+        VTK ignores a vtkColorTransferFunction's NaN opacity when it colors
+        surfaces; a vtkLookupTable's NaN color alpha works (and makes VTK draw
+        the model in its translucent pass).  VTK (checked on 9.6) draws the
+        whole actor translucent whenever the table's NaN alpha is < 1, even
+        if no value is NaN, so the table is only used when there is a NaN.
+        """
+        if self.settings.nan_opacity < 1.0 and self.has_nan:
+            return self.lookup_table
+        return self.color_function
+
+    def apply_to_mapper(self, mapper: vtkMapper,
+                        scalars: Optional[vtkDataArray]=None) -> None:
+        """
+        Points the model's mapper at ``model_lookup_table``
+
+        Parameters
+        ----------
+        mapper : vtkMapper
+            the model's mapper
+        scalars : vtkDataArray; default=None -> the mapper input's active
+            point scalars, else its active cell scalars
+            the fringe being shown (checked for NaN)
+
+        Notes
+        -----
+        The mapper would reset a vtkLookupTable's range to its own scalar
+        range, so the table's range is used instead (a vtkColorTransferFunction
+        ignores the range, so it's not affected).
+        """
+        if scalars is None:
+            scalars = _active_scalars(mapper)
+        self.has_nan = _has_nan(scalars)
+        mapper.SetLookupTable(self.model_lookup_table)
+        mapper.UseLookupTableScalarRangeOn()
+
+    def update_lookup_table(self) -> None:
+        """resamples ``lookup_table`` from the color function"""
+        min_value = getattr(self, 'min_value', None)
+        max_value = getattr(self, 'max_value', None)
+        if min_value is None or max_value is None:
+            min_value, max_value = 0.0, 1.0
+        color_function_to_lookup_table(
+            self.color_function, min_value, max_value, self.lookup_table,
+            nan_color=self.settings.nan_color, nan_opacity=self.settings.nan_opacity)
 
     def set_out_of_range_colors(self,
                                 above_color: tuple[float, float, float] | None,
@@ -404,6 +440,7 @@ class ScalarBar:
                 set_color(*[float(value) for value in color])
                 set_annotation(label)
         color_function.Modified()
+        self.update_lookup_table()
         scalar_bar.Modified()
 
     def update_labels(self, labels: dict[int, str] | None,
@@ -429,6 +466,119 @@ class ScalarBar:
     #if 'i' in data_format:
         #return True
     #return False
+
+def fill_color_function(color_function: vtkColorTransferFunction,
+                        min_value: float, max_value: float,
+                        ncolors: int,
+                        colormap: str='jet',
+                        colormap_space: str='',
+                        is_low_to_high: bool=True) -> vtkColorTransferFunction:
+    """
+    Fills a vtkColorTransferFunction with a colormap over min..max
+
+    Used by the legend (``ScalarBar``) and ``set_alt_grid_cell_scalars``.
+
+    Parameters
+    ----------
+    ncolors : int
+        the number of colormap points (not used for jet)
+    colormap : str
+        a key of ``colormap_dict`` or 'jet'
+    colormap_space : str; default=''
+        'rgb', 'hsv' or '' (from the colormap)
+    is_low_to_high : bool; default=True
+        the pyNastran convention: the first colormap color goes on max_value
+    """
+    colormap_space, colormap = get_colormap_space(colormap_space, colormap)
+    color_function.RemoveAllPoints()
+
+    if colormap_space == 'rgb':
+        color_function.SetColorSpaceToRGB()
+    elif colormap_space == 'hsv':
+        color_function.SetColorSpaceToHSV()
+    else:  # pragma: no cover
+        raise NotImplementedError(colormap_space)
+
+    if colormap == 'jet':
+        if is_low_to_high:
+            color_function.AddRGBPoint(min_value, 0.0, 0.0, 1.0)  # blue
+            color_function.AddRGBPoint(max_value, 1.0, 0.0, 0.0)  # red
+        else:
+            color_function.AddRGBPoint(min_value, 1.0, 0.0, 0.0)  # red
+            color_function.AddRGBPoint(max_value, 0.0, 0.0, 1.0)  # blue
+        return color_function
+
+    nvalues = ncolors
+    if isinstance(colormap, str):
+        colormap_array = colormap_dict[colormap]
+        ntotal = len(colormap_array)
+
+        i = np.round(np.linspace(0., ntotal-1, num=nvalues)).astype('int32')
+        colormap_array2 = colormap_array[i, :]
+    else:  # pragma: no cover
+        raise TypeError(f'colormap={colormap!r} must be a string')
+
+    vals = np.linspace(min_value, max_value, num=nvalues)
+    if is_low_to_high:
+        vals = vals[::-1]
+
+    assert len(vals) == len(colormap_array2)
+    for val, (red, green, blue) in zip(vals, colormap_array2):
+        color_function.AddRGBPoint(val, red, green, blue)
+    return color_function
+
+
+def color_function_to_lookup_table(color_function: vtkColorTransferFunction,
+                                   min_value: float, max_value: float,
+                                   lookup_table: Optional[vtkLookupTable]=None,
+                                   nan_color: tuple[float, float, float]=(1., 1., 1.),
+                                   nan_opacity: float=1.0,
+                                   nvalues: int=256) -> vtkLookupTable:
+    """
+    Samples a vtkColorTransferFunction into a vtkLookupTable over min..max
+    (with its above/below range colors and a translucent NaN color).
+
+    Notes
+    -----
+    A vtkColorTransferFunction's NaN opacity is ignored when VTK colors
+    surfaces; a vtkLookupTable's NaN alpha isn't.
+    """
+    if lookup_table is None:
+        lookup_table = vtkLookupTable()
+    if not max_value > min_value:
+        max_value = min_value + 1.0
+    lookup_table.SetNumberOfTableValues(nvalues)
+    lookup_table.SetTableRange(min_value, max_value)
+    values = np.linspace(min_value, max_value, num=nvalues)
+    for i, value in enumerate(values):
+        red, green, blue = color_function.GetColor(value)
+        lookup_table.SetTableValue(i, red, green, blue, 1.0)
+    lookup_table.SetUseAboveRangeColor(color_function.GetUseAboveRangeColor())
+    lookup_table.SetAboveRangeColor(*color_function.GetAboveRangeColor(), 1.0)
+    lookup_table.SetUseBelowRangeColor(color_function.GetUseBelowRangeColor())
+    lookup_table.SetBelowRangeColor(*color_function.GetBelowRangeColor(), 1.0)
+    lookup_table.SetNanColor(*nan_color, nan_opacity)
+    lookup_table.Modified()
+    return lookup_table
+
+
+def _active_scalars(mapper: vtkMapper) -> Optional[vtkDataArray]:
+    """the active point scalars of the mapper's input, else its active cell scalars"""
+    dataset = mapper.GetInput()
+    if dataset is None:
+        return None
+    scalars = dataset.GetPointData().GetScalars()
+    if scalars is None:
+        scalars = dataset.GetCellData().GetScalars()
+    return scalars
+
+
+def _has_nan(scalars: Optional[vtkDataArray]) -> bool:
+    """does a vtk array have a NaN (integer arrays can't)"""
+    if scalars is None or scalars.GetDataType() not in (VTK_FLOAT, VTK_DOUBLE):
+        return False
+    return bool(np.isnan(vtk_to_numpy(scalars)).any())
+
 
 def get_colormap_space(colormap_space: str,
                        colormap: str) -> tuple[str, str]:

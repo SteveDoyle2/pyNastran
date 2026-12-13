@@ -1,12 +1,14 @@
 from __future__ import annotations
 import traceback
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.gui.menus.groups_modify.groups_modify import Group
-from pyNastran.bdf.bdf_interface.model_group import ModelGroup
-from pyNastran.bdf.utils import parse_patran_syntax
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
+from pyNastran.converters.nastran.gui.element_groups import (
+    get_element_groups, get_model_group_element_groups, is_material_result_name)
 if TYPE_CHECKING:
+    from pyNastran.bdf.bdf_interface.model_group import ModelGroup
     from pyNastran.gui.main_window import MainWindow
 
 class GroupActions:
@@ -69,7 +71,6 @@ class GroupActions:
         log = gui.log
         try:
             group = gui.groups['main']
-            model = gui.models['main']
         except Exception as error:  # pragma: no cover
             log.error('Cannot create groups as there is no main geometry')
             log.error(str(error))
@@ -78,8 +79,8 @@ class GroupActions:
             return 0
 
         try:
-            eids = group.element_ids
-            nids = group.node_ids
+            # the result order; group.element_ids is a sorted copy
+            eids = np.asarray(gui.element_ids)
             elements_pound = group.elements_pound
             nodes_pound = group.nodes_pound
         except Exception as error:  # pragma: no cover
@@ -97,10 +98,11 @@ class GroupActions:
                           f'increase nlimit={nlimit:d} if you really want to')
             return 0
 
+        node_ids = np.asarray(gui.node_ids)
         for uresi in ures:
             ids = np.where(uresi == result)[0]
             eidsi = eids[ids]
-            nidsi = model.get_node_ids_with_elements(eidsi, msg='', return_array=True)
+            nidsi = node_ids[get_cell_point_ids(gui.grid, ids)]
 
             name = f'{prefix} {uresi}'
             element_str = ''
@@ -116,60 +118,118 @@ class GroupActions:
             gui.groups[name] = group
         return ngroups
 
-    def create_groups_by_model_group(self, model_groups: dict[int, ModelGroup],
-                                     ) -> int:
+    def create_groups_by_model_group(self, model_groups: dict[str, ModelGroup]) -> int:
         """
-        Uses the model_groups object
+        Creates a group for each ``$ group:`` comment (``model.model_groups``).
+
+        A group's elements are its ``elements`` plus the elements of its
+        ``properties``/``materials``; ids not in the model are dropped with a
+        warning.  Node-only groups are skipped.
         """
-        #eids = self.find_result_by_name('ElementID', restype='fringe')
-        #elements_pound = eids.max()
         gui = self.gui
-        log = gui.log
-        group = gui.groups['main']
-        try:
-            eids = group.element_ids
-            nids = group.node_ids
-            elements_pound = group.elements_pound
-            nodes_pound = group.nodes_pound
-        except Exception as error:
-            log.error('Cannot create groups as there are no elements in the model')
-            log.error(str(error))
-            if gui.IS_GUI_TESTING:
-                raise
+        if 'main' not in gui.groups:
+            gui.log.error('Cannot create groups as there is no main geometry')
             return 0
-
-        #result = gui.find_result_by_name(name, restype='fringe')
-        ngroups = 0
-        created_groups = []
-        for name, group in model_groups.items():
-            if group.elements is None:
-                continue
-            elements_str = group.get_patran_syntax(group.elements)
-            elements = parse_patran_syntax(elements_str)
-
-            nodes_str = ''
-            nodes = np.array([], dtype='int32')
-            if group.nodes is not None:
-                nodes_str = group.get_patran_syntax(group.nodes)
-                nodes = parse_patran_syntax(nodes_str)
-
-            ids = np.searchsorted(eids, elements)
-            actual_eids = eids[ids]
-            assert np.all(actual_eids == elements)
-
-            _node_str = ''
-            _element_str = ''
-            group = Group(
-                name,
-                _element_str, elements_pound,
-                _node_str, nodes_pound,
-                editable=True)
-            group.element_ids = actual_eids
-            group.node_ids = nodes
-            gui.log_info(f'creating group={name!r}')
-            gui.groups[name] = group
-            created_groups.append(name)
-            ngroups += 1
-        gui.log_command(f'# created {ngroups:d} groups = {created_groups}\n'
+        element_ids, pids, mids = self._get_element_property_material_ids()
+        groups = get_model_group_element_groups(element_ids, pids, mids, model_groups, gui.log)
+        ngroups = self._add_element_groups(groups)
+        gui.log_command(f'# created {ngroups:d} groups = {list(groups)}\n'
                         f'ngroups = self.create_groups_by_model_group()')
         return ngroups
+
+    def create_groups_by_nastran_model(self, property_names: dict[int, str],
+                                       material_names: dict[int, str],
+                                       model_groups: dict[str, ModelGroup],
+                                       reset: bool=True) -> int:
+        """
+        Creates the groups a Nastran deck defines; called when it's loaded.
+
+         - one per property: 'PID 2 PSHELL: skin'
+         - one per material: 'MID 1 MAT1: Al_7075_T73'
+         - one per ``$ group:`` comment
+
+        The elements come from the loaded property/material id results, so
+        this works for any loader that makes them (BDF, vectorized BDF).
+
+        Parameters
+        ----------
+        property_names / material_names : dict[int, str]
+            id -> 'PSHELL: skin' (card type and Femap title)
+        model_groups : dict[str, ModelGroup]
+            the ``$ group:`` comments (``model.model_groups``)
+        reset : bool; default=True
+            remove the groups other than 'main' first; they're from the
+            previous model
+
+        """
+        gui = self.gui
+        main_group = gui.groups.get('main')
+        if main_group is None:
+            return 0
+        if reset:
+            gui.groups = {'main': main_group}
+        element_ids, pids, mids = self._get_element_property_material_ids()
+        groups = get_element_groups(element_ids, pids, mids,
+                                    property_names, material_names, model_groups, gui.log)
+        ngroups = self._add_element_groups(groups)
+        gui.log_info(f'created {ngroups:d} property/material/model groups')
+        return ngroups
+
+    def _get_element_property_material_ids(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the element -> property/material maps from the loaded results.
+
+        Returns
+        -------
+        element_ids : (nelements, ) int ndarray
+            ``gui.element_ids`` (the result order; not sorted)
+        pids : (nelements, ) int ndarray
+            the 'PropertyID' result; 0 if there isn't one
+        mids : (nelements, nlayers) int ndarray
+            every material id result (``is_material_result_name``)
+            side by side; 0 is no material
+
+        Notes
+        -----
+        Masked ids (mask_value=0 or -1) come back from the results as NaN
+        floats; they become 0.
+        """
+        gui = self.gui
+        element_ids = np.asarray(gui.element_ids)
+        nelements = len(element_ids)
+        pids_list = self._find_fringes(lambda name: name == 'PropertyID', nelements)
+        mids_list = self._find_fringes(is_material_result_name, nelements)
+        pids = pids_list[0] if pids_list else np.zeros(nelements, dtype='int64')
+        mids = (np.column_stack(mids_list) if mids_list
+                else np.zeros((nelements, 0), dtype='int64'))
+        return element_ids, pids, mids
+
+    def _find_fringes(self, is_name: Callable[[str], bool],
+                      nelements: int) -> list[np.ndarray]:
+        """Gets every centroidal int result whose name passes ``is_name`` (NaN -> 0)."""
+        fringes = []
+        for obj, (i, res_name) in self.gui.result_cases.values():
+            if not isinstance(res_name, str) or not is_name(res_name):
+                continue
+            fringe, unused_vector = obj.get_fringe_vector_result(i, res_name)
+            if fringe is None or len(fringe) != nelements:
+                continue
+            fringes.append(np.nan_to_num(fringe, nan=0.).astype('int64'))
+        return fringes
+
+    def _add_element_groups(self, groups: dict[str, np.ndarray]) -> int:
+        """Adds element groups (name -> 0-based element indices) to ``gui.groups``."""
+        gui = self.gui
+        main_group = gui.groups['main']
+        element_ids = np.asarray(gui.element_ids)
+        node_ids = np.asarray(gui.node_ids)
+        for name, ielements in groups.items():
+            group = Group(
+                name,
+                '', main_group.elements_pound,
+                '', main_group.nodes_pound,
+                editable=True)
+            group.element_ids = element_ids[ielements]
+            group.node_ids = node_ids[get_cell_point_ids(gui.grid, ielements)]
+            gui.groups[name] = group
+        return len(groups)

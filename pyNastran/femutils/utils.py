@@ -166,12 +166,16 @@ def pivot_table(data, rows, cols, shape: int=0) -> tuple[np.ndarray, np.ndarray]
     default_val = np.nan if data.dtype.name not in {'int32', 'int64'} else -1
     data2 = np.full(shape2, default_val, dtype=data.dtype)
 
+    # np.where returns (row, col) in sorted order, so look up which input
+    # row goes there; the input isn't necessarily sorted (e.g., a CQUAD4
+    # PCOMP with plies written as 1, 2, 4, 3)
+    idata = pivot_tablei[ipivot_row, ipivot_col]
     if nshape == 3:
-        data2[:, ipivot_row, ipivot_col, :] = data[:, icount, :]
+        data2[:, ipivot_row, ipivot_col, :] = data[:, idata, :]
     elif nshape == 2:
-        data2[ipivot_row, ipivot_col, :] = data[icount, :]
+        data2[ipivot_row, ipivot_col, :] = data[idata, :]
     elif nshape == 1:
-        data2[ipivot_row, ipivot_col] = data[icount]
+        data2[ipivot_row, ipivot_col] = data[idata]
     else:  # pragma: no cover
         raise NotImplementedError(nshape)
     return data2, rows_new

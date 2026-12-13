@@ -5,7 +5,7 @@ import traceback
 from copy import deepcopy
 from functools import wraps
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.femutils.utils import unique2d # pivot_table,
@@ -24,11 +24,10 @@ from pyNastran.converters.nastran.gui.result_objects.layered_table_results impor
     LayeredTableResults)
 
 from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
-    PlateStrainStressResults2, get_real_plate_cases, plate_cases_to_iresult, _get_plates)
+    PlateStrainStressResults2, plate_cases_to_iresult, _get_plates)
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import (
-    SolidStrainStressResults2, get_real_solid_cases, solid_cases_to_iresult,
-    # _get_solids,
-)
+    SolidStrainStressResults2, solid_cases_to_iresult)
+from pyNastran.op2.tools.nodal_averaging import get_plate_cases, get_solid_cases
 from pyNastran.converters.nastran.gui.result_objects.composite_stress_results import (
     CompositeStrainStressResults2, get_composite_methods, _composite_method_map)
 from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMap, KeyMap
@@ -36,6 +35,7 @@ from pyNastran.converters.nastran.gui.types import CasesDict, NastranKey, KeysMa
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.op2.op2 import OP2
+    from pyNastran.op2.tools.result_transforms import ResultGeometry
     from pyNastran.op2.result_objects.stress_object import CompositeDict
 
 
@@ -812,7 +812,8 @@ def get_plate_stress_strains2(cases: CasesDict,
                               log: SimpleLogger,
                               use_new_terms: bool,
                               is_stress: bool,
-                              prefix: str='') -> int:
+                              prefix: str='',
+                              geometry: Optional[ResultGeometry]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the max/min stress for each layer.
@@ -822,9 +823,9 @@ def get_plate_stress_strains2(cases: CasesDict,
         (isubcase, analysis_code, sort_method, count, ogs,
          superelement_adaptivity_index, pval_step)
     """
-    plate_cases, subcase_id = get_real_plate_cases(
-        element_id, model, key, is_stress, prefix,
-        require_results=False)
+    plate_cases = get_plate_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = key if isinstance(key, int) else key[0]
 
     if len(plate_cases) == 0:
         return icase
@@ -851,7 +852,8 @@ def get_plate_stress_strains2(cases: CasesDict,
         set_max_min=False,
         is_fiber_distance=is_fiber_distance,
         eid_to_nid_map=eid_to_nid_map,
-        uname='PlateStressStrainResults2')
+        uname='PlateStressStrainResults2',
+        geometry=geometry)
 
     times = plate_case._times
     for itime, dt in enumerate(times):
@@ -1038,7 +1040,8 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
                                         form_dict, header_dict,
                                         keys_map: KeysMap,
                                         log: SimpleLogger,
-                                        is_stress: bool=True) -> int:
+                                        is_stress: bool=True,
+                                        geometry: Optional[ResultGeometry]=None) -> int:
     case_map, keys_map2, cases2 = _stack_composite_results(
         model, log, is_stress, key=key)
     subcase_id = key[0]
@@ -1063,7 +1066,8 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
         data_format='%g',
         is_variable_data_format=False,
         nlabels=None, labelsize=None, ncolors=None, colormap='',
-        set_max_min=False, uname=titleii) # 'CompositeStressResults2')
+        set_max_min=False, uname=titleii,  # 'CompositeStressResults2'
+        geometry=geometry)
 
     #form_layers = {'temp': [],}
     form_names = []
@@ -1244,7 +1248,8 @@ def get_solid_stress_strains2(cases: CasesDict,
                               log: SimpleLogger,
                               use_new_terms: bool,
                               is_stress: bool,
-                              prefix: str='') -> int:
+                              prefix: str='',
+                              geometry: Optional[ResultGeometry]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     Gets the max/min stress for each layer.
@@ -1255,10 +1260,9 @@ def get_solid_stress_strains2(cases: CasesDict,
          superelement_adaptivity_index, pval_step)
 
     """
-    solid_cases, subcase_id = get_real_solid_cases(
-        element_id, model,
-        key, is_stress, prefix,
-        require_results=False)
+    solid_cases = get_solid_cases(model, key, is_stress, prefix=prefix,
+                                  element_id=element_id)
+    subcase_id = key if isinstance(key, int) else key[0]
 
     if len(solid_cases) == 0:
         return icase
@@ -1283,7 +1287,8 @@ def get_solid_stress_strains2(cases: CasesDict,
         data_format='%g', is_variable_data_format=False,
         nlabels=None, labelsize=None, ncolors=None, colormap='',
         set_max_min=False,
-        uname='SolidStressStrainResults2')
+        uname='SolidStressStrainResults2',
+        geometry=geometry)
 
     times = solid_case._times
     for itime, dt in enumerate(times):

@@ -6,6 +6,7 @@ from typing import Callable, Optional, Any, TYPE_CHECKING
 import numpy as np
 from pyNastran.dev.bdf_vectorized3.utils import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
+from pyNastran.bdf.cards.base_card import _format_comment
 #from pyNastran.bdf.bdf_interface.assign_type import (
     #integer, integer_or_blank, double_or_blank, components_or_blank)
 #from pyNastran.dev.bdf_vectorized3.cards.line_elements import CBAR, CBEAM, PBAR, PBARL, PBEAM, PBEAML
@@ -98,9 +99,136 @@ def searchsorted_filter(all_ids: np.ndarray,
     return i_lookup2, i_all2
 
 
+def _store_add_card_comment(add_card: Callable) -> Callable:
+    """
+    Wraps ``add_card`` so every card keeps its comment in ``self.comment``.
+
+    Notes
+    -----
+    The comment is keyed by the card's id (field 1).  Many ``parse_cards``
+    methods drop the comment they stored in ``self.cards``, so it's saved here
+    instead of in each card class.  Cards without an integer field 1 (e.g.,
+    AECOMP names, raw-line cards) don't keep their comment.
+    """
+    @wraps(add_card)
+    def wrapper(self, card, *args, **kwargs):
+        out = add_card(self, card, *args, **kwargs)
+        comment = kwargs.get('comment', args[1] if len(args) > 1 else '')
+        if comment and isinstance(getattr(self, 'comment', None), dict) and hasattr(card, 'field'):
+            try:
+                idi = int(card.field(1))
+            except (TypeError, ValueError):  # no integer id to key the comment on
+                return out
+            # a non-unique id (e.g., SPC1 sets) keeps every comment
+            old_comment = self.comment.get(idi, '')
+            if comment not in old_comment:
+                self.comment[idi] = old_comment + comment
+        return out
+    return wrapper
+
+
+def _store_add_comment(add: Callable) -> Callable:
+    """
+    Wraps ``add`` (the ``model.add_*`` path) so the ``comment`` keyword is
+    kept in ``self.comment``, keyed by the first argument (the card's id).
+
+    See ``_store_add_card_comment``.
+    """
+    @wraps(add)
+    def wrapper(self, *args, **kwargs):
+        out = add(self, *args, **kwargs)
+        comment = kwargs.get('comment', '')
+        if comment and args and isinstance(getattr(self, 'comment', None), dict):
+            try:
+                idi = int(args[0])
+            except (TypeError, ValueError):  # no integer id to key the comment on
+                return out
+            old_comment = self.comment.get(idi, '')
+            if comment not in old_comment:
+                self.comment[idi] = old_comment + comment
+        return out
+    return wrapper
+
+
+def _write_file_with_comments(write_file: Callable) -> Callable:
+    """
+    Wraps ``write_file`` so each card's comment is written above that card.
+
+    Cards without comments are written directly, like before.  Otherwise, the
+    cards are written to a buffer, split at each card's first line, and the
+    comment is put above the first card with that id (field 1).
+
+    Notes
+    -----
+    The card isn't sliced, because ``__apply_slice__`` is incomplete for some
+    cards (e.g., RBE2, PBEND, TLOAD2).  ``_is_writing_comments`` stops a
+    ``write_file`` that calls itself (e.g., size=8 -> 16) from writing the
+    comments twice.
+    """
+    @wraps(write_file)
+    def wrapper(self, bdf_file, *args, **kwargs):
+        comment_dict = getattr(self, 'comment', None)
+        if not comment_dict or getattr(self, '_is_writing_comments', False):
+            return write_file(self, bdf_file, *args, **kwargs)
+
+        stringio = StringIO()
+        self._is_writing_comments = True
+        try:
+            out = write_file(self, stringio, *args, **kwargs)
+        finally:
+            self._is_writing_comments = False
+
+        comments = {}
+        for key, value in comment_dict.items():
+            try:
+                comments[int(key)] = value
+            except (TypeError, ValueError):  # e.g., AECOMP names; field 1 is checked as an int
+                continue
+        lines = stringio.getvalue().splitlines(keepends=True)
+        for line in lines:
+            idi = _get_card_id(line)
+            if idi is not None and idi in comments:
+                bdf_file.write(_format_comment(comments.pop(idi)))
+            bdf_file.write(line)
+        return out
+    return wrapper
+
+
+def _get_card_id(line: str) -> Optional[int]:
+    """
+    Gets field 1 of a card's first line (None for continuations/comments).
+
+    'PSHELL         2 ...' (small field), 'GRID*    1 ...' (large field) and
+    'PSHELL,2,...' (free field)
+    """
+    if not line or line[0] in '$+* \t\n\r,':
+        return None
+    if ',' in line[:9]:
+        fields = line.split(',', 2)
+        field1 = fields[1] if len(fields) > 1 else ''
+    elif '*' in line[:8]:
+        field1 = line[8:24]
+    else:
+        field1 = line[8:16]
+    try:
+        return int(field1)
+    except ValueError:  # not an integer id
+        return None
+
+
 #DOUBLE_CARDS = {'GRID', 'DMIG', 'DMIK', 'DMIJ', 'DMIJI', 'DMIAX'}
 class VectorizedBaseCard:
     _skip_equality_check = True
+
+    def __init_subclass__(cls, **kwargs) -> None:
+        """keeps the card comments (see ``_store_add_card_comment``, ``_store_add_comment`` and ``_write_file_with_comments``)"""
+        super().__init_subclass__(**kwargs)
+        if 'add_card' in cls.__dict__ and callable(cls.__dict__['add_card']):
+            cls.add_card = _store_add_card_comment(cls.__dict__['add_card'])
+        if 'add' in cls.__dict__ and callable(cls.__dict__['add']):
+            cls.add = _store_add_comment(cls.__dict__['add'])
+        if 'write_file' in cls.__dict__ and callable(cls.__dict__['write_file']):
+            cls.write_file = _write_file_with_comments(cls.__dict__['write_file'])
     def __init__(self, model: BDF):
         self.model = model
         self.cards: list[tuple] = []
@@ -110,6 +238,8 @@ class VectorizedBaseCard:
         self.id = np.array([], dtype='int32')
         self.ifile = np.array([], dtype='int32')
         self.comment: dict[int, str] = {}
+        # True while write_file writes the comments (see _write_file_with_comments)
+        self._is_writing_comments = False
         #self.n = 0
         if hasattr(self, 'clear'):
             self.clear()

@@ -3045,6 +3045,10 @@ def get_model_unvectorized(log: SimpleLogger,
     elif isinstance(bdf_filename, BDF):
         model = bdf_filename
         xref_nodes = True
+        if _is_cross_referenced(model):
+            return model, xref_nodes
+        # a model built in memory (add_grid, add_cquad4, ...) isn't cross-referenced
+        _safe_cross_reference(model, xref_loads)
         return model, xref_nodes
 
     punch = None
@@ -3087,10 +3091,31 @@ def get_model_unvectorized(log: SimpleLogger,
     #xref_aero = len(model.caeros) > 0
 
     xref_nodes = True
-    #model.cross_reference()
+    _safe_cross_reference(model, xref_loads)
+    return model, xref_nodes
+
+
+def _is_cross_referenced(model: BDF) -> bool:
+    """
+    Is the model cross-referenced?
+
+    Notes
+    -----
+    ``model._xref`` is only set by ``read_bdf``, so a model cross-referenced
+    by hand is detected from its first element.
+    """
+    if model._xref:
+        return True
+    for elem in model.elements.values():
+        return getattr(elem, 'nodes_ref', None) is not None
+    return False
+
+
+def _safe_cross_reference(model: BDF, xref_loads: bool) -> None:
+    """cross-references what the GUI needs (bad cards are skipped)"""
     model.safe_cross_reference(
         xref=True,
-        xref_nodes=xref_nodes,
+        xref_nodes=True,
         xref_elements=True,
         xref_nodes_with_elements=False,
         xref_properties=True,
@@ -3103,4 +3128,3 @@ def get_model_unvectorized(log: SimpleLogger,
         xref_sets=False,
         create_superelement_geometry=True,
     )
-    return model, xref_nodes

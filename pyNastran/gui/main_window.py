@@ -6,6 +6,7 @@
 import sys
 import os.path
 import importlib
+import importlib.metadata
 #import traceback
 import webbrowser
 #webbrowser.open("http://xkcd.com/353/")
@@ -37,15 +38,20 @@ from pyNastran import is_pynastrangui_exe
 from pyNastran.gui import SCRIPT_PATH, ICON_PATH
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike2
 from pyNastran.gui.utils.version import check_for_newer_version
-from pyNastran.gui.plugins import plugin_name_to_path
-from pyNastran.gui.formats import NastranIO, CLASS_MAP, is_format_enabled_by_default
+from pyNastran.gui.plugins import plugin_name_to_path, PLUGIN_ENTRY_POINT_GROUP
+from pyNastran.gui.formats import (
+    FormatClassMap, is_format_enabled_by_default, reset_missing_formats)
 from pyNastran.gui.user_formats import (
     USER_FORMATS_FILENAME, read_user_formats, load_user_format_classes,
     load_plugin_class)
+from pyNastran.gui.user_tools import (
+    USER_TOOLS_FILENAME, read_user_tools, load_user_tool_classes)
 from pyNastran.gui.gui_common import GuiCommon
+from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
 from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
+from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
 #try:
     #import pyNastran2
     #ISPY2 = True
@@ -164,6 +170,11 @@ class MainWindow(GuiCommon, NastranIO):
         # the built-in formats; user formats are added on top of these
         self.base_fmt_order = list(fmt_order)
         self.user_formats_filename = inputs.get('user_formats_filename', USER_FORMATS_FILENAME)
+        self.user_tools_filename = inputs.get('user_tools_filename', USER_TOOLS_FILENAME)
+        # the plugins from ~/pynastrangui_tools.json (reloadable)
+        self.user_tool_names: list[str] = []
+        # always at the bottom of the Tools menu
+        self.tools_menu_footer: list[str] = ['user_tools', 'reload_tools']
 
         self.logo = os.path.join(ICON_PATH, 'logo.png')
         self.set_script_path(SCRIPT_PATH)
@@ -174,12 +185,14 @@ class MainWindow(GuiCommon, NastranIO):
             is_gui = inputs['is_gui']
             assert isinstance(is_gui, bool), is_gui
         self.start_logging()
-        # needs the log, so it's after start_logging
-        self.load_user_formats(self.user_formats_filename)
-        self._load_plugins()
+        # needs the log, so it's after start_logging; setup_gui builds the
+        # formats after loading the enabled formats (so disabled formats aren't imported)
+        self.load_user_formats(self.user_formats_filename, update_formats=False)
+        self._load_plugins(plugin_name_to_path)
+        self._load_entry_point_plugins()
+        self._load_user_tool_modules()
         self.setup_gui(is_gui)
-        # the format preferences are loaded in setup_gui
-        self.update_formats()
+        self._add_plugin_menus()
         self.setup_controls()
         self.setup_post(inputs)
 
@@ -305,13 +318,179 @@ class MainWindow(GuiCommon, NastranIO):
             class_obj = my_class(self)
             self.modules[module_name] = class_obj
 
-            # tools/checkables
-            tools, checkables = class_obj.get_tools_checkables()
-            self.tools += tools
-            for key, is_active in checkables.items():
-                self.checkables[key] = is_active
+    def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP) -> list[str]:
+        """
+        Loads the plugins other packages register as Python entry points, so
+        they show up in a plain ``pyNastranGUI``.
 
-    def load_user_formats(self, user_formats_filename: Optional[str]=None) -> list[str]:
+        In the plugin package's ``pyproject.toml``::
+
+            [project.entry-points."pynastran.gui.plugins"]
+            my_plugin = "my_package.my_module:MyPlugin"
+
+        ``MyPlugin`` is a :class:`pyNastran.gui.plugins.module.Module`
+        (``MyPlugin(gui)``); its ``get_tools_checkables`` tools go in the
+        Tools menu.
+
+        Returns
+        -------
+        names : list[str]
+            the plugins that loaded
+
+        Notes
+        -----
+        The entry points are read from the installed package metadata, so an
+        editable install has to be reinstalled (``pip install -e .``) after
+        the entry point is added.
+        """
+        names = []
+        for entry_point in importlib.metadata.entry_points(group=group):
+            name = entry_point.name
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping {entry_point.value}')
+                continue
+            try:
+                my_class = entry_point.load()
+                self.modules[name] = my_class(self)
+            except Exception as error:
+                # a broken plugin (bad import, missing dependency, ...) must not
+                # stop the GUI from starting
+                self.log_error(f'failed to load plugin {name!r} ({entry_point.value}): {error}')
+                continue
+            names.append(name)
+        return names
+
+    def _load_user_tool_modules(self) -> list[str]:
+        """
+        Creates the plugins in ``self.user_tools_filename``
+        (``~/pynastrangui_tools.json``); the menus are built separately.
+
+        Returns
+        -------
+        names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        A user tool with the same name as an already loaded plugin
+        (e.g., an entry point) is skipped.
+        """
+        user_tools = read_user_tools(self.user_tools_filename, log=self.log)
+        class_map = load_user_tool_classes(user_tools, self.log)
+        names = []
+        for name, my_class in class_map.items():
+            if name in self.modules:
+                self.log_warning(f'plugin {name!r} is already loaded; skipping user tool '
+                                 f'{user_tools[name]["path"]}')
+                continue
+            try:
+                self.modules[name] = my_class(self)
+            except Exception as error:
+                # a broken user tool must not stop the GUI from starting
+                self.log_error(f'failed to create user tool {name!r} '
+                               f'({user_tools[name]["path"]}): {error}')
+                continue
+            names.append(name)
+        self.user_tool_names = names
+        return names
+
+    def _add_plugin_menus(self) -> None:
+        """
+        Builds the Tools menu (after the menus exist): the built-in format
+        tools (e.g., Shear, Moment, Torque for nastran/nastran3), one group
+        per plugin, then "User Tools..." and "Reload Tools".
+        """
+        if not hasattr(self, 'menu_tools'):
+            return
+        manage_tools = [
+            ('user_tools', 'User Tools...', '', None,
+             f'Define user tools ({self.user_tools_filename})',
+             self.on_set_user_tools, True),
+            ('reload_tools', 'Reload Tools', '', None,
+             'Re-reads the user tools and rebuilds the Tools menu',
+             self.reload_tools, True),
+        ]
+        manage_tools = [tool for tool in manage_tools if tool[0] not in self.actions]
+        self._prepare_actions_helper('', manage_tools, self.actions)
+        if hasattr(self, 'create_nastran_tools_menu'):
+            self.create_nastran_tools_menu(self)
+        for module_name in self.modules:
+            self._add_plugin_actions(module_name)
+        self.update_tools_menu()
+
+    def _add_plugin_actions(self, module_name: str) -> list[str]:
+        """adds a plugin's tools to the Tools menu (group=module_name)"""
+        if module_name in self.tools_menu_groups:
+            return self.tools_menu_groups[module_name]
+        module = self.modules[module_name]
+        try:
+            tools, checkables = module.get_tools_checkables()
+            formats = module.get_tool_formats()
+        except Exception as error:
+            # a broken plugin shouldn't take down the gui
+            self.log_error(f'plugin {module_name!r}: get_tools_checkables() failed; {error}')
+            return []
+        default_formats = tuple(getattr(module, 'formats', ()))
+        return self.add_tools_menu_group(
+            module_name, tools, formats=formats, default_formats=default_formats,
+            checkables=checkables)
+
+    def _unload_user_tools(self) -> None:
+        """removes the user tools (plugins + actions) so they can be reloaded"""
+        for name in self.user_tool_names:
+            self.remove_tools_menu_group(name)
+            self.modules.pop(name, None)
+        self.user_tool_names = []
+
+    def load_user_tools(self, user_tools_filename: Optional[str]=None) -> list[str]:
+        """
+        (Re)loads the user-defined tools (``~/pynastrangui_tools.json``)
+        and rebuilds the Tools menu.
+
+        Parameters
+        ----------
+        user_tools_filename : str; default=None -> self.user_tools_filename
+            the json file
+
+        Returns
+        -------
+        user_tool_names : list[str]
+            the user tools that loaded
+
+        Notes
+        -----
+        ``*.py`` tools are re-executed, so edits are picked up without a
+        restart; dotted-module tools are only imported once.
+        Entry-point plugins are not reloaded.
+        """
+        if user_tools_filename is not None:
+            self.user_tools_filename = user_tools_filename
+        self._unload_user_tools()
+        names = self._load_user_tool_modules()
+        if hasattr(self, 'menu_tools'):
+            for name in names:
+                self._add_plugin_actions(name)
+            self.update_tools_menu()
+        if names:
+            self.log_info(f'loaded user tools {names} from {self.user_tools_filename}')
+        return names
+
+    def reload_tools(self) -> list[str]:
+        """reloads the user tools (Tools > Reload Tools)"""
+        return self.load_user_tools()
+
+    def on_set_user_tools(self) -> None:
+        """opens the user-defined tools menu (Tools > User Tools...)"""
+        data = {
+            'font_size': self.settings.font_size,
+            'filename': self.user_tools_filename,
+            'user_tools': read_user_tools(self.user_tools_filename, log=self.log),
+        }
+        window = UserToolsWindow(data, win_parent=self)
+        window.show()
+
+    def load_user_formats(self, user_formats_filename: Optional[str]=None,
+                          update_formats: bool=True) -> list[str]:
         """
         Adds the user-defined formats (``~/pynastrangui_formats.json``) to
         the built-in formats and rebuilds the supported formats.
@@ -320,6 +499,9 @@ class MainWindow(GuiCommon, NastranIO):
         ----------
         user_formats_filename : str; default=None -> self.user_formats_filename
             the json file
+        update_formats : bool; default=True
+            rebuild the supported formats; False at startup, where the
+            enabled formats (Preferences) aren't loaded yet
 
         Returns
         -------
@@ -339,16 +521,16 @@ class MainWindow(GuiCommon, NastranIO):
         user_class_map = load_user_format_classes(user_formats, self.log)
 
         # don't modify the module-level CLASS_MAP; reloading starts from the built-ins
-        format_class_map = dict(CLASS_MAP)
-        format_class_map.update(user_class_map)
-        self.format_class_map = format_class_map
+        # the built-in classes are only imported when used (e.g., enabled)
+        self.format_class_map = FormatClassMap(user_class_map)
 
         all_fmt_order = list(self.base_fmt_order)
         for name in user_class_map:
             if name not in all_fmt_order:
                 all_fmt_order.append(name)
         self.all_fmt_order = all_fmt_order
-        self.update_formats()
+        if update_formats:
+            self.update_formats()
 
         user_format_names = list(user_class_map)
         if user_format_names:
@@ -376,6 +558,28 @@ class MainWindow(GuiCommon, NastranIO):
         self.fmt_order = [fmt for fmt in self.all_fmt_order
                           if self.is_format_enabled(fmt)]
         self.build_fmts(self.fmt_order, stop_on_failure=False)
+
+    def reload_formats(self) -> list[tuple[str, bool, bool]]:
+        """
+        Rebuilds the format class map (Preferences "Reload Formats").
+
+        Re-reads the user formats json, retries the built-in formats with
+        a missing dependency, and rebuilds the supported formats.
+
+        Returns
+        -------
+        format_preferences : list[tuple[str, bool, bool]]
+            [(fmt, is_enabled, is_enabled_by_default), ...] for the preferences menu
+
+        Notes
+        -----
+        A successfully imported module isn't re-imported, so edits to a
+        converter's source still require a restart.
+        """
+        reset_missing_formats()
+        self.load_user_formats(self.user_formats_filename, update_formats=True)
+        self.log_info(f'reloaded formats; supported_formats={self.supported_formats}')
+        return self.get_format_preferences()
 
     def on_set_user_formats(self) -> None:
         """opens the user-defined formats menu"""
@@ -490,7 +694,7 @@ class MainWindow(GuiCommon, NastranIO):
 
     def _save_settings(self):
         """writes the json file"""
-        qsettings = QSettingsLike2()
+        qsettings = QSettingsLike2(self.settings_filename)
         qsettings.clear()
         self.settings.save(qsettings)
         if hasattr(qsettings, 'save_json'):
@@ -502,6 +706,9 @@ class MainWindow(GuiCommon, NastranIO):
         being closed.
         """
         self._save_settings()
+        if not self.quit_on_close:
+            # embedded in another tool's QApplication; just close this window
+            return
         q_app = QApplication.instance()
         if q_app is None:
             sys.exit()

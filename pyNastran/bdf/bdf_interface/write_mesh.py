@@ -263,12 +263,9 @@ class Writer:
 
     def write_model_groups(self, bdf_file: TextFile,
                            sort_cards: bool=True) -> None:
-        if self.model.model_groups:
-            #bdf_file.write('$ MODELGROUPS\n')
-            for group in self.model.model_groups.values():
-                #bdf_file.write(f'$ {group}\n')
-                print(group)
-            #x = 1
+        """Writes the '$ group:' comments (``model.model_groups``) at the top of the bulk data"""
+        for group in self.model.model_groups.values():
+            bdf_file.write(group.write())
 
     def write_nodes(self, bdf_file: TextFile,
                     size: int=8, is_double: bool=False,

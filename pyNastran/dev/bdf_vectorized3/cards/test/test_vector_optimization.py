@@ -240,8 +240,9 @@ class TestOpt(unittest.TestCase):
         msg = dlink.write(size=8)
         dlink.write(size=16)
         dlink.write(size=16, is_double=True)
-        assert '$' not in msg, msg
-        lines = msg.split('\n')
+        # the comment is written above the card; add_card takes only the card lines
+        assert msg.startswith('$dlink\n'), msg
+        lines = [line for line in msg.split('\n') if not line.startswith('$')]
 
         model2 = BDF(debug=False)
         model2.add_card(lines, 'DLINK', is_list=False)
@@ -856,16 +857,17 @@ class TestOpt(unittest.TestCase):
         #-------------------------------------------
         model2 = BDF(debug=False)
 
-        dvcrel1_lines = dvcrel1_msg.split('\n')
+        # add_card takes only the card lines (no '$' comments)
+        dvcrel1_lines = [line for line in dvcrel1_msg.split('\n') if not line.startswith('$')]
         model2.add_card(dvcrel1_lines, 'DVCREL1', is_list=False)
 
-        dvcrel2_lines = dvcrel2_msg.split('\n')
+        dvcrel2_lines = [line for line in dvcrel2_msg.split('\n') if not line.startswith('$')]
         model2.add_card(dvcrel2_lines, 'DVCREL2', is_list=False)
 
-        desvar_lines = desvar_msg.split('\n')
+        desvar_lines = [line for line in desvar_msg.split('\n') if not line.startswith('$')]
         model2.add_card(desvar_lines, 'DESVAR', is_list=False)
 
-        dvgrid_lines = dvgrid_msg.split('\n')
+        dvgrid_lines = [line for line in dvgrid_msg.split('\n') if not line.startswith('$')]
         model2.add_card(dvgrid_lines, 'DVGRID', is_list=False)
 
         #model2.add_conm2(conm2_eid, nid1, mass, cid=0, X=None, I=None,

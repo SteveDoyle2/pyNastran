@@ -40,6 +40,7 @@ from pyNastran.gui.gui_objects.settings import (
     ANNOTATION_COLOR, ANNOTATION_SIZE,
     CORNER_TEXT_COLOR, CORNER_TEXT_SIZE,
     HIGHLIGHT_COLOR, HIGHLIGHT_OPACITY, HIGHLIGHT_POINT_SIZE, HIGHLIGHT_LINE_WIDTH,
+    NAN_COLOR, NAN_OPACITY,
     SHEAR_MOMENT_TORQUE_COLOR, SHEAR_MOMENT_TORQUE_OPACITY,
     SHEAR_MOMENT_TORQUE_POINT_SIZE, SHEAR_MOMENT_TORQUE_LINE_WIDTH,
     OPACITY_MIN, OPACITY_MAX,
@@ -194,6 +195,7 @@ class PreferencesWindow(PyDialog):
         self._magnify = data['magnify']
         self._corner_text_size = data['corner_text_size']
         self._highlight_opacity = data['highlight_opacity']
+        self._nan_opacity = data.get('nan_opacity', NAN_OPACITY)
         self._highlight_point_size = data['highlight_point_size']
 
         self.annotation_color_float, self.annotation_color_int = check_color(
@@ -206,6 +208,8 @@ class PreferencesWindow(PyDialog):
             data['corner_text_color'])
         self.highlight_color_float, self.highlight_color_int = check_color(
             data['highlight_color'])
+        self.nan_color_float, self.nan_color_int = check_color(
+            data.get('nan_color', NAN_COLOR))
 
         self.caero_color_float, self.caero_color_int = check_color(
             data['nastran_caero_color'])
@@ -275,6 +279,20 @@ class PreferencesWindow(PyDialog):
         self.highlight_color_label = QLabel("Highlight Color:")
         self.highlight_color_edit = QPushButtonColor(self.highlight_color_int)
         self.highlight_color_edit.setToolTip('Sets the highlight color')
+
+        # fringe color of cells/nodes without a value (NaN)
+        self.nan_color_label = QLabel('No Value (NaN) Color:')
+        self.nan_color_edit = QPushButtonColor(self.nan_color_int)
+        self.nan_color_edit.setToolTip('Sets the fringe color of elements/nodes without a value')
+        self.nan_opacity_label = QLabel('No Value (NaN) Opacity:')
+        self.nan_opacity_edit = QDoubleSpinBox(self)
+        self.nan_opacity_edit.setRange(0.0, 1.0)
+        self.nan_opacity_edit.setDecimals(2)
+        self.nan_opacity_edit.setSingleStep(0.05)
+        self.nan_opacity_edit.setValue(self._nan_opacity)
+        self.nan_opacity_edit.setToolTip('Sets the opacity of elements/nodes without a value '
+                                         '(0=hidden, 1=solid)')
+        self.nan_opacity_button = QPushButton('Default')
 
         #-----------------------------------------------------------------------
         # shear_moment_torque Color
@@ -613,6 +631,15 @@ class PreferencesWindow(PyDialog):
         grid.addWidget(self.highlight_opacity_button, irow, 2)
         irow += 1
 
+        grid.addWidget(self.nan_color_label, irow, 0)
+        grid.addWidget(self.nan_color_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.nan_opacity_label, irow, 0)
+        grid.addWidget(self.nan_opacity_edit, irow, 1)
+        grid.addWidget(self.nan_opacity_button, irow, 2)
+        irow += 1
+
         grid.addWidget(self.highlight_point_size_label, irow, 0)
         grid.addWidget(self.highlight_point_size_edit, irow, 1)
         grid.addWidget(self.highlight_point_size_button, irow, 2)
@@ -745,9 +772,48 @@ class PreferencesWindow(PyDialog):
         self.formats_label = QLabel('Enabled Formats (applies to new loads):')
         self.format_checkboxes: dict[str, QCheckBox] = {}
         self._format_defaults: dict[str, bool] = {}
-        for fmt, is_enabled, is_enabled_by_default in self._formats:
+        self.formats_grid = QGridLayout()
+        self._set_format_checkboxes(self._formats)
+
+        self.user_formats_button = QPushButton('User Formats...')
+        self.user_formats_button.setToolTip(
+            'Define user formats (~/pynastrangui_formats.json); '
+            'press Reload Formats to see new formats')
+        self.user_formats_button.setEnabled(
+            hasattr(self.win_parent, 'on_set_user_formats'))
+
+        self.reload_formats_button = QPushButton('Reload Formats')
+        self.reload_formats_button.setToolTip(
+            'Re-reads the user formats, retries formats with a missing dependency, '
+            'and rebuilds the format list')
+        self.reload_formats_button.setEnabled(
+            hasattr(self.win_parent, 'reload_formats'))
+
+    def _set_format_checkboxes(self, formats: list[tuple[str, bool, bool]]) -> None:
+        """
+        (Re)builds the format checkboxes in a 3 column grid
+
+        Parameters
+        ----------
+        formats : list[tuple[str, bool, bool]]
+            [(fmt, is_enabled, is_enabled_by_default), ...]
+
+        Notes
+        -----
+        A format that already has a checkbox keeps its (unapplied) checked state.
+        """
+        old_checked = {fmt: checkbox.isChecked()
+                       for fmt, checkbox in self.format_checkboxes.items()}
+        for checkbox in self.format_checkboxes.values():
+            self.formats_grid.removeWidget(checkbox)
+            checkbox.deleteLater()
+        self.format_checkboxes = {}
+        self._format_defaults = {}
+
+        ncols = 3
+        for i, (fmt, is_enabled, is_enabled_by_default) in enumerate(formats):
             checkbox = QCheckBox(fmt)
-            checkbox.setChecked(is_enabled)
+            checkbox.setChecked(old_checked.get(fmt, is_enabled))
             self._format_defaults[fmt] = is_enabled_by_default
             tooltip = f'Enables the {fmt} format'
             if not is_enabled_by_default:
@@ -758,19 +824,35 @@ class PreferencesWindow(PyDialog):
                 tooltip = 'nastran is always enabled'
             checkbox.setToolTip(tooltip)
             self.format_checkboxes[fmt] = checkbox
+            irow, icol = divmod(i, ncols)
+            self.formats_grid.addWidget(checkbox, irow, icol)
+        self._formats = formats
 
     def _get_vbox_formats(self) -> QVBoxLayout:
-        """checkboxes in a 3 column grid"""
-        ncols = 3
-        grid = QGridLayout()
-        for i, checkbox in enumerate(self.format_checkboxes.values()):
-            irow, icol = divmod(i, ncols)
-            grid.addWidget(checkbox, irow, icol)
+        """checkboxes in a 3 column grid + the User Formats/Reload Formats buttons"""
+        hbox_user = QHBoxLayout()
+        hbox_user.addWidget(self.user_formats_button)
+        hbox_user.addWidget(self.reload_formats_button)
+        hbox_user.addStretch()
+
         vbox = QVBoxLayout()
         vbox.addWidget(self.formats_label)
-        vbox.addLayout(grid)
+        vbox.addLayout(self.formats_grid)
+        vbox.addLayout(hbox_user)
         vbox.addStretch()
         return vbox
+
+    def on_user_formats(self) -> None:
+        """opens the User Formats menu"""
+        if hasattr(self.win_parent, 'on_set_user_formats'):
+            self.win_parent.on_set_user_formats()
+
+    def on_reload_formats(self) -> None:
+        """rebuilds the format class map, then the format checkboxes"""
+        if not hasattr(self.win_parent, 'reload_formats'):
+            return
+        formats = self.win_parent.reload_formats()
+        self._set_format_checkboxes(formats)
 
     def get_format_enabled(self) -> dict[str, bool]:
         """
@@ -1037,6 +1119,10 @@ class PreferencesWindow(PyDialog):
 
         self.highlight_color_edit.clicked.connect(self.on_highlight_color)
         self.highlight_opacity_edit.valueChanged.connect(self.on_highlight_opacity)
+        self.nan_color_edit.clicked.connect(self.on_nan_color)
+        self.nan_opacity_edit.valueChanged.connect(self.on_nan_opacity)
+        self.nan_opacity_button.clicked.connect(
+            lambda: self.nan_opacity_edit.setValue(NAN_OPACITY))
         self.highlight_point_size_edit.valueChanged.connect(self.on_highlight_point_size)
 
         self.corner_text_color_edit.clicked.connect(self.on_corner_text_color)
@@ -1069,6 +1155,8 @@ class PreferencesWindow(PyDialog):
         self._set_other_connections()
         #------------------------------------
 
+        self.user_formats_button.clicked.connect(self.on_user_formats)
+        self.reload_formats_button.clicked.connect(self.on_reload_formats)
         self.reset_defaults_button.clicked.connect(self.on_reset_defaults)
         self.apply_button.clicked.connect(self.on_apply)
         self.ok_button.clicked.connect(self.on_ok)
@@ -1091,6 +1179,7 @@ class PreferencesWindow(PyDialog):
 
         self.highlight_opacity_edit.setValue(HIGHLIGHT_OPACITY)
         self.highlight_point_size_edit.setValue(HIGHLIGHT_POINT_SIZE)
+        self.nan_opacity_edit.setValue(NAN_OPACITY)
         self.parallel_projection_checkbox.setChecked(USE_PARALLEL_PROJECTION)
         self.trackball_camera_checkbox.setChecked(IS_TRACKBALL_CAMERA)
         #self.highlight_line_width_edit.setValue(HIGHLIGHT_LINE_WIDTH)
@@ -1115,6 +1204,8 @@ class PreferencesWindow(PyDialog):
 
         set_pushbutton_color(self.corner_text_color_edit, self.corner_text_color_int)
         set_pushbutton_color(self.highlight_color_edit, self.highlight_color_int)
+        self.nan_color_float, self.nan_color_int = check_color(NAN_COLOR)
+        set_pushbutton_color(self.nan_color_edit, self.nan_color_int)
         set_pushbutton_color(self.background_color_edit, self.background_color1_int)
         set_pushbutton_color(self.background_color2_edit, self.background_color2_int)
         set_pushbutton_color(self.annotation_color_edit, self.annotation_color_int)
@@ -1145,11 +1236,15 @@ class PreferencesWindow(PyDialog):
             settings.reset_settings(resize=False, reset_dim_max=False)
             settings.is_min_visible = is_min
             settings.is_max_visible = is_max
+            if hasattr(self.win_parent, 'reset_window_visibility'):
+                # Application Log, Python Console, Results sidebar, toolbars
+                self.win_parent.reset_window_visibility()
 
             self.win_parent.on_set_edge_visibility(is_edges_visible, render=False)
             self.win_parent.on_set_edge_color(is_edges_black, render=False)
 
             settings.set_highlight_color(self.highlight_color_float, render=False)
+            settings.set_nan_color(NAN_COLOR, NAN_OPACITY, render=False)
             settings.set_corner_text_color(self.corner_text_color_float, render=False)
             settings.set_background_color(self.background_color1_float, render=False)
             settings.set_background_color2(self.background_color2_float, render=True)
@@ -1323,6 +1418,22 @@ class PreferencesWindow(PyDialog):
         if passed:
             self.highlight_color_int = rgb_color_ints
             self.highlight_color_float = rgb_color_floats
+
+    def on_nan_color(self) -> None:
+        """Choose the color of elements/nodes without a value (NaN)"""
+        title = 'Choose the color of elements/nodes without a value'
+        passed, rgb_color_ints, rgb_color_floats = self._load_color(
+            title, self.nan_color_edit, self.nan_color_int, 'set_nan_color')
+        if passed:
+            self.nan_color_int = rgb_color_ints
+            self.nan_color_float = rgb_color_floats
+
+    def on_nan_opacity(self, value=None) -> None:
+        if value is None:
+            value = self.nan_opacity_edit.value()
+        self._nan_opacity = value
+        if self.win_parent is not None:
+            self.settings.set_nan_opacity(value)
 
     def on_highlight_opacity(self, value=None):
         if value is None:
@@ -1727,6 +1838,8 @@ def main():  # pragma: no cover
 
         'highlight_color': (1., 1., 0.),  # yellow
         'highlight_opacity': 0.8,
+        'nan_color': (0.5, 0.5, 0.5),  # grey
+        'nan_opacity': 0.3,
         'highlight_point_size': 10.0,
 
         'is_trackball_camera': True,

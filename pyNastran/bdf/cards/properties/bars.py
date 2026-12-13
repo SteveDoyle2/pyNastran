@@ -33,6 +33,7 @@ from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.bdf_interface.utils import to_fields
 from pyNastran.utils.numpy_utils import float_types
+from pyNastran.bdf.mesh_utils.cut.shear_center import shear_center
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
@@ -326,6 +327,277 @@ def section_torsion_constant(beam_type: str, dim: list[float]) -> float:
         return 4. * (wm * hm)**2 / circ + (w_box - w_mid) * (h_box + t)**3 / 3.
     msg = f'J for beam_type={beam_type!r} dim={dim} is not supported'
     raise NotImplementedError(msg)
+
+
+# sections whose shear center is the centroid (doubly symmetric or, for Z,
+# point symmetric)
+_SYMMETRIC_SECTIONS = {'ROD', 'TUBE', 'TUBE2', 'BAR', 'BOX', 'CROSS', 'H', 'I1', 'Z', 'HEXA'}
+
+
+def _section_rectangles_walls(beam_type: str, d: list[float],
+                              ) -> tuple[list[tuple[float, float, float, float]],
+                                         list[tuple[float, float, float, float, float]]]:
+    """
+    Solid rectangles and thin-wall midlines of a PBARL/PBEAML section.
+
+    Parameters
+    ----------
+    beam_type : str
+        an asymmetric PBARL/PBEAML TYPE (I, CHAN, CHAN1, CHAN2, T, T1, T2,
+        L, HAT, HAT1, BOX1, DBOX)
+    d : list[float]
+        the DIMi values of one station
+
+    Returns
+    -------
+    rectangles : list[(y0, y1, z0, z1)]
+        non-overlapping rectangles that tile the solid section (exact
+        centroid)
+    walls : list[(y1, z1, y2, z2, t)]
+        straight midline walls; walls must end (not pass through) at every
+        junction so the solver can weld them
+
+    Notes
+    -----
+    Coordinates are element (y, z) with the orientation of the NX QRG PBARL
+    figures; the origin is arbitrary (only differences are used).
+    """
+    if beam_type == 'I':
+        h, a, b, tw, ta, tb = d   # a/ta: bottom flange; b/tb: top flange
+        rects = [(0., ta, -a/2, a/2), (ta, h - tb, -tw/2, tw/2), (h - tb, h, -b/2, b/2)]
+        yb = ta / 2.
+        yt = h - tb / 2.
+        walls = [(yb, -a/2, yb, 0., ta), (yb, 0., yb, a/2, ta),
+                 (yt, -b/2, yt, 0., tb), (yt, 0., yt, b/2, tb),
+                 (yb, 0., yt, 0., tw)]
+    elif beam_type == 'CHAN':
+        b, h, tw, tf = d   # web on the left (-z), flanges point to +z
+        rects = [(0., h, 0., tw), (0., tf, tw, b), (h - tf, h, tw, b)]
+        zw = tw / 2.
+        yb = tf / 2.
+        yt = h - tf / 2.
+        walls = [(yb, zw, yt, zw, tw), (yb, zw, yb, b, tf), (yt, zw, yt, b, tf)]
+    elif beam_type == 'CHAN1':
+        bf, tw, h_inner, h = d   # bf: flange outstand beyond the web
+        tf = (h - h_inner) / 2.
+        rects = [(0., h, 0., tw), (0., tf, tw, tw + bf), (h - tf, h, tw, tw + bf)]
+        zw = tw / 2.
+        yb = tf / 2.
+        yt = h - tf / 2.
+        walls = [(yb, zw, yt, zw, tw), (yb, zw, yb, tw + bf, tf), (yt, zw, yt, tw + bf, tf)]
+    elif beam_type == 'CHAN2':
+        t_upright, t_base, h, w = d   # U opening to +y
+        rects = [(0., t_base, 0., w),
+                 (t_base, h, 0., t_upright), (t_base, h, w - t_upright, w)]
+        yb = t_base / 2.
+        zl = t_upright / 2.
+        zr = w - t_upright / 2.
+        walls = [(yb, zl, yb, zr, t_base), (yb, zl, h, zl, t_upright), (yb, zr, h, zr, t_upright)]
+    elif beam_type == 'T':
+        b, h, tf, tw = d   # flange on top
+        rects = [(0., h - tf, -tw/2, tw/2), (h - tf, h, -b/2, b/2)]
+        yf = h - tf / 2.
+        walls = [(yf, -b/2, yf, 0., tf), (yf, 0., yf, b/2, tf), (0., 0., yf, 0., tw)]
+    elif beam_type == 'T2':
+        b, h, tf, tw = d   # flange on the bottom
+        rects = [(0., tf, -b/2, b/2), (tf, h, -tw/2, tw/2)]
+        yf = tf / 2.
+        walls = [(yf, -b/2, yf, 0., tf), (yf, 0., yf, b/2, tf), (yf, 0., h, 0., tw)]
+    elif beam_type == 'T1':
+        h_flange, b_web, t_flange, t_web = d   # vertical flange on the right (+z)
+        rects = [(-h_flange/2, h_flange/2, 0., t_flange), (-t_web/2, t_web/2, -b_web, 0.)]
+        zf = t_flange / 2.
+        walls = [(-h_flange/2, zf, 0., zf, t_flange), (0., zf, h_flange/2, zf, t_flange),
+                 (0., -b_web, 0., zf, t_web)]
+    elif beam_type == 'L':
+        b, h, t1, t2 = d   # horizontal leg (t1) on the bottom, vertical leg (t2) on the left
+        rects = [(0., t1, 0., b), (t1, h, 0., t2)]
+        yc = t1 / 2.
+        zc = t2 / 2.
+        walls = [(yc, zc, yc, b, t1), (yc, zc, h, zc, t2)]
+    elif beam_type == 'HAT':
+        h, t, w, w_lip = d   # top flange width w, lips w_lip outboard of the webs
+        rects = [(h - t, h, -w/2, w/2),
+                 (0., h - t, -w/2, -w/2 + t), (0., h - t, w/2 - t, w/2),
+                 (0., t, -w/2 - w_lip, -w/2), (0., t, w/2, w/2 + w_lip)]
+        zw = w / 2. - t / 2.
+        yt = h - t / 2.
+        yb = t / 2.
+        walls = [(yt, -zw, yt, zw, t),
+                 (yb, -zw, yt, -zw, t), (yb, zw, yt, zw, t),
+                 (yb, -w/2 - w_lip, yb, -zw, t), (yb, zw, yb, w/2 + w_lip, t)]
+    elif beam_type == 'HAT1':
+        b1, h, b2, t2, t1 = d   # base plate b1 x t1; closed hat b2 wide, t2 thick
+        rects = [(0., t1, -b1/2, b1/2),
+                 (t1, t1 + t2, -b1/2, -b2/2), (t1, t1 + t2, b2/2, b1/2),
+                 (t1, h - t2, -b2/2, -b2/2 + t2), (t1, h - t2, b2/2 - t2, b2/2),
+                 (h - t2, h, -b2/2, b2/2)]
+        zw = (b2 - t2) / 2.
+        yb = t1 / 2.
+        yl = t1 + t2 / 2.
+        yt = h - t2 / 2.
+        walls = [(yb, -b1/2, yb, -zw, t1), (yb, -zw, yb, zw, t1), (yb, zw, yb, b1/2, t1),
+                 (yb, -zw, yl, -zw, t2), (yl, -zw, yt, -zw, t2),
+                 (yb, zw, yl, zw, t2), (yl, zw, yt, zw, t2),
+                 (yt, -zw, yt, zw, t2),
+                 (yl, -b1/2, yl, -zw, t2), (yl, zw, yl, b1/2, t2)]
+    elif beam_type == 'BOX1':
+        a, b, t_top, t_bottom, t_right, t_left = d   # NX figure: DIM5 right, DIM6 left
+        rects = [(b - t_top, b, 0., a), (0., t_bottom, 0., a),
+                 (t_bottom, b - t_top, 0., t_left), (t_bottom, b - t_top, a - t_right, a)]
+        zl = t_left / 2.
+        zr = a - t_right / 2.
+        yb = t_bottom / 2.
+        yt = b - t_top / 2.
+        walls = [(yt, zl, yt, zr, t_top), (yb, zl, yb, zr, t_bottom),
+                 (yb, zl, yt, zl, t_left), (yb, zr, yt, zr, t_right)]
+    elif beam_type == 'DBOX':
+        (width, h, z_mid, t_left, t_mid, t_right,
+         t_top_left, t_bottom_left, t_top_right, t_bottom_right) = d
+        zl = t_left / 2.
+        zm = z_mid
+        zr = width - t_right / 2.
+        rects = [(0., h, 0., t_left),
+                 (0., h, z_mid - t_mid/2, z_mid + t_mid/2),
+                 (0., h, width - t_right, width),
+                 (h - t_top_left, h, t_left, z_mid - t_mid/2),
+                 (0., t_bottom_left, t_left, z_mid - t_mid/2),
+                 (h - t_top_right, h, z_mid + t_mid/2, width - t_right),
+                 (0., t_bottom_right, z_mid + t_mid/2, width - t_right)]
+        ytl = h - t_top_left / 2.
+        ybl = t_bottom_left / 2.
+        ytr = h - t_top_right / 2.
+        ybr = t_bottom_right / 2.
+        walls = [(ytl, zl, ytl, zm, t_top_left), (ybl, zl, ybl, zm, t_bottom_left),
+                 (ytr, zm, ytr, zr, t_top_right), (ybr, zm, ybr, zr, t_bottom_right),
+                 (ybl, zl, ytl, zl, t_left), (ybr, zr, ytr, zr, t_right)]
+        # the middle web is split at every skin it meets
+        ymid = sorted({ybl, ytl, ybr, ytr})
+        walls += [(y1, zm, y2, zm, t_mid) for y1, y2 in zip(ymid[:-1], ymid[1:])]
+    else:  # pragma: no cover
+        raise NotImplementedError(f'shear center for beam_type={beam_type!r} is not supported')
+    return rects, walls
+
+
+def _nx_shear_center(beam_type: str, d: list[float]) -> Optional[np.ndarray]:
+    """
+    NX 2412's own shear-center formula, where it differs from a thin-walled
+    shear-flow solve (BOX1, T2); None for every other section.
+
+    Coordinates are those of ``_section_rectangles_walls``.
+    """
+    if beam_type == 'BOX1':
+        # Open-section "two flange" approximation: the shear center splits the
+        # midline height/width by the ratio of the opposite wall thicknesses
+        # (an I beam's flange-stiffness rule).  The closed-cell shear flow is
+        # ignored.  Fit to NX to 1e-8; the QRG/Element Library formula is
+        # printed dimensionally wrong (ys = s3 / ((s3+s4) (b - ...))).
+        a, b, t_top, t_bottom, t_right, t_left = d
+        hm = b - 0.5 * (t_top + t_bottom)
+        wm = a - 0.5 * (t_right + t_left)
+        y_sc = t_bottom / 2. + t_top / (t_top + t_bottom) * hm
+        z_sc = t_left / 2. + t_right / (t_right + t_left) * wm
+        return np.array([y_sc, z_sc])
+    if beam_type == 'T2':
+        # thick-wall formula (Element Library, T2 Cross Section), measured
+        # from the bottom of the flange
+        a, b, tf, tw = d
+        bm = b - 0.5 * tf
+        k = (tw * tf * a**3 / 12. - tf**2 * a**2 * bm / 16.) / (tw * a - tf * bm)
+        f1p = tf * a**3 / 12. + a * k
+        f2p = tf * a**2 * bm / 16. + k * bm
+        y_sc = (tf * f1p + tw * f2p) / (2. * f1p)
+        return np.array([y_sc, 0.])
+    return None
+
+
+def section_shear_center(beam_type: str, dim: list[float],
+                         method: str='nx') -> np.ndarray:
+    """
+    Shear center of a PBARL/PBEAML cross section relative to its centroid.
+
+    Parameters
+    ----------
+    beam_type : str
+        PBARL/PBEAML TYPE (ROD, TUBE, TUBE2, BAR, BOX, BOX1, I, I1, CHAN,
+        CHAN1, CHAN2, T, T1, T2, L, CROSS, H, Z, HEXA, HAT, HAT1, DBOX)
+    dim : list[float]
+        the DIMi values of one station
+    method : str; default='nx'
+        'nx' : what NX 2412 uses for the CBEAM axis (BOX1 and T2 use NX's own
+               formulas; everything else is the thin-wall solve)
+        'thin_wall' : thin-walled shear-flow solve for every section,
+               including the closed-cell shear flow of BOX1
+
+    Returns
+    -------
+    yz_shear_center : (2,) float ndarray
+        (y, z) of the shear center minus the area centroid, in the element
+        y/z axes of the QRG PBARL/PBEAML figures
+
+    Notes
+    -----
+    - NX's (yna, zna), the centroid relative to the shear center, is the
+      negative of this.  NX puts a PBEAML's CBEAM axis (GA-GB) on the shear
+      center; a CBAR (PBARL) has no shear center offset at all.
+    - Doubly symmetric sections (ROD, TUBE, TUBE2, BAR, BOX, CROSS, H, I1,
+      HEXA) and the point-symmetric Z return (0, 0).
+    - Everything else is a thin-walled shear-flow solve on the wall midlines
+      (``mesh_utils.cut.shear_center``: open, branched and multi-cell
+      sections, so BOX1, HAT1 and the two-cell DBOX are handled), while the
+      centroid is exact (solid rectangles).  The wall midlines follow NX's
+      thin-wall section formulas (e.g., CHAN b = DIM1 - DIM3/2,
+      h = DIM2 - DIM4).  Thin walls put the shear center of T, T1, T2 and L
+      at the intersection of the wall midlines.
+    - Validated against NX 2412 CBEAM/PBEAML (axial displacement of the beam
+      axis under unit tip moments, u = -e_y theta_z + e_z theta_y), see
+      test_section_shear_center_vs_nx:
+
+      - I, CHAN, CHAN1, CHAN2, T, T1, L, HAT, and 'nx' BOX1/T2: <= 3e-8 of
+        the largest DIM
+      - HAT1: <= 1.5e-3 of the largest DIM.  NX's printed HAT1 formula is
+        garbled (it gives ys > DIM2); here the base plate and the hat's outer
+        flanges are separate walls (flanges sitting on the plate), joined
+        only through the webs.
+      - 'thin_wall' BOX1 is 1-2% of the largest DIM from NX (NX ignores the
+        closed cell); 'thin_wall' T2 is up to 4% (thin vs thick wall).
+      - TUBE2 and DBOX are not in NX 2412 (DBOX is unvalidated).
+
+    TODO: NX's exact HAT1 formula.
+    """
+    if method not in ('nx', 'thin_wall'):
+        raise ValueError(f'method={method!r} is not in [nx, thin_wall]')
+    if beam_type in _SYMMETRIC_SECTIONS:
+        return np.zeros(2, dtype='float64')
+    d = [float(value) for value in dim]
+    rects, walls = _section_rectangles_walls(beam_type, d)
+
+    rect = np.array(rects, dtype='float64')
+    area = (rect[:, 1] - rect[:, 0]) * (rect[:, 3] - rect[:, 2])
+    centroid = np.array([
+        (area * (rect[:, 0] + rect[:, 1])).sum(),
+        (area * (rect[:, 2] + rect[:, 3])).sum(),
+    ]) / (2. * area.sum())
+
+    yz_shear_center = _nx_shear_center(beam_type, d) if method == 'nx' else None
+    if yz_shear_center is None:
+        wall = np.array(walls, dtype='float64')
+        nwall = len(wall)
+        xyz1 = np.zeros((nwall, 3), dtype='float64')
+        xyz2 = np.zeros((nwall, 3), dtype='float64')
+        xyz1[:, :2] = wall[:, [0, 1]]
+        xyz2[:, :2] = wall[:, [2, 3]]
+        length = np.linalg.norm(xyz2 - xyz1, axis=1)
+        ones = np.ones(nwall, dtype='float64')
+        result = shear_center(xyz1, xyz2, length, wall[:, 4], ones, ones, iaxes=(0, 1))
+        if result.method == 'none':  # pragma: no cover
+            raise RuntimeError(f'shear center solve failed for beam_type={beam_type!r} dim={dim}')
+        yz_shear_center = result.xy_shear_center
+
+    offset = yz_shear_center - centroid
+    # the symmetry axis of a monosymmetric section comes out as round-off
+    offset[np.abs(offset) < 1e-12 * max(d)] = 0.
+    return offset
 
 
 def A_I1_I2_I12(prop, beam_type: str,
@@ -1759,6 +2031,8 @@ class PBARL(LineProperty):
            - Type = BOX1
            - Type = HAT, HAT1
            - Type = DBOX
+           - Type = L
+        See ``shear_center()`` for the offset.
 
         """
         LineProperty.__init__(self)
@@ -2192,6 +2466,18 @@ class PBARL(LineProperty):
     def J(self) -> float:
         """Saint-Venant torsion constant (see section_torsion_constant)"""
         return section_torsion_constant(self.beam_type, self.dim)
+
+    def shear_center(self, method: str='nx') -> np.ndarray:
+        """
+        (y, z) of the shear center relative to the centroid
+        (see section_shear_center)
+
+        Notes
+        -----
+        A CBAR ignores this: its axis is the centroid and it has no
+        shear center offset.  Use it to place a CBEAM or an offset.
+        """
+        return section_shear_center(self.beam_type, self.dim, method=method)
 
     def raw_fields(self):
         list_fields = ['PBARL', self.pid, self.Mid(), self.group, self.beam_type,

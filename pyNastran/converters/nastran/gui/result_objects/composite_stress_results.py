@@ -3,11 +3,14 @@ import numpy as np
 from typing import Optional, Any, TYPE_CHECKING
 
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
-from pyNastran.femutils.utils import pivot_table, unique2d, abs_nan_min_max, safe_nanstd # abs_min_max
+from pyNastran.femutils.utils import pivot_table, unique2d
 from pyNastran.bdf.utils import write_patran_syntax_dict
 
-from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon, filter_ids
-from .nodal_averaging import nan_difference
+from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
+from pyNastran.op2.tools.nodal_averaging import CompositeStressStrainData
+from pyNastran.op2.tools.result_transforms import (
+    MATERIAL, COMPOSITE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    is_transformable_result)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates import RealCompositePlateArray
@@ -32,7 +35,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='CompositeStressResults2'):
+                 uname: str='CompositeStressResults2',
+                 geometry: Optional[ResultGeometry]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -65,7 +69,11 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         ------
         uname : str
             some unique name for ...
+        geometry : ResultGeometry; default=None
+            the coords/THETA/MCID/ply angles for the 'Transform' pulldown;
+            None -> 'Material' only ('Material' is the ply frame)
         """
+        self.geometry = geometry
         title = ''
         ntitles = 9
         iresult_map = _get_iresult_map(case.is_stress)
@@ -84,19 +92,11 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         i = -1
         name = (0, 0, '')
 
-        # [:, :, iresult] -> shape=3
-        datai = self.case.data
-        rows = self.case.element_layer[:, 0]
-        cols = self.case.element_layer[:, 1]
-
-        pivot_data, rows_new = pivot_table(datai, rows, cols, shape=3)
-        intersect_eids, ieid_filter, nelement_filtered, is_filter = filter_ids(element_id, rows_new)
-        #intersect_eids = np.intersect1d(element_id, rows_new)
-        #ieid_filter = np.searchsorted(rows_new, intersect_eids)
-        if is_filter:
-            pivot_data = pivot_data[:, ieid_filter, :, :]
-        self.pivot_data = pivot_data
-        self.pivot_element_id = intersect_eids
+        # the GUI-independent (element, ply) data and ply derivation object
+        self.data = CompositeStressStrainData([case], element_id)
+        # transform name -> data in that frame; filled as needed
+        self.transformed_data: dict[str, CompositeStressStrainData] = {MATERIAL: self.data}
+        self.ielement = np.searchsorted(element_id, self.data.element_id)
 
         # slice off the methods (from the boolean) and then pull the 0th one
         self.min_max_method = self.has_derivation_transform(i, name)[1]['derivation'][0]
@@ -122,11 +122,10 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         # local case object
         #self.case = case
         self.result = result
-        layers = case.element_layer[:, 1]
-        ulayers = np.unique(layers)
-        layers = {layer: f'Layer {layer}' for layer in ulayers}
+        # layer_indices are 0-based indices into self.data.ply_id
         self.layer_map = {0: 'All Layers'}
-        self.layer_map.update(layers)
+        self.layer_map.update({iply + 1: f'Layer {ply}'
+                               for iply, ply in enumerate(self.data.ply_id)})
 
         self.data_type = self.case.data.dtype.str # '<c8', '<f4'
         #self.is_real = True if self.data_type in ['<f4', '<f8'] else False
@@ -167,12 +166,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #linked_scale_factor = False
         #location = 'node'
 
-        # setup the node mapping
-        elements = np.unique(case.element_layer[:, 0])  #  local element id
-        #_ielement = np.searchsorted(element_id, elements)
-
-        # dense -> no missing nodes in the results set
-        self.is_dense = (len(element_id) == len(elements))
+        # dense -> no missing elements in the results set
+        self.is_dense = (len(element_id) == len(self.data.element_id))
 
         #self.xyz = xyz
         #assert len(self.xyz.shape) == 2, self.xyz.shape
@@ -206,7 +201,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         min_max_methods = self.has_derivation_transform(itime, res_name)[1]['derivation']
         combine_methods = self.has_nodal_combine_transform(itime, res_name)[1]
 
-        transform = transform if transform else transforms[0]
+        # a nodal result's 'Global'/'Coord N' may not exist (e.g., no geometry)
+        transform = transform if transform in transforms else transforms[0]
         min_max_method = min_max_method if min_max_method else min_max_methods[0]
         nodal_combine = nodal_combine if nodal_combine else combine_methods[0]
 
@@ -247,7 +243,26 @@ class CompositeStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        return True, ['Material']
+        """
+        ['Material', 'Global', 'Coord 1', ...]; Material is the ply frame.
+        For the others, the projected x-axis replaces the ply 1-axis
+        (11/22/12 -> xx/yy/xy, 1z/2z -> xz/yz).
+        """
+        coord_ids = [] if self.geometry is None else self.geometry.coord_ids
+        if not coord_ids or not is_transformable_result(res_name, COMPOSITE_TRANSFORM_COLUMNS):
+            # principal/von Mises/max shear are invariant
+            return True, [MATERIAL]
+        return True, get_transform_names(coord_ids, include_material=True)
+
+    def _get_data(self, case_tuple: tuple) -> CompositeStressStrainData:
+        """gets the data in the self.transform frame; invariant results use the original"""
+        if not is_transformable_result(case_tuple, COMPOSITE_TRANSFORM_COLUMNS):
+            return self.data
+        if self.transform not in self.transformed_data:
+            cid = transform_name_to_cid(self.transform)
+            self.transformed_data[self.transform] = self.data.transform_to_coord(
+                cid, self.geometry)
+        return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: CaseTuple) -> tuple[bool, list[str]]:
         """min/max/avg"""
         if not isinstance(case_tuple, tuple):
@@ -255,8 +270,9 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #(itime, iresult, header) = case_tuple
         #7: 'major',
         #8: 'minor',
+        # [o11, o22, t12, t1z, t2z, angle, major, minor, ovm/max_shear]
+        imax = 6
         imin = 7
-        imax = 8
         iresult = case_tuple[1]
         mini = ['Max'] if iresult != imin else []
         maxi = ['Min'] if iresult != imax else []
@@ -294,11 +310,11 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         itime, unused_case_flag = self.get_case_flag(itime, case_tuple)
 
         default_indices = self._get_default_tuple_indices() # 0-based
-        if self.layer_indices == default_indices:
+        if self.layer_indices in {(-1, ), default_indices}:
             layer_str = 'All Layers'
         else:
-            self.layer_indices
-            dict_sets = {'': [(idx+1) for idx in self.layer_indices],}
+            # ply ids (PCOMPG ids aren't necessarily 1, 2, ...)
+            dict_sets = {'': [int(self.data.ply_id[idx]) for idx in self.layer_indices],}
             layer_str = 'Layers ' + write_patran_syntax_dict(dict_sets)
 
         #results = list(self.result.keys())
@@ -309,7 +325,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
         #'Compostite Plate Stress 11 (Layers 2:10 12, Absolute Max; Static)'
         title = self.get_legend_title(itime, case_tuple)
-        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {header})'
+        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
+        annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {transform}{header})'
         #return self.uname
         return annotation_label
 
@@ -379,7 +396,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #if self.is_linked_scale_factor:
             #itime = 0
 
-        return itime, (itime, iresult, self.layer_indices, self.min_max_method)
+        return itime, (itime, iresult, self.layer_indices, self.min_max_method, self.transform)
 
     #def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:
         #(itime, iresult, header) = case_tuple
@@ -415,83 +432,15 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         return result
 
     def _get_real_data(self, case_tuple: CaseTuple) -> np.ndarray:
-        eids, data = self._get_fringe_sparse_centroidal(case_tuple)
-
-        # TODO: nodal averaging
-        #       - requires element_node
-        #       - nid_to_id_map
-        #       - node_id
-        return data
-
-    def _get_fringe_sparse_centroidal(self, case_tuple: CaseTuple) -> tuple[np.ndarray, np.ndarray]:
+        """gets the sparse (only elements with results) data"""
         (itime, iresult, header) = case_tuple
-        #self.case.get_headers()
-        #['o11', 'o22', 't12', 't1z', 't2z', 'angle', 'major', 'minor', 'max_shear']
-        if 0:  # pragma: no cover
-            data = self.case.data[itime, :, iresult].copy()
-            rows = self.case.element_layer[:, 0]
-            cols = self.case.element_layer[:, 1]
-            ulayer = np.unique(cols)
-
-            if self.layer_indices == (-1, ):
-                self.layer_indices = tuple(ulayer - 1)
-
-            # reshape to an [nelement, nlayer_max] array so we can slice rows
-            assert len(data.shape) == 1, data.shape
-            data2, eids_new = pivot_table(data, rows, cols, shape=1)
-        else:
-            data2 = self.pivot_data[itime, :, :, iresult].copy()
-            eids_new = self.pivot_element_id
-        assert len(data2.shape) == 2, data2.shape
-
-        # element_id is unique & sorted
-        # eids_new   is unique & sorted
-        #
-        # bwb_saero.op2
-        # data2.shape = (9236, 10)
-        #if not hasattr(self, 'ielement'):
-        ieids = np.searchsorted(self.element_id, eids_new)
-        self.ielement = ieids
-        neids = len(self.ielement)
-
-        # slice out the correct layers
-        data3 = data2
-        if data2.shape[1] != len(self.layer_indices):
-            data3 = data2[:, self.layer_indices]
-
-        #
-        assert len(data3.shape) == 2, data3.shape
-        if data3.shape[1] == 1 and 0:  # pragma: no cover
-            # single ply; doesn't support standard deviation/difference
-            data4 = data3[:, 0]
-        else:
-            # multiple plies
-            # ['Absolute Max', 'Min', 'Max', 'Derive/Average']
-            axis = 1
-            if self.min_max_method == 'Absolute Max':
-                data4 = abs_nan_min_max(data3, axis=axis)
-            elif self.min_max_method == 'Min':
-                data4 = np.nanmin(data3, axis=axis)
-            elif self.min_max_method == 'Max':
-                data4 = np.nanmax(data3, axis=axis)
-            elif self.min_max_method == 'Mean':  #   (Derive/Average)???
-                data4 = np.nanmean(data3, axis=axis)
-            elif self.min_max_method == 'Std. Dev.':
-                data4 = safe_nanstd(data3, axis=axis)
-            elif self.min_max_method == 'Difference':
-                data4 = nan_difference(data3, axis)
-            #elif self.min_max_method == 'Max Over Time':
-                #data4 = np.nanmax(data3, axis=axis) - np.nanmin(data2, axis=axis)
-            #elif self.min_max_method == 'Derive/Average':
-                #data3 = np.nanmax(data2, axis=1)
-            else:  # pragma: no cover
-                raise NotImplementedError(self.min_max_method)
-
-
-        # TODO: hack to try and debug things...
-        assert data4.shape == (neids, )
-        #data4 = eids_new.astype('float32')
-        return eids_new, data4
+        if self.layer_indices == (-1, ):
+            # All Layers
+            self.layer_indices = self._get_default_tuple_indices()
+        plies = self.data.ply_id[list(self.layer_indices)]
+        unused_eids, data = self._get_data(case_tuple).get_result(
+            iresult, itime, ply=tuple(plies), derivation=self.min_max_method)
+        return data
 
     #def _get_complex_data(self, itime: int) -> np.ndarray:
         #return self._get_real_data(itime)

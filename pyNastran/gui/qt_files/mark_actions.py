@@ -4,6 +4,7 @@ defines:
 
 """
 from __future__ import annotations
+import re
 from typing import Optional, Any, TYPE_CHECKING
 import numpy as np
 from vtkmodules.vtkCommonDataModel import vtkSelection
@@ -11,9 +12,11 @@ from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 
 from pyNastran.gui.vtk_rendering_core import vtkBillboardTextActor3D
 
-from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.utils.numpy_utils import integer_types, index_of
 from pyNastran.gui.vtk_common_core import vtkMath
-from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points, create_unstructured_point_grid
+from pyNastran.gui.utils.vtk.vtk_utils import (
+    numpy_to_vtk_points, create_unstructured_point_grid, create_vtk_selection_node_by_cell_ids)
+from pyNastran.gui.menus.highlight.vtk_utils import create_highlighted_actor
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
     from vtkmodules.vtkRenderingAnnotation import vtkBillboardTextActor3D
@@ -24,6 +27,8 @@ class MarkActions:
     def __init__(self, gui):
         """creates MarkActions"""
         self.gui = gui
+        # named highlight sets: {name: [actor, ...]}; see clear_highlight
+        self.highlights: dict[str, list[Any]] = {}
 
     @property
     def log(self):
@@ -59,7 +64,7 @@ class MarkActions:
         case_key = self.gui.case_keys[icase]
         result_name = self.gui.result_name
 
-        grid = self.gui.grid_selected
+        grid = self.gui.grid
         cell = grid.GetCell(cell_id)
         if cell is None:
             return
@@ -157,7 +162,8 @@ class MarkActions:
 
         eids = np.unique(eids)
         unused_neids = len(eids)
-        ieids = np.searchsorted(self.gui.element_ids, eids)
+        # element_ids may be unsorted (e.g., nastran3)
+        ieids = index_of(self.gui.element_ids, eids, name='element')
         #print('ieids = ', ieids)
 
         cell_ids = ieids
@@ -200,7 +206,7 @@ class MarkActions:
                        len(values), res_name, cell_id, case_key))
             raise IndexError(msg)
 
-        grid = self.gui.grid_selected
+        grid = self.gui.grid
         cell = grid.GetCell(cell_id)
         if cell is None:
             return None
@@ -317,7 +323,8 @@ class MarkActions:
             actors.append(actor)
         return actors
 
-    def highlight_nodes(self, nids, model_name: str='', add_actor: bool=True):
+    def highlight_nodes(self, nids, model_name: str='', add_actor: bool=True,
+                        name: Optional[str]=None):
         """
         Highlights a series of nodes
 
@@ -327,6 +334,8 @@ class MarkActions:
             the nodes to apply a message to
         model_name : str, list[str]
             the name of the actor to highlight the nodes for
+        name : str; default=None
+            adds the actor to the named highlight set (see ``clear_highlight``)
 
         """
         npoints = len(nids)
@@ -340,39 +349,130 @@ class MarkActions:
         ugrid = create_unstructured_point_grid(points, npoints)
         actor = self.gui.mouse_actions.create_highlighted_actor(
             ugrid, representation='points', add_actor=add_actor)
+        self.add_highlight(name, [actor])
         self.gui.vtk_interactor.Render()
         return actor
 
-    def highlight_elements(self, eids, model_name: str='', add_actor: bool=True):
+    def highlight_elements(self, eids, model_name: str='', add_actor: bool=True,
+                           color: Optional[tuple[float, float, float]]=None,
+                           representation: str='wire',
+                           opacity: Optional[float]=None,
+                           line_width: Optional[float]=None,
+                           name: Optional[str]=None):
         """
         Highlights a series of elements
 
         Parameters
         ----------
         eids : int, list[int]
-            the elements to apply a message to
+            the elements to highlight
         model_name : str, list[str]
             the name of the actor to highlight the elements for
+        add_actor : bool; default=True
+            add the actor to the renderer (and render)
+        color : (r, g, b) floats in [0, 1]; default=None -> settings.highlight_color
+            the highlight color
+        representation : str; default='wire'
+            'wire' (outlines; the fringe stays visible) or 'surface'
+        opacity / line_width : float; default=None -> the highlight settings
+            overrides
+        name : str; default=None
+            adds the actor to the named highlight set, so it can be removed
+            with ``clear_highlight(name)``; None: the caller owns the actor
 
+        Returns
+        -------
+        actor : vtkLODActor or None
+            the highlight actor (``gui.rend.RemoveActor(actor)`` removes it);
+            None if none of the elements are in the model
+
+        Notes
+        -----
+        The cells are extracted from the active (possibly displaced) grid.
         """
-        raise NotImplementedError('need to define active_ugrid')
-        #grid = active_ugrid
-        #all_eids = self.gui.get_element_ids(model_name=model_name, ids=None)
-        #cell_ids = np.searchsorted(all_eids, eids)
+        if representation not in {'wire', 'surface'}:
+            raise ValueError(f"representation={representation!r} not in ['wire', 'surface']")
+        gui = self.gui
+        eids = np.atleast_1d(np.asarray(eids, dtype='int64'))
+        all_eids = gui.get_element_ids(model_name=model_name, ids=None)
+        cell_ids = np.flatnonzero(np.isin(all_eids, eids))
+        nmissing = len(np.unique(eids)) - len(cell_ids)
+        if nmissing:
+            self.log.warning(f'{nmissing} element ids are not in the model')
+        if len(cell_ids) == 0:
+            return None
+        selection_node = create_vtk_selection_node_by_cell_ids(cell_ids)
+        selection = vtkSelection()
+        selection.AddNode(selection_node)
+        extract_selection = vtkExtractSelection()
+        extract_selection.SetInputData(0, gui.grid)
+        extract_selection.SetInputData(1, selection)
+        extract_selection.Update()
+        actor = create_highlighted_actor(
+            gui, extract_selection.GetOutput(), representation=representation,
+            add_actor=False)
+        prop = actor.GetProperty()
+        if color is not None:
+            prop.SetColor(*color)
+        if opacity is not None:
+            prop.SetOpacity(opacity)
+        if line_width is not None:
+            prop.SetLineWidth(line_width)
+        if representation == 'wire':
+            prop.LightingOff()
+        self.add_highlight(name, [actor])
+        if add_actor:
+            gui.rend.AddActor(actor)
+            gui.vtk_interactor.Render()
+        return actor
 
-        #ids = vtkIdTypeArray()
-        #ids.SetNumberOfComponents(1)
-        #for cell_id in cell_ids:
-            #ids.InsertNextValue(cell_id)
+    def add_highlight(self, name: Optional[str], actors: list[Any]) -> None:
+        """
+        Adds actors to the named highlight set ``name`` (created if needed)
 
-        #selection_node = vtkSelectionNode()
-        #selection_node.SetFieldType(vtkSelectionNode.CELL)
-        #selection_node.SetContentType(vtkSelectionNode.INDICES)
-        #selection_node.SetSelectionList(ids)
+        Parameters
+        ----------
+        name : str
+            the highlight set; None: do nothing
+        actors : list[vtkProp]
+            actors that are (or will be) in ``gui.rend``; None entries are skipped
+        """
+        if name is None:
+            return
+        self.highlights.setdefault(name, []).extend(
+            actor for actor in actors if actor is not None)
 
-        #actor = self._highlight_picker_by_selection_node(
-            #grid, selection_node, representation='surface', add_actor=add_actor)
-        #return actor
+    def clear_highlight(self, pattern: str='.*', render: bool=True) -> list[str]:
+        """
+        Removes the named highlight sets that match a regex
+
+        Parameters
+        ----------
+        pattern : str; default='.*' (all of them)
+            a regular expression matched against the start of the set names
+            (``re.match``), e.g., 'sea*' clears 'sea' and 'sea_walls'
+        render : bool; default=True
+            re-render after removing the actors
+
+        Returns
+        -------
+        names : list[str]
+            the cleared highlight sets
+
+        Notes
+        -----
+        The match is anchored only at the start, so 'sea' also clears
+        'sea_walls'; use 'sea$' for just 'sea'.  'sea*' is a regex, not a
+        glob: it also matches 'se'.
+        """
+        regex = re.compile(pattern)
+        names = [name for name in self.highlights if regex.match(name)]
+        for name in names:
+            for actor in self.highlights.pop(name):
+                self.gui.rend.RemoveActor(actor)
+        if names and render:
+            self.gui.vtk_interactor.Render()
+        return names
 
     def _highlight_picker_by_selection_node(self, grid, selection_node,
                                             representation: str='surface',

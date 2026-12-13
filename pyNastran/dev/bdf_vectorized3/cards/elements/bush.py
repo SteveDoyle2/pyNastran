@@ -620,12 +620,15 @@ class PBUSH(Property):
         alpha = np.zeros(ncards, dtype='float64')
         tref = np.zeros(ncards, dtype='float64')
         coincident_length = np.zeros(ncards, dtype='float64')
+        comment = {}
         for icard, card in enumerate(self.cards):
             (pid, k_fieldsi, b_fieldsi, ge_fieldsi, rcv_fieldsi,
-             massi, alphai, trefi, coincident_lengthi, ifilei, comment) = card
+             massi, alphai, trefi, coincident_lengthi, ifilei, commenti) = card
 
             ifile[icard] = ifilei
             property_id[icard] = pid
+            if commenti:
+                comment[pid] = commenti
             if k_fieldsi:
                 k_fields[icard, :len(k_fieldsi)] = k_fieldsi
             if b_fieldsi:
@@ -639,7 +642,7 @@ class PBUSH(Property):
             tref[icard] = trefi
             coincident_length[icard] = coincident_lengthi
         self._save(property_id, k_fields, b_fields, ge_fields, rcv_fields,
-                   _mass, alpha, tref, coincident_length, ifile=ifile)
+                   _mass, alpha, tref, coincident_length, ifile=ifile, comment=comment)
         self.cards = []
 
     def _save(self, property_id, k_fields, b_fields, ge_fields, rcv_fields,
@@ -664,7 +667,6 @@ class PBUSH(Property):
 
         if len(self.property_id) != 0:
             ifile = np.hstack([self.ifile, ifile])
-            property_id = np.hstack([self.property_id, property_id])
             property_id = np.hstack([self.property_id, property_id])
             k_fields = np.vstack([self.k_fields, k_fields])
             b_fields = np.vstack([self.b_fields, b_fields])
