@@ -613,13 +613,13 @@ class BCTSET(VectorizedBaseCard):
         self.target_ids = np.array([], dtype='int32')
 
         #: FRICi coefficient of friction for contact pair i. (Real); (Default=0.0)
-        self.friction = np.array([], dtype='float64')
+        self.frictions = np.array([], dtype='float64')
 
         # MINDi Minimum search distance for contact. (Real; Default=0.0)
-        self.min_search_distance = np.array([], dtype='float64')
+        self.min_search_distances = np.array([], dtype='float64')
 
         #: SDISTi Search distance for glue regions (Real); (Default=0.0)
-        self.max_search_distance = np.array([], dtype='float64')
+        self.max_search_distances = np.array([], dtype='float64')
 
     def add(self, contact_id: list[int],
             source_ids: list[int], target_ids: list[int],
