@@ -86,7 +86,7 @@ from pyNastran.bdf.cards.deqatn import DEQATN
 from pyNastran.bdf.cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST, DAMPING)
 from pyNastran.bdf.cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from pyNastran.bdf.cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -628,6 +628,7 @@ CARD_MAP = {
     'NLPCI': NLPCI,
     'TSTEP': TSTEP,
     'TSTEP1': TSTEP1,
+    'DAMPING': DAMPING,
     'TSTEPNL': TSTEPNL,
 
     'TF': TF,
@@ -9513,6 +9514,37 @@ class AddCards(AddCoords, AddContact, AddBolts,
         tstep = TSTEP(sid, N, DT, NO, comment=comment)
         self._add_methods.add_tstep_object(tstep)
         return tstep
+
+    def add_damping(self, sid: int, g: float=0.0, alpha1: float=0.0, alpha2: float=0.0,
+                    gefact: float=1.0, matge: str | None=None, w3: float=0.0,
+                    w4: float=0.0, wmodal: str='NO', comment: str='') -> DAMPING:
+        """
+        Creates a DAMPING card (NX structural/fluid damping set)
+
+        Parameters
+        ----------
+        sid : int
+            set id (DAMPING(STRUCTURE)=SID / DAMPING(FLUID)=SID)
+        g : float; default=0.0
+            overall structural damping coefficient (GFL for the fluid)
+        alpha1, alpha2 : float; default=0.0
+            Rayleigh damping factors on the mass / stiffness matrix
+        gefact : float; default=1.0
+            scale factor on the element damping matrices
+        matge : str; default=None
+            None (blank) or 'USEG'
+        w3, w4 : float; default=0.0
+            structural-to-viscous conversion frequencies (rad / time)
+        wmodal : str; default='NO'
+            'YES' or 'NO'
+        comment : str; default=''
+            a comment for the card
+
+        """
+        damping = DAMPING(sid, g=g, alpha1=alpha1, alpha2=alpha2, gefact=gefact,
+                          matge=matge, w3=w3, w4=w4, wmodal=wmodal, comment=comment)
+        self._add_methods.add_damping_object(damping)
+        return damping
 
     def add_tstepnl(self, sid, ndt, dt, no, method='ADAPT', kstep=None,
                     max_iter=10, conv='PW', eps_u=1.e-2, eps_p=1.e-3,

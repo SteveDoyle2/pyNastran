@@ -1824,6 +1824,80 @@ class TestAero(unittest.TestCase):
         save_load_deck(model, run_test_bdf=False, run_save_load=False, xref=False,
                        run_renumber=False, run_export_caero=False)
 
+    def test_caero2_interference_tube(self):
+        """
+        CAERO2 slender body skin + interference tube geometry (exact checks).
+
+        Model: AERO ACSID=2 flipped (x_aero = -x_basic, z_aero = -z_basic),
+        nose at aero (-8, 1, 0), X12=24, LSB/LINT AEFACTs as fractions of
+        X12 (0.25 to 1.0: not starting at 0, so a range normalization would
+        fail), WIDTH=0.6, AR=1.5, theta-1 = 45/135/225/315 on interference
+        elements 1-2, theta-2 = 0/90/180/270 on element 3.
+
+        Tests:
+        - skin/tube stations at X1 + fraction*X12 along the aero x axis
+        - skin half-widths from LRSB, height = AR * half-width
+        - tube: constant WIDTH / AR*WIDTH, one theta cell per (element, theta),
+          cells centered on the theta points, outward normals
+        - PAERO2 LTH1/LTH2 cross-reference and uncross-reference
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_cord2r(2, [0., 0., 0.], [0., 0., -1.], [-1., 0., -1.])
+        model.add_aero(velocity=1., cref=1., rho_ref=1., acsid=2)
+        model.add_caero2(1001, 801, 1, [-8., 1., 0.], 24., cp=2,
+                         nsb=0, nint=0, lsb=811, lint=813)
+        model.add_paero2(801, 'Z', 0.6, 1.5, [1], [2], lrsb=812, lrib=None,
+                         lth=[814, 815])
+        model.add_aefact(811, [0.25, 0.5, 1.0])
+        model.add_aefact(812, [0.2, 0.4, 0.6])
+        model.add_aefact(813, [0.25, 0.5, 0.75, 1.0])
+        model.add_aefact(814, [45., 135., 225., 315.])
+        model.add_aefact(815, [0., 90., 180., 270.])
+        model.cross_reference()
+        caero2 = model.caeros[1001]
+        paero2 = model.paeros[801]
+        assert paero2.lth_ref[0].sid == 814 and paero2.lth_ref[1].sid == 815
+
+        # aero (x, y, z) -> basic (-x, y, -z)
+        xyz, elems = caero2.get_points_elements_3d()
+        thetas = np.radians(np.linspace(0., 360., 17))
+        assert xyz.shape == (3 * 17, 3) and elems.shape == (2 * 16, 4)
+        x_expected = -(-8. + 24. * np.array([0.25, 0.5, 1.0]))
+        assert np.allclose(xyz[::17, 0], x_expected)
+        for i, radius in enumerate([0.2, 0.4, 0.6]):
+            yz = xyz[17 * i:17 * (i + 1), 1:]
+            assert np.allclose(yz[:, 0], 1. + radius * np.cos(thetas) *
+                               1.5 / np.sqrt((1.5 * np.cos(thetas))**2 + np.sin(thetas)**2))
+        assert np.allclose(np.abs(xyz[:, 2]).max(), 1.5 * 0.6)
+
+        xyz, elems, ielement, theta = caero2.get_interference_points_elements_3d()
+        assert sorted(set(ielement)) == [1, 2, 3]
+        assert set(theta[ielement <= 2]) == {45., 135., 225., 315.}
+        assert set(theta[ielement == 3]) == {0., 90., 180., 270.}
+        xs = np.unique(np.round(xyz[:, 0], 12))
+        assert np.allclose(np.sort(xs), np.sort(-(-8. + 24. * np.array([0.25, 0.5, 0.75, 1.0]))))
+        y_aero = xyz[:, 1] - 1.
+        z_aero = -xyz[:, 2]
+        assert np.allclose((y_aero / 0.6)**2 + (z_aero / 0.9)**2, 1.)
+        # each cell is centered on its theta point
+        pts = xyz[elems]
+        for i in range(len(elems)):
+            if ielement[i] != 3 or theta[i] != 90.:
+                continue
+            ang = np.degrees(np.arctan2(-pts[i, :, 2] / 0.9, (pts[i, :, 1] - 1.) / 0.6)) % 360.
+            assert 45. - 1e-9 <= ang.min() and ang.max() <= 135. + 1e-9, ang
+        # outward normals
+        normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 3] - pts[:, 0])
+        radial = pts.mean(axis=1) - np.array([0., 1., 0.])
+        radial[:, 0] = 0.
+        assert (np.einsum('ij,ij->i', normal, radial) > 0).all()
+
+        model.uncross_reference()
+        assert paero2.lth_ref == [None, None] and paero2.lth == [814, 815]
+        model.safe_cross_reference()
+        assert paero2.lth_ref[1].sid == 815
+
     def test_caero2_1(self):
         """checks the CAERO2/PAERO2/AERO/AEFACT card"""
         log = SimpleLogger(level=LOG_LEVEL)

@@ -22,6 +22,7 @@ All dynamic control cards are defined in this file.  This includes:
  * RCROSS
  * MFLUID
  * ELIST
+ * DAMPING
 
 All cards are BaseCard objects.
 
@@ -3861,6 +3862,142 @@ class MFLUID(BaseCard):
         return ['MFLUID', self.sid, cid, self.zfs, self.rho,
                 self.Elist1(), self.Elist2(), plane1, plane2,
                 rmax, fmexact]
+
+    def write_card(self, size: int=8, is_double: bool=False) -> str:
+        card = self.repr_fields()
+        if size == 8:
+            return self.comment + print_card_8(card)
+        return self.comment + print_card_16(card)
+
+
+class DAMPING(BaseCard):
+    """
+    Damping definition (NX): structural (hysteretic) and Rayleigh damping, and
+    the structural-to-viscous damping conversion.
+
+    +---------+-----+---+--------+--------+--------+-------+----+----+--------+
+    |    1    |  2  | 3 |    4   |    5   |    6   |   7   |  8 |  9 |   10   |
+    +=========+=====+===+========+========+========+=======+====+====+========+
+    | DAMPING | SID | G | ALPHA1 | ALPHA2 | GEFACT | MATGE | W3 | W4 | WMODAL |
+    +---------+-----+---+--------+--------+--------+-------+----+----+--------+
+
+    Notes
+    -----
+    * Selected by the DAMPING(STRUCTURE)=SID / DAMPING(FLUID)=SID case control
+      command [NX QRG DAMPING]; the SID is unique among DAMPING entries.
+    * Referenced by DAMPING(FLUID), G/ALPHA1/ALPHA2/W3/W4 mean GFL/ALPHA1FL/
+      ALPHA2FL/W3FL/W4FL [Remark 5].
+    * The entry takes precedence over the equivalent PARAMs; a blank field is
+      its default (0.0), not the PARAM value [Remark 3]. NX 2412 applies the
+      fluid ALPHA1/ALPHA2 with the opposite sign of the structural ones, as it
+      does for PARAM,ALPHA1FL (verified on a SOL 108 vibro-acoustic model).
+    * MATGE=USEG applies G only to 2D/3D elements whose material has no GE.
+    * WMODAL=YES ignores W3/W4.
+
+    """
+    type = 'DAMPING'
+
+    @classmethod
+    def _init_from_empty(cls):
+        return DAMPING(1, g=0.02)
+
+    def __init__(self, sid: int, g: float=0.0, alpha1: float=0.0, alpha2: float=0.0,
+                 gefact: float=1.0, matge: str | None=None, w3: float=0.0, w4: float=0.0,
+                 wmodal: str='NO', comment: str=''):
+        """
+        Creates a DAMPING card
+
+        Parameters
+        ----------
+        sid : int
+            set id (DAMPING(STRUCTURE)=SID / DAMPING(FLUID)=SID)
+        g : float; default=0.0
+            overall structural damping coefficient (GFL for the fluid)
+        alpha1, alpha2 : float; default=0.0
+            Rayleigh damping factors on the mass / stiffness matrix
+        gefact : float; default=1.0
+            scale factor on K42GG and the assembled element damping matrices
+        matge : str; default=None
+            None (blank): G applies to all 2D/3D elements;
+            'USEG': only to those whose material has no GE
+        w3, w4 : float; default=0.0
+            structural-to-viscous conversion frequencies (rad / time)
+        wmodal : str; default='NO'
+            'YES': convert with the modal frequencies (ignores W3/W4)
+        comment : str; default=''
+            a comment for the card
+
+        """
+        if comment:
+            self.comment = comment
+        self.sid = sid
+        self.g = g
+        self.alpha1 = alpha1
+        self.alpha2 = alpha2
+        self.gefact = gefact
+        self.matge = matge
+        self.w3 = w3
+        self.w4 = w4
+        self.wmodal = wmodal
+
+    @classmethod
+    def add_card(cls, card: BDFCard, comment: str='') -> DAMPING:
+        """
+        Adds a DAMPING card from ``BDF.add_card(...)``
+
+        Parameters
+        ----------
+        card : BDFCard()
+            a BDFCard object
+        comment : str; default=''
+            a comment for the card
+
+        """
+        sid = integer(card, 1, 'sid')
+        g = double_or_blank(card, 2, 'g', default=0.0)
+        alpha1 = double_or_blank(card, 3, 'alpha1', default=0.0)
+        alpha2 = double_or_blank(card, 4, 'alpha2', default=0.0)
+        gefact = double_or_blank(card, 5, 'gefact', default=1.0)
+        matge = string_or_blank(card, 6, 'matge', default=None)
+        w3 = double_or_blank(card, 7, 'w3', default=0.0)
+        w4 = double_or_blank(card, 8, 'w4', default=0.0)
+        wmodal = string_or_blank(card, 9, 'wmodal', default='NO')
+        assert len(card) <= 10, f'len(DAMPING card) = {len(card):d}\ncard={card}'
+        return DAMPING(sid, g=g, alpha1=alpha1, alpha2=alpha2, gefact=gefact,
+                       matge=matge, w3=w3, w4=w4, wmodal=wmodal, comment=comment)
+
+    def validate(self) -> None:
+        assert self.sid > 0, f'sid={self.sid}\n{self}'
+        for name in ('g', 'alpha1', 'alpha2', 'gefact', 'w3', 'w4'):
+            value = getattr(self, name)
+            assert value >= 0.0, f'{name}={value} must be >= 0.0\n{self}'
+        assert self.matge in (None, 'USEG'), f'matge={self.matge!r}; expected blank or USEG\n{self}'
+        assert self.wmodal in ('YES', 'NO'), f'wmodal={self.wmodal!r}; expected YES or NO\n{self}'
+
+    def cross_reference(self, model: BDF) -> None:
+        pass
+
+    def safe_cross_reference(self, model: BDF, xref_errors) -> None:
+        pass
+
+    def uncross_reference(self) -> None:
+        """Removes cross-reference links"""
+        pass
+
+    def raw_fields(self) -> list:
+        return ['DAMPING', self.sid, self.g, self.alpha1, self.alpha2, self.gefact,
+                self.matge, self.w3, self.w4, self.wmodal]
+
+    def repr_fields(self) -> list:
+        return ['DAMPING', self.sid,
+                set_blank_if_default(self.g, 0.0),
+                set_blank_if_default(self.alpha1, 0.0),
+                set_blank_if_default(self.alpha2, 0.0),
+                set_blank_if_default(self.gefact, 1.0),
+                self.matge,
+                set_blank_if_default(self.w3, 0.0),
+                set_blank_if_default(self.w4, 0.0),
+                set_blank_if_default(self.wmodal, 'NO')]
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         card = self.repr_fields()

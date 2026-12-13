@@ -133,9 +133,9 @@ def _save_load_deck(model: BDF, dirname: Path,
         model_copy.write_bdf(bdf_file2, size=8, close=False)
         del bdf_file2
 
-    if write_saves and model.save_file_structure:
+    if write_saves and model.save_file_structure and model.active_filenames:
         junk_filename = dirname / 'junk.bdf'
-        bdf_filenames = {0 : junk_filename,}
+        bdf_filenames = {model.active_filenames[0]: junk_filename}
         model.write_bdfs(bdf_filenames)
         os.remove(junk_filename)
 

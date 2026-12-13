@@ -913,6 +913,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         if 'caero' in gui.alt_grids:
             self.set_caero_grid(model)
             self.set_caero_box_grid(model)
+            if 'caero_interference' in gui.alt_grids:
+                self.set_caero_interference_grid(model)
             if has_control_surface:
                 cs_name = 'caero_control_surfaces'
                 self.set_caero_control_surface_grid(
@@ -1190,6 +1192,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             return out_dict
 
         all_control_surface_name, caero_control_surfaces, out, out_dict = build_caero_paneling(model)
+        if any(caero.type == 'CAERO2' for caero in model.caeros.values()):
+            gui.create_alternate_vtk_grid(
+                'caero_interference', color=PURPLE_FLOAT, line_width=1, opacity=0.3,
+                representation='toggle', is_visible=True, is_pickable=False)
         if all_control_surface_name:
             gui.create_alternate_vtk_grid(
                 'caero_control_surfaces', color=PINK_FLOAT, line_width=5, opacity=1.0,
@@ -1262,9 +1268,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
                 #else:
                 # 3D version
+                # no z-fighting offset: a body doesn't overlap a CAERO1 panel
                 xyz, elems = element.get_points_elements_3d()
                 assert xyz is not None, element
-                xyz[:, 2] += zfighting_offset
                 for elemi in elems:
                     elem = vtkQuad()
                     point_ids = elem.GetPointIds()
@@ -1305,6 +1311,40 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         caero_grid.SetPoints(vtk_points)
         #gui.alt_grids['caero']
         #edge_mapper.SetResolveCoincidentTopologyToPolygonOffset()
+
+    def set_caero_interference_grid(self, model: BDF) -> None:
+        """
+        Sets the CAERO2 interference tube geometry (translucent shell).
+
+        One quad cell per interference element and PAERO2 theta point
+        (wide theta cells are split into several quads); see
+        ``CAERO2.get_interference_points_elements_3d``.
+
+        Parameters
+        ----------
+        model : BDF()
+            the bdf model
+
+        """
+        gui: MainWindow = self.gui
+        xyzs = []
+        elements = []
+        npoints = 0
+        for unused_eid, caero in sorted(model.caeros.items()):
+            if caero.type != 'CAERO2':
+                continue
+            xyz, elems, unused_ielement, unused_theta = caero.get_interference_points_elements_3d()
+            xyzs.append(xyz)
+            elements.append(elems + npoints)
+            npoints += xyz.shape[0]
+        if len(xyzs) == 0:  # pragma: no cover
+            return
+        grid = gui.alt_grids['caero_interference']
+        quad_etype = 9
+        create_vtk_cells_of_constant_element_type(grid, np.vstack(elements), quad_etype)
+        nodes = gui.scale_length(np.vstack(xyzs))
+        vtk_points = numpy_to_vtk_points(nodes, points=None, dtype='<f', deep=1)
+        grid.SetPoints(vtk_points)
 
     def set_caero_box_grid(self, model: BDF) -> None:
         """

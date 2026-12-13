@@ -35,6 +35,20 @@ INCLUDEs the shared capsule_mesh.blk
     acoustic_capsule_sdamp111.bdf    SOL 111, all modes, RESVEC=NO, SDAMPING (CRIT) +
                                      SDAMPING(FLUID) (G) with KDAMPFL=-1, LMODESFL=10
                                      (run agg108 before a2gg108: it INCLUDEs the .pch)
+    acoustic_capsule_cd_*.bdf        modes_full / outputs108 subcase 1 / kgg103 / random111
+                                     with the structural grids in curvilinear CD frames
+                                     (CORD2C on the cylinder, CORD2S on the cap; the
+                                     pole and bottom center stay CD=0); self-contained
+                                     (no INCLUDE: the mesh differs)
+    acoustic_capsule_absorber108.bdf SOL 108 subcase 1 load + CAABSF on the 8 bottom fluid
+                                     faces: 4 PAABSF (TZREID/TZIMID tables, S, B, K) and
+                                     4 PAABSF1 (ADM, PHASE, magnitude table, constant
+                                     phase); the bottom wall is clamped
+    acoustic_capsule_absorber111.bdf the same absorbers in SOL 111: all structural modes,
+                                     6 fluid modes, RESVEC=NO
+    acoustic_capsule_dampfl108.bdf   DAMPING(FLUID) / DAMPING(STRUCTURE) -> DAMPING bulk
+                                     entries, with conflicting PARAM G/GFL (the DAMPING
+                                     entries take precedence, QRG DAMPING Remark 3)
     acoustic_capsule_kgg103.bdf      acoustic_capsule_modes.bdf (8 + 6 modes) + a DMAP
                                      MALTER that writes the g-set KGG and MGG (sparse
                                      OP4, structure and fluid DOFs) for the Python
@@ -382,6 +396,102 @@ def build_kgg103() -> BDF:
     return model
 
 
+def add_bottom_absorbers(model: BDF) -> None:
+    """
+    CAABSF on the bottom (z = 0) fluid faces: alternate faces get PAABSF 40 or
+    PAABSF1 41 (see the module docstring); TABLED1 50-52.
+    """
+    fluid = {nid for nid, node in model.nodes.items() if node.cd == -1}
+    bottom = {nid for nid in fluid if abs(model.nodes[nid].xyz[2]) < 1e-9}
+    counts: dict[tuple[int, ...], int] = {}
+    for elem in model.elements.values():
+        if elem.type != 'CTETRA':
+            continue
+        nids = elem.node_ids
+        for face in ([0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]):
+            key = tuple(sorted(nids[i] for i in face))
+            counts[key] = counts.get(key, 0) + 1
+    faces = sorted(key for key, count in counts.items()
+                   if count == 1 and set(key) <= bottom)
+    assert len(faces) == 8, faces
+    for i, face in enumerate(faces):
+        model.add_caabsf(5001 + i, 40 + i % 2, list(face))
+    # impedance [Pa s/m]: rho c = 415 for air
+    model.add_paabsf(40, tzreid=50, tzimid=51, s=2.0, b=100., k=5.0e4, rhoc=RHO_AIR * C_AIR)
+    model.add_tabled1(50, [0., 1000.], [200., 600.])
+    model.add_tabled1(51, [0., 1000.], [-100., 300.])
+    model.add_card(['PAABSF1', 41, 'ADM', 'PHASE', 52, 30.0], 'PAABSF1')
+    model.add_tabled1(52, [0., 1000.], [1.0e-3, 3.0e-3])
+
+
+def build_damping_check(name: str) -> BDF:
+    """absorber108, absorber111, dampfl108 (module docstring)."""
+    model = build(108)
+    lines = ['ECHO = NONE', 'SPC = 1', 'DLOAD = 7', 'FREQUENCY = 8',
+             'DISPLACEMENT(PLOT,PHASE) = ALL', 'PRESSURE(PLOT,PHASE) = ALL']
+    if name in ('absorber108', 'absorber111'):
+        add_bottom_absorbers(model)
+        if name == 'absorber111':
+            model.sol = 111
+            model.add_eigrl(1, v1=None, v2=None, nd=300)
+            model.add_eigrl(2, v1=None, v2=None, nd=6)
+            lines += ['METHOD(STRUCTURE) = 1', 'METHOD(FLUID) = 2', 'RESVEC = NO']
+    elif name == 'dampfl108':
+        model.add_param('GFL', 0.5)  # overridden by DAMPING(FLUID)
+        model.add_card(['DAMPING', 100, 0.04, 4.0, 2.0e-5], 'DAMPING')
+        model.add_card(['DAMPING', 101, 0.03, 2.0, 1.0e-6], 'DAMPING')
+        lines += ['DAMPING(FLUID) = 100', 'DAMPING(STRUCTURE) = 101']
+    else:  # pragma: no cover
+        raise NotImplementedError(name)
+    model.case_control_deck = CaseControlDeck(lines + ['SUBCASE 1', f'  LABEL = {name}'])
+    return model
+
+
+def use_curvilinear_cd(model: BDF) -> BDF:
+    """
+    Puts the structural grids in curvilinear output frames: CORD2C 1 (axis = z) on
+    the cylinder, CORD2S 2 (origin = cap center) on the cap. Grids on the axis (pole,
+    bottom center) keep CD=0 (theta is undefined there).
+    """
+    model.add_cord2c(1, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+    model.add_cord2s(2, [0., 0., LENGTH], [0., 0., LENGTH + 1.], [1., 0., LENGTH])
+    for node in model.nodes.values():
+        if node.cd == -1:
+            continue
+        x, y, z = node.xyz
+        if np.hypot(x, y) < 1e-9:
+            continue
+        node.cd = 2 if z > LENGTH + 1e-9 else 1
+    return model
+
+
+def build_curvilinear(name: str) -> BDF:
+    """The acoustic_capsule_cd_* decks (module docstring)."""
+    if name == 'cd_modes_full':
+        model = build(103, full_modes=True)
+    elif name == 'cd108':
+        model = build(108)
+    elif name == 'cd_kgg103':
+        model = build_kgg103()
+        model.system_command_lines = [
+            "ASSIGN OUTPUT4='acoustic_capsule_cd_kgg103.op4', UNIT=25, UNFORMATTED"]
+    elif name == 'cd_random111':
+        model = build(108)
+        model.sol = 111
+        model.add_eigrl(1, v1=None, v2=None, nd=8)
+        model.add_eigrl(2, v1=None, v2=None, nd=6)
+        model.add_randps(20, 1, 1, 1.0, 0.0, 21)
+        model.add_tabrnd1(21, [10., 1000.], [1., 1.])
+        model.case_control_deck = CaseControlDeck([
+            'ECHO = NONE', 'SPC = 1', 'DLOAD = 7', 'FREQUENCY = 8',
+            'METHOD(STRUCTURE) = 1', 'METHOD(FLUID) = 2', 'RANDOM = 20',
+            'PRESSURE(PLOT,PHASE) = ALL', 'DISPLACEMENT(PLOT,PHASE) = ALL',
+            'SUBCASE 1', '  LABEL = cd_random111'])
+    else:  # pragma: no cover
+        raise NotImplementedError(name)
+    return use_curvilinear_cd(model)
+
+
 def main() -> None:
     """Writes (and optionally runs) the decks."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
@@ -396,17 +506,27 @@ def main() -> None:
     models += [(f'acoustic_capsule_{name}', build_param_check(name))
                for name in ['agg108', 'damping108', 'a2gg108', 'sdamp111']]
     models.append(('acoustic_capsule_kgg103', build_kgg103()))
+    models += [(f'acoustic_capsule_{name}', build_damping_check(name))
+               for name in ['absorber108', 'absorber111', 'dampfl108']]
+    models += [(f'acoustic_capsule_{name}', build_curvilinear(name))
+               for name in ['cd_modes_full', 'cd108', 'cd_kgg103', 'cd_random111']]
 
     # every deck shares one mesh file (INCLUDE)
     mesh = split_mesh(models[0][1])
     mesh.write_bdf(DIRNAME / MESH_FILENAME, enddata=False)
     bdf_filenames = []
     for name, model in models:
-        split_mesh(model)  # remove the mesh from the deck
+        is_inline = '_cd' in name  # curvilinear CD: its own mesh, written inline
+        if not is_inline:
+            split_mesh(model)  # remove the mesh from the deck
         if args.names and name.replace('acoustic_capsule_', '') not in args.names:
             continue
         bdf_filename = DIRNAME / f'{name}.bdf'
         model.write_bdf(bdf_filename)
+        if is_inline:
+            print(f'wrote {bdf_filename}')
+            bdf_filenames.append(bdf_filename)
+            continue
         lines = bdf_filename.read_text().splitlines(keepends=True)
         ibulk = next(i for i, line in enumerate(lines) if line.startswith('BEGIN BULK'))
         for include in ([MESH_FILENAME] + EXTRA_INCLUDES.get(name, []))[::-1]:

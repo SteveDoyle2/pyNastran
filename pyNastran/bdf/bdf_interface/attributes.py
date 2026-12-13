@@ -33,7 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover
         # PLOTTET, PLOTPYR, PLOTPEN, PLOTHEX,
         PLOTELs,
         # dynamic
-        TSTEP, TSTEP1, TSTEPNL,
+        TSTEP, TSTEP1, TSTEPNL, DAMPING,
         NLPCI, NLPARM,
         TABRNDG,
         TABLES1,
@@ -344,6 +344,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'nlparms': ['NLPARM'],
     'nlpcis': ['NLPCI'],
     'tsteps': ['TSTEP', 'TSTEP1'],
+    'dampings': ['DAMPING'],
     'tstepnls': ['TSTEPNL'],
     'transfer_functions': ['TF'],
     'nolins': ['NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'],
@@ -1044,6 +1045,8 @@ class BDFAttributes:
         self.tsteps: dict[int, TSTEP | TSTEP1] = {}
         #: stores TSTEPNL
         self.tstepnls: dict[int, TSTEPNL] = {}
+        #: stores DAMPING (selected by DAMPING(STRUCTURE/FLUID)=SID)
+        self.dampings: dict[int, DAMPING] = {}
         #: stores TF
         self.transfer_functions: dict[int, list[TF]] = {}
         #: stores NOLIN1-4 (NONLINEAR=SID)

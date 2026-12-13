@@ -1675,6 +1675,28 @@ class TestNastranGUI(unittest.TestCase):
             assert np.allclose(xyz_actual.min(axis=0), xyz_expected.min(axis=0), rtol=1e-5), name
             assert np.allclose(xyz_actual.max(axis=0), xyz_expected.max(axis=0), rtol=1e-5), name
 
+    def test_aero_caero2_interference(self):
+        """
+        CAERO2 interference tube actor (fsw_eng: 3 ZY bodies, 8/4/4
+        interference elements, 4 theta points each).
+
+        Tests (exact):
+        - 'caero_interference' alt grid: (8 + 4 + 4) elements x 4 theta
+          cells = 64 cells; each 90 deg cell is 4 quads (22.5 deg max
+          arc) -> 256 quads, the sum of get_interference_points_elements_3d
+        - the slender body skin is still in 'caero'
+        """
+        bdf_filename = MODEL_PATH / 'aero' / 'aeparm' / 'fsw_eng.bdf'
+        test = NastranGUI()
+        test.load_nastran_aero_geometry(bdf_filename)
+        assert 'caero_interference' in test.alt_grids
+        model = read_bdf(bdf_filename, debug=None)
+        nquad = sum(caero.get_interference_points_elements_3d()[1].shape[0]
+                    for caero in model.caeros.values() if caero.type == 'CAERO2')
+        assert nquad == 256, nquad
+        assert test.alt_grids['caero_interference'].GetNumberOfCells() == nquad
+        assert test.alt_grids['caero'].GetNumberOfCells() > 0
+
     def test_aero(self):
         """tests the bah_plane"""
         bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')

@@ -91,7 +91,7 @@ dict_int_obj_attrs: list[str] = [
     'tables_d', 'tables_m', 'tables_sdamping', 'tempds',
     'tics',
     'elists',
-    'tstepnls', 'tsteps',
+    'tstepnls', 'tsteps', 'dampings',
     'view3ds', 'views',
 
     # superelements

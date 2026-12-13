@@ -973,7 +973,7 @@ class CaseControlTest(unittest.TestCase):
         assert str(deck2) == text, (str(deck2), text)
 
     def test_case_control_fluid_method(self):
-        """METHOD(FLUID) / SDAMPING(FLUID) don't replace METHOD(STRUCTURE) / SDAMPING.
+        """METHOD(FLUID) / SDAMPING(FLUID) / DAMPING(FLUID) don't replace the structural ones.
 
         Vibro-acoustic decks (SOL 103/111) carry both in one subcase; they used
         to share the 'METHOD' key, so the second one silently replaced the first.
@@ -985,6 +985,8 @@ class CaseControlTest(unittest.TestCase):
                  'METHOD(STRUCTURE) = 1',
                  'SDAMPING = 6',
                  'SDAMP(FLUID) = 5',
+                 'DAMPING(FLUID) = 3',
+                 'DAMPING(STRUCTURE) = 4',
                  'SUBCASE 1',
                  '  DISP = ALL',
                  'SUBCASE 2',
@@ -996,12 +998,16 @@ class CaseControlTest(unittest.TestCase):
         assert subcase1.get_parameter('method(fluid)') == (2, [])
         assert subcase1.get_parameter('SDAMPING') == (6, [])
         assert subcase1.get_parameter('SDAMPING(FLUID)') == (5, [])
+        assert subcase1.get_parameter('DAMPING') == (4, ['STRUCTURE'])
+        assert subcase1.get_int_parameter('DAMPING') == 4
+        assert subcase1.get_parameter('DAMPING(FLUID)') == (3, [])
         subcase2 = deck.subcases[2]
         assert subcase2.get_parameter('METHOD') == (7, [])
         assert subcase2.get_parameter('METHOD(FLUID)') == (2, [])  # inherited
 
         text = str(deck)
-        for line in ('METHOD(STRUCTURE) = 1', 'METHOD(FLUID) = 2', 'SDAMPING(FLUID) = 5'):
+        for line in ('METHOD(STRUCTURE) = 1', 'METHOD(FLUID) = 2', 'SDAMPING(FLUID) = 5',
+                     'DAMPING(FLUID) = 3', 'DAMPING(STRUCTURE) = 4'):
             assert line in text, (line, text)
         deck2 = CaseControlDeck(text.splitlines(), log=None)
         assert str(deck2) == text, (str(deck2), text)

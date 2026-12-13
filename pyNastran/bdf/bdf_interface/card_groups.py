@@ -180,6 +180,7 @@ transient = {
     'NLPARM',  ## nlparms
     'NLPCI',  ## nlpcis
     'TSTEP',  ## tsteps
+    'DAMPING',  ## dampings
     'TSTEPNL', 'TSTEP1',  ## tstepnls
 }
 frequency = {

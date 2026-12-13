@@ -5,6 +5,7 @@ import numpy as np
 
 import pyNastran
 from pyNastran.bdf.bdf import BDF, read_bdf, CrossReferenceError
+from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdf.cards.dynamic import TIC, remove_close_frequencies
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran.bdf.mesh_utils.remove_unused import remove_unused
@@ -1568,6 +1569,62 @@ class TestDynamicReviewFixes(unittest.TestCase):
         assert TIC._init_from_empty().write_card().count('TIC') == 2
         with self.assertRaises(AssertionError):
             TIC(3, [1, 2], [1], u0=0., v0=0.)
+
+    def test_damping(self) -> None:
+        """
+        tests the NX DAMPING card (structural + fluid damping sets)
+
+        Tests:
+         * the NX QRG example parses (sid=100, G=0.04, ALPHA1=4., ALPHA2=2e-5,
+           MATGE=USEG, WMODAL=YES); blank fields get the QRG defaults
+           (GEFACT=1.0, W3=W4=0.0)
+         * add_damping defaults, write size 8/16 round trip (exact floats)
+         * validate rejects a negative G, a bad MATGE and a bad WMODAL
+         * DAMPING(STRUCTURE)/DAMPING(FLUID) case control keys, renumber
+           (save_load_deck) and remove_unused keep the cards
+        """
+        model = BDF(debug=None)
+        card = ['DAMPING', 100, 0.04, 4.0, 2.0e-5, None, 'USEG', None, None, 'YES']
+        model.add_card(card, card[0], comment='damping comment')
+        damping = model.dampings[100]
+        assert damping.g == 0.04, damping.g
+        assert damping.alpha1 == 4.0, damping.alpha1
+        assert damping.alpha2 == 2.0e-5, damping.alpha2
+        assert damping.gefact == 1.0, damping.gefact
+        assert damping.matge == 'USEG', damping.matge
+        assert damping.w3 == 0.0 and damping.w4 == 0.0
+        assert damping.wmodal == 'YES', damping.wmodal
+
+        fluid = model.add_damping(200, g=0.01, alpha1=1.5)
+        assert fluid.gefact == 1.0 and fluid.matge is None and fluid.wmodal == 'NO'
+        model.validate()
+        for size in (8, 16):
+            msg = damping.write_card(size=size) + fluid.write_card(size=size)
+            model2 = BDF(debug=None)
+            model2.read_bdf(StringIO(msg), punch=True)
+            for sid, card1 in [(100, damping), (200, fluid)]:
+                card2 = model2.dampings[sid]
+                assert card2.raw_fields() == card1.raw_fields(), (card1.raw_fields(), card2.raw_fields())
+
+        for name, value in [('g', -0.01), ('matge', 'BAD'), ('wmodal', 'MAYBE')]:
+            bad = model.add_damping(300, comment='bad')
+            setattr(bad, name, value)
+            with self.assertRaises(AssertionError):
+                bad.validate()
+            del model.dampings[300]
+
+        model.case_control_deck = CaseControlDeck([
+            'SUBCASE 1',
+            '  DAMPING(STRUCTURE) = 100',
+            '  DAMPING(FLUID) = 200',
+            'BEGIN BULK',
+        ], log=model.log)
+        subcase = model.case_control_deck.subcases[1]
+        assert subcase.get_int_parameter('DAMPING') == 100
+        assert subcase.get_int_parameter('DAMPING(FLUID)') == 200
+        remove_unused(model)
+        assert sorted(model.dampings) == [100, 200], sorted(model.dampings)
+        save_load_deck(model, run_convert=False, run_mass_properties=False)
 
 
 if __name__ == '__main__':  # pragma: no cover

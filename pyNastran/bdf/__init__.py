@@ -212,6 +212,7 @@ BULK_DATA_CARDS = {
     'ROTORG', 'ROTORD', ## rotors
     'NLPCI',  ## nlpcis
     'TSTEP',  ## tsteps
+    'DAMPING',  ## dampings
     'TSTEPNL', 'TSTEP1',  ## tstepnls
     'TF',  ## transfer_functions
     'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',  ## nolins

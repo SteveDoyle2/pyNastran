@@ -32,7 +32,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
                  cards_to_skip: Optional[list[str]]=None,
                  punch: bool=False,
                  log: Optional[SimpleLogger]=None,
-                 debug: bool=False) -> BDF:
+                 debug: bool=False) -> tuple[BDF, dict[str, dict[int, int]]]:
     """
     Renumbers a BDF
 
@@ -487,6 +487,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
     tic_map = {}
     csschd_map = {}
     tranfer_function_map = {}
+    damping_map = {}
     data = (
         (model.methods, 'sid', method_map),
         (model.cMethods, 'sid', cmethod_map),
@@ -494,6 +495,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         (model.flutters, 'sid', flutter_map),
         (model.tsteps, 'sid', tstep_map),
         (model.tstepnls, 'sid', tstepnl_map),
+        (model.dampings, 'sid', damping_map),
         (model.suport1, 'conid', suport1_map),
         (model.nlparms, 'nlparm_id', nlparm_map),
         (model.nlpcis, 'nlpci_id', nlpci_map),
@@ -615,6 +617,7 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         'spcs': spc_map,
         'mpcs': mpc_map,
         'METHOD': method_map,
+        'METHOD(FLUID)': method_map,
         'CMETHOD': cmethod_map,
         'FLFACT': flfact_map,
         'FMETHOD': flutter_map,
@@ -633,6 +636,9 @@ def bdf_renumber(bdf_filename: PathLike | BDF | StringIO,
         'SUPORT1': suport1_map,
         'NLPARM': nlparm_map,
         'SDAMPING': table_sdamping_map,
+        'SDAMPING(FLUID)': table_sdamping_map,
+        'DAMPING': damping_map,
+        'DAMPING(FLUID)': damping_map,
         'DESSUB': dessub_map,
         'DESOBJ': dresp_map,
         'GUST': gust_map,
@@ -1205,8 +1211,9 @@ def _update_case_control(model: BDF,
         'GPFORCES', 'SDISPLACEMENT', 'OLOAD',
     ]
     mapper_quantities = [
-        'FREQUENCY', 'DLOAD', 'LOAD', 'LOADSET', 'SPC', 'MPC', 'METHOD', 'CMETHOD',
-        'TSTEP', 'TSTEPNL', 'NLPARM', 'SDAMPING', 'DESSUB', 'DESOBJ', 'GUST',
+        'FREQUENCY', 'DLOAD', 'LOAD', 'LOADSET', 'SPC', 'MPC', 'METHOD', 'METHOD(FLUID)', 'CMETHOD',
+        'TSTEP', 'TSTEPNL', 'NLPARM', 'SDAMPING', 'SDAMPING(FLUID)',
+        'DAMPING', 'DAMPING(FLUID)', 'DESSUB', 'DESOBJ', 'GUST',
         'SUPORT1', 'TRIM', 'BOUTPUT', 'IC', 'CSSCHD', 'FMETHOD', 'TFL', 'CLOAD',
     ]
 

@@ -122,7 +122,7 @@ from .cards.deqatn import DEQATN
 from .cards.dynamic import (
     DELAY, DPHASE, FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5, FREQs,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST, DAMPING)
 from .cards.loads.loads import (
     LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM, LOADCYN, LOADCYH)
 from .cards.loads.dloads import ACSRCE, DLOAD, TLOAD1, TLOAD2, RLOAD1, RLOAD2
@@ -475,7 +475,7 @@ MISSING_CARDS = {
     'TIMNAT', 'ROTHYBD',
     'GRIA',
     'TRMCPL',
-    'DAMPING', 'DAMPGBL',
+    'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
     'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROPS', 'BCBMRAD',
@@ -885,6 +885,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'ROTORG', 'ROTORD',  # rotors
             'NLPCI',  # nlpcis
             'TSTEP',  # tsteps
+            'DAMPING',  # dampings
             'TSTEPNL', 'TSTEP1',  # tstepnls
             'TF',  # transfer_functions
             'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',  # nolins
@@ -2899,6 +2900,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'TSTEP': (TSTEP, add_methods.add_tstep_object),
             'TSTEP1': (TSTEP1, add_methods.add_tstep_object),
             'TSTEPNL': (TSTEPNL, add_methods.add_tstepnl_object),
+            'DAMPING': (DAMPING, add_methods.add_damping_object),
 
             'TF': (TF, add_methods.add_tf_object),
             'NOLIN1': (NOLIN1, add_methods.add_nolin_object),

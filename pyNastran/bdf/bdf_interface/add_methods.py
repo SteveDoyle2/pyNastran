@@ -68,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.dynamic import (
         DELAY, DPHASE,  # FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
         TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST)
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST, DAMPING)
     from pyNastran.bdf.cards.loads.loads import (
         LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM,
         LOADCYN, LOADCYH)
@@ -370,10 +370,13 @@ class AddMethods:
     def add_epoint_object(self, epoints: EPOINTs) -> None:
         """adds an EPOINT card"""
         comment = epoints.comment
+        ifile = getattr(epoints, 'ifile', None)  # source file (write_bdfs)
         for nid in epoints.points:
             if nid in self.model.epoints:
                 continue
             epoint = EPOINT(nid, comment=comment)
+            if ifile is not None:
+                epoint.ifile = ifile
             comment = ''
             self.model.epoints[nid] = epoint
 
@@ -1741,6 +1744,16 @@ class AddMethods:
         add_object_to_dict(
             model, key, 'tstep', tstep, model.tsteps,
             allow_overwrites=False)
+
+    def add_damping_object(self, damping: DAMPING,
+                           allow_overwrites: bool=False) -> None:
+        """adds a DAMPING object"""
+        key = damping.sid
+        model = self.model
+        assert key > 0, f'sid={key} damping=\n{damping}'
+        add_object_to_dict(
+            model, key, 'damping', damping, model.dampings,
+            allow_overwrites=allow_overwrites)
 
     def add_tstepnl_object(self, tstepnl: TSTEPNL,
                            allow_overwrites: bool=False) -> None:

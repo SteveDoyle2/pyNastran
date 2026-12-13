@@ -19,7 +19,7 @@ INT_CARDS = (
     'SPC', 'MPC', 'TRIM', 'FMETHOD', 'METHOD', 'METHOD(FLUID)', 'LOAD',
     'SUPORT', 'SUPORT1', 'TEMPERATURE(INITIAL)', 'TEMPERATURE(LOAD)',
     'DLOAD', 'MFLUID', 'CLOAD', 'NLPARM', 'CMETHOD',
-    'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'SDAMPING(FLUID)', 'DESOBJ',
+    'FREQUENCY', 'TSTEP', 'TSTEPNL', 'SDAMPING', 'SDAMPING(FLUID)', 'DAMPING', 'DAMPING(FLUID)', 'DESOBJ',
     'TEMPERATURE(INIT)', 'RANDOM', 'DESSUB', 'ADAPT', 'MAXLINES',
     'TFL', 'DESGLB', 'SMETHOD', 'DYNRED', 'GUST', 'TEMPERATURE(MATE)',
     'OTIME', 'NONLINEAR', 'AUXM', 'IC', 'BC', 'OUTRCV', 'DIVERG',
@@ -1281,7 +1281,7 @@ def _simplify_set(key: str, value: Any, options: list[Any],
     return key, values2, options, param_type
 
 
-FLUID_KEYS = ('METHOD', 'SDAMPING')
+FLUID_KEYS = ('METHOD', 'SDAMPING', 'DAMPING')
 
 
 def _split_fluid_key(key: str, options: list[Any] | None) -> tuple[str, list[Any] | None]:
@@ -1289,7 +1289,7 @@ def _split_fluid_key(key: str, options: list[Any] | None) -> tuple[str, list[Any
     Standardizes the name (``update_param_name``) and gives the fluid
     variant of METHOD / SDAMPING its own key.
 
-    METHOD(STRUCTURE) and METHOD(FLUID) (likewise SDAMPING) are separate
+    METHOD(STRUCTURE) and METHOD(FLUID) (likewise SDAMPING and DAMPING) are separate
     NX/MSC case control commands that may both be in one subcase
     (vibro-acoustics). Stored under one key, the second replaced the first,
     so the fluid one is stored as 'METHOD(FLUID)' / 'SDAMPING(FLUID)' (no

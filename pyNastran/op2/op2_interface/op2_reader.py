@@ -216,6 +216,7 @@ class OP2Reader:
             b'MDICTP': (self._read_dict, 'matrix'),
             b'KDICTDS': (self._read_dict, 'matrix'),
             b'KDICTX': (self._read_dict, 'matrix'),
+            b'KDICTC': (self._read_dict, 'matrix'),  # NX linear contact (PHASE1D EMC)
             b'XDICT': (self._read_dict, 'matrix'),
             b'XDICTB': (self._read_dict, 'matrix'),
             b'XDICTDS': (self._read_dict, 'matrix'),
@@ -874,6 +875,8 @@ class OP2Reader:
     def _read_dict(self) -> None:
         """testing the KDICT"""
         op2: OP2 = self.op2
+        if self._skip_empty_dict():
+            return
         if op2.read_mode == 1:
             table_name = self._read_table_name(rewind=True)
             self._skip_table(table_name, warn=False)
@@ -963,6 +966,40 @@ class OP2Reader:
             itable -= 1
         self.read_markers([0])
         self.op2.matdicts[name] = matdict
+
+    def _skip_empty_dict(self) -> bool:
+        """
+        Skips an element dictionary table that has a header but no records.
+
+        Returns True if the table was empty (and has been skipped); otherwise
+        the file is rewound to the start of the table and False is returned.
+
+        Notes
+        -----
+        NX 2412 OUTPUT2 of the linear-contact dictionary KDICTC (PHASE1D)
+        writes the header record and the [-2, 1, 0], [-3, 1, 0], ... markers
+        with no data records, even though the trailer reports elements.
+        """
+        op2: OP2 = self.op2
+        n0 = op2.n
+        self._read_table_name(rewind=False)
+        self.read_markers([-1])
+        self._skip_record()
+        self.read_3_markers([-2, 1, 0])
+        markers = self.get_nmarkers(1, rewind=True)
+        if markers != [-3]:
+            op2.n = n0
+            op2.f.seek(op2.n)
+            return False
+
+        itable = -3
+        while markers != [0]:
+            self.read_3_markers([itable, 1, 0])
+            itable -= 1
+            markers = self.get_nmarkers(1, rewind=True)
+        self.read_markers([0])
+        self.log.warning(f'skipping empty dictionary table {op2.table_name!r}')
+        return True
 
     def read_cstm(self):
         """
