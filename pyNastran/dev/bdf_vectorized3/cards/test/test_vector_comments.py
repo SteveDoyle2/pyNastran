@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 
 import pyNastran
+from pyNastran.bdf.bdf import BDF as BDF_, read_bdf
+from pyNastran.bdf.bdf_interface.test.test_model_group import check_groups_after_begin_bulk
 from pyNastran.dev.bdf_vectorized3.bdf import BDF
 
 MODEL_PATH = Path(pyNastran.__path__[0]) / '..' / 'models'
@@ -126,6 +128,29 @@ class TestVectorComments(unittest.TestCase):
         for title, next_card in titles.items():
             assert lines.count(title) == 1, title
             assert lines[lines.index(title) + 1].startswith(next_card), title
+
+    def test_model_groups_round_trip(self):
+        """
+        Tests the wingbox '$ group:' comments survive vectorized read -> write
+        -> BDF read and are written at the top of the bulk data
+
+        Exact: group text (vs. the BDF)
+        """
+        bdf_filename = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
+        expected = {name: group.write()
+                    for name, group in read_bdf(bdf_filename, debug=None).model_groups.items()}
+
+        model = BDF(debug=None)
+        model.read_bdf(bdf_filename)
+        actual = {name: group.write() for name, group in model.model_groups.items()}
+        assert actual == expected
+
+        msg = _write(model)
+        check_groups_after_begin_bulk(msg, len(expected))
+        model2 = BDF_(debug=None)
+        model2.read_bdf(StringIO(msg))
+        actual2 = {name: group.write() for name, group in model2.model_groups.items()}
+        assert actual2 == expected
 
 
 def _write(model: BDF) -> str:

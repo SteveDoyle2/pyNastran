@@ -20,6 +20,7 @@ from pyNastran.bdf.bdf_interface.test.test_dev_utils import *
 from pyNastran.bdf.bdf_interface.test.test_case_control_deck import *
 from pyNastran.bdf.bdf_interface.test.test_executive import *
 from pyNastran.bdf.bdf_interface.test.test_include_file import *
+from pyNastran.bdf.bdf_interface.test.test_model_group import *
 from pyNastran.bdf.bdf_interface.test.test_utils import *
 from pyNastran.bdf.bdf_interface.test.test_xref_errors import *
 

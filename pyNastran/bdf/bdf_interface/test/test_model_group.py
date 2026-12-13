@@ -1,5 +1,4 @@
-"""tests the '$ group:' comments (``ModelGroup``) for the BDF and vectorized BDF"""
-import os
+"""tests the '$ group:' comments (``ModelGroup``); the vectorized BDF is in test_vector_comments.py"""
 import unittest
 from io import StringIO
 from pathlib import Path
@@ -37,7 +36,8 @@ class TestModelGroup(unittest.TestCase):
     def test_model_group_round_trip(self):
         """
         Tests the wingbox '$ group:' comments survive read -> write -> read
-        (BDF and vectorized BDF) and are written at the top of the bulk data
+        and are written at the top of the bulk data (the vectorized BDF is
+        tested in test_vector_comments.py)
 
         Exact: group names and text
         """
@@ -48,36 +48,15 @@ class TestModelGroup(unittest.TestCase):
         bdf_file = StringIO()
         model.write_bdf(bdf_file, close=False)
         msg = bdf_file.getvalue()
-        _check_groups_after_begin_bulk(msg, len(expected))
+        check_groups_after_begin_bulk(msg, len(expected))
 
         model2 = BDF(debug=None)
         model2.read_bdf(StringIO(msg))
         actual = {name: group.write() for name, group in model2.model_groups.items()}
         assert actual == expected
 
-        try:
-            from pyNastran.dev.bdf_vectorized3.bdf import BDF as BDFv3
-        except ImportError:  # the vectorized BDF needs PyTables
-            return
-        model3 = BDFv3(debug=None)
-        model3.read_bdf(WINGBOX_BDF_FILENAME)
-        actual3 = {name: group.write() for name, group in model3.model_groups.items()}
-        assert actual3 == expected
 
-        bdf_filename3 = MODEL_PATH / 'wingbox' / 'tmp_wingbox_groups_v3.bdf'
-        model3.write_bdf(bdf_filename3)
-        with open(bdf_filename3, 'r') as bdf_file3:
-            msg3 = bdf_file3.read()
-        os.remove(bdf_filename3)
-        _check_groups_after_begin_bulk(msg3, len(expected))
-
-        model4 = BDF(debug=None)
-        model4.read_bdf(StringIO(msg3))
-        actual4 = {name: group.write() for name, group in model4.model_groups.items()}
-        assert actual4 == expected
-
-
-def _check_groups_after_begin_bulk(msg: str, ngroups: int) -> None:
+def check_groups_after_begin_bulk(msg: str, ngroups: int) -> None:
     """the group lines are in the bulk data, before the first GRID"""
     lines = msg.splitlines()
     ibulk = lines.index('BEGIN BULK')
