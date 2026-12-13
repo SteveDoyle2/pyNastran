@@ -41,6 +41,7 @@ from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.field_writer_double import print_card_double
 from pyNastran.bdf.cards.utils import build_table_lines
+from pyNastran.bdf.cards.expand_card import expand_thru_by
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
@@ -382,9 +383,10 @@ class GROUP(OptConstraint):
         else:
             assert isinstance(meta, list), meta
 
-        nodes = [] if nodes is None else nodes
-        elements = [] if elements is None else elements
-        properties = [] if properties is None else properties
+        # rows of ids: [[1, 2, 3], [10, 'THRU', 20]]; a flat list is one row
+        nodes = _to_rows(nodes)
+        elements = _to_rows(elements)
+        properties = _to_rows(properties)
 
         self.description = description
         self.meta = meta
@@ -412,7 +414,9 @@ class GROUP(OptConstraint):
         group_id = integer(card, 1, 'group_id')
         #assert len(card) <= 4, f'len(GROUP card) = {len(card):d}\ncard={card}'
         i = 9
-        description = ''
+        # DESC is fields 3-9 (56 characters)
+        # TODO: blanks at the 8-character field boundaries are lost
+        description = ''.join(str(field) for field in card[2:9] if field is not None).strip()
         meta = []
         nodes = []
         elements = []
@@ -421,12 +425,12 @@ class GROUP(OptConstraint):
         while i < nfields:
             name = string_or_blank(card, i, 'name', default=None)
             if name == 'META':
-                #print(card)
-                #print('*', card[i:i+6])
-                #label_fields = [labeli for labeli in card[2:8] if labeli is not None]
-                meta_fields = [labeli for labeli in card[i:i+6] if labeli is not None]
-                meta = ''.join(meta_fields).strip()
-                assert len(meta) <= 56, meta
+                # META is field 2; the text is fields 3-9 (56 characters);
+                # each META line is one entry
+                meta_fields = [str(field) for field in card[i+1:i+8] if field is not None]
+                metai = ''.join(meta_fields).strip()
+                assert len(metai) <= 56, metai
+                meta.append(metai)
                 i += 8
                 continue
 
@@ -443,6 +447,8 @@ class GROUP(OptConstraint):
                         values.append(value)
                     elif value is None:
                         pass
+                    elif isinstance(value, str) and value in ('THRU', 'BY', 'ALL'):
+                        values.append(value)
                     elif isinstance(value, str):
                         assert value in ['GRID', 'ELEM', 'PROP', 'META'], value
                         #print(f'breaking on {value}')
@@ -463,6 +469,18 @@ class GROUP(OptConstraint):
                 raise NotImplementedError(name)
         return GROUP(group_id, nodes, elements, properties,
                      description=description, meta=meta, comment=comment)
+
+    def get_node_ids(self) -> tuple[list[int], bool]:
+        """the expanded GRID ids and is_all (GRID ALL)"""
+        return _expand_rows(self.nodes)
+
+    def get_element_ids(self) -> tuple[list[int], bool]:
+        """the expanded ELEM ids and is_all (ELEM ALL)"""
+        return _expand_rows(self.elements)
+
+    def get_property_ids(self) -> tuple[list[int], bool]:
+        """the expanded PROP ids and is_all (PROP ALL)"""
+        return _expand_rows(self.properties)
 
     def raw_fields(self):
         return self.repr_fields()
@@ -534,6 +552,43 @@ class GROUP(OptConstraint):
         # if is_double:
         #     return self.comment + print_card_double(card)
         # return self.comment + print_card_16(card)
+
+
+def _to_rows(ids: Optional[list]) -> list[list[int | str]]:
+    """
+    GROUP ids -> rows
+
+    [1, 2, 3]                     -> [[1, 2, 3]]
+    [[1, 2, 3], [10, 'THRU', 20]] -> unchanged
+    None/[]                       -> []
+    """
+    if ids is None or len(ids) == 0:
+        return []
+    ids = list(ids)
+    if isinstance(ids[0], (list, tuple, np.ndarray)):
+        return [list(row) for row in ids]
+    return [ids]
+
+
+def _expand_rows(rows: list[list[int | str]]) -> tuple[list[int], bool]:
+    """
+    Expands GROUP rows (THRU/BY) into sorted, unique ids
+
+    Returns
+    -------
+    ids : list[int]
+        the ids (ALL rows are skipped)
+    is_all : bool
+        a row is ALL
+    """
+    ids = set()
+    is_all = False
+    for row in rows:
+        if 'ALL' in row:
+            is_all = True
+            continue
+        ids.update(expand_thru_by(row, set_fields=False, sort_fields=False))
+    return sorted(ids), is_all
 
 
 def fit_to_56_width(list_fields: list, i0: int, word: str):

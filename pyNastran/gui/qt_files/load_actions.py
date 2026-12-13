@@ -23,6 +23,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
 from pyNastran.gui.gui_objects.settings import Settings, filter_recent_files
+from pyNastran.gui.menus.groups_modify.group_actors import remove_group_actors
 if TYPE_CHECKING:  # pragma: no cover
     #from pyNastran.gui.menus.results_sidebar import ResultsSidebar
     from pyNastran.gui.main_window import MainWindow
@@ -116,6 +117,12 @@ class LoadActions(BaseGui):
                 gui.cfd_regions_obj.clear()
                 # the section planes are for the old model
                 gui.clipping_obj.clear()
+                # the groups have the old model's ids; the loader makes a
+                # new 'main' (and the Nastran loader rebuilds the
+                # property/material groups)
+                gui.groups = {}
+                gui.group_active = 'main'
+                remove_group_actors(gui, render=False)
 
             # reset alt grids
             names = gui.alt_grids.keys()

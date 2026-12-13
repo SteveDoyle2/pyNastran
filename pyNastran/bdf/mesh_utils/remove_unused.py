@@ -164,6 +164,8 @@ def remove_unused(bdf_filename: PathLike,
 
         # acoustic
         'PACABS', 'PMIC', 'MATPOR', 'AMLREG', 'CAABSF', 'MICPNT',
+        'MAT10C', 'MATF10C', 'PAABSF1', 'PANEL', 'ALOAD', 'ACPRESS', 'ACPNVEL',
+        'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE',
 
         # superelements
         'SEBULK', 'SELOC', 'SEEXCLD', 'SELABEL', 'SESUP',
@@ -739,14 +741,14 @@ def remove_unused(bdf_filename: PathLike,
                     if monpnt.elem_set_group:
                         group = model.Group(monpnt.elem_set_group)
                         # print(group.get_stats())
-                        # assert len(group.elements) > 0, group
-                        eids_used.update(group.elements)
+                        eids, is_all = group.get_element_ids()
+                        eids_used.update(model.elements if is_all else eids)
                         del group
                     if monpnt.node_set_group:
                         group = model.Group(monpnt.node_set_group)
                         # print(group.get_stats())
-                        # assert len(group.nodes) > 0, group
-                        nids_used.update(group.nodes)
+                        nids, is_all = group.get_node_ids()
+                        nids_used.update(model.nodes if is_all else nids)
                         del group
 
         elif card_type == 'AECOMP':

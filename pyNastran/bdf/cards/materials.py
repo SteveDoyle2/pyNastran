@@ -2955,8 +2955,11 @@ class MAT10(Material):
 
         """
         ge = set_blank_if_default(self.ge, 0.0)
+        # write two of BULK/RHO/C: with all three, 8-char rounding breaks
+        # BULK = RHO*C**2 and NX prints UWM 6539; NX recomputes C
+        c = None if (self.bulk is not None and self.rho is not None) else self.c
         list_fields = [
-            'MAT10', self.mid, self.bulk, self.rho, self.c, ge, self.gamma,
+            'MAT10', self.mid, self.bulk, self.rho, c, ge, self.gamma,
             None, None, None,
             self.table_bulk, self.table_rho, None, self.table_ge, self.table_gamma
         ]
@@ -2969,8 +2972,21 @@ class MAT10(Material):
         return self.comment + print_card_16(card)
 
 def _mat10_get_bulk_rho_c(bulk, rho, c) -> tuple[float, float, float]:
-    r""".. math:: bulk = c^2 \rho"""
-    if c is not None:
+    r"""
+    .. math:: bulk = c^2 \rho
+
+    Notes
+    -----
+    If all three are given, BULK and RHO are used and C is recomputed
+    (NX QRG MAT10 remark 3); C used to win and silently replace BULK.
+    """
+    if bulk is not None and rho is not None:
+        try:
+            c = (bulk / rho) ** 0.5
+        except ValueError:
+            msg = 'bulk=%s rho=%s c=sqrt(bulk/rho)=NA' % (bulk, rho)
+            raise ValueError(msg)
+    elif c is not None:
         if rho is not None:
             bulk = c ** 2. * rho
         elif bulk is not None:

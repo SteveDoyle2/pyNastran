@@ -3135,7 +3135,7 @@ class CAABSF(Element):
 
         """
         eid = integer(card, 1, 'eid')
-        pid = integer(card, 2, 'pid')
+        pid = integer_or_blank(card, 2, 'pid', default=eid)  # NX QRG: PID defaults to EID
         nids = [
             integer(card, 3, 'nid1'),
             integer_or_blank(card, 4, 'nid2', default=0),
@@ -3217,7 +3217,7 @@ class CAABSF(Element):
 
         geom_check(self,
                    missing,
-                   node=(nid, self.nodes), filter_node0=False,
+                   node=(nid, self.nodes), filter_node0=True,
                    #property_id=(pids, self.property_id),
                    )
 

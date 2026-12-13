@@ -115,7 +115,7 @@ scalar_obj_keys: list[str] = [
     'aero', 'aeros',
     #'axic', 'axif',  # removed
     'cyax', 'baror', 'beamor',
-    'acmodl', 'modtrak',
+    'acmodl', 'acmodpe', 'modtrak',
     'doptprm',
     'dtable', 'grdset', 'radset', 'seqgp',
     'case_control_deck',

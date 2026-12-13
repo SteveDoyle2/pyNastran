@@ -2,9 +2,10 @@ from __future__ import annotations
 import numpy as np
 from typing import Optional, Any, TYPE_CHECKING
 
+from pyNastran.femutils.utils import get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import (
-    PlateStressStrainData, DERIVATION_METHODS, get_plate_cases, get_eid_to_nid_map)
+    PlateStressStrainData, DERIVATION_METHODS, get_plate_cases)
 from pyNastran.op2.tools.result_transforms import (
     MATERIAL, PLATE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
     is_transformable_result)
@@ -30,7 +31,6 @@ class PlateStrainStressResults2(VectorResultsCommon):
                  result: str,
                  title: str,
                  is_fiber_distance: bool,
-                 eid_to_nid_map: dict[int, list[int]],
                  #dim_max: float=1.0,
                  data_format: str='%g',
                  is_variable_data_format: bool=False,
@@ -38,7 +38,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
                  colormap: str='',
                  set_max_min: bool=False,
                  uname: str='PlateStressStrainResults2',
-                 geometry: Optional[ResultGeometry]=None):
+                 geometry: Optional[ResultGeometry]=None,
+                 element_rows: Optional[ElementRowMap]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -74,6 +75,10 @@ class PlateStrainStressResults2(VectorResultsCommon):
         geometry : ResultGeometry; default=None
             the coords/nodes for the 'Transform' pulldown; None -> 'Material' only
             ('Material' is the element frame, which is the OP2 output frame)
+        element_rows : ElementRowMap; default=None
+            maps element ids to rows when element_id isn't sorted
+            (e.g., the GUI cells are grouped by element type);
+            None -> element_id is sorted
         """
         assert isinstance(is_fiber_distance, bool), is_fiber_distance
         self.geometry = geometry
@@ -104,7 +109,6 @@ class PlateStrainStressResults2(VectorResultsCommon):
             assert case.data.ndim == 3, case.data.shape
 
         self.is_stress = case.is_stress
-        self.eid_to_nid_map = eid_to_nid_map
         if self.is_stress:
             self.iresult_map = {
                 #0 : 'FiberCurvature',
@@ -173,12 +177,12 @@ class PlateStrainStressResults2(VectorResultsCommon):
         self.location = 'centroid'
 
         # the GUI-independent data/derivation/nodal averaging object
-        self.data = PlateStressStrainData(cases, eid_to_nid_map, element_id)
+        self.data = PlateStressStrainData(cases, geometry, element_id)
         # transform name -> data in that frame; filled as needed
         self.transformed_data: dict[str, PlateStressStrainData] = {MATERIAL: self.data}
 
         # index of the result ids into the full element/node arrays
-        self.ielement_centroid = np.searchsorted(element_id, self.data.element_id)
+        self.ielement_centroid = get_rows(element_id, self.data.element_id, element_rows)
         self.inode = np.searchsorted(node_id, self.data.node_id)
 
         # dense -> no missing nodes in the results set
@@ -202,7 +206,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
                        #cases: list[RealPlateArray],
                        #subcase_key: int,
                        is_stress: bool,
-                       eid_to_nid_map: Optional[dict[int, list[int]]]=None,
+                       geometry: Optional[ResultGeometry]=None,
                        #is_variable_data_format: bool=False,
                        #prefix='stress',
                        node_id: Optional[np.ndarray]=None,
@@ -217,16 +221,10 @@ class PlateStrainStressResults2(VectorResultsCommon):
             model_results, subcase_id, is_stress, element_id=element_id)
         if len(plate_cases) == 0 and require_results:
             raise RuntimeError('no results found')
-        if eid_to_nid_map is None:
-            eid_to_nid_map = get_eid_to_nid_map(model)
-
+        if geometry is None:
+            geometry = ResultGeometry.from_bdf(model)
         if node_id is None:
-            # get the xyzs
-            out = model.get_xyz_in_coord_array(
-                cid=0, fdtype='float64', idtype='int64')
-            nid_cp_cd, unused_xyz_cid, unused_xyz_cp, unused_icd_transform, unused_icp_transform = out
-            node_id = nid_cp_cd[:, 0]
-            del nid_cp_cd
+            node_id = geometry.node_id
         #------------------------------------------
         out = plate_cases_to_iresult(plate_cases, is_stress)
         iresult_to_title_annotation_map, is_fiber_distance, word, max_sheari = out
@@ -241,9 +239,9 @@ class PlateStrainStressResults2(VectorResultsCommon):
             plate_cases,
             iresult_to_title_annotation_map, title,
             is_fiber_distance,
-            eid_to_nid_map,
             is_variable_data_format=False,  # ???
-            set_max_min=False)
+            set_max_min=False,
+            geometry=geometry)
         return obj
 
     def set_centroid(self,

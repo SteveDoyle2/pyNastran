@@ -38,6 +38,7 @@ def get_stats_groups():
 
         # frequencies - dict[list[FREQ]]
         'frequencies', 'acplnw', 'amlreg', 'micpnt',
+        'matf10c', 'panels', 'aloads', 'acoustic_loads', 'iplanes',
 
         # optimization - dict
         'dconadds', 'dconstrs', 'desvars', 'topvar', 'ddvals', 'dlinks', 'dresps',
@@ -102,7 +103,7 @@ def get_stats_groups():
         'mdlprm',
 
         # not handled
-        'acmodl',
+        'acmodl', 'acmodpe',
         'baror', 'beamor', 'doptprm', 'dtable',
         'zona', 'zaero', 'writer',
     ]

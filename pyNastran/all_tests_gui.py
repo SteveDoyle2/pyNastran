@@ -36,8 +36,8 @@ import pyNastran.gui.gui_common
 from pyNastran.converters.test_gui_formats import *
 from pyNastran.gui.test.all_tests_gui import *
 
-#if IS_H5PY:
-    #from pyNastran.dev.h5.test.test_h5 import *
+if IS_H5PY:
+    from pyNastran.dev.h5.test.test_h5 import *
 
 
 def run_tests_cleanup():

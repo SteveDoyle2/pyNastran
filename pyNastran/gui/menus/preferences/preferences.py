@@ -167,6 +167,7 @@ class PreferencesWindow(PyDialog):
         self._cref = data['cref']
         self._bref = data['bref']
         self._xyz_ref = data['xyz_ref']
+        self._acoustic_reference_pressure = data['acoustic_reference_pressure']
 
         self._units_model_in = data['units_model_in']
         self._units_length = data['units_length']
@@ -505,6 +506,15 @@ class PreferencesWindow(PyDialog):
         self.xref_edit = QFloatEdit(str(self._xyz_ref[0]))
         self.yref_edit = QFloatEdit(str(self._xyz_ref[1]))
         self.zref_edit = QFloatEdit(str(self._xyz_ref[2]))
+
+        self.acoustic_reference_pressure_label = QLabel('Acoustic Reference Pressure (Pa)')
+        self.acoustic_reference_pressure_edit = QFloatEdit(str(self._acoustic_reference_pressure))
+        tip = ('SPL (dB) = 20*log10(|p| / pref) (applied on the next results load)\n'
+               ' - 2e-5 Pa (20 uPa) for air; 1e-6 Pa for water\n'
+               ' - converted to the model input pressure units\n'
+               ' - the deck PREFDB (FLSTCNT PREFDB / PARAM,PREFDB) wins if set')
+        self.acoustic_reference_pressure_label.setToolTip(tip)
+        self.acoustic_reference_pressure_edit.setToolTip(tip)
 
         self.units_label = QLabel('Units:')
         self.model_in_label = QLabel('Input Units:')
@@ -899,6 +909,9 @@ class PreferencesWindow(PyDialog):
         vbox_other.addWidget(self.xref_edit, irow, 1)
         vbox_other.addWidget(self.yref_edit, irow, 2)
         vbox_other.addWidget(self.zref_edit, irow, 3)
+        irow += 1
+        vbox_other.addWidget(self.acoustic_reference_pressure_label, irow, 0)
+        vbox_other.addWidget(self.acoustic_reference_pressure_edit, irow, 1)
         irow += 1
 
         vbox_other.addWidget(self.units_label, irow, 0)
@@ -1604,12 +1617,14 @@ class PreferencesWindow(PyDialog):
         xref_value, flag13 = check_float(self.xref_edit)
         yref_value, flag14 = check_float(self.yref_edit)
         zref_value, flag15 = check_float(self.zref_edit)
+        pref_value, flag18 = check_float_positive(self.acoustic_reference_pressure_edit)
 
         nastran_real_modes_to_include, flag16 = check_tuple_ints(self.nastran_real_modes_to_include_edit)
         nastran_complex_modes_to_include, flag17 = check_tuple_ints(self.nastran_complex_modes_to_include_edit)
 
         if all([flag0, flag1, flag2, flag3, flag4, flag5, flag6,
-                flag10, flag11, flag12, flag13, flag14, flag15, flag16, flag17]):
+                flag10, flag11, flag12, flag13, flag14, flag15, flag16, flag17,
+                flag18]):
             self._annotation_size = annotation_size_value
             self._picker_size = picker_size_value
 
@@ -1627,6 +1642,7 @@ class PreferencesWindow(PyDialog):
             self.out_data['cref'] = cref_value
             self.out_data['bref'] = bref_value
             self.out_data['xyz_ref'] = [xref_value, yref_value, zref_value]
+            self.out_data['acoustic_reference_pressure'] = pref_value
             if self.format_checkboxes:
                 self.out_data['format_enabled'] = self.get_format_enabled()
 
@@ -1866,6 +1882,7 @@ def main():  # pragma: no cover
         'bref': 1.0,
         'cref': 1.0,
         'xyz_ref': [1.0, 0., 0.],
+        'acoustic_reference_pressure': 2.0e-5,
 
         'units_model_in': ('in', 'lbf', 's', 'psi'),
         'units_length': 'in',

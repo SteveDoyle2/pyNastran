@@ -94,7 +94,8 @@ from pyNastran.bdf.cards.elements.shell import (
 from .cards.properties.shell import PSHELL, PCOMP, PCOMPG, PSHEAR, PLPLANE, PPLANE, PGPLSN #, PTRSHL
 from .cards.elements.acoustic import (
     CHACAB, CAABSF, CHACBR, PACABS, PAABSF, PACBAR,
-    ACMODL, PMIC, ACPLNW, AMLREG, MATPOR, MICPNT)
+    ACMODL, PMIC, ACPLNW, AMLREG, MATPOR, MICPNT,
+    MAT10C, MATF10C, PAABSF1, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, ACMODPE, IPLANE)
 from .cards.elements.bush import CBUSH, CBUSH1D, CBUSH2D
 from .cards.properties.bush import PBUSH, PBUSH1D, PBUSH2D, PBUSHT, PBUSH_OPTISTRUCT
 from .cards.elements.damper import (CVISC, CDAMP1, CDAMP2, CDAMP3, CDAMP4,
@@ -473,7 +474,7 @@ MISSING_CARDS = {
     'TABLED5',
     'TIMNAT', 'ROTHYBD',
     'GRIA',
-    'PANEL', 'TRMCPL',
+    'TRMCPL',
     'DAMPING', 'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
@@ -545,7 +546,7 @@ MISSING_CARDS = {
     'COHESIV', 'CSSHLM', 'PBMARB6', 'PBMNUM6', 'DMIGROT', 'GRNDSPR', 'SUPORT6',
     'MARPRN', 'MATNLE2', 'MATNLE3', 'MATNLE4', 'MATNLE5', 'MATNLE6', 'MATPDR',
     'MGRSPR', 'MIXTURE', 'MNF600', 'MT16SEL', 'MTABRV', 'NLBSH3D', 'MONCNCM',
-    'FREQV', 'VATVFS', 'PMIC', 'MAT10C', 'ALOAD', 'ELAR', 'ATVBULK', 'AMLREG',
+    'FREQV', 'VATVFS', 'PMIC', 'ELAR', 'ATVBULK', 'AMLREG',
     'ATVFS', 'BOLTLD', 'BCTPAR2', 'MATFT', 'PLOTEL4', 'CYCADD', 'MATT11'
 }
 
@@ -820,6 +821,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
             # acoustic
             'ACPLNW', 'AMLREG', 'MATPOR', 'MICPNT',
+            'MAT10C', 'MATF10C', 'PAABSF1', 'PANEL', 'ALOAD',
+            'ACPRESS', 'ACPNVEL', 'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE',
 
             # msgmesh
             #'GMLOAD',  # loads
@@ -1592,7 +1595,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         #reject_cards = {'ADAPT'}
         singletons = {
-            'grdset', 'acmodl', 'mdlprm', 'cyax',
+            'grdset', 'acmodl', 'acmodpe', 'mdlprm', 'cyax',
             # 'axic', #removed
             'aero', 'aeros', 'doptprm', 'dtable', 'modtrak'}
         string_slots_many = ['dmi', 'dmig', 'dmij', 'dmiji', 'dmik', 'dmiax', 'dti']
@@ -1684,7 +1687,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 assert isinstance(slot, dict), (card_name, slot_name, type(slot))
                 for (comment, card_lines, ifile_iline) in cards_list:
                     fields = to_fields_line0(card_lines[0], card_name)
-                    if card_name in {'AECOMP'}:
+                    if card_name in {'AECOMP', 'PANEL'}:
                         idi = fields[1].strip()
                     else:
                         try:
@@ -2490,7 +2493,17 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'AMLREG': (AMLREG, add_methods.add_amlreg_object),
             'MATPOR': (MATPOR, add_methods.add_structural_material_object),
             'MICPNT': (MICPNT, add_methods.add_micpnt_object),
-            #'PANEL': (Crash, None),
+            'MAT10C': (MAT10C, add_methods.add_structural_material_object),
+            'MATF10C': (MATF10C, add_methods.add_matf10c_object),
+            'PAABSF1': (PAABSF1, add_methods.add_acoustic_property_object),
+            'PANEL': (PANEL, add_methods.add_panel_object),
+            'ALOAD': (ALOAD, add_methods.add_aload_object),
+            'ACPRESS': (ACPRESS, add_methods.add_acoustic_load_object),
+            'ACPNVEL': (ACPNVEL, add_methods.add_acoustic_load_object),
+            'ACPOLE1': (ACPOLE1, add_methods.add_acoustic_load_object),
+            'ACPOLE2': (ACPOLE2, add_methods.add_acoustic_load_object),
+            'ACMODPE': (ACMODPE, add_methods.add_acmodpe_object),
+            'IPLANE': (IPLANE, add_methods.add_iplane_object),
 
             'BCONP': (BCONP, add_methods.add_bconp_object),
             'BLSEG': (BLSEG, add_methods.add_blseg_object),
@@ -3976,7 +3989,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             self.reject_cards.append(card_obj)
 
     def is_acoustic(self) -> bool:
-        card_names = ['ACPLNW', 'AMLREG', 'CAABSF', 'PMIC', 'MATPOR', 'MICPNT']
+        card_names = ['ACPLNW', 'AMLREG', 'CAABSF', 'PMIC', 'MATPOR', 'MICPNT',
+                      'MAT10C', 'PAABSF1', 'ALOAD', 'ACPRESS', 'ACPNVEL',
+                      'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE']
         nacoustics = [self.card_count.get(card_name, 0) for card_name in card_names]
         nacoustic = sum(nacoustics)
         is_acoustic = nacoustic > 0

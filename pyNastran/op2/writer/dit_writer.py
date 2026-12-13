@@ -4,6 +4,8 @@ from collections import defaultdict
 from struct import pack, Struct
 from typing import Any, BinaryIO, TYPE_CHECKING
 
+import numpy as np
+
 from .geom1_writer import write_geom_header, close_geom_table
 from .geom4_writer import write_header, write_header_nvalues
 from .edt_writer import remove_unsupported_cards
@@ -26,7 +28,7 @@ def write_dit(op2_file: BinaryIO, op2_ascii,
         'TABDMP1',
         'TABLED1', 'TABLED2', 'TABLED3', 'TABLED4',
         'TABLEM1', 'TABLEM2', 'TABLEM3', 'TABLEM4',
-        'TABRNDG',
+        'TABRND1', 'TABRNDG',
         'TABLES1', 'TABLEST',
         'TABLEH1',
         #'TABLEHT',
@@ -325,6 +327,42 @@ def _write_table1(model: BDF | OP2Geom, name: str,
     nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
     data_bytes = Struct(fmt).pack(*datas)
     op2_file.write(data_bytes)
+    return nbytes
+
+def write_tabrnd1(model: BDF | OP2Geom, name: str,
+                  table_ids: list[int], ncards: int,
+                  op2_file, op2_ascii, endian: bytes,
+                  nastran_format: str='nx') -> int:
+    """
+    TABRND1(55,25,191)
+
+    Word Name Type Description
+    1 ID     I Table identification number
+    2 CODEX  I Type of interpolation for the x-axis
+    3 CODEY  I Type of interpolation for the y-axis
+    4 UNDEF(5) None
+    9 F     RS Frequency
+    10 G    RS Power spectral density
+    Words 9 through 10 repeat until (-1,-1) occurs
+    """
+    key = (55, 25, 191)
+    axis_map = {'LINEAR': 0, 'LOG': 1}
+    nvalues = 0
+    datas = []
+    fmt = endian
+    for table_id in table_ids:
+        table = model.random_tables[table_id]
+        nx = len(table.x)
+        fmt += b'8i ' + b'2f' * nx + b' 2i'
+        xys = np.column_stack([table.x, table.y]).ravel().tolist()
+        data = [table_id, axis_map[table.xaxis], axis_map[table.yaxis],
+                0, 0, 0, 0, 0] + xys + [-1, -1]
+        op2_ascii.write(f'  TABRND1 data={data}\n')
+        datas.extend(data)
+        nvalues += len(data)
+
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    op2_file.write(Struct(fmt).pack(*datas))
     return nbytes
 
 def _write_table2(model: BDF | OP2Geom, name: str,
@@ -631,6 +669,7 @@ DIT_MAP = {
     'TABLEM3': write_tablem3,
     'TABLEM4': write_tablem4,
 
+    'TABRND1': write_tabrnd1,
     'TABRNDG': write_tabrndg,
     'TABLES1': write_tables1,
     'TABLEST': write_tablest,

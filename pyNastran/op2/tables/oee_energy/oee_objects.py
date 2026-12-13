@@ -370,7 +370,8 @@ class RealEnergyArray(BaseElement):
         nelements = self.element.shape[1]
 
         element = self.element.ravel()
-        if element.dtype is np.dtype(np.int32):
+        if element.dtype.kind in 'iu':
+            # int32 or int64 (64-bit op2); 0 is padding (see _element_masks)
             compare = 0
         else:
             # unicode
@@ -423,13 +424,11 @@ class RealEnergyArray(BaseElement):
                 df = pd.DataFrame(self.data[:, :, i].ravel())
                 df.columns = [header]
                 dfs.append(df)
+            # long format: column_names (e.g., Mode/Freq/Eigenvalue/Radians) are
+            # already the leading column labels; a flat Index has one level, so
+            # columns.names = column_names failed (and printed) for every
+            # multi-name case (same as ComplexStrainEnergyArray)
             self.data_frame = df1.join(dfs)
-            try:
-                self.data_frame.columns.names = column_names
-            except ValueError:
-                #print('headers =', headers)
-                print(f'self.cannot apply column_names={column_names} '
-                      f'to {self.class_name}: {self.element_name}')
 
             # remove empty rows
             assert self.data_frame is not None

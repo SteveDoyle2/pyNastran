@@ -7,7 +7,8 @@ import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
-from pyNastran.op2.tools.nodal_averaging import PlateStressStrainData, get_eid_to_nid_map
+from pyNastran.op2.tools.nodal_averaging import PlateStressStrainData
+from pyNastran.op2.tools.result_transforms import ResultGeometry
 from pyNastran.dev.bdf_vectorized3.bdf import read_bdf as read_bdf_vectorized
 
 PKG_PATH = Path(pyNastran.__path__[0])
@@ -20,8 +21,8 @@ class TestVectorNodalAveraging(unittest.TestCase):
         PlateStressStrainData with the vectorized BDF connectivity
 
         Tests:
-         - the vectorized and standard BDF eid_to_nid_map corner nodes match
-           (blank midside nodes are 0 vs None, but aren't used)
+         - the vectorized and standard BDF ResultGeometry shell corner nodes
+           match (blank midside nodes are 0 in both)
          - CTRIA3 (centroidal-only) + CQUAD4 von Mises at the centroid and
            the nodes are identical for both BDF types
         Tolerance: exact
@@ -31,12 +32,13 @@ class TestVectorNodalAveraging(unittest.TestCase):
         bdf_vectorized = read_bdf_vectorized(dirname / 'static_elements.bdf', debug=None)
         op2_model = read_op2(dirname / 'static_elements.op2', debug=None)
 
-        eid_to_nid_map = get_eid_to_nid_map(bdf_model)
-        eid_to_nid_map_vectorized = get_eid_to_nid_map(bdf_vectorized)
-        for eid, nids in eid_to_nid_map_vectorized.items():
-            nids_expected = eid_to_nid_map[eid]
-            nids2 = [nid if nid != 0 else None for nid in nids]
-            assert nids2 == list(nids_expected), (eid, nids, nids_expected)
+        geometry = ResultGeometry.from_bdf(bdf_model)
+        geometry_vectorized = ResultGeometry.from_bdf(bdf_vectorized)
+        shell_eids = np.hstack([card.element_id for card in bdf_vectorized.shell_element_cards
+                                if card.n])
+        ncorner = np.full(len(shell_eids), 4)
+        assert np.array_equal(geometry.element_nodes(shell_eids, ncorner),
+                              geometry_vectorized.element_nodes(shell_eids, ncorner))
 
         plates = PlateStressStrainData.from_op2(op2_model, 1, bdf_model=bdf_model)
         plates_vectorized = PlateStressStrainData.from_op2(op2_model, 1, bdf_model=bdf_vectorized)

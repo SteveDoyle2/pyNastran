@@ -19,7 +19,7 @@ from pyNastran.femutils.matrix3d import (
 from pyNastran.femutils.utils import (
     augmented_identity, perpendicular_vector,
     perpendicular_vector2d, vstack_lists,
-    is_monotonic, duplicates, hstack_unique, pivot_table)
+    is_monotonic, duplicates, hstack_unique, pivot_table, ElementRowMap, get_rows)
 from pyNastran.femutils.coord_transforms import cylindrical_rotation_matrix
 
 from pyNastran.femutils.test.utils import is_array_close
@@ -354,6 +354,33 @@ class TestNumpyUtils(unittest.TestCase):
         #print('-----------')
         #print('diff')
         #print(v2 - out)
+
+    def test_element_row_map(self):
+        """
+        ElementRowMap / get_rows (exact).
+
+        Tests:
+         - sorted ids: identical to np.searchsorted (no argsort stored)
+         - unsorted (card-blocked) ids: element_id[rows] == ids
+         - ids past the max -> len (np.searchsorted behavior)
+         - get_rows with/without a map
+        """
+        sorted_ids = np.array([1, 5, 7, 20])
+        row_map = ElementRowMap(sorted_ids)
+        assert row_map.isort is None
+        ids = np.array([20, 1, 7])
+        assert_array_equal(row_map.rows(ids), np.searchsorted(sorted_ids, ids))
+        assert_array_equal(get_rows(sorted_ids, ids), [3, 0, 2])
+
+        # e.g., CQUAD4s then CTRIA3s
+        blocked_ids = np.array([10, 30, 40, 2, 20, 35])
+        row_map = ElementRowMap(blocked_ids)
+        assert row_map.isort is not None
+        ids = np.array([35, 2, 40, 10, 20, 30])
+        rows = get_rows(blocked_ids, ids, row_map)
+        assert_array_equal(blocked_ids[rows], ids)
+        assert_array_equal(row_map.rows(np.array([99, 2])), [6, 3])
+        assert len(row_map) == 6
 
     def test_augmented_identity(self):
         """tests augmented_identity"""

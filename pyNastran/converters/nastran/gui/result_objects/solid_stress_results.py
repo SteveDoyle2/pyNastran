@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 from typing import Optional, Any, TYPE_CHECKING
 
+from pyNastran.femutils.utils import get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import SolidStressStrainData, get_solid_cases
 from pyNastran.op2.tools.result_transforms import (
@@ -31,7 +32,8 @@ class SolidStrainStressResults2(VectorResultsCommon):
                  colormap: str='',
                  set_max_min: bool=False,
                  uname: str='SolidStressStrainResults2',
-                 geometry: Optional[ResultGeometry]=None):
+                 geometry: Optional[ResultGeometry]=None,
+                 element_rows: Optional[ElementRowMap]=None):
         """
         Defines a SolidStressResults/SolidStrainResults result
 
@@ -71,6 +73,10 @@ class SolidStrainStressResults2(VectorResultsCommon):
         geometry : ResultGeometry; default=None
             the coords/nodes/CORDM for the 'Transform' pulldown; None -> 'Material' only
             ('Material' is the PSOLID CORDM frame, which is the OP2 output frame)
+        element_rows : ElementRowMap; default=None
+            maps element ids to rows when element_id isn't sorted
+            (e.g., the GUI cells are grouped by element type);
+            None -> element_id is sorted
         """
         self.geometry = geometry
         title = ''
@@ -131,7 +137,7 @@ class SolidStrainStressResults2(VectorResultsCommon):
 
         # index of the result ids into the full element/node arrays
         self.inode = np.searchsorted(node_id, self.data.node_id)
-        self.ielement_centroid = np.searchsorted(element_id, self.data.element_id)
+        self.ielement_centroid = get_rows(element_id, self.data.element_id, element_rows)
         assert np.array_equal(element_id[self.ielement_centroid], self.data.element_id)
 
         # dense -> no missing nodes in the results set

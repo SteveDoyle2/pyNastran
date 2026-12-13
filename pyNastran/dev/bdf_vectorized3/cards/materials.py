@@ -2332,7 +2332,8 @@ class MAT10(Material):
         fdouble_or_blank = double_or_blank if self.model.is_strict_card_parser else force_double_or_blank
         mid = integer(card, 1, 'mid')
         bulk = fdouble_or_blank(card, 2, 'bulk', default=None)
-        rho = fdouble_or_blank(card, 3, 'rho', default=0.0)
+        # RHO blank is computed from BULK and C (a 0.0 default broke that)
+        rho = fdouble_or_blank(card, 3, 'rho', default=None)
         c = fdouble_or_blank(card, 4, 'c', default=None)
 
         bulk, rho, c = _check_mat10_bulk_rho_c(mid, bulk, rho, c)
@@ -2528,6 +2529,10 @@ class MAT10(Material):
                 material_ids, self.bulk, self.rho, self.c, self.ge, self.alpha_gamma,
                 self.table_id_bulk, self.table_id_rho, self.table_id_ge, self.table_id_gamma):
 
+            # write two of BULK/RHO/C: all three trip NX UWM 6539 after
+            # 8-char rounding, and NX recomputes C from BULK and RHO
+            if bulk > 0. and rho > 0.:
+                c = None
             rho = set_blank_if_default(rho, 0.)
             list_fields = [
                 'MAT10', mid, bulk, rho, c, ge, gamma,
@@ -2543,13 +2548,21 @@ def _check_mat10_bulk_rho_c(mid: int,
                             bulk: Optional[float],
                             rho: Optional[float],
                             c: Optional[float]) -> tuple[float, float, float]:
+    """
+    Fills in the third of BULK = RHO*C**2.
+
+    Notes
+    -----
+    If all three are given, BULK and RHO are used and C is recomputed
+    (NX QRG MAT10 remark 3). RHO used to be computed as C**2/BULK.
+    """
     if bulk is None:
-        bulk = c ** 2 * rho
         assert isinstance(rho, float) and isinstance(c, float), f'mid={mid} bulk={bulk}, rho={rho}; c={c}; 2/3 must be specified'
+        bulk = c ** 2 * rho
     elif rho is None:
-        rho = c ** 2 / bulk
         assert isinstance(bulk, float) and isinstance(c, float), f'mid={mid} bulk={bulk}, rho={rho}; c={c}; 2/3 must be specified'
-    elif c is None:
+        rho = bulk / c ** 2
+    else:
         assert isinstance(bulk, float) and isinstance(rho, float), f'mid={mid} bulk={bulk}, rho={rho}; c={c}; 2/3 must be specified'
         c = (bulk / rho) ** 0.5
     return bulk, rho, c

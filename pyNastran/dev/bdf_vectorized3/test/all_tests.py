@@ -12,6 +12,7 @@ if USE_VTK:
 
 from pyNastran.dev.bdf_vectorized3.test.test_vector_bdf_unit_tests import *
 from pyNastran.dev.bdf_vectorized3.test.test_vector_numpy_utils import *
+from pyNastran.dev.bdf_vectorized3.test.test_vector_nodal_averaging import *
 
 from pyNastran.dev.bdf_vectorized3.cards.test.all_tests import *
 from pyNastran.dev.bdf_vectorized3.solver.all_tests import *

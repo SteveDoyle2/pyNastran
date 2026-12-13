@@ -3448,6 +3448,53 @@ class TestAero(unittest.TestCase):
         #model.add_monpnt3()
         save_load_deck(model, punch=True)
 
+    def test_group_rows_nx(self):
+        """
+        GROUP ids are stored as rows (exact checks)
+         - add_group with a flat list -> one row; rows are kept
+         - a GROUP card with THRU/BY/ALL rows keeps its rows
+         - get_node_ids/get_element_ids/get_property_ids expand THRU/BY and
+           flag ALL
+         - the description and each META line are read (META used to keep
+           the META keyword and only the last line)
+         - save_load_deck (remove_unused, op2 writer/reader, hdf5) works with
+           a MONPNT3 that references THRU rows (the op2 writer and
+           remove_unused used to assume flat/nested lists)
+        """
+        model = BDF(debug=None, mode='nx')
+        group = model.add_group(1, nodes=[1, 2, 3], elements=[[10, 'THRU', 12]])
+        assert group.nodes == [[1, 2, 3]], group.nodes
+        assert group.elements == [[10, 'THRU', 12]], group.elements
+        assert group.properties == [], group.properties
+
+        card_lines = [
+            'GROUP          2Assembly AA4',
+            '        META    100 RPM',
+            '        META    2nd line',
+            '        GRID           1       2       3',
+            '        GRID           4    THRU       6',
+            '        ELEM          10    THRU      14      BY       2',
+            '        PROP         ALL',
+        ]
+        model.add_card_lines(card_lines, 'GROUP', comment='', has_none=True)
+        group2 = model.group[2]
+        # TODO: the blank at the field boundary is lost (Assembly AA4)
+        assert group2.description == 'AssemblyAA4', group2.description
+        assert group2.meta == ['100 RPM', '2nd line'], group2.meta
+        assert group2.nodes == [[1, 2, 3], [4, 'THRU', 6]], group2.nodes
+        assert group2.get_node_ids() == ([1, 2, 3, 4, 5, 6], False)
+        eids, is_all = group2.get_element_ids()
+        assert eids[:3] == [10, 12, 14] and not is_all, eids
+        assert group2.get_property_ids() == ([], True)
+
+        for nid in range(1, 7):
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_monpnt3('CAT', 'LABEL x=1', 123, [0., 0., 0.], 2, 1, cp=0, cd=0)
+        model.cross_reference()
+        model2 = save_load_deck(model, punch=True)
+        assert model2.group[2].nodes == [[1, 2, 3], [4, 'THRU', 6]], model2.group[2].nodes
+        assert model2.group[2].meta == ['100 RPM', '2nd line'], model2.group[2].meta
+
     def test_bah_plane_bdf(self):
         """tests the bah_plane"""
         bdf_filename = AERO_PATH / 'bah_plane' / 'bah_plane.bdf'

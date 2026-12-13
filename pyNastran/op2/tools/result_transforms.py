@@ -89,59 +89,275 @@ class ResultGeometry:
     """
     The geometry needed to transform results into another coordinate system.
 
+    Everything element-based is a sorted array, so it can be built from
+    either BDF (``from_bdf``) or from a vectorized model without a dict of
+    element objects.
+
     Attributes
     ----------
     coords : dict[int, Coord]
-        the coordinate systems (cid=0 is required)
+        the coordinate systems (cid=0 is required); only ``cid``, ``type``,
+        ``beta()``, and ``transform_node_to_local_array`` are used, so rid=0
+        CORD2R/CORD2C/CORD2S built from resolved axes work
     node_id : (nnode,) int np.ndarray
         sorted node ids
     xyz_cid0 : (nnode, 3) float np.ndarray
         the node locations in the basic frame
-    eid_to_nid_map : dict[int, list[int]]
-        element id -> node ids (corner nodes first)
-    element_cordm : dict[int, int]
-        solid element id -> PSOLID CORDM (0=basic, -1=element frame)
-    element_theta_mcid : dict[int, float | int]
-        shell element id -> THETA (float, degrees) or MCID (int)
-    element_pid : dict[int, int]
-        shell element id -> property id
+    element_id : (nelement,) int np.ndarray
+        sorted element ids
+    element_node_offset : (nelement+1,) int np.ndarray
+        CSR offsets into element_node_id
+    element_node_id : (noffset,) int np.ndarray
+        the node ids of each element (corner nodes first); 0 is an unused
+        slot (e.g., a missing CTETRA10 midside node)
+    element_cordm : (nelement,) int np.ndarray
+        PSOLID CORDM (0=basic, -1=element frame); 0 for non-solids
+    element_theta : (nelement,) float np.ndarray
+        shell THETA (degrees); 0.0 when unused
+    element_mcid : (nelement,) int np.ndarray
+        shell MCID; -1 means THETA is used
+    element_pid : (nelement,) int np.ndarray
+        property id; -1 if unknown
     property_ply_theta : dict[int, dict[int, float]]
         PCOMP/PCOMPG property id -> {ply id: ply THETA (degrees)}; PCOMP ply
         ids are 1, 2, ... (including LAM=SYM plies), PCOMPG are global ply ids
+    element_type_names : (ntype,) str np.ndarray
+        the sorted element types (e.g., ['CQUAD4', 'CTRIA3']); '' if unknown
+    element_type_index : (nelement,) int np.ndarray
+        index into element_type_names; see get_element_type
     """
     def __init__(self, coords: dict[int, Coord],
                  node_id: np.ndarray,
                  xyz_cid0: np.ndarray,
-                 eid_to_nid_map: dict[int, list[int]],
-                 element_cordm: Optional[dict[int, int]]=None,
-                 element_theta_mcid: Optional[dict[int, float | int]]=None,
-                 element_pid: Optional[dict[int, int]]=None,
-                 property_ply_theta: Optional[dict[int, dict[int, float]]]=None):
+                 element_id: np.ndarray,
+                 element_node_offset: np.ndarray,
+                 element_node_id: np.ndarray,
+                 element_cordm: Optional[np.ndarray]=None,
+                 element_theta: Optional[np.ndarray]=None,
+                 element_mcid: Optional[np.ndarray]=None,
+                 element_pid: Optional[np.ndarray]=None,
+                 property_ply_theta: Optional[dict[int, dict[int, float]]]=None,
+                 element_type: Optional[np.ndarray]=None):
+        """
+        Parameters
+        ----------
+        see the class attributes; the element arrays may be unsorted (they
+        are sorted here) and the per-element arrays default to
+        cordm=0, theta=0.0, mcid=-1, pid=-1, element_type=''
+        element_type : (nelement,) str np.ndarray; default=None
+            the element type (e.g., 'CQUAD4') of each element
+
+        Notes
+        -----
+        The coords dict is stored by reference, so coords the GUI adds later
+        (e.g., 'Create Coordinate System') are available to the results.
+        """
         assert 0 in coords, 'cid=0 is required'
         assert len(node_id) == len(xyz_cid0), (len(node_id), xyz_cid0.shape)
+        element_id = np.asarray(element_id, dtype='int64')
+        element_node_offset = np.asarray(element_node_offset, dtype='int64')
+        element_node_id = np.asarray(element_node_id, dtype='int64')
+        nelement = len(element_id)
+        assert len(element_node_offset) == nelement + 1, (len(element_node_offset), nelement)
+        assert element_node_offset[-1] == len(element_node_id), (
+            element_node_offset[-1], len(element_node_id))
+
+        element_cordm = _default_array(element_cordm, nelement, 0, 'int64')
+        element_theta = _default_array(element_theta, nelement, 0.0, 'float64')
+        element_mcid = _default_array(element_mcid, nelement, -1, 'int64')
+        element_pid = _default_array(element_pid, nelement, -1, 'int64')
+        if element_type is None:
+            element_type = np.full(nelement, '', dtype='|U1')
+        assert len(element_type) == nelement, (len(element_type), nelement)
+        element_type_names, element_type_index = np.unique(
+            np.asarray(element_type, dtype='str'), return_inverse=True)
+        element_type_index = element_type_index.astype('int16')
+
+        if nelement > 1 and not np.all(element_id[1:] > element_id[:-1]):
+            isort = np.argsort(element_id, kind='stable')
+            element_id = element_id[isort]
+            assert np.all(element_id[1:] > element_id[:-1]), 'element ids must be unique'
+            element_node_offset, element_node_id = _sort_csr(
+                element_node_offset, element_node_id, isort)
+            element_cordm = element_cordm[isort]
+            element_theta = element_theta[isort]
+            element_mcid = element_mcid[isort]
+            element_pid = element_pid[isort]
+            element_type_index = element_type_index[isort]
+
         self.coords = coords
         self.node_id = np.asarray(node_id)
         self.xyz_cid0 = np.asarray(xyz_cid0, dtype='float64')
-        self.eid_to_nid_map = eid_to_nid_map
-        self.element_cordm = {} if element_cordm is None else element_cordm
-        self.element_theta_mcid = {} if element_theta_mcid is None else element_theta_mcid
-        self.element_pid = {} if element_pid is None else element_pid
+        self.element_id = element_id
+        self.element_node_offset = element_node_offset
+        self.element_node_id = element_node_id
+        self.element_cordm = element_cordm
+        self.element_theta = element_theta
+        self.element_mcid = element_mcid
+        self.element_pid = element_pid
         self.property_ply_theta = {} if property_ply_theta is None else property_ply_theta
+        self.element_type_names = element_type_names
+        self.element_type_index = element_type_index
 
     @classmethod
-    def from_bdf(cls, bdf_model: BDF) -> ResultGeometry:
-        """builds the geometry from a cross-referenced BDF"""
-        out = bdf_model.get_xyz_in_coord_array(cid=0, fdtype='float64', idtype='int64')
-        nid_cp_cd, xyz_cid0 = out[0], out[1]
-        node_id = nid_cp_cd[:, 0]
-        isort = np.argsort(node_id)
-        eid_to_nid_map = {eid: elem.node_ids for eid, elem in bdf_model.elements.items()}
-        element_theta_mcid, element_pid, property_ply_theta = get_shell_material_info(bdf_model)
-        return cls(bdf_model.coords, node_id[isort], xyz_cid0[isort, :], eid_to_nid_map,
-                   element_cordm=get_solid_cordm(bdf_model),
-                   element_theta_mcid=element_theta_mcid,
+    def from_bdf(cls, bdf_model: BDF,
+                 node_id: Optional[np.ndarray]=None,
+                 xyz_cid0: Optional[np.ndarray]=None) -> ResultGeometry:
+        """
+        Builds the geometry from a cross-referenced BDF.
+
+        Parameters
+        ----------
+        bdf_model : BDF
+            the standard BDF (``elements`` dict) or the vectorized BDF
+            (``element_cards`` with element_id/nodes arrays)
+        node_id : (nnode,) int np.ndarray; default=None
+            sorted node ids (e.g., the GUI's); None -> from bdf_model
+        xyz_cid0 : (nnode, 3) float np.ndarray; default=None
+            the matching basic locations; required with node_id
+
+        Notes
+        -----
+        The vectorized BDF is duck-typed (it has element_cards), so
+        nothing from pyNastran.dev is imported.
+        """
+        if hasattr(bdf_model, 'element_cards'):
+            return cls._from_vectorized_bdf(bdf_model, node_id=node_id, xyz_cid0=xyz_cid0)
+        if node_id is None:
+            out = bdf_model.get_xyz_in_coord_array(cid=0, fdtype='float64', idtype='int64')
+            nid_cp_cd, xyz_cid0 = out[0], out[1]
+            node_id = nid_cp_cd[:, 0]
+            isort = np.argsort(node_id)
+            node_id = node_id[isort]
+            xyz_cid0 = xyz_cid0[isort, :]
+        assert xyz_cid0 is not None, 'xyz_cid0 is required with node_id'
+
+        nelement = len(bdf_model.elements)
+        element_id = np.zeros(nelement, dtype='int64')
+        nnode = np.zeros(nelement, dtype='int64')
+        element_cordm = np.zeros(nelement, dtype='int64')
+        element_theta = np.zeros(nelement, dtype='float64')
+        element_mcid = np.full(nelement, -1, dtype='int64')
+        element_pid = np.full(nelement, -1, dtype='int64')
+        element_type = []
+        node_ids = []
+        properties = bdf_model.properties
+        for i, (eid, elem) in enumerate(bdf_model.elements.items()):
+            element_id[i] = eid
+            element_type.append(elem.type)
+            nids = [0 if nid is None else nid for nid in elem.node_ids]
+            nnode[i] = len(nids)
+            node_ids.extend(nids)
+            # CELAS2/CDAMP4/CONROD have no property (no pid, or pid <= 0);
+            # pid is an int (pid_ref is the card)
+            pid = getattr(elem, 'pid', None)
+            if pid is not None and pid > 0:
+                element_pid[i] = pid
+            etype = elem.type
+            if etype in _SHELL_TYPES:
+                theta_mcid = elem.theta_mcid
+                if isinstance(theta_mcid, (int, np.integer)):
+                    element_mcid[i] = theta_mcid
+                elif theta_mcid is not None:
+                    element_theta[i] = theta_mcid
+            elif etype in _SOLID_TYPES:
+                prop = properties.get(pid)
+                cordm = getattr(prop, 'cordm', 0) if prop is not None else 0
+                element_cordm[i] = 0 if cordm is None else cordm
+
+        element_node_offset = np.zeros(nelement + 1, dtype='int64')
+        np.cumsum(nnode, out=element_node_offset[1:])
+        return cls(bdf_model.coords, node_id, xyz_cid0,
+                   element_id, element_node_offset,
+                   np.array(node_ids, dtype='int64'),
+                   element_cordm=element_cordm,
+                   element_theta=element_theta,
+                   element_mcid=element_mcid,
                    element_pid=element_pid,
-                   property_ply_theta=property_ply_theta)
+                   property_ply_theta=get_property_ply_theta(bdf_model),
+                   element_type=np.array(element_type, dtype='str'))
+
+    @classmethod
+    def _from_vectorized_bdf(cls, model: Any,
+                             node_id: Optional[np.ndarray]=None,
+                             xyz_cid0: Optional[np.ndarray]=None) -> ResultGeometry:
+        """
+        Builds the geometry from a vectorized BDF with array operations
+        (no per-element Python loop).
+
+        Notes
+        -----
+        - Only element cards with a 2D ``nodes`` array are included (e.g.,
+          not CELAS3/CELAS4/CDAMP3/CDAMP4, which are scalar-point based);
+          mass elements are skipped (like BDF.elements).
+        - Blank (midside) node slots are 0.
+        - THETA is NaN on the vectorized shell when MCID is used; it's
+          stored as 0.0 (MCID >= 0 wins).
+        """
+        if node_id is None:
+            node_id = model.grid.node_id
+            xyz_cid0 = model.grid.xyz_cid0()
+            isort = np.argsort(node_id)
+            node_id = node_id[isort]
+            xyz_cid0 = xyz_cid0[isort, :]
+        assert xyz_cid0 is not None, 'xyz_cid0 is required with node_id'
+
+        shell_types = _SHELL_TYPES | {'CQUAD'}
+        solid_types = _SOLID_TYPES
+        mass_types = {'CONM1', 'CONM2', 'CMASS1', 'CMASS2', 'CMASS3', 'CMASS4'}
+        psolid = model.psolid
+        element_ids = []
+        nnodes = []
+        node_ids = []
+        cordms = []
+        thetas = []
+        mcids = []
+        pids = []
+        etypes = []
+        for card in model.element_cards:
+            nodes = getattr(card, 'nodes', None)
+            if card.n == 0 or card.type in mass_types or nodes is None or nodes.ndim != 2:
+                continue
+            nelement, nnode = nodes.shape
+            element_ids.append(card.element_id)
+            etypes.append(np.full(nelement, card.type))
+            nnodes.append(np.full(nelement, nnode, dtype='int64'))
+            node_ids.append(np.where(nodes > 0, nodes, 0).ravel())
+
+            pid = getattr(card, 'property_id', None)
+            pids.append(np.full(nelement, -1, dtype='int64') if pid is None else pid)
+            cordm = np.zeros(nelement, dtype='int64')
+            theta = np.zeros(nelement, dtype='float64')
+            mcid = np.full(nelement, -1, dtype='int64')
+            if card.type in shell_types:
+                mcid[:] = card.mcid
+                theta[:] = np.where(np.isnan(card.theta), 0.0, card.theta)
+            elif card.type in solid_types and psolid.n:
+                iprop = np.clip(np.searchsorted(psolid.property_id, pid), 0, psolid.n - 1)
+                is_psolid = psolid.property_id[iprop] == pid
+                cordm[is_psolid] = psolid.coord_id[iprop[is_psolid]]
+            cordms.append(cordm)
+            thetas.append(theta)
+            mcids.append(mcid)
+
+        if element_ids:
+            nnode = np.hstack(nnodes)
+            element_node_offset = np.zeros(len(nnode) + 1, dtype='int64')
+            np.cumsum(nnode, out=element_node_offset[1:])
+            out = (np.hstack(element_ids), element_node_offset, np.hstack(node_ids),
+                   np.hstack(cordms), np.hstack(thetas), np.hstack(mcids), np.hstack(pids),
+                   np.hstack(etypes))
+        else:
+            out = (np.zeros(0, dtype='int64'), np.zeros(1, dtype='int64'),
+                   np.zeros(0, dtype='int64'), None, None, None, None, None)
+        (element_id, element_node_offset, element_node_id,
+         cordm, theta, mcid, pid, etype) = out
+        return cls(get_resolved_coords(model.coord), node_id, xyz_cid0,
+                   element_id, element_node_offset, element_node_id,
+                   element_cordm=cordm, element_theta=theta,
+                   element_mcid=mcid, element_pid=pid,
+                   property_ply_theta=_get_vectorized_property_ply_theta(model),
+                   element_type=etype)
 
     @property
     def coord_ids(self) -> list[int]:
@@ -156,6 +372,46 @@ class ResultGeometry:
             raise KeyError(f'missing nodes={missing.tolist()}')
         return self.xyz_cid0[inode, :]
 
+    def element_index(self, eids: np.ndarray, allow_missing: bool=False) -> np.ndarray:
+        """
+        Gets the index of each element.
+
+        Parameters
+        ----------
+        eids : (n,) int np.ndarray
+            the element ids
+        allow_missing : bool; default=False
+            True: missing elements are -1; False: raise a KeyError
+        """
+        eids = np.asarray(eids)
+        nelement = len(self.element_id)
+        if nelement == 0:
+            if len(eids) and not allow_missing:
+                raise KeyError(f'missing elements={np.unique(eids).tolist()}')
+            return np.full(len(eids), -1, dtype='int64')
+        ielement = np.clip(np.searchsorted(self.element_id, eids), 0, nelement - 1)
+        is_found = self.element_id[ielement] == eids
+        if not is_found.all():
+            if not allow_missing:
+                missing = np.setdiff1d(eids, self.element_id)
+                raise KeyError(f'missing elements={missing.tolist()}')
+            ielement = np.where(is_found, ielement, -1)
+        return ielement
+
+    def get_element_type(self, eids: np.ndarray) -> np.ndarray:
+        """
+        Gets the element type (e.g., 'CQUAD4') of each element.
+
+        Returns
+        -------
+        element_type : (n,) str np.ndarray
+            '' for elements that aren't in the geometry (e.g., CELAS3)
+        """
+        ielement = self.element_index(eids, allow_missing=True)
+        names = np.append(self.element_type_names, '')
+        itype = np.where(ielement >= 0, self.element_type_index[ielement], -1)
+        return names[itype]
+
     def element_nodes(self, eids: np.ndarray, ncorner: np.ndarray,
                       ) -> np.ndarray:
         """
@@ -166,49 +422,107 @@ class ResultGeometry:
         nids : (nelement, ncorner_max) int np.ndarray
             0 for unused slots (e.g., the 4th node of a CTRIA3)
         """
+        ncorner = np.asarray(ncorner, dtype='int64')
         nmax = int(ncorner.max()) if len(ncorner) else 0
-        nids = np.zeros((len(eids), nmax), dtype='int64')
-        for i, (eid, nc) in enumerate(zip(eids.tolist(), ncorner.tolist())):
-            nids[i, :nc] = self.eid_to_nid_map[eid][:nc]
+        ielement = self.element_index(eids)
+        start = self.element_node_offset[ielement]
+        nnode = self.element_node_offset[ielement + 1] - start
+        ncolumn = np.minimum(ncorner, nnode)
+        column = np.arange(nmax)
+        is_used = column[np.newaxis, :] < ncolumn[:, np.newaxis]
+        nids = np.zeros((len(ielement), nmax), dtype='int64')
+        nids[is_used] = self.element_node_id[(start[:, np.newaxis] + column)[is_used]]
         return nids
 
+    def element_centroid(self, eids: np.ndarray) -> np.ndarray:
+        """
+        Gets the mean of all the (nonzero) nodes of each element.
 
-def get_solid_cordm(bdf_model: BDF) -> dict[int, int]:
-    """solid element id -> PSOLID CORDM; non-PSOLID properties are assumed basic"""
-    element_cordm = {}
-    for eid, elem in bdf_model.elements.items():
-        if elem.type not in _SOLID_TYPES:
-            continue
-        prop = bdf_model.properties.get(elem.pid)
-        cordm = getattr(prop, 'cordm', 0) if prop is not None else 0
-        element_cordm[eid] = 0 if cordm is None else cordm
-    return element_cordm
+        Returns
+        -------
+        centroid : (n, 3) float np.ndarray
+        """
+        ielement = self.element_index(eids)
+        start = self.element_node_offset[ielement]
+        nnode = self.element_node_offset[ielement + 1] - start
+        irow = np.repeat(np.arange(len(ielement)), nnode)
+        inode = np.repeat(start - np.cumsum(nnode) + nnode, nnode) + np.arange(nnode.sum())
+        nids = self.element_node_id[inode]
+        is_used = nids > 0
+        irow = irow[is_used]
+        centroid = np.zeros((len(ielement), 3), dtype='float64')
+        np.add.at(centroid, irow, self.node_xyz(nids[is_used]))
+        count = np.bincount(irow, minlength=len(ielement))
+        return centroid / count[:, np.newaxis]
 
 
-def get_shell_material_info(bdf_model: BDF) -> tuple[dict[int, float | int],
-                                                     dict[int, int],
-                                                     dict[int, dict[int, float]]]:
+def _default_array(values: Optional[np.ndarray], n: int,
+                   default: float | int, dtype: str) -> np.ndarray:
+    """values as an array of length n, or n default values"""
+    if values is None:
+        return np.full(n, default, dtype=dtype)
+    values = np.asarray(values, dtype=dtype)
+    assert len(values) == n, (len(values), n)
+    return values
+
+
+def _sort_csr(offset: np.ndarray, values: np.ndarray,
+              isort: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """reorders the rows of a CSR (offset, values) pair"""
+    count = np.diff(offset)[isort]
+    offset2 = np.zeros(len(offset), dtype='int64')
+    np.cumsum(count, out=offset2[1:])
+    ivalue = np.repeat(offset[:-1][isort] - offset2[:-1], count) + np.arange(offset2[-1])
+    return offset2, values[ivalue]
+
+
+def get_resolved_coords(coord: Any) -> dict[int, Coord]:
     """
-    Gets the shell material orientation and composite ply angles.
+    Converts the vectorized COORD (resolved origin/i/j/k arrays) into
+    rid=0 CORD2R/CORD2C/CORD2S objects.
+
+    Notes
+    -----
+    There are few coords, so a dict is fine and gives the same interface
+    as BDF.coords (get_coord_axes, create_coord, the GUI 'Transform'
+    pulldown).  CORD1x/CORD2x and rid chains are already resolved by the
+    vectorized COORD.
+    """
+    coord_classes = {'R': CORD2R, 'C': CORD2C, 'S': CORD2S}
+    coords = {}
+    for cid, coord_type, origin, i, k in zip(coord.coord_id.tolist(), coord.coord_type.tolist(),
+                                             coord.origin, coord.i, coord.k):
+        coords[cid] = coord_classes[coord_type](cid, origin, origin + k, origin + i, rid=0)
+    return coords
+
+
+def _get_vectorized_property_ply_theta(model: Any) -> dict[int, dict[int, float]]:
+    """vectorized version of get_property_ply_theta (PCOMP LAM=SYM plies are mirrored)"""
+    property_ply_theta = {}
+    pcomp = model.pcomp
+    for pid, lam, (i0, i1) in zip(pcomp.property_id.tolist(), pcomp.lam.tolist(),
+                                  pcomp.ilayer.tolist()):
+        theta = pcomp.theta[i0:i1]
+        if lam == 'SYM':
+            theta = np.hstack([theta, theta[::-1]])
+        property_ply_theta[pid] = {iply + 1: float(thetai)
+                                   for iply, thetai in enumerate(theta.tolist())}
+    pcompg = model.pcompg
+    for pid, (i0, i1) in zip(pcompg.property_id.tolist(), pcompg.ilayer.tolist()):
+        property_ply_theta[pid] = dict(zip(pcompg.global_ply_id[i0:i1].tolist(),
+                                           pcompg.theta[i0:i1].astype('float64').tolist()))
+    return property_ply_theta
+
+
+def get_property_ply_theta(bdf_model: BDF) -> dict[int, dict[int, float]]:
+    """
+    Gets the composite ply angles.
 
     Returns
     -------
-    element_theta_mcid : dict[int, float | int]
-        shell element id -> THETA (float) or MCID (int)
-    element_pid : dict[int, int]
-        shell element id -> property id
     property_ply_theta : dict[int, dict[int, float]]
         PCOMP/PCOMPG property id -> {ply id: ply THETA}
     """
-    element_theta_mcid = {}
-    element_pid = {}
-    for eid, elem in bdf_model.elements.items():
-        if elem.type not in _SHELL_TYPES:
-            continue
-        theta_mcid = elem.theta_mcid
-        element_theta_mcid[eid] = 0.0 if theta_mcid is None else theta_mcid
-        element_pid[eid] = elem.pid
-
     property_ply_theta = {}
     for pid, prop in bdf_model.properties.items():
         if prop.type == 'PCOMP':
@@ -217,7 +531,7 @@ def get_shell_material_info(bdf_model: BDF) -> tuple[dict[int, float | int],
         elif prop.type == 'PCOMPG':
             property_ply_theta[pid] = {ply_id: float(theta) for ply_id, theta in
                                        zip(prop.global_ply_ids, prop.get_thetas())}
-    return element_theta_mcid, element_pid, property_ply_theta
+    return property_ply_theta
 
 
 def is_transformable_result(case_tuple: Any, columns: tuple[int, ...]) -> bool:
@@ -510,19 +824,19 @@ def get_plate_material_axes(geometry: ResultGeometry,
     centroid = xyz_corner.sum(axis=1) / ncorner[:, np.newaxis]
     normal = element_axes[:, 2, :]
 
-    theta_mcid = [geometry.element_theta_mcid.get(eid, 0.0) for eid in element_id.tolist()]
-    is_mcid = np.array([isinstance(value, (int, np.integer)) for value in theta_mcid])
+    ielement = geometry.element_index(element_id)
+    mcids = geometry.element_mcid[ielement]
+    is_mcid = mcids >= 0
     material_x = np.zeros((len(element_id), 3), dtype='float64')
 
     itheta = np.where(~is_mcid)[0]
     if len(itheta):
         g12 = _unit(_project(xyz_corner[itheta, 1, :] - xyz_corner[itheta, 0, :], normal[itheta]))
         y12 = np.cross(normal[itheta], g12)
-        theta = np.radians(np.array([theta_mcid[i] for i in itheta], dtype='float64'))
+        theta = np.radians(geometry.element_theta[ielement[itheta]])
         material_x[itheta] = (np.cos(theta)[:, np.newaxis] * g12 +
                               np.sin(theta)[:, np.newaxis] * y12)
 
-    mcids = np.array([theta_mcid[i] if is_mcid[i] else -1 for i in range(len(element_id))])
     for mcid in np.unique(mcids[is_mcid]).tolist():
         imcid = np.where(mcids == mcid)[0]
         axes = get_coord_axes(geometry.coords[mcid], centroid[imcid])
@@ -719,8 +1033,8 @@ def get_solid_material_axes(geometry: ResultGeometry,
         False for CORDM=-1 (element frame); TODO: not supported
     """
     nrow = len(row_eids)
-    cordm = np.array([geometry.element_cordm.get(eid, 0) for eid in row_eids.tolist()],
-                     dtype='int64')
+    ielement = geometry.element_index(row_eids, allow_missing=True)
+    cordm = np.where(ielement >= 0, geometry.element_cordm[ielement], 0)
     axes = np.zeros((nrow, 3, 3), dtype='float64')
     is_valid = cordm >= 0
     for cid in np.unique(cordm[is_valid]).tolist():

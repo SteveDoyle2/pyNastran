@@ -20,6 +20,7 @@ if IS_SCIPY:
     from pyNastran.bdf.mesh_utils.test.test_inertia_relief import *
     from pyNastran.bdf.mesh_utils.test.test_inertia_loads import *
 
+from pyNastran.bdf.mesh_utils.test.test_bdf_diff import *
 from pyNastran.bdf.mesh_utils.test.test_convert import *
 from pyNastran.bdf.mesh_utils.test.test_mass import *
 from pyNastran.bdf.mesh_utils.test.test_mesh_quality import *

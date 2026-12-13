@@ -594,7 +594,7 @@ def _convert_properties(model: BDF,
         'PPLANE', 'PGPLSN',
 
         # acoustic
-        'PACABS', 'PMIC',
+        'PACABS', 'PMIC', 'PAABSF', 'PAABSF1',
     }
     damper_tables = set()
     spring_tables = set()
@@ -1281,7 +1281,7 @@ def _convert_materials(model: BDF,
             #mat.a3 = a3
             mat.tref *= temperature_scale
             #mat.ge = ge
-        elif mat.type in {'MAT10', 'MATPOR'}:
+        elif mat.type in {'MAT10', 'MAT10C', 'MATPOR'}:
             model.log.warning('skipping %s convert' % mat.type)
         else:  # pragma: no cover
             raise NotImplementedError(mat)

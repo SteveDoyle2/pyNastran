@@ -307,7 +307,7 @@ def get_length_breakdown(model: BDF, property_ids=None,
         'PBEND',  # 'PBEAM3',
 
         # acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
         # welds - not sure
         'PWELD',
@@ -391,7 +391,7 @@ def get_area_breakdown(model: BDF,
         'PBEND',  # 'PBEAM3',
 
         # acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
         # weld
         'PWELD',
@@ -548,7 +548,7 @@ def get_volume_breakdown(model: BDF, property_ids=None,
         'PBEND', 'PBEAM3',
 
         # acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
         # weld
         'PWELD',
@@ -727,7 +727,7 @@ def get_mass_breakdown(model: BDF,
         'PBCOMP', 'PBEND', 'PBEAM3',
 
         # acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
     }
     bar_properties = {'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE'}
 

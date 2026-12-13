@@ -197,10 +197,15 @@ class TestResultTransforms(unittest.TestCase):
         model.cross_reference()
         xyz = np.array([[0., 0., 0.], [1., 0., 0.], [2., 1., 0.], [1., 1., 0.]])
         node_id = np.arange(1, 5)
-        eid_to_nid_map = {eid: [1, 2, 3, 4] for eid in (10, 11, 12)}
+        # elements given out of order to check the sorting
+        element_id = np.array([12, 10, 11])
+        element_node_offset = np.array([0, 4, 8, 12])
+        element_node_id = np.tile([1, 2, 3, 4], 3)
         geometry = ResultGeometry(
-            model.coords, node_id, xyz, eid_to_nid_map,
-            element_theta_mcid={10: 30.0, 11: 1, 12: 2})
+            model.coords, node_id, xyz,
+            element_id, element_node_offset, element_node_id,
+            element_theta=np.array([0., 30., 0.]),
+            element_mcid=np.array([2, -1, 1]))
         axes, unused_centroid = get_plate_material_axes(
             geometry, np.array([10, 11, 12]), np.array([4, 4, 4]))
         angle = np.radians(30.)

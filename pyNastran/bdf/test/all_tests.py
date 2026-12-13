@@ -2,6 +2,7 @@
 from pyNastran.bdf.test.test_field_writer import *
 from pyNastran.bdf.test.test_utils import *
 from pyNastran.bdf.test.test_bdf_unit_tests import *
+from pyNastran.bdf.test.test_bdf_checks import *
 from pyNastran.bdf.test.unit.test_read_write import *
 from pyNastran.bdf.test.unit.test_parsing import *
 from pyNastran.bdf.test.test_openmdao import *

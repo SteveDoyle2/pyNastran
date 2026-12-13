@@ -214,6 +214,8 @@ def read_psolid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         integ = integ if integ != 0 else None
         stress = stress if stress != 0 else None
         isop = isop if isop != 0 else None
+        # FCTN is stored as bytes (e.g., b'SMEC'); PSOLID expects a str
+        fctn = fctn.strip().decode('latin1') or 'SMECH'
         obj = geom_model.add_psolid(
             pid, mid, cordm=cordm,
             integ=integ, stress=stress, isop=isop, fctn=fctn, comment='')

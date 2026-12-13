@@ -159,7 +159,9 @@ if TYPE_CHECKING:  # pragma: no cover
         PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF)
     from pyNastran.bdf.cards.elements.acoustic import (
         PACABS, CAABSF, CHACAB, CHACBR, PAABSF,
-        ACPLNW, AMLREG, ACMODL, MICPNT)
+        ACPLNW, AMLREG, ACMODL, MICPNT,
+        MATF10C, PAABSF1, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2,
+        ACMODPE, IPLANE)
     MaterialDependence = (
         MATT1 | MATT2 | MATT3 | MATT4 | MATT5 | MATT8 | MATT9 | MATT11 |
         MATS1 | MATDMG)  # MATS3, MATS8
@@ -583,9 +585,9 @@ class AddMethods:
         self.model._type_to_id_map[acplnw.type].append(key)
 
     def add_amlreg_object(self, amlreg: AMLREG) -> None:
-        """adds an ACPLNW object"""
+        """adds an AMLREG object"""
         key = amlreg.rid
-        assert key not in self.model.acplnw, '\namlreg=\n%s old=\n%s' % (
+        assert key not in self.model.amlreg, '\namlreg=\n%s old=\n%s' % (
             amlreg, self.model.amlreg[key])
         assert key >= 0
         self.model.amlreg[key] = amlreg
@@ -599,7 +601,54 @@ class AddMethods:
         self.model.micpnt[key] = micpnt
         self.model._type_to_id_map[micpnt.type].append(key)
 
-    def add_acoustic_property_object(self, prop: PACABS | PAABSF) -> None:
+    def add_matf10c_object(self, matf10c: MATF10C) -> None:
+        """adds a MATF10C object"""
+        key = matf10c.mid
+        assert key not in self.model.matf10c, f'\nmatf10c=\n{matf10c} old=\n{self.model.matf10c[key]}'
+        assert key > 0, key
+        self.model.matf10c[key] = matf10c
+        self.model._type_to_id_map[matf10c.type].append(key)
+
+    def add_panel_object(self, panel: PANEL) -> None:
+        """adds a PANEL object (keyed by its first name)"""
+        key = panel.names[0]
+        assert key not in self.model.panels, f'\npanel=\n{panel} old=\n{self.model.panels[key]}'
+        self.model.panels[key] = panel
+        self.model._type_to_id_map[panel.type].append(key)
+
+    def add_aload_object(self, aload: ALOAD) -> None:
+        """adds an ALOAD object"""
+        key = aload.sid
+        assert key not in self.model.aloads, f'\naload=\n{aload} old=\n{self.model.aloads[key]}'
+        assert key > 0, key
+        self.model.aloads[key] = aload
+        self.model._type_to_id_map[aload.type].append(key)
+
+    def add_acoustic_load_object(self, load: ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2) -> None:
+        """adds an ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2 object"""
+        key = load.sid
+        assert key > 0, key
+        model = self.model
+        if key in model.acoustic_loads:
+            model.acoustic_loads[key].append(load)
+        else:
+            model.acoustic_loads[key] = [load]
+            model._type_to_id_map[load.type].append(key)
+
+    def add_acmodpe_object(self, acmodpe: ACMODPE) -> None:
+        """adds an ACMODPE object (only one is allowed)"""
+        assert self.model.acmodpe is None, self.model.acmodpe
+        self.model.acmodpe = acmodpe
+
+    def add_iplane_object(self, iplane: IPLANE) -> None:
+        """adds an IPLANE object"""
+        key = iplane.iplane_id
+        assert key not in self.model.iplanes, f'\niplane=\n{iplane} old=\n{self.model.iplanes[key]}'
+        assert key > 0, key
+        self.model.iplanes[key] = iplane
+        self.model._type_to_id_map[iplane.type].append(key)
+
+    def add_acoustic_property_object(self, prop: PACABS | PAABSF | PAABSF1) -> None:
         self.add_property_object(prop)
 
     def add_property_object(self, prop: Property,

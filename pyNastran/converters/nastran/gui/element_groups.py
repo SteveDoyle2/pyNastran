@@ -13,6 +13,9 @@ The groups are:
  - one per property: 'PID 2 PSHELL: skin'
  - one per material: 'MID 1 MAT1: Al_7075_T73'
  - one per ``$ group:`` comment (``model.model_groups``), using its name
+ - 'Ungrouped Elements': the elements in none of the above (e.g., CONM2,
+   CELAS2, CONROD without a material); only made when some elements are
+   grouped and some aren't
 
 The element -> property/material maps are the GUI's own property and
 material results (one value per element, in ``gui.element_ids`` order), so
@@ -37,6 +40,8 @@ if TYPE_CHECKING:  # pragma: no cover
 #: the material results of the loaders:
 #:  - BDF: 'MaterialID' (one per PSHELL MID1-4 / PCOMP ply)
 #:  - vectorized BDF: 'Material', 'Material Layer 3', 'MID2 - Bending'
+#: the group of the elements without a property/material/'$ group:' group
+UNGROUPED_NAME = 'Ungrouped Elements'
 MATERIAL_RESULT_REGEX = re.compile(r'^(MaterialID|Material|Material Layer \d+|MID\d - .+)$')
 
 
@@ -101,6 +106,19 @@ def get_element_groups(element_ids: np.ndarray,
             log.warning(f'group={name!r} already exists; renaming to {name + " (group)"!r}')
             name += ' (group)'
         groups[name] = ielements
+
+    nelements = len(element_ids)
+    is_grouped = np.zeros(nelements, dtype='bool')
+    for ielements in groups.values():
+        is_grouped[ielements] = True
+    nungrouped = nelements - is_grouped.sum()
+    # all ungrouped is the 'main' group, so it's skipped
+    if 0 < nungrouped < nelements:
+        name = UNGROUPED_NAME
+        if name in groups:
+            log.warning(f'group={name!r} already exists; renaming to {name + " (group)"!r}')
+            name += ' (group)'
+        groups[name] = np.flatnonzero(~is_grouped)
     return groups
 
 

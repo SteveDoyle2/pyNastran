@@ -2464,6 +2464,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         imain = self._modify_groups_window.imain
         name = self._modify_groups_window.keys[imain]
         self.post_group_by_name(name)
+        self.update_group_actors()
 
     def on_update_modify_groups(self, out_data):
         """

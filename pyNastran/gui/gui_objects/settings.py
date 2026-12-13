@@ -202,6 +202,9 @@ class OtherSettings:
         self.cref = 1.0
         self.bref = 1.0
         self.xyz_ref = np.array([0., 0., 0.])
+        # SPL (dB) reference pressure in Pa (20 uPa = air); used when the
+        # deck doesn't set PREFDB (FLSTCNT/PARAM)
+        self.acoustic_reference_pressure = 2.0e-5
         #('in', 'lbf', 's', 'psi')
         self.units_model_in = ('unitless', '', '', '')
         self.units_length = 'in'
@@ -224,6 +227,7 @@ class OtherSettings:
         self.cref = out_data['cref']
         self.bref = out_data['bref']
         self.xyz_ref = out_data['xyz_ref']
+        self.acoustic_reference_pressure = out_data['acoustic_reference_pressure']
         #self.units_model_in = out_data['units_model_in']
         #self.units_length = out_data['units_length']
         #self.units_area = out_data['units_area']
@@ -279,7 +283,7 @@ class OtherSettings:
                 default=default, save=False, auto_type=str)
             setattr(self, key, tuple(value))
 
-        for key in ['sref', 'bref', 'cref']:
+        for key in ['sref', 'bref', 'cref', 'acoustic_reference_pressure']:
             default = getattr(self, key)
             value = get_setting(settings, setting_keys, [key], default,
                                 auto_type=float)

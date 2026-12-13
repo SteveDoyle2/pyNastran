@@ -204,6 +204,11 @@ class GuiAttributes:
 
         # window variables
         self._modify_groups_window_shown = False
+        # the actors of the groups with is_visible=True (see group_actors.py)
+        self.group_actors: dict[str, Any] = {}
+        # the grid_mapper ModifiedEvent observer that keeps the use_fringe
+        # group actors on the fringe's lookup table (None: no observer)
+        self.group_fringe_observer: Optional[int] = None
         #self._label_window = None
         #-------------
         # inputs dict
@@ -1668,7 +1673,8 @@ class GuiAttributes:
         """sets the main/toggle actors to wirefreme"""
         self.view_actions.on_wireframe()
 
-    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True):
+    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True,
+                           jpeg_quality: Optional[int]=None):
         """
         Take a screenshot of a current view and save as a file
 
@@ -1682,9 +1688,12 @@ class GuiAttributes:
             int : resolution increase factor
         show_msg : bool; default=True
             log the command
+        jpeg_quality : int; default=None -> the writer's default (95)
+            the JPEG quality in [0, 100] (only used for .jpg/.jpeg)
 
         """
-        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg)
+        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg,
+                                             jpeg_quality=jpeg_quality)
 
     def get_camera_data(self):
         """see ``set_camera_data`` for arguments"""

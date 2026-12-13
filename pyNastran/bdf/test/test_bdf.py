@@ -219,7 +219,7 @@ def run_lots_of_files(filenames: list[str], folder: str='',
             is_passed = False
             try:
                 for sizei, is_doublei, posti, is_lax_parseri in size_doubles_post:
-                    fem1, fem2, unused_diff_cards2 = run_bdf(
+                    fem1, fem2, diff_cards2 = run_bdf(
                         folder, filename, debug=debug,
                         xref=xref, check=check, punch=punch,
                         encoding=encoding,
@@ -243,7 +243,8 @@ def run_lots_of_files(filenames: list[str], folder: str='',
                         write_hdf5=hdf5, quiet=quiet, log=log)
                     del fem1
                     del fem2
-                diff_cards += diff_cards
+                    if diff_cards2:
+                        diff_cards += diff_cards2
                 is_passed = True
             except KeyboardInterrupt:
                 sys.exit('KeyboardInterrupt...sys.exit()')
@@ -297,7 +298,7 @@ def run_lots_of_files(filenames: list[str], folder: str='',
     return failed_files
 
 
-def test_bdf(bdf_filename: PathLike, **kwargs):
+def test_bdf(bdf_filename: PathLike, **kwargs: Any) -> None:
     run_bdf('.', bdf_filename, **kwargs)
 
 
@@ -306,7 +307,7 @@ def run_bdf(folder: str, bdf_filename: PathLike,
             punch: bool=False,
             mesh_form: str='separate', is_folder: bool=False,
             print_stats: bool=False,
-            encoding=None,
+            encoding: Optional[str]=None,
             size: int=8, is_double: bool=False,
             allow_tabs: bool=True,
             write_hdf5: bool=False,
@@ -320,7 +321,7 @@ def run_bdf(folder: str, bdf_filename: PathLike,
             is_csv: bool=False,
             sort_cards: bool=True,
             stop: bool=False, nastran: str='', post: int=-1,
-            dynamic_vars=None,
+            dynamic_vars: Optional[dict[str, int | float | str | None]]=None,
             quiet: bool=False, dumplines: bool=False, dictsort: bool=False,
             limit_mesh_opt: bool=False,
             sum_load: bool=True,
@@ -335,12 +336,13 @@ def run_bdf(folder: str, bdf_filename: PathLike,
             save_file_structure: bool=False,
             nerrors: int=0, dev: bool=False,
             nocomments: bool=False,
-            crash_cards=None,
+            crash_cards: Optional[list[str]]=None,
             safe_xref: bool=False, run_pickle: bool=False,
             version: Optional[str]=None,
             validate_case_control: bool=True,
             stop_on_failure: bool=True,
-            log: Optional[SimpleLogger]=None, name: str=''):
+            log: Optional[SimpleLogger]=None,
+            name: str='') -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """
     Runs a single BDF
 
@@ -508,7 +510,7 @@ def run_and_compare_fems(
         punch: bool=False,
         mesh_form: str='combined',
         print_stats: bool=False,
-        encoding=None,
+        encoding: Optional[str]=None,
         sum_load: bool=True,
         size: int=8,
         is_double: bool=False,
@@ -527,13 +529,13 @@ def run_and_compare_fems(
         post: int=-1,
         write_hdf5: bool=False,
         write_obj: bool=False,
-        dynamic_vars=None,
+        dynamic_vars: Optional[dict[str, int | float | str | None]]=None,
         quiet: bool=False,
         dumplines: bool=False,
         dictsort: bool=False,
         nerrors: int=0,
         dev: bool=False,
-        crash_cards=None,
+        crash_cards: Optional[list[str]]=None,
         version: Optional[str]=None,
         limit_mesh_opt: bool=False,
         safe_xref: bool=True,
@@ -550,7 +552,7 @@ def run_and_compare_fems(
         validate_case_control: bool=True,
         stop_on_failure: bool=True,
         log: Optional[SimpleLogger]=None,
-        name: str=''):
+        name: str='') -> tuple[BDF, Optional[BDF], Optional[list[str]]]:
     """runs two fem models and compares them"""
     assert os.path.exists(bdf_model), f'{bdf_model!r} doesnt exist\n%s' % print_bad_path(bdf_model)
     fem1 = BDF(debug=debug, log=log)
@@ -609,7 +611,7 @@ def run_and_compare_fems(
         run_eid_checks = False
         run_mcid = False
         skip_aero_zero_check = True
-        hdf5 = False
+        write_hdf5 = False
         run_pickle = False
 
     #nastran_cmd = 'nastran scr=yes bat=no old=no news=no '
@@ -853,7 +855,8 @@ def clean_comments(model: BDF) -> None:
         else:
             raise NotImplementedError((group, type(obj)))
 
-def _remove_cards(model: BDF, remove_cards: list[str]):
+def _remove_cards(model: BDF, remove_cards: list[str]) -> None:
+    """removes the rejected cards in ``remove_cards`` so they aren't written"""
     #print('reject_cards', model.reject_cards)
     #print('reject_lines', model.reject_lines)
     reject_lines2 = []
@@ -1125,7 +1128,7 @@ def run_fem1(fem1: BDF, bdf_filename: str, out_model: str, mesh_form: str,
     return fem1
 
 
-def _get_card_name(card) -> str:
+def _get_card_name(card: Any) -> str:
     """Extracts a human-readable name from a card's comment.
 
     Looks for Femap-style '$ Femap Property/CONM2/... ID : Name' first,
@@ -1150,6 +1153,13 @@ def _get_card_name(card) -> str:
         if line.startswith('$'):
             fallback = line.lstrip('$ ')
     return fallback
+
+
+def _csv_str(value: str) -> str:
+    """quotes a CSV field if it has a comma, quote, or newline (RFC 4180)"""
+    if any(char in value for char in ',"\n'):
+        value = '"' + value.replace('"', '""') + '"'
+    return value
 
 
 def write_mass_breakdown(model: BDF, mass_filename: PathLike) -> None:
@@ -1249,9 +1259,9 @@ def write_mass_breakdown(model: BDF, mass_filename: PathLike) -> None:
                 cg = np.zeros(3)
                 I = np.zeros(6)
 
-            mids_str = ','.join(str(mid) for mid in mids)
+            mids_str = _csv_str(','.join(str(mid) for mid in mids))
             mass_file.write(
-                f'Property,{pid},{name},{prop.type},{mids_str!r},'
+                f'Property,{pid},{_csv_str(name)},{prop.type},{mids_str},'
                 f'{structural},{nsm},{total},'
                 f'{cg[0]},{cg[1]},{cg[2]},'
                 f'{I[0]},{I[1]},{I[2]},{I[3]},{I[4]},{I[5]}\n')
@@ -1274,9 +1284,11 @@ def write_mass_breakdown(model: BDF, mass_filename: PathLike) -> None:
                 cg = np.zeros(3)
                 I = np.zeros(6)
 
+            # Type,ID,Name,Property Type,MID,Structural,NSM,Total
+            # mass elements have no MID/NSM; the mass is structural
             mass_file.write(
-                f'Mass Element,{eid},{name},{elem.type},,,'
-                f'{mass_val},'
+                f'Mass Element,{eid},{_csv_str(name)},{elem.type},,'
+                f'{mass_val},0.0,{mass_val},'
                 f'{cg[0]},{cg[1]},{cg[2]},'
                 f'{I[0]},{I[1]},{I[2]},{I[3]},{I[4]},{I[5]}\n')
 
@@ -1335,7 +1347,8 @@ def _test_hdf5(fem1: BDF, hdf5_filename: str) -> None:
 
 
 def add_comps(nid_to_components: dict[int, str],
-              nid: int, comps: str):
+              nid: int, comps: str) -> None:
+    """appends the components for a node"""
     assert isinstance(comps, str), comps
     if nid not in nid_to_components:
         nid_to_components[nid] = comps
@@ -1347,16 +1360,39 @@ def get_dof_map(model: BDF,
                 subcase_id: int,
                 spc_id: int=0,
                 mpc_id: int=0,
-                suport1_id: int=0):
+                suport1_id: int=0,
+                stop_on_failure: bool=True) -> dict[str, dict[int, str]]:
     """
+    Builds the set -> {nid: components} map for a subcase
+
     Considers:
-      - MPC, RBE1, RBE2, RBE3, RBAR, RBAR1, RROD, RSPLINE
-      - SUPORT / SUPORT1
-      - SPC / SPC1
+      - MPC, RBE1, RBE2, RBE3, RBAR, RBAR1, RROD, RSPLINE (m-set)
+      - SPC / SPC1 (s-set)
+      - SUPORT / SUPORT1 (r-set)
+      - ASET/BSET/CSET/OMIT/QSET (and the *1 versions)
     doesn't consider:
       - GRID PS
       - loads
       - RSSCON
+
+    Parameters
+    ----------
+    model : BDF
+        the cross-referenced model
+    subcase_id : int
+        the subcase id (used for logging)
+    spc_id / mpc_id / suport1_id : int; default=0
+        the case control ids (0 = not used)
+    stop_on_failure : bool; default=True
+        True : raise a RuntimeError at the end of the function if a
+               DOF is duplicated within an a/b/c/o/q-set
+        False : only log the error
+
+    Returns
+    -------
+    dof_map : dict[str, dict[int, str]]
+        set_type ('m', 's', 'r', 'p', 'a', 'b', 'c', 'o', 'q') -> {nid: components}
+
     """
     model.log.info(f'subcase={subcase_id}: MPC={mpc_id} SPC={spc_id} SUPORT1={suport1_id}')
     log = model.log
@@ -1402,7 +1438,7 @@ def get_dof_map(model: BDF,
 
         assert len(suport1.nodes) == len(suport1.Cs), suport1.get_stats()
         for nid, comp in zip(suport1.nodes, suport1.Cs):
-            add_comps(spc_nid_to_components, nid, comp)
+            add_comps(suport_nid_to_components, nid, comp)
 
     for suport in model.suport:
         assert len(suport.nodes) == len(suport.Cs), suport.get_stats()
@@ -1423,25 +1459,31 @@ def get_dof_map(model: BDF,
         'o': model.omits,
         'q': model.qsets,
     }
+    duplicate_msgs = []
     for set_type, set_list in sets.items():
-        nid_comp_dict = {}
-        duplicate_nids = set([])
+        nid_comp_dict: dict[int, str] = {}
+        duplicate_nids = set()
         for seti in set_list:
-            nid_comp_dicti = seti.get_nid_comp_dict()
-            for key, value in nid_comp_dicti.items():
-                if key not in nid_comp_dict:
-                    nid_comp_dict[key] = value
-                else:
-                    log.warning.warn(f'duplicate (nid,dof) = {key}')
-                    nid, _dof = key
+            for nid, comps in seti.get_nid_comp_dict().items():
+                comps = str(comps)
+                old_comps = nid_comp_dict.get(nid, '')
+                overlap = set(old_comps) & set(comps)
+                if overlap:
+                    dofs = ''.join(sorted(overlap))
+                    log.warning(f'{set_type}-set: duplicate (nid,dof) = ({nid}, {dofs})')
                     duplicate_nids.add(nid)
+                nid_comp_dict[nid] = old_comps + comps
         dof_map[set_type] = nid_comp_dict
         if duplicate_nids:
-            duplicate_nids_list = list(duplicate_nids)
-            duplicate_nids_list.sort()
-            log.error(f'duplicate_nids={duplicate_nids_list}')
+            msg = f'{set_type}-set: duplicate_nids={sorted(duplicate_nids)}'
+            log.error(msg)
+            duplicate_msgs.append(msg)
 
     verify_dof_map(model, dof_map)
+
+    # report everything first, then stop
+    if duplicate_msgs and stop_on_failure:
+        raise RuntimeError(f'subcase={subcase_id}\n' + '\n'.join(duplicate_msgs))
     return dof_map
 
 
@@ -1580,7 +1622,8 @@ def run_fem2(bdf_model: str, out_model: str, xref: bool, punch: bool,
              safe_xref: bool=False,
              encoding: Optional[str]=None, debug: bool=False, quiet: bool=False,
              stop_on_failure: bool=True, validate_case_control: bool=True,
-             ierror: int=0, nerrors: int=100, log=None) -> BDF:
+             ierror: int=0, nerrors: int=100,
+             log: Optional[SimpleLogger]=None) -> BDF:
     """
     Reads/writes the BDF to verify nothing has been lost
 
@@ -1681,7 +1724,7 @@ def _has_restart(fem: BDF) -> bool:
     return is_restart
 
 
-def _assert_has_spc(subcase, fem):
+def _assert_has_spc(subcase: Subcase, fem: BDF) -> None:
     """
     SPCs may be defined on SPC/SPC1 cards or may be defined on
     the GRID PS field
@@ -1761,16 +1804,40 @@ def check_for_flag_in_subcases(fem2: BDF, subcase: Any,
             raise RuntimeError(msg)
 
 
-def stop_if_max_error(msg: str, error: Any, ierror: int, nerrors: int) -> int:
-    """if the error count is greater than nerrors, stop"""
-    if ierror == nerrors:
+def stop_if_max_error(msg: str, error: type[Exception], ierror: int, nerrors: int) -> int:
+    """
+    Counts an error and stops if there are too many
+
+    Parameters
+    ----------
+    msg : str
+        the error message
+    error : type[Exception]
+        the exception to raise
+    ierror : int
+        the number of errors found so far (before this one)
+    nerrors : int
+        the number of errors allowed; nerrors=0 raises on the first error
+
+    Returns
+    -------
+    ierror : int
+        the updated error count
+
+    Notes
+    -----
+    All the ``check_*``/``require_*`` helpers use this, so the
+    counting is consistent: with nerrors=N, the (N+1)th error raises.
+
+    """
+    if ierror >= nerrors:
         raise error(msg)
     ierror += 1
     return ierror
 
 
 def check_for_optional_param(keys: list[str] | tuple[str, ...], subcase: Subcase,
-                             msg: str, error: Any, log: SimpleLogger,
+                             msg: str, error: type[Exception], log: SimpleLogger,
                              ierror: int, nerrors: int) -> int:
     """one or more must be True"""
     if not any(subcase.has_parameter(*keys)):
@@ -1785,30 +1852,25 @@ def check_for_optional_param(keys: list[str] | tuple[str, ...], subcase: Subcase
             f'{msg}'
         )
         log.error(msg)
-        if ierror == nerrors:
-            raise error(msg)
-        ierror += 1
+        ierror = stop_if_max_error(msg, error, ierror, nerrors)
     return ierror
 
 
-def check_sol(sol: int,
-              subcase: Any,
+def check_sol(sol: int | str,
+              subcase: Subcase,
               allowed_sols: list[int],
               case_control_key: str,
-              log: Any, ierror: int, nerrors: int) -> int:
+              log: SimpleLogger, ierror: int, nerrors: int) -> int:
     """Checks that the solution is valid"""
     if sol not in allowed_sols:
         msg = '%s is not valid in sol=%s allowed_sols=%s\n%s' % (
             case_control_key, sol, allowed_sols, subcase)
         log.error(msg)
-        if ierror == nerrors:
-            raise RuntimeError(msg)
+        ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
     if case_control_key not in subcase:
         msg = f'sol={sol} is missing {case_control_key!r}\n{subcase}'
         log.error(msg)
-        if ierror == nerrors:
-            raise RuntimeError(msg)
-        ierror += 1
+        ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
     return ierror
 
 
@@ -1906,7 +1968,8 @@ def check_case(sol: int,
         subcase_id=subcase.id,
         spc_id=spc_id,
         mpc_id=mpc_id,
-        suport1_id=suport1_id)
+        suport1_id=suport1_id,
+        stop_on_failure=stop_on_failure)
 
     if fem2.is_acoustic():
         pass
@@ -2042,7 +2105,7 @@ def check_case(sol: int,
             assert any(subcase.has_parameter('TEMPERATURE(LOAD)', 'TEMPERATURE(INITIAL)')), msg
 
     elif sol in {200, 'DESOPT'}:
-        _check_case_sol_200(sol, subcase, fem2, p0, isubcase, subcases, log,
+        ierror = _check_case_sol_200(sol, subcase, fem2, p0, isubcase, subcases, log,
                             ierror=ierror, nerrors=nerrors, stop_on_failure=stop_on_failure)
     elif sol in [114, 116, 118]:
         # cyclic statics, buckling, frequency
@@ -2205,17 +2268,19 @@ def _check_gust_case(fem2: BDF, log: SimpleLogger, sol: int, subcase: Subcase,
 
 
 def _check_options(key: str, options: list[str], allowed_options: list[str],
-                   ierror: int, nerrors: int) -> int:
+                   log: SimpleLogger, ierror: int, nerrors: int) -> int:
+    """checks that the case control options (e.g., DESOBJ(MAX)) are valid"""
     allowed_options_str = ', '.join(allowed_options)
     for option in options:
         if option not in allowed_options:
             msg = f'{key!r} option={option} not in [{allowed_options_str}]'
+            log.error(msg)
             ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
         #assert option in {'MIN', 'MAX'},
     return ierror
 
 
-def _check_case_sol_200(sol: int,
+def _check_case_sol_200(sol: int | str,
                         subcase: Subcase,
                         fem2: BDF,
                         p0: np.ndarray,
@@ -2223,7 +2288,7 @@ def _check_case_sol_200(sol: int,
                         subcases: dict[int, Subcase],
                         log: SimpleLogger,
                         ierror: int=0, nerrors: int=100,
-                        stop_on_failure: bool=True) -> None:
+                        stop_on_failure: bool=True) -> int:
     """
     helper method for ``check_case``
 
@@ -2239,9 +2304,12 @@ def _check_case_sol_200(sol: int,
     1 or more DESSUB/DESGLB are required globally
     1 DESOBJ is required
 
+    Returns
+    -------
+    ierror : int
+        the updated error count (shared with ``check_case``)
+
     """
-    ierror = 0
-    nerrors = 100
     log = fem2.log
     log.info('checking SOL 200...')
     assert 'ANALYSIS' in subcase, 'sol=%s\n%s' % (sol, subcase)
@@ -2255,8 +2323,11 @@ def _check_case_sol_200(sol: int,
         key = 'DESOBJ'
         value, options = subcase.get_parameter(key)
         allowed_options = ['MIN', 'MAX']
-        _check_options(key, options, allowed_options, ierror, nerrors)
-        assert value in fem2.dresps, f'value={value} not in dresps'
+        ierror = _check_options(key, options, allowed_options, log, ierror, nerrors)
+        if value not in fem2.dresps:
+            msg = f'DESOBJ={value} not in dresps; Allowed DRESPs={sorted(fem2.dresps)}'
+            log.error(msg)
+            ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
     else:
         log.warning('no DESOBJ (DRESPi) in this subcase; '
                     'is this a buckling preload case?')
@@ -2273,91 +2344,63 @@ def _check_case_sol_200(sol: int,
                     ' is this a buckling preload case?')
         log.warning('\n%s' % subcase)
 
-    if 'DESSUB' in subcase:
-        value = subcase.get_int_parameter('DESSUB')
+    for key in ['DESSUB', 'DESGLB']:
+        if key not in subcase:
+            continue
+        value = subcase.get_int_parameter(key)
         if value not in fem2.dconstrs:
-            msg = 'value=%s not in dconstrs; Allowed DCONSTRs=%s' % (
-                value, np.unique(list(fem2.dconstrs.keys())))
-            raise RuntimeError(msg)
-    if 'DESGLB' in subcase:
-        value = subcase.get_int_parameter('DESGLB')
-        if value not in fem2.dconstrs:
-            msg = 'value=%s not in dconstrs; Allowed DCONSTRs=%s' % (
-                value, np.unique(list(fem2.dconstrs.keys())))
-            raise RuntimeError(msg)
+            msg = '%s=%s not in dconstrs; Allowed DCONSTRs=%s' % (
+                key, value, np.unique(list(fem2.dconstrs.keys())))
+            log.error(msg)
+            ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
     #--------------------------------------------------------------------------
 
-    if analysis in {'STATIC', 'STATICS'}:
-        solution = 101
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis in {'MODE', 'MODES'}:
-        solution = 103
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis in {'BUCK', 'BUCKLING'}:
-        solution = 105
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis == 'DFREQ':
-        solution = 108
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis == 'MFREQ':
-        if 'GUST' in subcase:
-            solution = 146
-        else:
-            solution = 111
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis in {'MTRAN', 'MTRANS'}:
-        solution = 112
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis in {'SAERO', 'DIVERG', 'DIVERGE'}:
-        solution = 144
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis in {'FLUT', 'FLUTTER', 'FLUTTR'}:
-        solution = 145
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis == 'DCEIG':  # direct complex eigenvalues
-        solution = 107
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    #elif analysis == 'MCEIG': # modal direct complex eigenvalues
-    elif analysis == 'HEAT':  # heat transfer analysis
-        solution = 159
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    elif analysis == 'MCEIG':  # modal complex eigenvalues
-        solution = 110
-        check_case(solution, subcase, fem2, p0, isubcase, subcases, ierror=ierror, nerrors=nerrors)
-    else:  # pragma: no cover
+    analysis_to_solution = {
+        'STATIC': 101, 'STATICS': 101,
+        'MODE': 103, 'MODES': 103,
+        'BUCK': 105, 'BUCKLING': 105,
+        'DCEIG': 107,  # direct complex eigenvalues
+        'DFREQ': 108,
+        'MCEIG': 110,  # modal complex eigenvalues
+        'MFREQ': 111,  # 146 if GUST
+        'MTRAN': 112, 'MTRANS': 112,
+        'SAERO': 144, 'DIVERG': 144, 'DIVERGE': 144,
+        'FLUT': 145, 'FLUTTER': 145, 'FLUTTR': 145,
+        'HEAT': 159,  # heat transfer analysis
+    }
+    if analysis not in analysis_to_solution:  # pragma: no cover
         msg = 'analysis = %s\nsubcase =\n%s' % (analysis, subcase)
         raise NotImplementedError(msg)
+    solution = analysis_to_solution[analysis]
+    if analysis == 'MFREQ' and 'GUST' in subcase:
+        solution = 146
+    ierror = check_case(solution, subcase, fem2, p0, isubcase, subcases,
+                        ierror=ierror, nerrors=nerrors,
+                        stop_on_failure=stop_on_failure)
+    return ierror
 
 
 def require_cards(card_names: list[str], log: SimpleLogger,
                   soltype: str, sol: int, subcase: Subcase,
-                  error, ierror: int, nerrors: int) -> int:
+                  error: type[Exception], ierror: int, nerrors: int) -> int:
     """all must be True"""
     for card_name in card_names:
         if card_name not in subcase:
             msg = f'A {card_name} card is required for {soltype} - SOL {sol:d}\n{subcase}'
             log.error(msg)
-            if ierror == nerrors:
-                raise error(msg)
-            ierror += 1
+            ierror = stop_if_max_error(msg, error, ierror, nerrors)
     return ierror
 
 
 def require_either_cards(card_names: list[str], log: SimpleLogger,
                          soltype: str, sol: int, subcase: Subcase,
-                         error, ierror: int, nerrors: int) -> int:
+                         error: type[Exception], ierror: int, nerrors: int) -> int:
     """one or more must be True"""
-    msg = ''
-    nlocal_errors = 0
-    for card_name in card_names:
-        if card_name not in subcase:
-            msg += f'A {card_name} card is required for {soltype} - SOL {sol:d}\n{subcase}'
-            nlocal_errors += 1
-    if nlocal_errors == len(card_names):
-        ierror += 1
+    if not any(card_name in subcase for card_name in card_names):
+        card_names_str = ' or '.join(card_names)
+        msg = f'A {card_names_str} card is required for {soltype} - SOL {sol:d}\n{subcase}'
         log.error(msg)
-        if ierror == nerrors:
-            raise error(msg)
+        ierror = stop_if_max_error(msg, error, ierror, nerrors)
     return ierror
 
 
@@ -2529,7 +2572,7 @@ def _check_case_parameters(subcase: Subcase,
                 sdamping_id, fem.sol)
             msg += 'TABDMP1 = %s\n' % list(fem.tables_sdamping.keys())
             raise RuntimeError(msg)
-        if not(sdamping_id in fem.tables_sdamping or fem.tables_d):
+        if not (sdamping_id in fem.tables_sdamping or sdamping_id in fem.tables_d):
             msg = f'SDAMPING = {sdamping_id}; not in TABDMP1/TABLEDi\n'
             msg += 'TABDMP1 = %s\n' % list(fem.tables_sdamping.keys())
             msg += 'TABLEDi = %s\n' % list(fem.tables_d.keys())
@@ -2551,32 +2594,7 @@ def _check_case_parameters(subcase: Subcase,
         #if 'LOADSET' in subcase:
             #raise NotImplementedError('LOADSET & DLOAD -> LSEQ')
         if 'IC' in subcase:
-            ic_val = subcase.get_int_parameter('IC')
-            if ic_val != 0:
-                log.debug(f'IC={ic_val}')
-                tic = fem.tics[ic_val]
-                # TIC - SOL 109, 129, 601, 701 (structural/physical)
-                #
-                # TEMP/TEMPD - SOL 159
-                #
-                # TIC - SET for modal
-                #
-                # STATSUB - IC=subcase_id (SOL 109, 112)
-                # For the PHYSICAL option, n is the set identification number
-                # of TIC bulk entries for structural analysis (SOLs 109, 129,
-                # 601, and 701) or TEMP and TEMPD bulk entries for heat
-                # transfer analysis (SOL 159). For the MODAL option, n is
-                # the set identification number of TIC bulk entries for modal
-                # transient analysis (SOL 112). For the STATSUB option, n is
-                # the ID of a static analysis subcase (SOL 109 and 112). For
-                # the TZERO option, n is not used by the software, although a
-                # dummy value must be defined. (Integer>0)
-                if sol in [109, 129, 601, 701]:
-                    raise NotImplementedError('IC & DLOAD; sol=%s -> TIC\n%s' % (sol, subcase))
-                elif sol == 159:
-                    fem.Load(ic_val)
-                else:
-                    raise NotImplementedError('IC & DLOAD; sol=%s -> TIC\n%s' % (sol, subcase))
+            ierror = _check_initial_conditions(fem, subcase, sol, ierror, nerrors)
 
         # DLOAD (case)   -> dynamic loads -> DLOAD, RLOAD1, RLOAD2, TLOAD1, TLOAD2, ACSRCE
         # LOADSET (case) -> static load sequence - > LSEQ
@@ -2640,6 +2658,63 @@ def _check_case_parameters(subcase: Subcase,
         nlparm_id = subcase.get_int_parameter('NLPARM')
         unused_nlparm = fem.NLParm(nlparm_id, f', which is required for {subcase}')
         del unused_nlparm
+    return ierror
+
+
+def _check_initial_conditions(fem: BDF, subcase: Subcase, sol: int | str,
+                              ierror: int, nerrors: int) -> int:
+    """
+    Checks the IC(option)=n case control entry (with a DLOAD)
+
+    IC options:
+      - PHYSICAL (default): n is the TIC set for structural analysis
+        (SOL 109, 129, 601, 701) or the TEMP/TEMPD set for heat transfer
+        (SOL 159)
+      - MODAL: n is the TIC set for modal transient (SOL 112)
+      - STATSUB: n is the ID of a static subcase (SOL 109, 112)
+      - TZERO: n is a dummy value that is not used
+
+    IC=0 means no initial conditions.
+
+    Notes
+    -----
+    In SOL 200, the solution type comes from ANALYSIS, so only the
+    referenced set is checked.
+
+    """
+    log = fem.log
+    ic_val, options = subcase.get_parameter('IC')
+    ic_val = int(ic_val)
+    option = options[0].upper() if options else 'PHYSICAL'
+    if ic_val == 0 or option == 'TZERO':
+        return ierror
+    log.debug(f'IC({option})={ic_val}')
+
+    msg = ''
+    if option == 'STATSUB':
+        allowed_sols = {109, 112, 200}
+        if ic_val not in fem.subcases:
+            msg = (f'IC(STATSUB)={ic_val} is not a subcase; '
+                   f'subcases={sorted(fem.subcases)}\n{subcase}')
+    elif option in {'PHYSICAL', 'MODAL'}:
+        allowed_sols = {109, 112, 129, 159, 200, 601, 701}
+        if sol == 159:
+            # heat transfer -> TEMP/TEMPD
+            if ic_val not in fem.loads and ic_val not in fem.tempds:
+                msg = (f'IC={ic_val} is not a TEMP/TEMPD set for SOL 159; '
+                       f'TEMPD={sorted(fem.tempds)}\n{subcase}')
+        elif ic_val not in fem.tics:
+            msg = (f'IC({option})={ic_val} is not a TIC set; '
+                   f'tics={sorted(fem.tics)}\n{subcase}')
+    else:
+        allowed_sols = set()
+        msg = f'IC option={option!r} is not in [PHYSICAL, MODAL, STATSUB, TZERO]\n{subcase}'
+
+    if not msg and sol not in allowed_sols:
+        msg = f'IC({option}) is not valid in sol={sol}; allowed_sols={sorted(allowed_sols)}\n{subcase}'
+    if msg:
+        log.error(msg)
+        ierror = stop_if_max_error(msg, RuntimeError, ierror, nerrors)
     return ierror
 
 
@@ -2732,7 +2807,7 @@ def test_get_cards_by_card_types(model: BDF) -> None:
 
 
 def compute(cards1: dict[str, int],
-            cards2: dict[str, int], quiet: bool=False):
+            cards2: dict[str, int], quiet: bool=False) -> None:
     """Computes the difference between two dictionaries to data is the same"""
     card_keys1 = set(cards1.keys())
     card_keys2 = set(cards2.keys())
@@ -2765,7 +2840,7 @@ def compute(cards1: dict[str, int],
             print(msg)
 
 
-def parse_args(argv=None):
+def parse_args(argv: Optional[list[str]]=None) -> dict[str, Any]:
     """test_bdf argument parser"""
     if argv is None:
         argv = sys.argv[1:]  # same as argparse
@@ -2952,14 +3027,16 @@ def parse_args(argv=None):
     return args2
 
 
-def log_error(sol: int, error_solutions, msg: str, log: SimpleLogger) -> None:
+def log_error(sol: int | str, error_solutions: list[int],
+              msg: str, log: SimpleLogger) -> None:
+    """raises for the ``error_solutions``; warns otherwise"""
     if sol in error_solutions:
         raise RuntimeError(msg)
     else:
         log.warning(msg)
 
 
-def _set_version(args: dict[str, Any]):
+def _set_version(args: dict[str, Any]) -> None:
     """sets the version flag"""
     if args['msc']:
         version = 'msc'
@@ -2980,17 +3057,16 @@ def _set_version(args: dict[str, Any]):
         if name in args:
             del args[name]
 
-def _get_cards(data: dict, name: str) -> list[str]:
+def _get_cards(data: dict[str, Any], name: str) -> list[str]:
+    """
+    Splits a CSV card list from an argparse ``nargs=1`` option
+    (e.g., ``--crash GRIDG,CGEN``) into ['GRIDG', 'CGEN']
+
+    """
     if data[name] is None:
-        skip_cards_list = []
-    else:
-        skip_cards = ','.join(data[name])
-        try:
-            skip_cards_list = [] if skip_cards is None else skip_cards.split(',')
-        except:
-            print(f'{name} = {skip_cards!r}')
-            raise
-    return skip_cards_list
+        return []
+    cards_str = ','.join(data[name])
+    return [card.strip().upper() for card in cards_str.split(',') if card.strip()]
 
 # defaults
 #check        = False
@@ -3014,7 +3090,7 @@ def _get_cards(data: dict, name: str) -> list[str]:
 #xref         = True
 
 
-def get_test_bdf_usage_args_examples(encoding):
+def get_test_bdf_usage_args_examples(encoding: str) -> tuple[str, str, str]:
     """helper method"""
     formats = '--msc|--nx|--optistruct|--zaero|--mystran'
 
@@ -3120,7 +3196,8 @@ def get_test_bdf_usage_args_examples(encoding):
     return usage, args, examples
 
 
-def _check_argparse_options(usage: str, options: str, dev_options: str):
+def _check_argparse_options(usage: str, options: str, dev_options: str) -> None:
+    """warns if a flag in the help is missing from the usage"""
     all_options = options + dev_options
 
     missing_flags = []
@@ -3162,7 +3239,7 @@ def _check_argparse_options(usage: str, options: str, dev_options: str):
     #     log.warning('No missing flags')
 
 
-def main(argv=None):
+def main(argv: Optional[list[str]]=None) -> None:
     """The main function for the command line ``test_bdf`` script."""
     if argv is None:  # pragma: no cover
         argv = sys.argv
@@ -3206,130 +3283,68 @@ def main(argv=None):
         size = 8
 
     #print(data)
-    crash_cards = []
-    if data['crash']:
-        crash_cards = data['crash'].split(',')
+    # e.g., --crash GRIDG,CGEN -> crash when those cards are found
+    crash_cards = _get_cards(data, 'crash')
 
     debug = True
     if data['quiet']:
         debug = None
+    run_kwargs = {
+        'debug': debug,
+        'xref': data['xref'],
+        'check': not data['check'],
+        'punch': data['punch'],
+        'size': size,
+        'is_double': is_double,
+        'sum_load': data['run_loads'],
+        'run_mass': data['run_mass'],
+        'run_export_caero': data['run_export_caero'],
+        'run_skin_solids': data['run_skin_solids'],
+        'run_mass_breakdown': data['run_mass_breakdown'],
+        'run_dependent_checks': True,
+        'run_eid_checks': data['run_eid_checks'],
+        'run_mcid': data['run_mcid'],
+        'run_extract_bodies': False,
+        'allow_similar_eid': allow_similar_eid,
+        'skip_cards': skip_cards,
+        'remove_cards': remove_cards,
+        'save_file_structure': save_file_structure,
+        'is_lax_parser': data['lax'],
+        'allow_duplicates': data['duplicate'],
+        'is_csv': is_csv,
+        'sort_cards': sort_cards,
+        'allow_tabs': allow_tabs,
+        'stop': data['stop'],
+        'nocomments': nocomments,
+        'quiet': data['quiet'],
+        'dumplines': data['dumplines'],
+        'dictsort': data['dictsort'],
+        'nerrors': data['nerrors'],
+        'encoding': data['encoding'],
+        'crash_cards': crash_cards,
+        'run_pickle': data['pickle'],
+        'safe_xref': data['safe'],
+        'write_hdf5': data['hdf5'],
+        'write_obj': data['obj'],
+        'version': data['version'],
+        'print_stats': True,
+        'stop_on_failure': False,
+    }
+    bdf_filename = data['BDF_FILENAME']
     if data['profile']:
         import pstats
         import cProfile
         prof = cProfile.Profile()
-        prof.runcall(
-            run_bdf,
-            '.',
-            data['BDF_FILENAME'],
-            debug=debug,
-            xref=data['xref'],
-            #filter_unused=data['filter_unused'],
-            check=not data['check'],
-            punch=data['punch'],
-            size=size,
-            is_double=is_double,
-            sum_load=data['run_loads'],
-            #run_nominal=data['run_nominal'],
-            #run_loads=data['run_loads'],
-            run_mass=data['run_mass'],
-            run_export_caero=data['run_export_caero'],
-            run_skin_solids=data['run_skin_solids'],
-            run_mass_breakdown=data['run_mass_breakdown'],
-            run_dependent_checks=True,
-            run_eid_checks=data['run_eid_checks'],
-            run_mcid=data['run_mcid'],
-            run_extract_bodies=False,
-            allow_similar_eid=allow_similar_eid,
-            skip_cards=skip_cards,
-            remove_cards=remove_cards,
-            save_file_structure=save_file_structure,
-
-            is_lax_parser=data['lax'],
-            allow_duplicates=data['duplicate'],
-            is_csv=is_csv,
-            sort_cards=sort_cards,
-            allow_tabs=allow_tabs,
-            stop=data['stop'],
-            quiet=data['quiet'],
-            dumplines=data['dumplines'],
-            dictsort=data['dictsort'],
-            nerrors=data['nerrors'],
-            encoding=data['encoding'],
-            crash_cards=crash_cards,
-            run_pickle=data['pickle'],
-            safe_xref=data['safe'],
-            write_hdf5=data['hdf5'],
-            write_obj=data['obj'],
-            version=data['version'],
-            print_stats=True,
-            stop_on_failure=False,
-        )
+        prof.runcall(run_bdf, '.', bdf_filename, **run_kwargs)
         prof.dump_stats('bdf.profile')
 
-        stats = pstats.Stats("bdf.profile")
+        stats = pstats.Stats('bdf.profile')
         stats.sort_stats('tottime')  # time in function
         # stats.sort_stats('cumtime')  # time in function & subfunctions
         stats.strip_dirs()
         stats.print_stats(40)
-
-        # retval = prof.runcall(self.method_actual, *args, **kwargs)
-        # print(prof.dump_stats(datafn))
-        # cProfile.runctx(
-        #     code,
-        #        None, # globs
-        #        None,
-        #        'junk.stats',
-        #        1) # sort
-
-        # p = pstats.Stats('restats')
-        # p.strip_dirs().sort_stats(-1).print_stats()
     else:
-        run_bdf(
-            '.',
-            data['BDF_FILENAME'],
-            debug=debug,
-            # filter_unused=data['filter_unused'],
-            xref=data['xref'],
-            # xref_safe=data['xref_safe'],
-            check=not data['check'],
-            punch=data['punch'],
-            size=size,
-            is_double=is_double,
-            sum_load=data['run_loads'],
-            run_mass=data['run_mass'],
-            run_export_caero=data['run_export_caero'],
-            run_skin_solids=data['run_skin_solids'],
-            run_mass_breakdown=data['run_mass_breakdown'],
-            run_dependent_checks=True,
-            run_eid_checks=data['run_eid_checks'],
-            run_mcid=data['run_mcid'],
-            run_extract_bodies=False,
-            allow_similar_eid=allow_similar_eid,
-            skip_cards=skip_cards,
-            remove_cards=remove_cards,
-            save_file_structure=save_file_structure,
-
-            is_lax_parser=data['lax'],
-            allow_duplicates=data['duplicate'],
-            is_csv=is_csv,
-            sort_cards=sort_cards,
-            allow_tabs=allow_tabs,
-            stop=data['stop'],
-            nocomments=data['nocomments'],
-            quiet=data['quiet'],
-            dumplines=data['dumplines'],
-            dictsort=data['dictsort'],
-            nerrors=data['nerrors'],
-            encoding=data['encoding'],
-            crash_cards=crash_cards,
-            run_pickle=data['pickle'],
-            safe_xref=data['safe'],
-            write_hdf5=data['hdf5'],
-            write_obj=data['obj'],
-            version=data['version'],
-            print_stats=True,
-            stop_on_failure=False,
-        )
+        run_bdf('.', bdf_filename, **run_kwargs)
     print("total time:  %.2f sec" % (time.time() - time0))
 
 

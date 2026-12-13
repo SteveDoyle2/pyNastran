@@ -119,7 +119,7 @@ RAFEATC	OEF	Attachment mode element force table
 OEF1X	OEF	Modal Element Force Table
 OGPFB1	OGPFB	Modal Grid Point Force Table
 ONRGY1	ONRGY1	Modal Element Strain Energy Table
-ONRGY2	ONRGY1
+ONRGY2	OUMU	Element kinetic energy (1/2*phi^T*M*phi; SORT1)
 
 #--------------------
 
@@ -346,7 +346,7 @@ FLOAT_PARAMS_2 = {
     # handled as a special case
     #b'G1', b'G2', b'G3', b'G4', b'G5', b'G6', b'G7', b'G8', b'G9', b'G10',
     #b'G11', b'G12', b'G13', b'G14', b'G15', b'G16', b'G17', b'G18', b'G19',
-    b'ALPHA1', b'ALPHA2',
+    b'ALPHA1', b'ALPHA2', b'ALPHA1FL', b'ALPHA2FL',
     b'CA1', b'CA2',
     b'CP1', b'CP2',
     b'LOADFACS',
@@ -619,6 +619,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         reader_onr = self._op2_readers.reader_onr
         reader_opg = self._op2_readers.reader_opg
         reader_opr = self._op2_readers.reader_opr
+        reader_oac = self._op2_readers.reader_oac
         reader_oqg = self._op2_readers.reader_oqg
         reader_ogs = self._op2_readers.reader_ogs
 
@@ -869,8 +870,8 @@ class OP2_Scalar(OP2Common, FortranFormat):
             # strain energy density
             b'ONRGY'  : [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'strain energy density'],
             b'ONRGY1' : [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'strain energy density'],  # strain energy density
-            b'ONRGY2':  [reader_onr._read_onr2_3, reader_onr._read_onr1_4, 'strain energy density'],
-            #b'ONRGY2':  [self._table_passer, self._table_passer],
+            # not SORT2: element kinetic energy 1/2*phi^T*M*phi (PARAM,OUMU,YES)
+            b'ONRGY2':  [reader_onr._read_onr1_3, reader_onr._read_onr1_4, 'element kinetic energy (OUMU)'],
             #===========================================================
             # OES
             # stress
@@ -946,8 +947,8 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ROUGV1'  : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'g-set relative U in CD frame'],  # relative OUG
             b'OPHSA'   : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'g-set displacement in CD frame'],  # Displacement table in SORT1
             b'OUXY1'   : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'h/d-set displacement in CD frame'],  # Displacements in SORT1 format for h-set or d-set.
-            b'OUGPC1'  : [reader_oug._read_ougpc1_3, reader_oug._read_ougpc_4, 'panel contributions'],  # panel contributions
-            b'OUGPC2'  : [reader_oug._read_ougpc2_3, reader_oug._read_ougpc_4, 'panel contributions'],  # panel contributions
+            b'OUGPC1'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'panel contributions'],  # panel contributions
+            b'OUGPC2'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'panel contributions'],  # panel contributions
             b'OUGF1' : [reader_oug._read_oug1_3, reader_oug._read_oug_4, 'Acoustic pressures at microphone points'], # Acoustic pressures at microphone points in SORT1 format
             b'OUGF2' : [reader_oug._read_oug2_3, reader_oug._read_oug_4, 'Acoustic pressures at microphone points'], # Acoustic pressures at microphone points in SORT1 format
 
@@ -965,7 +966,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'DOSTR1' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'ABS/NRL/SRSS strain'], # strain
 
             # modal contribution
-            b'OUGMC1'  : [reader_oug._read_oug1_3, reader_oug._read_ougmc_4, 'NX 2019.2 modal contribution displacement'],  # displacement
+            b'OUGMC1'  : [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 modal contribution displacement'],  # displacement
             b'OQGMC1'  : [reader_oqg._read_oqg1_3, reader_oug._read_ougmc_4, 'NX 2019.2 modal contribution spc/mpc? force'],  # spc/mpc? force
             b'OESMC1'  : [reader_oes._read_oes1_3, reader_oes._read_oesmc_4, 'NX 2019.2 modal contribution stress'],  # stress
             b'OEFMC1'  : [reader_oef._read_oef1_3, reader_oef._read_oefmc_4, 'NX 2019.2 modal contribution force'],  # force
@@ -1123,11 +1124,11 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ONMD' : [reader_onmd._read_onmd_3, reader_onmd._read_onmd_4, 'Normalized Mass Density'],
 
             ## Equivalent Radiated Power
-            b'OERP':    [self._table_passer, self._table_passer, 'Equivalent Radiated Power Output'],
+            b'OERP':    [reader_oac._read_oac_3, reader_oac._read_oac_4, 'Equivalent Radiated Power Output'],
             b'OERPDSN': [self._table_passer, self._table_passer, 'Equivalent Radiated Power Output; design response'],
             b'OERPM':   [self._table_passer, self._table_passer, 'Modal Participation Factors of Equivalent Radiated Power Output'], # 'MODAL PARTICIPATION FACTORS OF EQUIVALENT RADIATED POWER',
-            b'OERPEL1': [self._table_passer, self._table_passer, 'NX 2019.2 ERP design responses at element level; SORT1'],
-            b'OERPEL2': [self._table_passer, self._table_passer, 'NX 2019.2 ERP design responses at element level; SORT2'],
+            b'OERPEL1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 ERP design responses at element level; SORT1'],
+            b'OERPEL2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 ERP design responses at element level; SORT2'],
 
             ## NX optimization
             b'ODELBGPD' : [self._nx_table_passer, self._table_passer, 'NX 2019.2 Shape optimization geometry changes'],
@@ -1190,27 +1191,27 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'ODAMGPFR': [self._table_passer, self._table_passer, 'NX 2019.2 Table of crack density for ply failure EUD model from SOL 401. Crack density at corner grids on the middle of plies. The values are unitless'],
 
             ## NX acoustics
-            b'OACCQ'    : [self._table_passer, self._table_passer, 'NX 2019.2 Acoustic coupling information; SORT1'],
+            b'OACCQ'    : [reader_oac._read_diagnostic_3, reader_oac._read_oaccq_4, 'NX 2019.2 Acoustic coupling information; SORT1'],
             b'OCCORF'   : [self._table_passer, self._table_passer, 'NX 2019.2 Output table of acoustic cross-correlation functions'],
-            b'OEFMXORD' : [self._table_passer, self._table_passer, 'NX 2019.2 Maximum frequency per element and element order contribution in SOL 108 FEMAO analysis'],
-            b'OACPERF'  : [self._table_passer, self._table_passer, 'NX 2019.2 Performance data indicating computation time per frequency in seconds and memory consumed in GB per frequency in FEMAO analysis'],
-            b'OACPWR2'  : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
-            b'OAPPSD2'  : [self._table_passer, self._table_passer, 'NX 2019.2 Table of acoustic power for the PSD function; SORT2'],
-            b'OACPWRI2' : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of incident acoustic power for FACES or GROUPs of 2D elements; SORT2'],
-            b'OACPWRT2' : [self._table_passer, self._table_passer, 'NX 2019.2 Data block of transmitted acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
-            b'OACTRLS2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic transmission loss; SORT2'],
+            b'OEFMXORD' : [reader_oac._read_diagnostic_3, reader_oac._read_oefmxord_4, 'NX 2019.2 Maximum frequency per element and element order contribution in SOL 108 FEMAO analysis'],
+            b'OACPERF'  : [reader_oac._read_diagnostic_3, reader_oac._read_oacperf_4, 'NX 2019.2 Performance data indicating computation time per frequency in seconds and memory consumed in GB per frequency in FEMAO analysis'],
+            b'OACPWR2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
+            b'OAPPSD2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Table of acoustic power for the PSD function; SORT2'],
+            b'OACPWRI2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of incident acoustic power for FACES or GROUPs of 2D elements; SORT2'],
+            b'OACPWRT2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of transmitted acoustic power for AML regions and GROUPs of 2D elements; SORT2'],
+            b'OACTRLS2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic transmission loss; SORT2'],
 
-            b'OACVELO1': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT1'],
-            b'OACVELO2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT2'],
+            b'OACVELO1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT1'],
+            b'OACVELO2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic velocities at microphone points; SORT2'],
 
-            b'OACINT1': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT1'],
-            b'OACINT2': [self._table_passer, self._table_passer, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT2'],
+            b'OACINT1': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT1'],
+            b'OACINT2': [reader_oac._read_oac_3, reader_oac._read_oac_4, 'NX 2019.2 Data block of acoustic intensities at microphone points; SORT2'],
 
-            b'OUGRC1': [self._table_passer, self._table_passer, 'NX 2019.2 Table of reciprocal panel contributions; SORT1'],
-            b'OUGRC2': [self._table_passer, self._table_passer, 'NX 2019.2 Table of reciprocal panel contributions; SORT2'],
+            b'OUGRC1': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 Table of reciprocal panel contributions; SORT1'],
+            b'OUGRC2': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 Table of reciprocal panel contributions; SORT2'],
 
-            b'OUGGC1': [self._table_passer, self._table_passer, 'NX 2019.2 acoustic grid contribution; SORT1'],
-            b'OUGGC2': [self._table_passer, self._table_passer, 'NX 2019.2 acoustic grid contribution; SORT2'],
+            b'OUGGC1': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 acoustic grid contribution; SORT1'],
+            b'OUGGC2': [reader_oac._read_oac_3, reader_oac._read_contribution_4, 'NX 2019.2 acoustic grid contribution; SORT2'],
 
             # glue
             b'OTEMPP': [self._table_passer, self._table_passer, 'TOP/BOT/MID temperature'],
@@ -1354,13 +1355,13 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OPRATO1' : [reader_opr._read_opr1_3, reader_opr._read_opr_ato, 'g-set auto-correlation for acoustic pressure'],
             b'OPRCRM1' : [reader_opr._read_opr1_3, reader_opr._read_opr_crm, 'g-set cumulative RMS for acoustic pressure'],
             b'OPRPSD1' : [reader_opr._read_opr1_3, reader_opr._read_opr_psd, 'g-set PSD for acoustic pressure'],
-            b'OPRRMS1' : [self._nx_table_passer, self._table_passer, 'g-set RMS for acoustic pressure'],
+            b'OPRRMS1' : [reader_opr._read_opr1_3, reader_opr._read_opr_rms, 'g-set RMS for acoustic pressure'],
             b'OPRNO1' : [reader_opr._read_opr1_3, reader_opr._read_opr_no, 'g-set number of crossings for acoustic pressure'],
 
             b'OPRATO2' : [reader_opr._read_opr2_3, reader_opr._read_opr_ato, 'g-set auto-correlation for acoustic pressure'],
             b'OPRCRM2' : [reader_opr._read_opr2_3, reader_opr._read_opr_crm, 'g-set cumulative RMS for acoustic pressure'],
             b'OPRPSD2' : [reader_opr._read_opr2_3, reader_opr._read_opr_psd, 'g-set PSD for acoustic pressure'],
-            b'OPRRMS2' : [self._nx_table_passer, self._table_passer, 'g-set RMS for acoustic pressure'],
+            b'OPRRMS2' : [reader_opr._read_opr2_3, reader_opr._read_opr_rms, 'g-set RMS for acoustic pressure'],
             b'OPRNO2' : [reader_opr._read_opr2_3, reader_opr._read_opr_no, 'g-set number of crossings for acoustic pressure'],
 
             # stress

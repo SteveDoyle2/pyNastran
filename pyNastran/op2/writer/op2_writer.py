@@ -327,27 +327,27 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     date = obj.date
     log = obj.log
     table_order = [
-        'OUGV1', 'BOUGV1',
-        'OUGF1', 'OUG1F', 'BOUGF1',
+        'OUGV1', 'OUGV2', 'BOUGV1',
+        'OUGF1', 'OUGF2', 'OUG1F', 'BOUGF1',
         'TOUGV1', 'OTEMP1', 'OUG1S',
 
         'OAG1', 'OVG1', 'OUG1', 'OUGV1PAT',
 
         # eigenvectors, basic eigenvectors, basic fluid eigenvectors
-        'OPHIG', 'BOPHIG', 'BOPHIGF',
+        'OPHIG', 'BOPHIG', 'BOPHIGF', 'BOPHIGS',
         # eigenvectors in SOL 401 - NX
         'OUXY1', 'OUXY2', 'OPHSA',
 
         # spc/mpc forces
-        'OQG1',
+        'OQG1', 'OQG2',
         'OQGV1',
         'OQP1',
-        'OQMG1',
+        'OQMG1', 'OQMG2',
         # contact/glue forces
         'OQGCF1', 'OQGGF1',
         'OBC1',
         # load vectors
-        'OPG1', 'BOPG1', 'OPGV1', 'OPNL1',
+        'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1',
 
         # ---------------
         # random displacement-style tables
@@ -369,7 +369,13 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1',  # load vector
         'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
 
-        'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', # pressure
+        'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
+
+        # NX acoustic (pyNastran.op2.tables.acoustic)
+        'OACVELO1', 'OACVELO2', 'OACINT1', 'OACINT2',
+        'OACPWR2', 'OACPWRI2', 'OACPWRT2', 'OACTRLS2', 'OAPPSD2',
+        'OERP', 'OERPEL1', 'OERPEL2',
+        'OUGPC1', 'OUGPC2', 'OUGGC1', 'OUGGC2', 'OUGRC1', 'OUGRC2', 'OUGMC1',
 
         'RADCONS', 'RADEATC', 'RADEFFM',
 
@@ -444,10 +450,13 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
             if hasattr(res, 'table_name_str') and res.table_name_str not in {'LAMA'}: # params
                 #print(table_type)
                 subcases_set.add(subcase_id)
+                # a SORT2 table that was stored as SORT1 is written as SORT2
+                # (e.g., OUGV2); see ComplexTableArray.op2_table_name
+                table_name = getattr(res, 'op2_table_name', res.table_name_str)
                 if sort_subcases:
-                    res_categories2[(subcase_id, res.table_name_str)].append(res)
+                    res_categories2[(subcase_id, table_name)].append(res)
                 else:  # pragma: no cover
-                    res_categories2[res.table_name_str].append(res)
+                    res_categories2[table_name].append(res)
             else:
                 # grid_point
                 #print(table_type, unused_key)
@@ -464,7 +473,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
             assert table_name in table_order, table_name
 
     total_case_count = 0
-    pretables = ['LAMA', 'BLAMA', ]  # 'CLAMA'
+    pretables = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', ]  # 'CLAMA'
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
     # The eigenvalue tables (LAMA) have no subcase id when read from an op2
     # (isubcase is unset/None), so they're attached to the first subcase,

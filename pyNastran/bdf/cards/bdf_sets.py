@@ -189,7 +189,7 @@ class ABCQSet(Set):
     def get_nid_comp_dict(self) -> dict[int, str]:
         nid_comp_dict = {}
         for (nid, comp) in zip(self.node_ids, self.components):
-            if nid in nid_comp_dict:
+            if nid not in nid_comp_dict:
                 nid_comp_dict[nid] = comp
             else:
                 nid_comp_dict[nid] += comp

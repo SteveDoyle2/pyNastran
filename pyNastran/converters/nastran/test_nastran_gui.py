@@ -46,6 +46,8 @@ from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nastran_results
 from pyNastran.converters.nastran.gui.stress import get_composite_sort
 from pyNastran.converters.nastran.gui.beams3d import BEAM_SETUP_MAP
+from pyNastran.converters.nastran.gui.acoustic_results import get_acoustic_reference_pressure
+from pyNastran.bdf.case_control_deck import CaseControlDeck
 
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
 
@@ -1412,6 +1414,48 @@ class TestNastranGUI(unittest.TestCase):
         assert test.create_groups_by_model_group() == len(model.model_groups)
         test.post_group_by_name('PID 2 PSHELL: skin')
 
+        # loading a different file through the menu path wipes the old
+        # model's groups (their ids aren't in the new model) and the
+        # active group, even if the new load fails before the Nastran
+        # group builder runs (the old model is already reset by then)
+        bdf_filename = MODEL_PATH / 'wingbox' / 'tmp_missing.bdf'
+        test.on_load_geometry(bdf_filename, geometry_format='nastran')
+        assert test.groups == {}, list(test.groups)
+        assert test.group_active == 'main', test.group_active
+
+        # a good load rebuilds 'main' for the new model
+        bdf_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.bdf'
+        test.on_load_geometry(bdf_filename, geometry_format='nastran', stop_on_failure=True)
+        assert 'PID 2 PSHELL: skin' not in test.groups, list(test.groups)
+        assert np.array_equal(test.groups['main'].element_ids, test.element_ids)
+
+    def test_auto_groups_conrod_ungrouped(self):
+        """
+        Tests the automatic groups of static_elements (BDF loader; exact ids)
+
+         - a CONROD (no property) is in its material's group, from the
+           element's MID
+         - the elements with no property/material ('Ungrouped Elements')
+           are exactly the CELASx/CDAMPx with no property card
+        """
+        bdf_filename = MODEL_PATH / 'elements' / 'static_elements.bdf'
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        model = read_bdf(bdf_filename, debug=None)
+
+        for eid, elem in model.elements.items():
+            if elem.type != 'CONROD':
+                continue
+            names = [name for name in test.groups if name.startswith(f'MID {elem.Mid()} ')]
+            assert len(names) == 1, names
+            assert eid in test.groups[names[0]].element_ids, (eid, names[0])
+
+        expected = sorted(eid for eid, elem in model.elements.items()
+                          if elem.type in {'CELAS2', 'CELAS4', 'CDAMP2', 'CDAMP4'})
+        assert len(expected) > 0
+        ungrouped = test.groups['Ungrouped Elements'].element_ids
+        assert np.array_equal(ungrouped, expected), (ungrouped, expected)
+
     def test_femap_rougv1_01(self):
         """tests the exhaust manifold and it's funny eigenvectors"""
         dirname = os.path.join(MODEL_PATH, 'femap_exhaust')
@@ -1460,6 +1504,147 @@ class TestNastranGUI(unittest.TestCase):
 
         bdf_filename = MODEL_PATH / 'nx' / 'test_vba' / 'acssn108presvar.bdf'
         test.load_nastran_geometry(bdf_filename)
+
+    def test_nx_acoustic(self):
+        """
+        NX acoustic models (models/nx/acoustic): geometry + OP2 results
+
+        Tests (exact counts; values rtol=1e-5 vs the OP2, float32 data):
+         - geometry loads (MAT10/PFLUID fluid, CAABSF, ACMODL, AML/IPLANE)
+         - every element is drawn (CAABSF absorbers included)
+         - number of geometry and total result cases
+         - the acoustic result titles of each model; complex results have
+           Real/Imaginary/Magnitude/Phase
+         - outputs108 (first frequency): pressure real/imag/magnitude/phase
+           (phase atol=1e-3 deg), SPL (dB) with pref = 2e-5 Pa (atol=1e-4
+           dB), velocity magnitude and ERP match the OP2
+         - random111: RMS pressure matches the OP2
+
+        Notes
+        -----
+        Acoustic power, incident/transmitted power, transmission loss,
+        power PSD and fluid modal contributions aren't plotted (one value
+        per frequency).
+        """
+        acoustic_path = MODEL_PATH / 'nx' / 'acoustic'
+
+        def cplx(name: str) -> set[str]:
+            return {f'{name} {word}' for word in ('Real', 'Imaginary', 'Magnitude', 'Phase')}
+
+        pressure = cplx('Pressure') | {'SPL (dB)'}
+        vectors = set()
+        for word in ('Velocity', 'Intensity'):
+            vectors |= {f'Acoustic {word} Magnitude'}
+            for comp in 'XYZ':
+                vectors |= cplx(f'Acoustic {word} {comp}')
+        erp = {'ERP', 'ERP Density', 'Panel ERP', 'Panel ERP Fraction'}
+
+        def contributions(dof: int, grid: bool) -> set[str]:
+            out = cplx(f'Panel Contribution {dof} (abs)') | cplx(f'Panel Contribution {dof} (norm)')
+            if grid:
+                out |= cplx(f'Grid Contribution {dof} (abs)') | cplx(f'Grid Contribution {dof} (norm)')
+            return out
+
+        # base name: (ngeometry_cases, ntotal_cases, acoustic titles)
+        expected = {
+            'acoustic_box_aml_femao108': (9, 195, pressure | vectors),
+            'acoustic_box_aml_iplane108': (9, 195, pressure | vectors),
+            'acoustic_capsule_femao108': (33, 188, pressure | vectors),
+            'acoustic_capsule_modes': (33, 49, set()),
+            'acoustic_capsule_outputs108': (
+                33, 493, pressure | vectors | erp | contributions(350, True)),
+            'acoustic_capsule_random111': (
+                33, 96, erp | contributions(350, False) |
+                {'RMS Pressure', 'RMS SPL (dB)', 'NO Pressure'}),
+            'acoustic_duct_loads108': (
+                33, 497, pressure | vectors | erp | contributions(390, True)),
+        }
+        structural_titles = {'Displacement T_XYZ', 'Displacement R_XYZ',
+                             'Eigenvectors T_XYZ', 'Eigenvectors R_XYZ'}
+        for base, (ngeometry, ntotal, titles) in expected.items():
+            bdf_filename = acoustic_path / f'{base}.bdf'
+            op2_filename = acoustic_path / f'{base}.op2'
+            test = NastranGUI()
+            test.load_nastran_geometry(bdf_filename)
+            assert len(test.result_cases) == ngeometry, (base, len(test.result_cases))
+            assert test.grid.GetNumberOfCells() == len(test.model.elements), base
+            test.load_nastran_results(op2_filename)
+            assert len(test.result_cases) == ntotal, (base, len(test.result_cases))
+
+            first_case = {}
+            for icase, (res, (unused_i, title)) in test.result_cases.items():
+                if icase >= ngeometry:
+                    first_case.setdefault(title, res)
+            actual_titles = set(first_case) - structural_titles
+            assert actual_titles == titles, (base, actual_titles ^ titles)
+
+            model = read_op2(op2_filename, debug=None)
+            acoustic = model.op2_results.acoustic
+            node_ids = test.node_ids
+            if base == 'acoustic_capsule_outputs108':
+                key = (1, 5, 1, 0, 0, '', '')
+                case = acoustic.displacements[key]
+                inid = np.searchsorted(node_ids, case.node_gridtype[:, 0])
+                pressure0 = case.data[0, :, 0]
+                for name, expected_values in [('Real', pressure0.real),
+                                              ('Imaginary', pressure0.imag),
+                                              ('Magnitude', np.abs(pressure0))]:
+                    actual = first_case[f'Pressure {name}'].scalar[inid]
+                    assert np.allclose(actual, expected_values, rtol=1e-5), name
+                phase = np.degrees(np.angle(pressure0)) % 360.
+                dphase = (first_case['Pressure Phase'].scalar[inid] - phase + 180.) % 360. - 180.
+                assert np.abs(dphase).max() < 1e-3, dphase
+                spl = 20. * np.log10(np.abs(pressure0) / 2e-5)
+                assert np.allclose(first_case['SPL (dB)'].scalar[inid], spl, atol=1e-4)
+
+                case = acoustic.velocity[key]
+                inid = np.searchsorted(node_ids, case.ids)
+                expected_mag = np.sqrt((np.abs(case.data[0]) ** 2).sum(axis=1))
+                actual = first_case['Acoustic Velocity Magnitude'].scalar[inid]
+                assert np.allclose(actual, expected_mag, rtol=1e-5)
+
+                case = acoustic.erp_element[key]
+                ieid = np.searchsorted(test.element_ids, case.ids)
+                actual = first_case['ERP'].scalar[ieid]
+                assert np.allclose(actual, case.data[0, :, 0], rtol=1e-5)
+            elif base == 'acoustic_capsule_random111':
+                case = model.op2_results.rms.pressures[(1, 5, 1, 0, 0, '', 'RANDOM  20')]
+                inid = np.searchsorted(node_ids, case.node_gridtype[:, 0])
+                actual = first_case['RMS Pressure'].scalar[inid]
+                assert np.allclose(actual, case.data[0, :, 0], rtol=1e-5)
+
+    def test_acoustic_reference_pressure(self):
+        """
+        SPL reference pressure: deck PREFDB vs the GUI preference
+
+        Tests (rtol=1e-12):
+         - FLSTCNT PREFDB (alone, with other keywords, Nastran 2.-5 format)
+         - FLSTCNT ACOUT=RMS
+         - PARAM,PREFDB / PARAM,ACOUT; FLSTCNT wins over PARAM
+         - no PREFDB: preference (Pa) converted to psi/MPa; unitless = Pa
+        """
+        log = SimpleLogger(level='warning')
+        cases = [
+            # case control lines, params, units, (pref, is_rms)
+            (['FLSTCNT PREFDB=2.9E-9'], {}, 'psi', (2.9e-9, False)),
+            (['FLSTCNT ACSYM=YES, ACOUT=RMS, PREFDB=2.-5'], {}, 'Pa', (2e-5, True)),
+            ([], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (1e-6, True)),
+            (['FLSTCNT PREFDB=3.0E-5'], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (3e-5, True)),
+            (['FLSTCNT ACOUT=PEAK ACSYM=NO'], {'PREFDB': 1e-6, 'ACOUT': 'RMS'}, 'Pa', (1e-6, False)),
+            ([], {}, 'Pa', (2e-5, False)),
+            ([], {}, 'unitless', (2e-5, False)),
+            ([], {}, 'MPa', (2e-11, False)),
+            ([], {}, 'psi', (2e-5 / 6894.757293168361, False)),
+        ]
+        for lines, params, units, (pref_expected, is_rms_expected) in cases:
+            model = BDF(debug=None)
+            model.case_control_deck = CaseControlDeck(
+                ['SOL 108', 'CEND'] + lines + ['SUBCASE 1', '  DISP=ALL', 'BEGIN BULK'], log=log)
+            for name, value in params.items():
+                model.add_param(name, [value])
+            pref, is_rms = get_acoustic_reference_pressure(model, 2e-5, units, log)
+            assert np.isclose(pref, pref_expected, rtol=1e-12), (lines, params, units, pref)
+            assert is_rms == is_rms_expected, (lines, params, units)
 
     def test_aero_scaled_node_actors(self):
         """
@@ -1795,12 +1980,68 @@ class TestNastranGUI(unittest.TestCase):
                 #fobj.write(f'{key}: {value}\n')
 
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 503, len(test.result_cases)  # old terms
+            # 503 before ONRGY2 (PARAM,OUMU unit kinetic energy) was read as
+            # unit_kinetic_energy; it was a second strain energy subcase,
+            # which added 3 fake modes (21 cases each).  Now it's 3 modes x
+            # (Unit Kinetic Energy, Percent of Total Unit Kinetic, Density)
+            assert len(test.result_cases) == 449, len(test.result_cases)  # old terms
+            names = [name for unused_obj, (unused_i, name) in test.result_cases.values()]
+            assert names.count('Unit Kinetic Energy') == 3, names.count('Unit Kinetic Energy')
+            assert names.count('Strain Energy') == 3, names.count('Strain Energy')
         else:
             assert USE_OLD_TERMS
 
         #test.create_groups_by_property_id()
         test.create_groups_by_visible_result()
+
+    def test_gui_kinetic_energy(self):
+        """
+        Tests the kinetic energy results (OEKE1, ONRGY2/PARAM,OUMU) in the GUI
+
+        Exact (float32) checks on modes_elements_ese_sort2:
+         - 'Kinetic Energy' and 'Unit Kinetic Energy' (+ percent, density)
+           are made next to 'Strain Energy' in an 'Energy' folder
+         - the shown element values are the OP2's (by element id)
+        """
+        op2_filename = MODEL_PATH / 'elements' / 'modes_elements_ese_sort2.op2'
+        test = NastranGUI()
+        test.load_nastran_geometry(op2_filename)
+        test.load_nastran_results(op2_filename)
+        model = read_op2(op2_filename, debug=None)
+
+        titles = {name: obj for obj, (unused_i, name) in test.result_cases.values()}
+        for name in ['Strain Energy', 'Kinetic Energy', 'Percent of Total Kinetic',
+                     'Kinetic Energy Density', 'Unit Kinetic Energy',
+                     'Percent of Total Unit Kinetic', 'Unit Kinetic Energy Density']:
+            assert name in titles, (name, sorted(str(key) for key in titles))
+
+        def walk(nodes):
+            for name, icase, children in nodes:
+                yield name, icase, children
+                yield from walk(children)
+        folders = {name: children for name, icase, children in walk(test.get_form())
+                   if icase is None}
+        assert 'Energy' in folders, list(folders)
+        sub_folders = [name for name, icase, unused_children in folders['Energy']
+                       if icase is None]
+        assert sub_folders == ['Kinetic Energy', 'Unit Kinetic Energy'], sub_folders
+
+        # the first 'Kinetic Energy' case is the first time step
+        for name, results in [('Kinetic Energy', model.op2_results.kinetic_energy),
+                              ('Unit Kinetic Energy', model.op2_results.unit_kinetic_energy)]:
+            icase = [icasei for icasei, (unused_obj, (unused_i, namei))
+                     in test.result_cases.items() if namei == name][0]
+            obj, (i, unused_name) = test.result_cases[icase]
+            fringe = obj.get_fringe_result(i, name)
+            nchecked = 0
+            for table in results.get_table_types(include_class=False):
+                for case in getattr(results, table).values():
+                    itotal = np.where(case.element[0, :] == 100000000)[0][0]
+                    eids = case.element[0, :itotal]
+                    ieids = np.searchsorted(test.element_ids, eids)
+                    np.testing.assert_array_equal(fringe[ieids], case.data[0, :itotal, 0])
+                    nchecked += len(eids)
+            assert nchecked > 0, name
 
     def test_gui_elements_04(self):
         """tests a large number of elements and results in SOL 108-freq"""

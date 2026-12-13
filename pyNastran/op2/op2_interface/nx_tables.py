@@ -662,8 +662,9 @@ NX_RESULT_TABLES: list[bytes] = [
 
     b'BOPHIGF',  # Eigenvectors in the basic coordinate system for the fluid portion of the model.
 
-    # hasn't been validated
-    #b'BOPHIGS',  # Eigenvectors in the basic coordinate system for the structural portion of the model.
+    # validated on an NX 2412 SOL 103 with METHOD(STRUCTURE) + METHOD(FLUID);
+    # before it was listed, the table was read as a matrix and crashed
+    b'BOPHIGS',  # Eigenvectors in the basic coordinate system for the structural portion of the model.
 
     # Grid Point Forces - SORT1/SORT2
     b'OGPFB1', b'OGPFB2',

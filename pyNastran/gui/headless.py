@@ -58,6 +58,10 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkProp
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+from vtkmodules.vtkFiltersGeneral import vtkTransformPolyDataFilter
+from vtkmodules.vtkFiltersSources import vtkArrowSource
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
@@ -77,6 +81,19 @@ if TYPE_CHECKING:  # pragma: no cover
 CURRENT_CASE = 'current'
 # the named highlight set of save_views (see MarkActions.clear_highlight)
 HIGHLIGHT_NAME = 'headless_highlight'
+# render presets for save_views(quality=...); 'normal' keeps the GUI's settings
+#   multisamples : MSAA samples (0 = off; also forced off by translucency)
+#   smoothing : line/polygon/point smoothing (on_set_anti_aliasing turns them on)
+#   max_peels : depth-peeling passes when something is translucent
+#   magnify : minimum image resolution multiplier
+#   jpeg_quality : vtkJPEGWriter quality for .jpg/.jpeg
+RENDER_QUALITIES: dict[str, dict[str, Any]] = {
+    'draft': {'multisamples': 0, 'smoothing': False, 'max_peels': 4,
+              'magnify': 1, 'jpeg_quality': 75},
+    'normal': {},
+    'high': {'multisamples': 8, 'smoothing': True, 'max_peels': 100,
+             'magnify': 2, 'jpeg_quality': 95},
+}
 
 VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
     '+x': ((1., 0., 0.), (0., 0., 1.)),
@@ -434,6 +451,64 @@ def set_opacity(gui: MainWindow, opacity: float | dict[str, float]) -> None:
         gui.rend.SetOcclusionRatio(0.0)
 
 
+def set_render_quality(gui: MainWindow, quality: str,
+                       restore: Optional[list[tuple[Any, ...]]]=None) -> dict[str, Any]:
+    """
+    Applies a render preset (see ``RENDER_QUALITIES``) to the render window.
+
+    Parameters
+    ----------
+    quality : str
+        'draft' : no anti-aliasing/smoothing, at most 4 depth peels; the
+        fastest render and the smallest image (e.g., images sent to an LLM)
+        'normal' : the GUI's current settings (no change)
+        'high' : 8x multisampling, smoothing, 100 depth peels, magnify >= 2
+    restore : list[(setter, *args)]; default=None
+        the calls that undo the change are appended (``save_views`` runs
+        them at the end)
+
+    Returns
+    -------
+    preset : dict[str, Any]
+        the preset (its 'magnify' and 'jpeg_quality' are applied by the
+        caller when the image is written)
+
+    Notes
+    -----
+    Translucent actors (``set_opacity``) keep multisampling off, because
+    depth peeling doesn't work with it; the preset's smoothing and peel
+    count still apply.  Multisampling changes the pixels of an offscreen
+    render (checked on VTK 9 with the Qt offscreen platform).
+    """
+    if quality not in RENDER_QUALITIES:
+        raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
+    preset = RENDER_QUALITIES[quality]
+    render_window = gui.render_window
+    rend = gui.rend
+    if restore is not None and preset:
+        restore.append((render_window.SetMultiSamples, render_window.GetMultiSamples()))
+        restore.append((render_window.SetLineSmoothing, render_window.GetLineSmoothing()))
+        restore.append((render_window.SetPolygonSmoothing, render_window.GetPolygonSmoothing()))
+        restore.append((render_window.SetPointSmoothing, render_window.GetPointSmoothing()))
+        restore.append((rend.SetMaximumNumberOfPeels, rend.GetMaximumNumberOfPeels()))
+    # the GUI turns depth peeling on at startup, so check for visible
+    # translucent actors instead (set_opacity turned multisampling off for
+    # them); hidden ones don't count (e.g., 'main_copy' is 0.1 and hidden)
+    is_translucent = any(actor.GetVisibility() and actor.GetProperty().GetOpacity() < 1.0
+                         for actor in gui.geometry_actors.values()
+                         if hasattr(actor, 'GetProperty'))
+    if 'multisamples' in preset and not is_translucent:
+        render_window.SetMultiSamples(preset['multisamples'])
+    if 'smoothing' in preset:
+        smoothing = int(preset['smoothing'])
+        render_window.SetLineSmoothing(smoothing)
+        render_window.SetPolygonSmoothing(smoothing)
+        render_window.SetPointSmoothing(smoothing)
+    if 'max_peels' in preset:
+        rend.SetMaximumNumberOfPeels(preset['max_peels'])
+    return preset
+
+
 def hide_actors(gui: MainWindow, names: list[str]) -> None:
     """hides geometry actors (e.g., ['caero', 'conm2']; see ``gui.geometry_actors``)"""
     for name in names:
@@ -778,6 +853,125 @@ def highlight_ids(gui: MainWindow,
     return actors
 
 
+FORCE_COLOR = (0.85, 0.1, 0.1)
+MOMENT_COLOR = (0.1, 0.3, 0.9)
+
+
+def _arrow_polydata(start: np.ndarray, vector: np.ndarray, length: float,
+                    tip_fraction: float=0.25) -> vtkPolyData:
+    """a vtkArrowSource from start along vector, ``length`` long"""
+    source = vtkArrowSource()
+    source.SetTipLength(tip_fraction)
+    source.SetTipRadius(0.08)
+    source.SetShaftRadius(0.025)
+    source.SetTipResolution(16)
+    source.SetShaftResolution(16)
+    # the source points along +x with unit length: rotate +x onto the vector
+    x_axis = vector / np.linalg.norm(vector)
+    helper = np.array([0., 0., 1.]) if abs(x_axis[2]) < 0.9 else np.array([0., 1., 0.])
+    z_axis = np.cross(x_axis, helper)
+    z_axis /= np.linalg.norm(z_axis)
+    y_axis = np.cross(z_axis, x_axis)
+    matrix = np.eye(4)
+    matrix[:3, 0] = x_axis * length
+    matrix[:3, 1] = y_axis * length
+    matrix[:3, 2] = z_axis * length
+    matrix[:3, 3] = start
+    transform = vtkTransform()
+    transform.SetMatrix(matrix.ravel().tolist())
+    transform_filter = vtkTransformPolyDataFilter()
+    transform_filter.SetInputConnection(source.GetOutputPort())
+    transform_filter.SetTransform(transform)
+    transform_filter.Update()
+    return transform_filter.GetOutput()
+
+
+def _arrow_actor(gui: MainWindow, polys: list[vtkPolyData],
+                 color: tuple[float, float, float]) -> vtkActor:
+    """one actor for several arrow polydatas"""
+    append = vtkAppendPolyData()
+    for poly in polys:
+        append.AddInputData(poly)
+    append.Update()
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputData(append.GetOutput())
+    mapper.ScalarVisibilityOff()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    actor.GetProperty().SetColor(*color)
+    gui.rend.AddActor(actor)
+    return actor
+
+
+def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
+                     length: Optional[float]=None,
+                     name: Optional[str]=None) -> list[vtkProp]:
+    """
+    Draws force (single-headed) and moment (double-headed, right-hand rule)
+    arrows, e.g. the resultant at a section cut (a free-body diagram).
+
+    Parameters
+    ----------
+    arrows : list[dict]
+        each {'xyz': (3, ) start point, 'vector': (3, ) direction and size,
+        'kind': 'force' or 'moment' (default 'force'), 'label': str (optional),
+        'color': (r, g, b) (optional; red forces, blue moments)}
+    length : float; default=None -> 15% of the model's largest dimension
+        the length of the largest arrow of each kind; the others are scaled
+        by their magnitude (forces and moments are scaled separately)
+    name : str; default=None
+        adds the actors to a named highlight set, so
+        ``gui.mark_actions.clear_highlight(name)`` removes them
+
+    Returns
+    -------
+    actors : list[vtkProp]
+
+    Notes
+    -----
+    Arrows are drawn at the undeformed position (not moved with a
+    deflected shape).  Zero vectors are skipped (their labels are kept).
+    """
+    if length is None:
+        xyz_grid = vtk_to_numpy(gui.grid.GetPoints().GetData())
+        length = 0.15 * float(np.ptp(xyz_grid, axis=0).max()) if len(xyz_grid) else 1.0
+    if not np.isfinite(length) or length <= 0.:
+        raise ValueError(f'length={length} must be > 0')
+    kinds = {'force', 'moment'}
+    scale: dict[str, float] = {}
+    for arrow in arrows:
+        kind = arrow.get('kind', 'force')
+        if kind not in kinds:
+            raise ValueError(f"arrow kind={kind!r} not in {sorted(kinds)}")
+        vector = np.asarray(arrow['vector'], dtype='float64')
+        if vector.shape != (3, ) or len(np.asarray(arrow['xyz'])) != 3:
+            raise ValueError(f'arrow xyz/vector must be 3 floats: {arrow}')
+        scale[kind] = max(scale.get(kind, 0.), float(np.linalg.norm(vector)))
+
+    actors: list[vtkProp] = []
+    for arrow in arrows:
+        kind = arrow.get('kind', 'force')
+        color = tuple(arrow.get('color', FORCE_COLOR if kind == 'force' else MOMENT_COLOR))
+        start = np.asarray(arrow['xyz'], dtype='float64')
+        vector = np.asarray(arrow['vector'], dtype='float64')
+        norm = float(np.linalg.norm(vector))
+        tip = start
+        if norm > 0. and scale[kind] > 0.:
+            lengthi = length * norm / scale[kind]
+            polys = [_arrow_polydata(start, vector, lengthi)]
+            if kind == 'moment':
+                # a second head just behind the first: the double-headed
+                # moment vector (right-hand rule)
+                polys.append(_arrow_polydata(start, vector, 0.82 * lengthi, tip_fraction=0.3))
+            actors.append(_arrow_actor(gui, polys, color))
+            tip = start + vector / norm * lengthi
+        label = arrow.get('label')
+        if label:
+            actors.append(_create_label(gui, str(label), tip, color))
+    gui.mark_actions.add_highlight(name, actors)
+    return actors
+
+
 def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.ndarray) -> None:
     """logs the ids that aren't in the model"""
     missing = np.setdiff1d(ids, found_ids)
@@ -967,6 +1161,8 @@ def save_views(gui: MainWindow,
                highlight_element_ids: Optional[np.ndarray]=None,
                highlight_labels: bool=True,
                highlight_color: tuple[float, float, float]=(1., 0., 1.),
+               load_arrows: Optional[list[dict[str, Any]]]=None,
+               load_arrow_length: Optional[float]=None,
                above_color: Optional[tuple[float, float, float]]=None,
                below_color: Optional[tuple[float, float, float]]=None,
                camera: Optional[str | dict[str, Any]]=None,
@@ -979,7 +1175,9 @@ def save_views(gui: MainWindow,
                clip_box_rotations: Optional[list[tuple[list[float], float]]]=None,
                clip_box_pivot: str | list[float] | np.ndarray='box',
                clip_mode: str='cut',
-               show_clip_outlines: bool=True) -> list[str]:
+               show_clip_outlines: bool=True,
+               quality: str='normal',
+               jpeg_quality: Optional[int]=None) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -1057,6 +1255,11 @@ def save_views(gui: MainWindow,
         location); at most 50 labels each
     highlight_color : (r, g, b) floats in [0, 1]; default=magenta
         the highlight color
+    load_arrows : list[dict]; default=None
+        force/moment arrows, e.g. a section cut resultant (see
+        ``draw_load_arrows``)
+    load_arrow_length : float; default=None -> 15% of the model size
+        the length of the largest force (and moment) arrow
     above_color / below_color : (r, g, b) floats in [0, 1]; default=None
         the color of values above max_value / below min_value (a swatch is
         added to the legend), e.g. above_color=(1, 0, 1) with
@@ -1099,6 +1302,13 @@ def save_views(gui: MainWindow,
         kept sides (whole elements, so solid faces inside the model show)
     show_clip_outlines : bool; default=True
         draw the orange outlines of the clip planes and box (they clip either way)
+    quality : str; default='normal'
+        the render preset (see ``set_render_quality``/``RENDER_QUALITIES``):
+        'draft' (fast, small; no anti-aliasing, JPEG quality 75),
+        'normal' (the GUI's settings), or 'high' (8x multisampling,
+        magnify >= 2); restored after the call
+    jpeg_quality : int; default=None -> the preset's (95 for 'normal')
+        the quality in [0, 100] of .jpg/.jpeg images
 
     Returns
     -------
@@ -1116,6 +1326,10 @@ def save_views(gui: MainWindow,
         views = ['iso']
     for view in views:
         parse_view(view)
+    if quality not in RENDER_QUALITIES:
+        raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
+    if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
+        raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
     if camera is not None:
         if views != ['iso']:
             raise ValueError(f'use camera or views={views}, not both')
@@ -1200,6 +1414,8 @@ def save_views(gui: MainWindow,
                 gui, node_ids=highlight_node_ids, element_ids=highlight_element_ids,
                 color=highlight_color, label=highlight_labels, icase=icase,
                 name=HIGHLIGHT_NAME)
+        if load_arrows:
+            draw_load_arrows(gui, load_arrows, length=load_arrow_length, name=HIGHLIGHT_NAME)
         if is_clipped:
             clipping_obj.set_outline_visibility(
                 show_clip_outlines, render=False, show_log=False)
@@ -1222,10 +1438,16 @@ def save_views(gui: MainWindow,
             set_opacity(gui, opacity)
         if hidden_actors:
             hide_actors(gui, hidden_actors)
+        # after set_opacity, so the preset caps its depth peels
+        preset = set_render_quality(gui, quality, restore)
         png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
-                                          zoom, magnify, show_min_max,
+                                          zoom, max(magnify, preset.get('magnify', 1)),
+                                          show_min_max,
                                           camera=camera, fit_camera=fit_camera, clips=all_clips,
-                                          save_camera_filename=save_camera_filename)
+                                          save_camera_filename=save_camera_filename,
+                                          jpeg_quality=(preset.get('jpeg_quality')
+                                                        if jpeg_quality is None
+                                                        else jpeg_quality))
     finally:
         # leave the GUI reusable
         gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
@@ -1429,7 +1651,8 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                       camera: Optional[dict[str, Any]]=None,
                       fit_camera: bool=False,
                       clips: Optional[list[str]]=None,
-                      save_camera_filename: Optional[str]=None) -> list[str]:
+                      save_camera_filename: Optional[str]=None,
+                      jpeg_quality: Optional[int]=None) -> list[str]:
     """
     writes one image per group (None is the full model) and view
     (camera: one image per group with that camera)
@@ -1468,7 +1691,8 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                     save_camera(gui, save_camera_filename)
                 png_filenamei = (f'{group_base}{ext}' if len(views) == 1 else
                                  f'{group_base}_{_view_name(view)}{ext}')
-                gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False)
+                gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False,
+                                       jpeg_quality=jpeg_quality)
                 png_filenames.append(png_filenamei)
         finally:
             for actor in marker_actors:
@@ -1709,6 +1933,11 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     parser.add_argument('--size', nargs=2, type=int, default=[1600, 1000],
                         metavar=('WIDTH', 'HEIGHT'), help='image size (default=1600 1000)')
     parser.add_argument('--magnify', type=int, default=1, help='resolution multiplier')
+    parser.add_argument('--quality', choices=list(RENDER_QUALITIES), default='normal',
+                        help="render preset: draft (fast, no anti-aliasing), normal "
+                             "(GUI settings), high (8x multisampling, magnify>=2)")
+    parser.add_argument('--jpeg_quality', type=int, default=None,
+                        help='JPEG quality in [0, 100] for .jpg output (default: the preset)')
     parser.add_argument('--background', nargs=3, type=float, default=None,
                         metavar=('R', 'G', 'B'),
                         help="background color in [0, 1] (default=GUI setting); e.g., 1 1 1 is white")
@@ -1749,6 +1978,7 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
         input_format=args.format, views=None if args.camera else args.view.split(','),
         icase=args.case, zoom=args.zoom,
         width=width, height=height, magnify=args.magnify,
+        quality=args.quality, jpeg_quality=args.jpeg_quality,
         background=args.background, show_text=args.text,
         opacity=opacity, show_min_max=args.min_max,
         groups=groups_eid, groups_by_property=args.groups_by_property,

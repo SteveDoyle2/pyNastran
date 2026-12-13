@@ -1,13 +1,15 @@
 """tests the CaseControlDeck"""
 import io
 import os
+import tempfile
 import unittest
 
 import pyNastran
-from pyNastran.bdf.bdf import BDF
+from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdf.bdf_interface.subcase.utils import write_set, collapse_thru_packs
 from pyNastran.bdf.bdf_interface.encoding import decode_lines
+from pyNastran.bdf.cards.test.utils import IS_H5PY
 
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'test')
@@ -589,6 +591,64 @@ class CaseControlTest(unittest.TestCase):
         #ECHO = SORT(PARAM,EIGC,EIGRL,FREQ,DESVAR,DCONSTR,DRESP1,DRESP2,DEQATN,DVPREL1)
         #ECHO = PUNCH,SORT(MAT1,PARAM)
 
+    def test_flstcnt(self):
+        """
+        Tests FLSTCNT (NX fluid-structure control; exact checks)
+         - one keyword, several space/comma separated keywords, a
+           continuation line and Nastran reals (2.-5, 1.0D-6)
+         - other global lines (SOL) aren't overwritten (multi-keyword lines
+           used to fall into the raw catch-all, key='')
+         - get() returns the NX defaults for keywords not on the card
+         - write -> read round trip keeps the keywords
+         - an unknown keyword or an invalid value raises
+         - the hdf5 round trip keeps the keywords (if h5py is installed)
+        """
+        cases = [
+            (['FLSTCNT PREFDB=2.0E-5'], {'PREFDB': 2e-5}),
+            (['FLSTCNT ACOUT=RMS PREFDB=1.0E-06'], {'ACOUT': 'RMS', 'PREFDB': 1e-6}),
+            (['FLSTCNT ACOUT=RMS, PREFDB=2.-5'], {'ACOUT': 'RMS', 'PREFDB': 2e-5}),
+            (['flstcnt acsym=no ascoup=no,', '        skinout=stop, prefdb=1.0D-6'],
+             {'ACSYM': 'NO', 'ASCOUP': 'NO', 'SKINOUT': 'STOP', 'PREFDB': 1e-6}),
+            (['FLSTCNT AGGPCH=YES SFEF70=NO PREFDB=1'], {'AGGPCH': 'YES', 'SFEF70': 'NO', 'PREFDB': 1.0}),
+        ]
+        for lines, data in cases:
+            deck = CaseControlDeck(['SOL 108', 'CEND'] + lines +
+                                   ['SUBCASE 1', '  DISP=ALL', 'BEGIN BULK'])
+            params = deck.subcases[0].params
+            assert params[''][0] == 'SOL 108', params['']
+            flstcnt = params['FLSTCNT']
+            assert flstcnt.data == data, (lines, flstcnt.data)
+            assert flstcnt.get('PREFDB') == data['PREFDB']
+            assert flstcnt.get('ACOUT') == data.get('ACOUT', 'PEAK')
+            assert flstcnt.get('SKINOUT') == data.get('SKINOUT', 'NONE')
+
+            deck2 = CaseControlDeck(str(deck).splitlines())
+            assert deck2.subcases[0].params['FLSTCNT'].data == data, str(deck)
+
+        for line, error in [('FLSTCNT BADKEY=YES', KeyError),
+                            ('FLSTCNT ACOUT=MAX', ValueError),
+                            ('FLSTCNT PREFDB', SyntaxError)]:
+            with self.assertRaises(error):
+                CaseControlDeck([line, 'BEGIN BULK'])
+
+        if not IS_H5PY:  # pragma: no cover
+            return
+        model = BDF(debug=None)
+        model.case_control_deck = CaseControlDeck(
+            ['SOL 108', 'CEND', 'FLSTCNT ACOUT=RMS PREFDB=2.0E-5', 'SUBCASE 1',
+             '  DISP=ALL', 'BEGIN BULK'], log=model.log)
+        model.add_grid(1, [0., 0., 0.])
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_flstcnt.bdf')
+            hdf5_filename = os.path.join(dirname, 'tmp_flstcnt.h5')
+            model.write_bdf(bdf_filename)
+            model1 = read_bdf(bdf_filename, debug=None)
+            model1.export_hdf5_filename(hdf5_filename)
+            model2 = BDF(debug=None)
+            model2.load_hdf5_filename(hdf5_filename)
+        flstcnt = model2.case_control_deck.subcases[0].params['FLSTCNT']
+        assert flstcnt.data == {'ACOUT': 'RMS', 'PREFDB': 2e-5}, flstcnt.data
+
     def test_real_matrices_1(self):
         """tests real matrices without a Subcase"""
         lines = [
@@ -866,6 +926,90 @@ class CaseControlTest(unittest.TestCase):
             assert option in text, (option, text)
         deck2 = CaseControlDeck(text.splitlines(), log=None)
         assert str(deck2) == text, (str(deck2), text)
+
+    def test_case_control_acoustic_output(self):
+        """Acoustic output requests and SETMC round trip exactly.
+
+        Tested:
+         - ACPOWER(AMLREG=ALL,PRINT)=YES, TRPOWER(GROUP=5)=ALL, INPOWER(FACES=7)=ALL
+           (two '=' signs) are parsed as STRESS-type with their options; they
+           used to land in the raw catch-all (key='') and overwrite each other
+         - SETMC keeps its RTYPE/ID(COMP) entries in order (no SET sorting)
+           and SET 121 / SETMC 121 don't collide
+         - ACPOWER(GROUP=11) / INPOWER(FACES=6,PRINT) (one '=', inside the
+           parentheses, no value) round trip on one line; they used to be
+           written as 'ACPOWER(GROUP) = 11)'
+        """
+        lines = ['SET 121 = 1,2,3',
+                 'SETMC 121 = ACCE/99(T3),1200(T1),1399(R2)',
+                 'ACPOWER(AMLREG=ALL,PRINT) = YES',
+                 'TRPOWER(GROUP=5) = ALL',
+                 'INPOWER(FACES=7) = ALL',
+                 'SUBCASE 1',
+                 '  ACPOWER(AMLREG=123) = YES',
+                 'SUBCASE 2',
+                 '  ACPOWER(GROUP=11)',
+                 '  INPOWER(FACES=6,PRINT)',
+                 '  TRLOSS']
+        deck = CaseControlDeck(lines, log=None)
+        subcase0 = deck.subcases[0]
+        assert subcase0.get_parameter('ACPOWER') == ('YES', ['AMLREG=ALL', 'PRINT'])
+        assert subcase0.get_parameter('TRPOWER') == ('ALL', ['GROUP=5'])
+        assert subcase0.get_parameter('INPOWER') == ('ALL', ['FACES=7'])
+        assert deck.subcases[1].get_parameter('ACPOWER') == ('YES', ['AMLREG=123'])
+
+        text = str(deck)
+        for line in ('SET 121 = 1, 2, 3',
+                     'SETMC 121 = ACCE/99(T3), 1200(T1), 1399(R2)',
+                     'ACPOWER(AMLREG=ALL,PRINT) = YES',
+                     'TRPOWER(GROUP=5) = ALL',
+                     'INPOWER(FACES=7) = ALL',
+                     '    ACPOWER(AMLREG=123) = YES',
+                     '    ACPOWER(GROUP=11)',
+                     '    INPOWER(FACES=6,PRINT)',
+                     '    TRLOSS'):
+            assert line in text.splitlines(), (line, text)
+        deck2 = CaseControlDeck(text.splitlines(), log=None)
+        assert str(deck2) == text, (str(deck2), text)
+
+    def test_case_control_fluid_method(self):
+        """METHOD(FLUID) / SDAMPING(FLUID) don't replace METHOD(STRUCTURE) / SDAMPING.
+
+        Vibro-acoustic decks (SOL 103/111) carry both in one subcase; they used
+        to share the 'METHOD' key, so the second one silently replaced the first.
+        Tested: both kept in the same subcase (any order, abbreviations),
+        inherited into a subcase that sets only one, lookup by either name,
+        add_integer_type('METHOD(FLUID)'), and an exact write/read round trip.
+        """
+        lines = ['METH(FLUID) = 2',
+                 'METHOD(STRUCTURE) = 1',
+                 'SDAMPING = 6',
+                 'SDAMP(FLUID) = 5',
+                 'SUBCASE 1',
+                 '  DISP = ALL',
+                 'SUBCASE 2',
+                 '  METHOD = 7']
+        deck = CaseControlDeck(lines, log=None)
+        subcase1 = deck.subcases[1]
+        assert subcase1.get_parameter('METHOD') == (1, ['STRUCTURE'])
+        assert subcase1.get_parameter('METHOD(FLUID)') == (2, [])
+        assert subcase1.get_parameter('method(fluid)') == (2, [])
+        assert subcase1.get_parameter('SDAMPING') == (6, [])
+        assert subcase1.get_parameter('SDAMPING(FLUID)') == (5, [])
+        subcase2 = deck.subcases[2]
+        assert subcase2.get_parameter('METHOD') == (7, [])
+        assert subcase2.get_parameter('METHOD(FLUID)') == (2, [])  # inherited
+
+        text = str(deck)
+        for line in ('METHOD(STRUCTURE) = 1', 'METHOD(FLUID) = 2', 'SDAMPING(FLUID) = 5'):
+            assert line in text, (line, text)
+        deck2 = CaseControlDeck(text.splitlines(), log=None)
+        assert str(deck2) == text, (str(deck2), text)
+
+        subcase2.add_integer_type('METHOD(FLUID)', 9)
+        assert subcase2.get_parameter('METHOD(FLUID)') == (9, [])
+        assert subcase2.get_parameter('METHOD') == (7, [])
+
 
 def compare_lines(self, lines, lines_expected, has_endline):
     i = 0

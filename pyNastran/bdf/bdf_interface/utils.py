@@ -313,6 +313,9 @@ def to_fields_line0(card_line: str, card_name: str) -> list[str]:
     """
     # first line
     line = card_line.rstrip()
+    if card_name == 'GROUP':
+        # fields 3-9 are a free-text description (may have '=' and ',')
+        return _monpnt_line1_fields(line)
     if '=' in line:
         msg = 'card_name=%r\nequal signs are not supported...line=%r' % (card_name, line)
         raise CardParseSyntaxError(msg)

@@ -16,8 +16,9 @@ from pyNastran.op2.op2 import read_op2
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import (
     create_headless_gui, take_screenshots, load_model, save_views, get_case_titles,
-    get_case_info, find_case, highlight_ids, mark_min_max, cmd_line,
-    save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS)
+    get_case_info, find_case, highlight_ids, mark_min_max, cmd_line, draw_load_arrows,
+    save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS,
+    RENDER_QUALITIES, set_render_quality)
 from pyNastran.gui.menus.clipping.clip_utils import parse_clip
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -887,6 +888,121 @@ class TestHeadless(unittest.TestCase):
             self.assertEqual(len(out), 1)
             self.assertTrue(os.path.exists(out[0]))
 
+    def test_headless_render_quality(self):
+        """
+        Render presets and image formats:
+         - quality='draft' turns multisampling off (the pixels change vs
+           'normal'), 'high' doubles the size (magnify >= 2); the render
+           window settings are restored after each call
+         - a .jpg/.bmp/.tif name writes that format with that name (it used
+           to be <name>.jpg.png); jpeg_quality sets the JPEG compression
+           (quality 20 is smaller than 95)
+         - a bad quality/jpeg_quality raises before anything is drawn
+        Tolerances: none (exact settings, sizes, and file names).
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        gui = create_headless_gui(300, 200, default_settings=True)
+        load_model(gui, bdf_filename, op2_filename)
+        render_window = gui.render_window
+        settings0 = (render_window.GetMultiSamples(), render_window.GetLineSmoothing(),
+                     gui.rend.GetMaximumNumberOfPeels())
+        with tempfile.TemporaryDirectory() as dirname:
+            images = {}
+            for quality in RENDER_QUALITIES:
+                png_filename = os.path.join(dirname, f'{quality}.png')
+                save_views(gui, png_filename, icase=1, quality=quality)
+                settings = (render_window.GetMultiSamples(), render_window.GetLineSmoothing(),
+                            gui.rend.GetMaximumNumberOfPeels())
+                assert settings == settings0, (quality, settings, settings0)
+                reader = vtkPNGReader()
+                reader.SetFileName(png_filename)
+                reader.Update()
+                images[quality] = (reader.GetOutput().GetDimensions()[:2],
+                                   vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars()))
+            assert images['draft'][0] == (300, 200), images['draft'][0]
+            assert images['high'][0] == (600, 400), images['high'][0]
+            if settings0[0] > 0:  # the default GUI multisamples
+                assert not np.array_equal(images['draft'][1], images['normal'][1])
+
+            preset = set_render_quality(gui, 'draft', restore=[])
+            assert render_window.GetMultiSamples() == 0
+            assert gui.rend.GetMaximumNumberOfPeels() == preset['max_peels']
+            render_window.SetMultiSamples(settings0[0])
+            render_window.SetLineSmoothing(settings0[1])
+            gui.rend.SetMaximumNumberOfPeels(settings0[2])
+
+            sizes = {}
+            for name, kwargs in (('q95.jpg', {'jpeg_quality': 95}), ('q20.jpg', {'jpeg_quality': 20}),
+                                 ('model.bmp', {}), ('model.tif', {})):
+                filename = os.path.join(dirname, name)
+                out = save_views(gui, filename, icase=1, **kwargs)
+                assert out == [filename], out
+                assert os.path.exists(filename), os.listdir(dirname)
+                assert not os.path.exists(filename + '.png'), os.listdir(dirname)
+                sizes[name] = os.path.getsize(filename)
+            with open(os.path.join(dirname, 'q95.jpg'), 'rb') as jpg_file:
+                assert jpg_file.read(2) == b'\xff\xd8'  # JPEG magic number
+            assert sizes['q20.jpg'] < sizes['q95.jpg'], sizes
+
+            with self.assertRaises(ValueError):
+                save_views(gui, os.path.join(dirname, 'bad.png'), quality='best')
+            with self.assertRaises(ValueError):
+                save_views(gui, os.path.join(dirname, 'bad.jpg'), jpeg_quality=101)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()
+
+
+class TestHeadlessLoadArrows(unittest.TestCase):
+    def test_load_arrows(self):
+        """
+        Force/moment arrows (draw_load_arrows, save_views(load_arrows=...)):
+         - the largest force arrow is ``length`` long and starts at xyz;
+           a half-size force is half as long (actor bounds, rtol 1e-6 of
+           the tessellated arrow; the tip radius widens the bounds
+           sideways only)
+         - forces and moments are scaled separately (the moment's own max
+           is ``length``)
+         - save_views draws red (force) and blue (moment) pixels and leaves
+           no extra actors behind (exact prop count)
+         - a bad kind / vector shape raises ValueError
+        """
+        gui = _create_gui(300, 200)
+        assert load_model(gui, _two_plates()) == 'nastran'
+        nprops0 = gui.rend.GetViewProps().GetNumberOfItems()
+        arrows = [
+            {'xyz': [1., 0.5, 0.], 'vector': [0., 0., 10.], 'label': 'F'},
+            {'xyz': [0.5, 0.5, 0.], 'vector': [0., 0., 5.]},
+            {'xyz': [1.5, 0.5, 0.], 'vector': [1000., 0., 0.], 'kind': 'moment'},
+        ]
+        actors = draw_load_arrows(gui, arrows, length=2.0, name='arrows')
+        # [force arrow, its label, half force arrow, moment arrow]
+        assert len(actors) == 4, actors
+        force_bounds = actors[0].GetBounds()
+        half_bounds = actors[2].GetBounds()
+        moment_bounds = actors[3].GetBounds()
+        # z runs from the start (z=0) to the tip
+        assert np.isclose(force_bounds[5], 2.0, rtol=1e-6), force_bounds
+        assert np.isclose(force_bounds[4], 0.0, atol=1e-6), force_bounds
+        assert np.isclose(half_bounds[5], 1.0, rtol=1e-6), half_bounds
+        assert np.isclose(moment_bounds[1], 1.5 + 2.0, rtol=1e-6), moment_bounds
+        gui.mark_actions.clear_highlight('arrows$', render=False)
+        assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+
+        with self.assertRaises(ValueError):
+            draw_load_arrows(gui, [{'xyz': [0., 0., 0.], 'vector': [1., 0., 0.], 'kind': 'bad'}])
+        with self.assertRaises(ValueError):
+            draw_load_arrows(gui, [{'xyz': [0., 0., 0.], 'vector': [1., 0.]}])
+
+        with tempfile.TemporaryDirectory() as dirname:
+            fname = os.path.join(dirname, 'arrows.png')
+            save_views(gui, fname, icase=None, views=['iso'], background=(1., 1., 1.),
+                       load_arrows=arrows)
+            rgb = _png_rgb(fname).astype('int32')
+            red = (rgb[:, 0] > 150) & (rgb[:, 1] < 80) & (rgb[:, 2] < 80)
+            blue = (rgb[:, 2] > 150) & (rgb[:, 0] < 80) & (rgb[:, 1] < 120)
+            assert red.sum() > 20, red.sum()
+            assert blue.sum() > 20, blue.sum()
+            assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0

@@ -57,7 +57,8 @@ from pyNastran.bdf.cards.elements.shell import (
 )
 from pyNastran.bdf.cards.elements.acoustic import (
     CHACAB, CAABSF, CHACBR, PACABS, PAABSF, PACBAR,
-    ACMODL, ACPLNW, AMLREG, PMIC, MICPNT, MATPOR)
+    ACMODL, ACPLNW, AMLREG, PMIC, MICPNT, MATPOR,
+    MAT10C, MATF10C, PAABSF1, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, ACMODPE, IPLANE)
 from pyNastran.bdf.cards.properties.shell import (
     PSHELL, PCOMP, PCOMPG, PSHEAR, PLPLANE, PPLANE, PGPLSN)
 from pyNastran.bdf.cards.elements.bush import CBUSH, CBUSH1D, CBUSH2D
@@ -283,7 +284,17 @@ CARD_MAP = {
     'ACPLNW': ACPLNW,
     'AMLREG': AMLREG,
     'MATPOR': MATPOR,
-    #'PANEL': Crash, None),
+    'MAT10C': MAT10C,
+    'MATF10C': MATF10C,
+    'PAABSF1': PAABSF1,
+    'PANEL': PANEL,
+    'ALOAD': ALOAD,
+    'ACPRESS': ACPRESS,
+    'ACPNVEL': ACPNVEL,
+    'ACPOLE1': ACPOLE1,
+    'ACPOLE2': ACPOLE2,
+    'ACMODPE': ACMODPE,
+    'IPLANE': IPLANE,
 
 
     # rod elements
@@ -3634,11 +3645,109 @@ class AddAcoustic:
         return pacabs
 
     def add_panel(self, names: list[str], set_ids: list[int],
-                  comment: str='') -> None:
-        fields = ['PANEL']
-        for name, set_id in zip(names, set_ids):
-            fields.extend([name, set_id])
-        self.reject_card_lines('PANEL', print_card_8(fields).split('\n'), show_log=False)
+                  comment: str='') -> PANEL:
+        """Creates a PANEL card (NX); see ``PANEL``"""
+        panel = PANEL(names, set_ids, comment=comment)
+        self._add_methods.add_panel_object(panel)
+        return panel
+
+    def add_mat10c(self, mid: int, form: str='REAL',
+                   rho_real: float=0.0, rho_imag: float=0.0,
+                   c_real: float=0.0, c_imag: float=0.0,
+                   comment: str='') -> MAT10C:
+        """Creates a MAT10C card (NX); see ``MAT10C``"""
+        mat = MAT10C(mid, form=form, rho_real=rho_real, rho_imag=rho_imag,
+                     c_real=c_real, c_imag=c_imag, comment=comment)
+        self._add_methods.add_structural_material_object(mat)
+        return mat
+
+    def add_matf10c(self, mid: int,
+                    tid_rho_real: int=0, tid_rho_imag: int=0,
+                    tid_c_real: int=0, tid_c_imag: int=0,
+                    comment: str='') -> MATF10C:
+        """Creates a MATF10C card (NX); see ``MATF10C``"""
+        mat = MATF10C(mid, tid_rho_real=tid_rho_real, tid_rho_imag=tid_rho_imag,
+                      tid_c_real=tid_c_real, tid_c_imag=tid_c_imag, comment=comment)
+        self._add_methods.add_matf10c_object(mat)
+        return mat
+
+    def add_paabsf1(self, pid: int, ptype: str='IMP', form: str='REAL',
+                    zr: int | float=0.0, zi: int | float=0.0,
+                    comment: str='') -> PAABSF1:
+        """Creates a PAABSF1 card (NX); see ``PAABSF1``"""
+        prop = PAABSF1(pid, ptype=ptype, form=form, zr=zr, zi=zi, comment=comment)
+        self._add_methods.add_acoustic_property_object(prop)
+        return prop
+
+    def add_aload(self, sid: int, load_ids: list[int], comment: str='') -> ALOAD:
+        """Creates an ALOAD card (NX); see ``ALOAD``"""
+        aload = ALOAD(sid, load_ids, comment=comment)
+        self._add_methods.add_aload_object(aload)
+        return aload
+
+    def add_acpress(self, sid: int, nodes: list[int], form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    comment: str='') -> ACPRESS:
+        """Creates an ACPRESS card (NX); see ``ACPRESS``"""
+        load = ACPRESS(sid, nodes, form=form, scale=scale, real=real, imag=imag,
+                       comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpnvel(self, sid: int, bsurfs_id: int, form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    comment: str='') -> ACPNVEL:
+        """Creates an ACPNVEL card (NX); see ``ACPNVEL``"""
+        load = ACPNVEL(sid, bsurfs_id, form=form, scale=scale, real=real, imag=imag,
+                       comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpole1(self, sid: int, source_type: str='AMP', form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    cid: int=0, xyz: list[float] | None=None,
+                    comment: str='') -> ACPOLE1:
+        """Creates an ACPOLE1 monopole card (NX); see ``ACPOLE1``"""
+        load = ACPOLE1(sid, source_type=source_type, form=form, scale=scale,
+                       real=real, imag=imag, cid=cid, xyz=xyz, comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpole2(self, sid: int, form: str='REAL',
+                    cid1: int=0, xyz: list[float] | None=None,
+                    cid2: int=0, scale: list[float] | None=None,
+                    real: list[int | float] | None=None,
+                    imag: list[int | float] | None=None,
+                    comment: str='') -> ACPOLE2:
+        """Creates an ACPOLE2 dipole card (NX); see ``ACPOLE2``"""
+        load = ACPOLE2(sid, form=form, cid1=cid1, xyz=xyz, cid2=cid2,
+                       scale=scale, real=real, imag=imag, comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acmodpe(self, infor: str | None=None,
+                    fset: int | None=None, sset: int | None=None, peset: int | None=None,
+                    normal: float=0.5, olvpang: float=60.0,
+                    search_unit: str='REL', intol: float=0.2,
+                    area_op: int=0, ctype: str='STRONG',
+                    comment: str='') -> ACMODPE:
+        """Creates an ACMODPE card (NX); see ``ACMODPE``"""
+        acmodpe = ACMODPE(infor=infor, fset=fset, sset=sset, peset=peset,
+                          normal=normal, olvpang=olvpang, search_unit=search_unit,
+                          intol=intol, area_op=area_op, ctype=ctype, comment=comment)
+        self._add_methods.add_acmodpe_object(acmodpe)
+        return acmodpe
+
+    def add_iplane(self, iplane_id: int, plane_type: int=0, sid: int=0,
+                   cid: int=0, csp: int | None=None, comment: str='') -> IPLANE:
+        """Creates an IPLANE card (NX); see ``IPLANE``"""
+        iplane = IPLANE(iplane_id, plane_type=plane_type, sid=sid, cid=cid, csp=csp,
+                        comment=comment)
+        self._add_methods.add_iplane_object(iplane)
+        return iplane
 
 
 class AddMaterial:
@@ -8612,7 +8721,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
         return method
 
     def add_eigc(self, sid: int, method: str,
-                 epsilon: float | None, neigenvalues: int,
+                 epsilon: float | None=None, neigenvalues: int | None=None,
                  grid: int=0, component: int=0,  # norm=POINT only
                  norm: str='MAX',  # common
                  mblkszs=None, iblkszs=None, ksteps=None, NJIs=None,

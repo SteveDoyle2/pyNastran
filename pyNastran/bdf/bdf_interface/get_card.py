@@ -1528,7 +1528,7 @@ class GetCard(GetMethods):
         properties_without_materials = {
             'PGAP', 'PELAS', 'PVISC', 'PBUSH', 'PDAMP', 'PFAST',
             'PBUSH1D', 'PBUSH2D',
-            'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+            'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
         }
 
         for pid in self.property_ids:

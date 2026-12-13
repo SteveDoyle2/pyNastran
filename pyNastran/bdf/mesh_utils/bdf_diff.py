@@ -9,7 +9,7 @@ scalar_obj_keys: list[str] = [
     'aero', 'aeros',
     #'axic', 'axif', # removed
     'cyax', 'baror', 'beamor',
-    'acmodl', 'modtrak',
+    'acmodl', 'acmodpe', 'modtrak',
     'doptprm',
     'dtable', 'grdset', 'radset', 'seqgp',
     'sol',
@@ -17,7 +17,7 @@ scalar_obj_keys: list[str] = [
 ]
 
 dict_cards = [
-    'nodes', 'elements', 'properties',
+    'nodes', 'elements', 'rigid_elements', 'masses', 'properties',
     'pbusht', 'pdampt', 'pelast', 'properties_mass',
     'methods', 'cMethods',
     'materials', 'thermal_materials', 'creep_materials', 'hyperelastic_materials',
@@ -61,6 +61,9 @@ dict_cards = [
     'MATT4', 'MATT5', 'MATT8', 'MATT9', 'MATT11',
     'MATS1', 'MATS3', 'MATS8',
 ]
+# diffed, but not removed by bdf_diff_remove.apply_diff (every model has
+# coord 0; PARAMs are keyed by name)
+diff_only_dict_cards = ['coords', 'params']
 seen = set()
 dupes = [x for x in dict_cards if x in seen or seen.add(x)]
 assert len(dupes) == 0, dupes
@@ -91,7 +94,7 @@ def get_diff_bdfs(bdf_filename1: PathLike, bdf_filename2: PathLike,
     diffs two bdfs
 
     doesn't consider:
-     - constraints
+     - SUPORT, executive control
      - other things that are lists (e.g., monitor_points) or unsortable
     """
     base1, ext1 = os.path.splitext(bdf_filename1)
@@ -144,7 +147,7 @@ def get_diff_bdfs(bdf_filename1: PathLike, bdf_filename2: PathLike,
     added_cards, removed_cards = _save_dict_cards(
         old_model, new_model,
         added_model, removed_model,
-        dict_cards,
+        dict_cards + diff_only_dict_cards,
         added_cards, removed_cards,
     )
     if not added_cards:
@@ -168,6 +171,9 @@ def _save_case_control(old_model: BDF, new_model: BDF,
     added_subcases = {}
     removed_subcases = {}
     for isubcase in isubcases:
+        if isubcase not in old_subcases:
+            added_subcases[isubcase] = new_subcases[isubcase]
+            continue
         old_subcase = old_subcases[isubcase]
         if isubcase not in new_subcases:
             removed_subcase = old_subcase
@@ -289,6 +295,9 @@ def _save_dict_cards(old_model: BDF, new_model: BDF,
         new_group = getattr(new_model, card)
         added_group = getattr(added_model, card)
         removed_group = getattr(removed_model, card)
+        # a new BDF already has coord 0
+        nadded0 = len(added_group)
+        nremoved0 = len(removed_group)
 
         all_ids = np.unique(list(old_group.keys()) +
                             list(new_group.keys()))
@@ -308,9 +317,9 @@ def _save_dict_cards(old_model: BDF, new_model: BDF,
                 log.debug(f'{card} id={idi} in both, but different')
                 added_group[idi] = added_card
                 removed_group[idi] = removed_card
-        if len(added_group):
+        if len(added_group) > nadded0:
             added_cards = True
-        if len(removed_group):
+        if len(removed_group) > nremoved0:
             removed_cards = True
     return added_cards, removed_cards
 
@@ -345,7 +354,7 @@ def _save_dict_list_cards(old_model: BDF, new_model: BDF,
             new_cards = defaultdict(list)
             for old_card in old_groups[idi]:
                 old_cards[tuple(old_card.raw_fields())].append(old_card)
-            for new_card in old_groups[idi]:
+            for new_card in new_groups[idi]:
                 new_cards[tuple(new_card.raw_fields())].append(new_card)
 
             keys = list(set(list(old_cards.keys())).union(set(list(new_cards.keys()))))
@@ -358,9 +367,11 @@ def _save_dict_list_cards(old_model: BDF, new_model: BDF,
                     for cardi in old_cards[key]:
                         removed_group.append(cardi)
                     continue
-                ## TODO: haven't checked for inconsistent lengths
-                ##       (e.g., duplicate FORCE cards)
-                assert len(old_cards[key]) == len(new_cards[key])
+                # a card duplicated in one deck only (e.g., a repeated FORCE)
+                nold = len(old_cards[key])
+                nnew = len(new_cards[key])
+                added_group.extend(new_cards[key][nold:])
+                removed_group.extend(old_cards[key][nnew:])
 
             # key is in both
             if len(added_group):

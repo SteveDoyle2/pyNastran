@@ -593,7 +593,7 @@ class Writer:
         is_materials = (model.materials or model.hyperelastic_materials or model.creep_materials or
                         model.MATS1 or model.MATS3 or model.MATS8 or model.MATT1 or
                         model.MATT2 or model.MATT3 or model.MATT4 or model.MATT5 or
-                        model.MATT8 or model.MATT9 or model.nxstrats or is_big_materials)
+                        model.MATT8 or model.MATT9 or model.MATT11 or model.nxstrats or is_big_materials)
         if not is_materials:
             return
         bdf_file.write('$MATERIALS\n')
@@ -624,6 +624,8 @@ class Writer:
         for (unused_mid, material) in sorteddict(model.MATT8, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
         for (unused_mid, material) in sorteddict(model.MATT9, sort_cards):
+            bdf_file.write(material.write_card(size, is_double))
+        for (unused_mid, material) in sorteddict(model.MATT11, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
         for (unused_mid, material) in sorteddict(model.MATDMG, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
@@ -786,7 +788,9 @@ class Writer:
                       model.transfer_functions or model.delays or model.rotors or model.rotorgs or model.tics or
                       model.nlpcis or model.acmodl is not None or
                       model.nolins or model.rcrosses or model.mfluids or model.elists or
-                      model.acplnw or model.amlreg or model.micpnt)
+                      model.acplnw or model.amlreg or model.micpnt or
+                      model.acmodpe is not None or model.matf10c or model.panels or
+                      model.aloads or model.acoustic_loads or model.iplanes)
 
         if not is_dynamic:
             return
@@ -836,6 +840,19 @@ class Writer:
             bdf_file.write(amlreg.write_card(size, is_double))
         for key, micpnt in model.micpnt.items():
             bdf_file.write(micpnt.write_card(size, is_double))
+        if model.acmodpe:
+            bdf_file.write(model.acmodpe.write_card(size, is_double))
+        for (unused_id, matf10c) in sorteddict(model.matf10c, sort_cards):
+            bdf_file.write(matf10c.write_card(size, is_double))
+        for (unused_name, panel) in sorteddict(model.panels, sort_cards):
+            bdf_file.write(panel.write_card(size, is_double))
+        for (unused_id, iplane) in sorteddict(model.iplanes, sort_cards):
+            bdf_file.write(iplane.write_card(size, is_double))
+        for (unused_id, aload) in sorteddict(model.aloads, sort_cards):
+            bdf_file.write(aload.write_card(size, is_double))
+        for (unused_id, loads) in sorteddict(model.acoustic_loads, sort_cards):
+            for load in loads:
+                bdf_file.write(load.write_card(size, is_double))
 
     def write_aero(self, bdf_file: TextFile,
                    size: int=8, is_double: bool=False,
@@ -1677,7 +1694,7 @@ class Writer:
         is_materials = (model.materials or model.hyperelastic_materials or model.creep_materials or
                         model.MATS1 or model.MATS3 or model.MATS8 or model.MATT1 or
                         model.MATT2 or model.MATT3 or model.MATT4 or model.MATT5 or
-                        model.MATT8 or model.MATT9 or model.nxstrats)
+                        model.MATT8 or model.MATT9 or model.MATT11 or model.nxstrats)
         if not is_materials:
             return
         write_bdfs_dict(bdf_files, model.materials, size, is_double, is_long_ids)
@@ -1693,6 +1710,7 @@ class Writer:
         write_bdfs_dict(bdf_files, model.MATT5, size, is_double, is_long_ids)
         write_bdfs_dict(bdf_files, model.MATT8, size, is_double, is_long_ids)
         write_bdfs_dict(bdf_files, model.MATT9, size, is_double, is_long_ids)
+        write_bdfs_dict(bdf_files, model.MATT11, size, is_double, is_long_ids)
         write_bdfs_dict(bdf_files, model.nxstrats, size, is_double, is_long_ids)
 
     def write_nodes_file(self, bdf_files: Any, size: int=8, is_double: bool=False,

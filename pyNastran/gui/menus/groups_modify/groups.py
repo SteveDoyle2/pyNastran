@@ -9,6 +9,8 @@ import numpy as np
 from pyNastran.bdf.utils import parse_patran_syntax  # parse_patran_syntax_dict
 from pyNastran.bdf.cards.collpase_card import collapse_colon_packs
 
+GROUP_REPRESENTATIONS = ('surface', 'wire', 'points')
+
 
 class Group:
     def __init__(self, name: str,
@@ -54,6 +56,67 @@ class Group:
         self.editable = editable
         self._element_ids_cache: np.ndarray | None = None
         self._node_ids_cache: np.ndarray | None = None
+
+        # display properties; when is_visible=True the group is drawn as
+        # its own actor (see group_actors.py) and its elements are removed
+        # from the main actor
+        self.is_visible: bool = False
+        self.color: tuple[float, float, float] = (1.0, 0.5, 0.0)
+        self.opacity: float = 1.0
+        self.line_width: int = 2
+        self.point_size: int = 5
+        self.representation: str = 'surface'
+        # color by the main model's fringe instead of color
+        self.use_fringe: bool = False
+
+    def set_display(self, is_visible: bool | None=None,
+                    color: tuple[float, float, float] | None=None,
+                    opacity: float | None=None,
+                    line_width: int | None=None,
+                    point_size: int | None=None,
+                    representation: str | None=None,
+                    use_fringe: bool | None=None) -> None:
+        """
+        Sets the display properties of the group; None leaves a value as is
+
+        Parameters
+        ----------
+        is_visible : bool
+            draw the group as its own actor
+        color : (3, ) float tuple
+            RGB color in [0, 1]
+        opacity : float
+            0.0 (transparent) to 1.0 (opaque)
+        line_width : int
+            the line width (wire)
+        point_size : int
+            the point size (points)
+        representation : str
+            'surface', 'wire', 'points'
+        use_fringe : bool
+            color by the main model's fringe (color is used when there's
+            no fringe)
+        """
+        if is_visible is not None:
+            self.is_visible = bool(is_visible)
+        if color is not None:
+            assert len(color) == 3, color
+            self.color = tuple(float(colori) for colori in color)
+            assert all(0.0 <= colori <= 1.0 for colori in self.color), self.color
+        if opacity is not None:
+            assert 0.0 <= opacity <= 1.0, opacity
+            self.opacity = float(opacity)
+        if line_width is not None:
+            assert line_width >= 1, line_width
+            self.line_width = int(line_width)
+        if point_size is not None:
+            assert point_size >= 1, point_size
+            self.point_size = int(point_size)
+        if representation is not None:
+            assert representation in GROUP_REPRESENTATIONS, representation
+            self.representation = representation
+        if use_fringe is not None:
+            self.use_fringe = bool(use_fringe)
 
     @property
     def element_str(self) -> str:
@@ -107,6 +170,10 @@ class Group:
         msg += '  element_str: [%s]\n' % self.element_str
         #msg += '  elements: [%s]\n' % _get_collapsed_text(self.elements).strip()
         msg += '  elements_pound: %s\n' % self.elements_pound
+        if self.is_visible:
+            msg += (f'  display: representation={self.representation!r} color={self.color} '
+                    f'opacity={self.opacity} line_width={self.line_width} '
+                    f'point_size={self.point_size} use_fringe={self.use_fringe}\n')
         return msg
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 import numpy as np
+from pyNastran.femutils.utils import get_rows, ElementRowMap
 from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
     SimpleTableResults, PlateForceTableResults)  # , LayeredTableResults
 from pyNastran.op2.tools.result_transforms import PLATE_NCORNER_BY_ELEMENT_TYPE
@@ -20,7 +21,8 @@ def get_spring_force(eids: np.ndarray,
                      times: np.ndarray, key, icase: int,
                      form_dict, header_dict,
                      keys_map: KeysMap,
-                     log: SimpleLogger) -> int:
+                     log: SimpleLogger,
+                     element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
@@ -41,7 +43,7 @@ def get_spring_force(eids: np.ndarray,
 
         eidsi = case.element
 
-        i = np.searchsorted(eids, eidsi)
+        i = get_rows(eids, eidsi, element_rows)
         if len(i) != len(np.unique(i)):
             #print(case.element_node)
             #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
@@ -105,7 +107,8 @@ def get_bar_force(eids: np.ndarray, cases,
                   times: np.ndarray, key, icase: int,
                   form_dict, header_dict,
                   keys_map: KeysMap,
-                  log: SimpleLogger) -> int:
+                  log: SimpleLogger,
+                  element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
@@ -124,7 +127,7 @@ def get_bar_force(eids: np.ndarray, cases,
     common_eids = np.intersect1d(eids, eidsi)
     if len(common_eids) == 0:
         return icase
-    i = np.searchsorted(eids, common_eids)
+    i = get_rows(eids, common_eids, element_rows)
     j = np.searchsorted(eidsi, common_eids)
     if 0:  # pragma: no cover
         if len(i) != len(np.unique(i)):
@@ -231,7 +234,8 @@ def get_plate_force(eids: np.ndarray, cases,
                     form_dict, header_dict,
                     keys_map: KeysMap,
                     log: SimpleLogger,
-                    geometry: Optional[ResultGeometry]=None) -> int:
+                    geometry: Optional[ResultGeometry]=None,
+                    element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
 
@@ -275,7 +279,7 @@ def get_plate_force(eids: np.ndarray, cases,
         common_eids = np.intersect1d(eids, eidsi)
         if len(common_eids) == 0:
             continue
-        i = np.searchsorted(eids, common_eids)
+        i = get_rows(eids, common_eids, element_rows)
         j = np.searchsorted(eidsi, common_eids)
         if 0:  # pragma: no cover
             if len(i) != len(np.unique(i)):

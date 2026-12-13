@@ -1001,7 +1001,11 @@ def _xform_model(nastran_model: BDF,
             # mcid is active
             #elem = cast(CQUAD4, elem)
             dxyz2, centroid, imat, jmat, normal1 = elem.material_coordinate_system()
-            dxyz, centroid, ielement, jelement, normal2 = elem.element_coordinate_system()
+            # THETA is measured from the G1->G2 edge, which is not the
+            # quad element x-axis (that one bisects the diagonals)
+            xyz1 = elem.nodes_ref[0].get_position()
+            xyz2 = elem.nodes_ref[1].get_position()
+            ielement = (xyz2 - xyz1) / np.linalg.norm(xyz2 - xyz1)
             # angle between two normalized vectors
             # a o b = |a| |b| cos(theta)
             # a x b = |a| |b| sin(theta)

@@ -371,34 +371,6 @@ def get_composite_cases(op2_model: OP2, key: int | tuple,
     return cases
 
 
-def get_eid_to_nid_map(bdf_model: BDF) -> dict[int, list[int]]:
-    """
-    Gets the element id -> node ids (used to spoof nodal data for
-    centroidal-only plates).
-
-    Parameters
-    ----------
-    bdf_model : BDF
-        the standard BDF (``elements`` dict) or the vectorized BDF
-        (``shell_element_cards`` with element_id/nodes arrays)
-
-    Notes
-    -----
-    The vectorized BDF is duck-typed, so nothing from pyNastran.dev is imported.
-    For the vectorized BDF, only shell elements are included (it's only used
-    for plates).
-    """
-    if hasattr(bdf_model, 'shell_element_cards'):
-        eid_to_nid_map = {}
-        for card in bdf_model.shell_element_cards:
-            if card.n == 0:
-                continue
-            for eid, nids in zip(card.element_id.tolist(), card.nodes.tolist()):
-                eid_to_nid_map[eid] = nids
-        return eid_to_nid_map
-    return {eid: elem.node_ids for eid, elem in bdf_model.elements.items()}
-
-
 class _StressStrainData:
     """common methods for PlateStressStrainData and SolidStressStrainData"""
     _results: dict[str, int] = {}
@@ -485,16 +457,16 @@ class PlateStressStrainData(_StressStrainData):
     """
 
     def __init__(self, cases: list[RealPlateArray],
-                 eid_to_nid_map: Optional[dict[int, list[int]]]=None,
+                 geometry: Optional[ResultGeometry]=None,
                  element_id: Optional[np.ndarray]=None):
         """
         Parameters
         ----------
         cases : list[RealPlateArray]
             the plate stress or strain results for a single subcase
-        eid_to_nid_map : dict[int, list[int]]; default=None
-            element id -> node ids; required for nodal results of
-            centroidal-only output (e.g., CTRIA3); see get_eid_to_nid_map
+        geometry : ResultGeometry; default=None
+            the element connectivity; required for nodal results of
+            centroidal-only output (e.g., CTRIA3); see ResultGeometry.from_bdf
         element_id : (n,) int np.ndarray; default=None -> all
             the elements to keep (must be sorted)
         """
@@ -511,7 +483,7 @@ class PlateStressStrainData(_StressStrainData):
         else:
             self.layer_names = ('membrane', 'curvature')
             self._results = {'fiber_curvature': 0, **PLATE_RESULTS}
-        out = setup_plate_centroid_node_data(cases, eid_to_nid_map, element_id)
+        out = setup_plate_centroid_node_data(cases, geometry, element_id)
         (self.element_id, self.centroid_data, self.element_node, self.node_data,
          self.is_corner_output) = out
         self.node_id = np.unique(self.element_node[:, 1])
@@ -523,7 +495,7 @@ class PlateStressStrainData(_StressStrainData):
     def from_op2(cls, op2_model: OP2, subcase_id: int | tuple,
                  is_stress: bool=True,
                  bdf_model: Optional[BDF]=None,
-                 eid_to_nid_map: Optional[dict[int, list[int]]]=None,
+                 geometry: Optional[ResultGeometry]=None,
                  element_id: Optional[np.ndarray]=None,
                  prefix: str='') -> PlateStressStrainData:
         """
@@ -537,9 +509,10 @@ class PlateStressStrainData(_StressStrainData):
             the subcase id or full OP2 results key
         is_stress : bool; default=True
             stress or strain
-        bdf_model / eid_to_nid_map : BDF / dict; default=None
+        bdf_model / geometry : BDF / ResultGeometry; default=None
             the element connectivity; needed for location='node' when
-            elements only have centroidal output (e.g., CTRIA3)
+            elements only have centroidal output (e.g., CTRIA3); the
+            standard or vectorized BDF (see ResultGeometry.from_bdf)
         element_id : (n,) int np.ndarray; default=None -> all
             the elements to keep
         prefix : str; default=''
@@ -547,14 +520,14 @@ class PlateStressStrainData(_StressStrainData):
         """
         if element_id is not None:
             element_id = np.unique(element_id)
-        if eid_to_nid_map is None and bdf_model is not None:
-            eid_to_nid_map = get_eid_to_nid_map(bdf_model)
+        if geometry is None and bdf_model is not None:
+            geometry = ResultGeometry.from_bdf(bdf_model)
         cases = get_plate_cases(op2_model, subcase_id, is_stress, prefix=prefix,
                                 element_id=element_id)
         if len(cases) == 0:
             word = 'stress' if is_stress else 'strain'
             raise RuntimeError(f'no real plate {word} results found for subcase={subcase_id}')
-        return cls(cases, eid_to_nid_map, element_id=element_id)
+        return cls(cases, geometry, element_id=element_id)
 
     def curvature_to_fiber(self, bdf_model: Optional[BDF]=None,
                            fiber_distance: Optional[tuple[np.ndarray, np.ndarray]]=None,
@@ -844,10 +817,7 @@ class SolidStressStrainData(_StressStrainData):
         get them from the original object.
         """
         coord = geometry.coords[cid]
-        centroid = np.array([
-            geometry.node_xyz(np.array([nid for nid in geometry.eid_to_nid_map[eid]
-                                        if nid])).mean(axis=0)
-            for eid in self.element_id.tolist()]).reshape(len(self.element_id), 3)
+        centroid = geometry.element_centroid(self.element_id)
         transformed = copy.copy(self)
         transformed.centroid_data = _transform_solid(
             self.centroid_data, geometry, coord, self.element_id, centroid, self.is_stress)
@@ -1033,10 +1003,13 @@ class CompositeStressStrainData(_StressStrainData):
 
         ply_theta = np.full((len(self.element_id), len(self.ply_id)), np.nan)
         ply_ids = self.ply_id.tolist()
-        for ielement, eid in enumerate(self.element_id.tolist()):
-            pid = geometry.element_pid.get(eid)
-            thetas = geometry.property_ply_theta.get(pid, {})
-            ply_theta[ielement, :] = [thetas.get(ply_id, np.nan) for ply_id in ply_ids]
+        ielement = geometry.element_index(self.element_id, allow_missing=True)
+        pids = np.where(ielement >= 0, geometry.element_pid[ielement], -1)
+        for pid in np.unique(pids).tolist():
+            thetas = geometry.property_ply_theta.get(pid)
+            if thetas is None:
+                continue
+            ply_theta[pids == pid, :] = [thetas.get(ply_id, np.nan) for ply_id in ply_ids]
 
         transformed = copy.copy(self)
         transformed.centroid_data = transform_composite_data(
@@ -1300,7 +1273,7 @@ def setup_composite_data(cases: list[RealCompositePlateArray],
 
 
 def setup_plate_centroid_node_data(cases: list[RealPlateArray],
-                                   eid_to_nid_map: Optional[dict[int, list[int]]],
+                                   geometry: Optional[ResultGeometry],
                                    all_element_id: Optional[np.ndarray]=None,
                                    ) -> tuple[np.ndarray, np.ndarray,
                                               np.ndarray, np.ndarray, np.ndarray]:
@@ -1311,8 +1284,8 @@ def setup_plate_centroid_node_data(cases: list[RealPlateArray],
     ----------
     cases : list[RealPlateArray]
         the plate results
-    eid_to_nid_map : dict[int, list[int]] | None
-        needed for centroidal-only output (e.g., CTRIA3)
+    geometry : ResultGeometry | None
+        the connectivity; needed for centroidal-only output (e.g., CTRIA3)
     all_element_id : (nelement_all,) int array; default=None -> all
         the element ids to keep
 
@@ -1379,13 +1352,18 @@ def setup_plate_centroid_node_data(cases: list[RealPlateArray],
                 centroid_datai = centroid_datai[:, ieid_filter, :, :]
             centroid_datai = centroid_datai.copy()
 
-            if eid_to_nid_map is None:
+            if geometry is None:
                 # no connectivity -> no nodal results for this element type
                 element_nodei = np.zeros((0, 2), dtype=case.element_node.dtype)
                 node_datai = np.zeros((ntime, 0, nlayer, nresult), dtype=case.data.dtype)
             else:
-                ncorner = _NCORNER.get(case.element_name, len(eid_to_nid_map[eids[0]]))
-                nids = np.array([eid_to_nid_map[eid][:ncorner] for eid in eids])
+                ncorner = _NCORNER.get(case.element_name)
+                if ncorner is None:
+                    # unknown name -> all the nodes of the first element
+                    ielement = geometry.element_index(eids[:1])[0]
+                    ncorner = int(geometry.element_node_offset[ielement + 1] -
+                                  geometry.element_node_offset[ielement])
+                nids = geometry.element_nodes(eids, np.full(len(eids), ncorner))
                 element_nodei = np.column_stack([np.repeat(eids, ncorner), nids.ravel()])
                 node_datai = np.repeat(centroid_datai, ncorner, axis=1)
 

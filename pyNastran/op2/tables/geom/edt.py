@@ -624,8 +624,10 @@ class EDT:
                     #print('strs[i:istop] =', strs[i:istop])
                     #print('istop =', istop, ints[istop])
                     #meta_desc = ''.join(stri.decode('latin1') for stri in strs[i:istop])
-                    datai = data[n+(i+1)*size:n+istop*size]
-                    meta_desc = datai.decode('latin1')
+                    # n is the byte offset of ints[i] (NMETA); NMETA counts
+                    # the -1 terminator
+                    datai = data[n+size:n+nmeta*size]
+                    meta_desc = datai.decode('latin1').strip()
                     data_dict['meta'] = meta_desc
                     i += nmeta + 1
                     n += size * (nmeta + 1)
@@ -700,7 +702,8 @@ class EDT:
             nodes = data_dict['grid']
             elements = data_dict['element']
             properties = data_dict['property']
-            op2.add_group(group_id, nodes, elements, properties)
+            op2.add_group(group_id, nodes, elements, properties,
+                          description=group_desc.strip(), meta=meta)
             # self.log.warning(f'geom skipping GROUP in {self.table_name}')
             nentries += 1
 
@@ -3052,23 +3055,17 @@ def _read_group_elem_prop_nids(ints, i, n, size) -> tuple[int, int, Any]:
     #print(ints[iminus1:])
     #grids = ints[i+1:iminus1].tolist()
     #print('ints[i:]', ints[i:])
-    assert ints[i:][0] > 0, ints[i:]
+    assert ints[i:][0] > 0 or ints[i:][0] == -7, ints[i:]
     for j, nj in enumerate(ints[i:]):
         if nj == -1:
             break
-    grids = ints[i+1:i+j].tolist()
-    print('grids', grids)
+    grids = ints[i:i+j].tolist()
     grids2 = _expand_vals(grids)
-    print(f'  grids = {grids2}')
     assert 'THRU' != grids2[0]
     assert 'BY' != grids2[0]
-    assert 'ALL' != grids2[0]
 
-    #minus1_count += 1
-
-    nstop = len(grids) + 2
+    # the ids and the -1
+    nstop = len(grids) + 1
     i += nstop
     n += nstop * size
-    #i = iminus1
-    #n = iminus1 * 4
-    return grids2
+    return i, n, grids2

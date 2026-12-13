@@ -36,6 +36,8 @@ SORT1_TABLES_BYTES = [
     b'OESRMS2', b'OESNO2',
     b'OSTRRMS2', b'OSTRNO2',
     b'OEFRMS2', b'OEFNO2',
+    # PARAM,OUMU element kinetic energy (1/2*phi^T*M*phi); not SORT2 strain energy
+    b'ONRGY2',
 
     b'RAFCONS', b'RAFEATC',
     # constraint (CONS) / attachment (EATC) mode OES tables (PARAM,RSCON/RSATT + RSOPT,1);

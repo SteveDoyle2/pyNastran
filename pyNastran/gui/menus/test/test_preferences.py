@@ -164,8 +164,9 @@ class TestPreferences(UsesQApplication):
     def test_other_tab_validation(self) -> None:
         """
         Tests the Other tab (exact checks):
-         - sref/cref/bref/xyz_ref apply
-         - sref <= 0 or a blank xref fails validation without raising
+         - sref/cref/bref/xyz_ref/acoustic_reference_pressure apply
+         - sref <= 0, a blank xref or an acoustic reference pressure <= 0
+           fails validation without raising
          - the length units pulldown updates the labels and settings
         """
         gui = self.gui
@@ -184,6 +185,15 @@ class TestPreferences(UsesQApplication):
         window.xref_edit.setText('')
         self.assertFalse(window.on_apply())
         window.xref_edit.setText('0.')
+        self.assertTrue(window.on_apply())
+
+        self.assertEqual(other_settings.acoustic_reference_pressure, 2e-5)
+        window.acoustic_reference_pressure_edit.setText('1e-6')
+        self.assertTrue(window.on_apply())
+        self.assertEqual(other_settings.acoustic_reference_pressure, 1e-6)
+        window.acoustic_reference_pressure_edit.setText('0.0')
+        self.assertFalse(window.on_apply())
+        window.acoustic_reference_pressure_edit.setText('2e-5')
         self.assertTrue(window.on_apply())
 
         window.length_pulldown.setCurrentIndex(window.length_pulldown.findText('mm'))

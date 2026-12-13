@@ -2130,6 +2130,128 @@ class TestGridPointForcesKaaxWhitelist(unittest.TestCase):
             _check_element_names(np.array(['UNKNOWN '], dtype='U8'))
 
 
+class TestEnergyModeCycles(unittest.TestCase):
+    """ONRGY1 (ESE) eigenvalue/frequency of real modes"""
+
+    def test_strain_energy_mode_cycles(self):
+        """
+        The strain-energy tables carry each mode's own eigenvalue and
+        frequency (ONRGY1 words 14 and 16).  Words 6-7 are the element name,
+        and reading them gave the same garbage value for every mode
+        (4.43 Hz on this model).
+
+        Model: mode_solid_shell_bar.op2 (SOL 103, ESE on 8 element types).
+        Checks: eigns and mode_cycles of every energy table equal the
+        eigenvectors' (rtol 1e-6; the header is float32).
+        """
+        op2_file = MODEL_PATH / 'sol_101_elements' / 'mode_solid_shell_bar.op2'
+        model = read_op2(op2_file, debug=None)
+        vec = model.eigenvectors[1]
+        names = [name for name in model.get_table_types()
+                 if name.startswith('strain_energy.') and model.get_result(name)]
+        assert len(names) == 8, names
+        for name in names:
+            obj = model.get_result(name)[1]
+            np.testing.assert_allclose(obj.eigns, vec.eigns, rtol=1e-6, err_msg=name)
+            np.testing.assert_allclose(obj.mode_cycles, vec.mode_cycles, rtol=1e-6,
+                                       err_msg=name)
+            assert len(set(np.round(obj.mode_cycles, 3))) == len(obj.modes), name
+
+    def test_strain_energy_mode_cycles_sort2(self):
+        """
+        ESE(SORT2) in NX 2412 SOL 103 writes ONRGY1 one record per mode (the
+        header carries each mode's eigenvalue in word 14 and Hz in word 16).
+        It also writes ONRGY2, which is not SORT2 strain energy: it is the
+        PARAM,OUMU element kinetic energy 1/2*phi^T*M*phi (= OEKE1/omega^2),
+        and was being stored as strain_energy under a sort_method=2 key with
+        a different garbage eigenvalue per element type (e.g. 2.03e8 for BEAM).
+
+        Model: modes_elements_ese_sort2.op2 (NX 2412 SOL 103, 5 modes,
+        47.7-265.8 Hz; ESE(PLOT,SORT2) and EKE(PLOT)).
+        Checks:
+        - strain_energy (ONRGY1) and unit_kinetic_energy (ONRGY2) are SORT1
+        - eigns/mode_cycles of every strain_energy and unit_kinetic_energy
+          table equal the LAMA eigenvalues/cycles (rtol 1e-6; float32 header)
+        - unit_kinetic_energy * omega^2 == kinetic_energy (OEKE1) energy
+          (rtol 1e-5) and the percent columns are equal (rtol 1e-6)
+        """
+        op2_file = MODEL_PATH / 'elements' / 'modes_elements_ese_sort2.op2'
+        model = read_op2(op2_file, debug=None)
+        lama = list(model.eigenvalues.values())[0]
+        assert len(lama.eigenvalues) == 5, lama.eigenvalues
+        omega2 = np.asarray(lama.eigenvalues, dtype='float64')
+
+        nobjs = {'strain_energy': 0, 'unit_kinetic_energy': 0}
+        table_names = {'strain_energy': 'ONRGY1', 'unit_kinetic_energy': 'ONRGY2'}
+        for name in model.get_table_types():
+            group = name.split('.')[0]
+            if group not in nobjs:
+                continue
+            for key, obj in model.get_result(name).items():
+                assert obj.is_sort1, f'{name} {key}'
+                assert obj.table_name == table_names[group], f'{name} {key} {obj.table_name}'
+                nobjs[group] += 1
+                np.testing.assert_allclose(obj.eigns, lama.eigenvalues, rtol=1e-6,
+                                           err_msg=f'{name} {key}')
+                np.testing.assert_allclose(obj.mode_cycles, lama.cycles, rtol=1e-6,
+                                           err_msg=f'{name} {key}')
+        assert nobjs['strain_energy'] > 10, nobjs
+        assert nobjs['unit_kinetic_energy'] > 10, nobjs
+
+        ncompare = 0
+        unit_ke = model.op2_results.unit_kinetic_energy
+        ke = model.op2_results.kinetic_energy
+        for name in unit_ke.get_table_types(include_class=False):
+            unit_dict = getattr(unit_ke, name)
+            if not unit_dict:
+                continue
+            ke_dict = getattr(ke, name)
+            assert len(unit_dict) == 1 and len(ke_dict) == 1, name
+            unit_obj = list(unit_dict.values())[0]
+            ke_obj = list(ke_dict.values())[0]
+            np.testing.assert_array_equal(unit_obj.element, ke_obj.element, err_msg=name)
+            energy = unit_obj.data[:, :, 0] * omega2[:, np.newaxis]
+            np.testing.assert_allclose(energy, ke_obj.data[:, :, 0], rtol=1e-5,
+                                       err_msg=name)
+            np.testing.assert_allclose(unit_obj.data[:, :, 1], ke_obj.data[:, :, 1],
+                                       rtol=1e-6, err_msg=name)
+            ncompare += 1
+        assert ncompare > 10, ncompare
+
+    def test_energy_dataframe_padding(self):
+        """
+        NX omits elements below the ESE threshold from a mode's record, so
+        element is (nmodes, ntotal) and each row is padded with eid=0 (by
+        design; see RealEnergyArray._element_masks).  The DataFrame must drop
+        the padding for int64 element ids too (it only did for int32), and
+        must not print 'cannot apply column_names' for modal results.
+
+        Model: modes_elements_ese_sort2.op2; CHEXA 1 is only in modes 3-5.
+        Checks: no ElementID=0 rows; rows are the total (1e8) for modes 1-2
+        and [1, 1e8] for modes 3-5; mode 3 CHEXA 1 energy = 1.098526e4
+        (rtol 1e-6, f06/raw value); nothing written to stdout.
+        """
+        try:
+            import pandas  # noqa: F401
+        except ImportError:  # pragma: no cover
+            self.skipTest('pandas is not installed')
+        from contextlib import redirect_stdout
+        op2_file = MODEL_PATH / 'elements' / 'modes_elements_ese_sort2.op2'
+        model = read_op2(op2_file, debug=None)
+        obj = model.op2_results.strain_energy.chexa_strain_energy[1]
+        assert obj.element.tolist() == [[100000000, 0]] * 2 + [[1, 100000000]] * 3, obj.element
+        for dtype in ['int32', 'int64']:
+            obj.element = obj.element.astype(dtype)
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                obj.build_dataframe()
+            assert stdout.getvalue() == '', stdout.getvalue()
+            df = obj.data_frame
+            assert (df['ElementID'] != 0).all(), dtype
+            assert df['ElementID'].tolist() == [100000000] * 2 + [1, 100000000] * 3, dtype
+            mode3 = df[(df['Mode'] == 3) & (df['ElementID'] == 1)]
+            np.testing.assert_allclose(mode3['strain_energy'].to_numpy(), [1.098526e4], rtol=1e-6)
+
 if __name__ == '__main__':  # pragma: no cover
     with np.errstate(divide='raise', over='raise', under='raise', invalid='raise'):
         unittest.main()

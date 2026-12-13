@@ -1821,6 +1821,7 @@ def _check_result_slice(result, log: SimpleLogger,
         'HingeMomentDerivatives',
         'ControlSurfacePositionHingeMoment',
         'AeroPressure', 'AeroForce',
+        'AcousticResultArray', 'ContributionArray',  # frequency x id, not node/element
     ]
     skip_words = ['eigenvalues', #'mass', 'cddata_list',
     ]

@@ -251,7 +251,7 @@ def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
         'CPLSTN3': 3, 'CPLSTN4': 4, 'CPLSTN6': 6, 'CPLSTN8': 8,
         'CPLSTS3': 3, 'CPLSTS4': 4, 'CPLSTS6': 6, 'CPLSTS8': 8,
     }
-    skip_types = {'CHBDYP', 'CAABSF'}
+    skip_types = {'CHBDYP'}
     plane_strain_types = {'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8'}
 
     # collect non-shell elements for bulk assignment
@@ -372,7 +372,14 @@ def build_offset_normals_dims(model: BDF, eid_map: dict[int, int],
                 element_dimi = -1
                 nnodesi = -1
                 print(f'element.type={element.type} doesnt have a dimension')
-        elif etype in {'CHBDYP', 'CAABSF', 'CBEND'}:
+        elif etype == 'CAABSF':
+            # point/line/tri/quad absorber -> dim 0/1/2/2
+            ieid = eid_map[eid]
+            nnodesi = len([nid for nid in element.node_ids if nid not in (None, 0)])
+            element_dim[ieid] = min(nnodesi - 1, 2)
+            nnodes_array[ieid] = nnodesi
+            continue
+        elif etype in {'CHBDYP', 'CBEND'}:
             continue
         elif isinstance(element, ShellElement):
             if etype not in etype_to_nnodes_map:
@@ -500,7 +507,7 @@ def _build_map_centroidal_result(model: BDF, nid_map: dict[int, int]) -> None:
         # 'CHEXA1': (8, 8),
         # 'CHEXA20': (20, 20),
     }
-    skip_cards = ['CAABSF', 'GENEL']
+    skip_cards = ['GENEL']
     #['CTRIA6', 'CQUAD8', 'CHEXA', 'CTETRA', 'CPENTA', 'CPYRAM', 'CQUADX', 'CTRIAX']
     etypes_mixed_nodes = set(list(nnodes_map.keys()))
 
@@ -527,7 +534,7 @@ def _build_map_centroidal_result(model: BDF, nid_map: dict[int, int]) -> None:
         elif elem_type in springs_dampers:
             node_ids = [nid_map[nid] for nid in elem.nodes
                         if nid is not None]
-        elif elem_type in {'CHBDYP', 'CHBDYG'}:
+        elif elem_type in {'CHBDYP', 'CHBDYG', 'CAABSF'}:
             node_ids = [nid_map[nid] for nid in elem.nodes
                         if nid not in [0, None]]
         elif elem_type in skip_cards:

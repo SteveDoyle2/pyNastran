@@ -95,7 +95,7 @@ from pyNastran.op2.op2 import OP2
 #from pyNastran.f06.f06_formatting import get_key0
 from pyNastran.op2.result_objects.stress_object import StressObject
 from pyNastran.op2.tools.result_transforms import (
-    ResultGeometry, create_coord, get_solid_cordm, get_shell_material_info)
+    ResultGeometry, create_coord)
 
 
 from pyNastran.gui.utils.vtk.vtk_utils import (
@@ -120,6 +120,9 @@ from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import NastranGeometryHelper, get_material_arrays, get_suport_node_ids
 from .results_helper import NastranGuiResults, fill_responses, _get_times
+from .acoustic_results import (
+    fill_nastran_acoustic, get_acoustic_times, get_acoustic_reference_pressure,
+    get_panel_element_ids)
 from .utils import (
     #build_offset_normals_dims,
     build_map_centroidal_result,
@@ -2467,7 +2470,12 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         flags : tuple[is_pshell, is_pcomp]
             do these exist
 
-        TODO: CONROD
+        Notes
+        -----
+        A CONROD has no property (pid=0), so its material comes from the
+        element.
+
+        TODO: a model with only CONRODs (no pid > 0) gets no MaterialID
         """
         settings: Settings = self.gui.settings
         nastran_settings: NastranSettings = settings.nastran_settings
@@ -2598,6 +2606,17 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 mid_eids_skip.append(i)
             else:
                 print('material for pid=%s type=%s not considered' % (pid, prop.type))
+
+        # the CONROD material is on the element
+        conrod_eids = [eid for eid, elem in model.elements.items() if elem.type == 'CONROD']
+        if conrod_eids:
+            conrod_mids = np.array([model.elements[eid].Mid() for eid in conrod_eids])
+            # eids isn't sorted, so match each CONROD to its element index
+            isort = np.argsort(eids)
+            jeids = np.searchsorted(eids, conrod_eids, sorter=isort)
+            ieids = isort[np.minimum(jeids, len(eids) - 1)]
+            is_found = eids[ieids] == conrod_eids
+            mids[ieids[is_found], 0] = conrod_mids[is_found]
 
         #print('mids =', mids)
         if len(mid_eids_skip):
@@ -3075,17 +3094,19 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         icase, form_optimization = fill_responses(cases, model, icase)
 
-        eid_to_nid_map = {eid: elem.nodes for eid, elem in self.model.elements.items()}
-        element_theta_mcid, element_pid, property_ply_theta = get_shell_material_info(self.model)
-        self.result_geometry = ResultGeometry(
-            self.model.coords, self.node_ids, self.xyz_cid0, eid_to_nid_map,
-            element_cordm=get_solid_cordm(self.model),
-            element_theta_mcid=element_theta_mcid,
-            element_pid=element_pid,
-            property_ply_theta=property_ply_theta)
+        self.result_geometry = ResultGeometry.from_bdf(
+            self.model, node_id=self.node_ids, xyz_cid0=self.xyz_cid0)
 
+        other_settings = self.gui.settings.other_settings
+        reference_pressure, is_rms_db = get_acoustic_reference_pressure(
+            self.model, other_settings.acoustic_reference_pressure,
+            other_settings.units_model_in[-1], log)
+        panel_eids = get_panel_element_ids(self.model)
         for key in keys:
             unused_is_data, unused_is_static, unused_is_real, times = _get_times(model, key)
+            if times is None:
+                # SOL 111 ERP/PANCON only keys
+                times = get_acoustic_times(model, key)
             if times is None:
                 # we dynamically created the keys and created extra ones
                 continue
@@ -3109,6 +3130,12 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 disp_dict, header_dict, keys_map,
                 log, stop_on_failure=stop_on_failure)
 
+            icase = fill_nastran_acoustic(
+                cases, model, key, icase,
+                disp_dict, header_dict, keys_map, times,
+                self.node_ids, self.element_ids, panel_eids,
+                reference_pressure=reference_pressure, is_rms_db=is_rms_db)
+
             # TODO: why is this disp_dict and does it matter?
             icase = self._fill_grid_point_forces(
                 cases, model, key, icase,
@@ -3119,14 +3146,12 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             icase = self._fill_op2_centroidal_stress(
                 cases, model, times, key, icase,
                 stress_dict, header_dict, keys_map,
-                eid_to_nid_map,
                 log, stop_on_failure=stop_on_failure)
 
             # strain
             icase = self._fill_op2_centroidal_strain(
                 cases, model, times, key, icase,
                 strain_dict, header_dict, keys_map,
-                eid_to_nid_map,
                 log, stop_on_failure=stop_on_failure)
 
             # force
@@ -3489,7 +3514,11 @@ def _build_sort1_table(key_itimes: list[tuple[NastranKey, int]],
             form_outi.append(('Force', None, force_formi))
             is_results = True
         if strain_energy_formi:
-            form_outi.append(('Strain Energy', None, strain_energy_formi))
+            # the kinetic energies are sub-folders (icase=None)
+            is_kinetic = any(icase is None for unused_name, icase, unused_children
+                             in strain_energy_formi)
+            energy_folder = 'Energy' if is_kinetic else 'Strain Energy'
+            form_outi.append((energy_folder, None, strain_energy_formi))
             is_results = True
         if gpstress_formi:
             form_outi.append(('Grid Point Stresses', None, gpstress_formi))

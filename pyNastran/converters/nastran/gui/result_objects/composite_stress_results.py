@@ -3,7 +3,7 @@ import numpy as np
 from typing import Optional, Any, TYPE_CHECKING
 
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
-from pyNastran.femutils.utils import pivot_table, unique2d
+from pyNastran.femutils.utils import pivot_table, unique2d, get_rows, ElementRowMap
 from pyNastran.bdf.utils import write_patran_syntax_dict
 
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
@@ -36,7 +36,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                  colormap: str='',
                  set_max_min: bool=False,
                  uname: str='CompositeStressResults2',
-                 geometry: Optional[ResultGeometry]=None):
+                 geometry: Optional[ResultGeometry]=None,
+                 element_rows: Optional[ElementRowMap]=None):
         """
         Defines a Displacement/Eigenvector result
 
@@ -72,6 +73,10 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         geometry : ResultGeometry; default=None
             the coords/THETA/MCID/ply angles for the 'Transform' pulldown;
             None -> 'Material' only ('Material' is the ply frame)
+        element_rows : ElementRowMap; default=None
+            maps element ids to rows when element_id isn't sorted
+            (e.g., the GUI cells are grouped by element type);
+            None -> element_id is sorted
         """
         self.geometry = geometry
         title = ''
@@ -96,7 +101,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         self.data = CompositeStressStrainData([case], element_id)
         # transform name -> data in that frame; filled as needed
         self.transformed_data: dict[str, CompositeStressStrainData] = {MATERIAL: self.data}
-        self.ielement = np.searchsorted(element_id, self.data.element_id)
+        self.ielement = get_rows(element_id, self.data.element_id, element_rows)
 
         # slice off the methods (from the boolean) and then pull the 0th one
         self.min_max_method = self.has_derivation_transform(i, name)[1]['derivation'][0]

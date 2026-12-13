@@ -7,7 +7,11 @@ acoustic = {
     'CHACAB', 'PACABS',
     'CACINF3', 'CACINF4', 'PACINF',
     'CSLOT3', 'CSLOT4', 'AXSLOT', 'GRIDS',
-    'CAABSF', 'PAABSF',
+    'CAABSF', 'PAABSF', 'PAABSF1',
+
+    # NX
+    'MAT10C', 'MATF10C', 'PANEL', 'ALOAD', 'ACPRESS', 'ACPNVEL',
+    'ACPOLE1', 'ACPOLE2', 'ACMODPE', 'IPLANE',
 }
 
 aero_geom = {

@@ -9,7 +9,7 @@ from io import StringIO
 from pathlib import Path
 
 import numpy as np
-from cpylog import get_logger, SimpleLogger
+from cpylog import capture_log, get_logger, SimpleLogger
 
 try:
     import pandas  # pylint: disable=unused-import
@@ -404,6 +404,41 @@ class TestOP2Unit(Tester):
             title='', subtitle='', label='',
             superelement_adaptivity_index='')
         str(weight)
+
+    def test_op2_coupled_acoustic_modes(self):
+        """structural eigenvectors of a vibro-acoustic SOL 103 (PARAM,POST,-1)
+
+        models/nx/acoustic/acoustic_capsule_modes: NX 2412 SOL 103 of the
+        coarse air-filled capsule (CTETRA PFLUID/MAT10 + CTRIA3 shell on
+        separate grids), METHOD(STRUCTURE) (8 modes) + METHOD(FLUID) (6 modes)
+        in one subcase. NX writes LAMAS, LAMAF and OUGV1 (structural grids
+        only; no fluid eigenvectors). POST -2 writes BOPHIGS instead, which
+        used to be read as a matrix and crash ("unexpected tout for
+        b'BOPHIGS'"); there is no POST -2 deck in models/nx/acoustic.
+
+        Tested: OUGV1 -> eigenvectors (one per LAMAS mode, at the structural
+        grids only; exact ids), no warning logged, 8 structural / 6 fluid
+        modes, the first fluid mode is the constant-pressure mode (< 1 Hz)
+        and the fluid frequencies increase.
+        """
+        dirname = MODEL_PATH / 'nx' / 'acoustic'
+        log, messages = capture_log(level='warning')
+        model = read_bdf(dirname / 'acoustic_capsule_modes.bdf', xref=False, log=log)
+        op2 = read_op2(dirname / 'acoustic_capsule_modes.op2', log=log)
+        assert b'OUGV1' in op2.table_names, op2.table_names
+        assert not messages, messages
+
+        eigenvalues = list(op2.eigenvalues.values())[0]
+        vectors = list(op2.eigenvectors.values())[0]
+        structural_nids = sorted(nid for nid, node in model.nodes.items() if node.cd != -1)
+        assert vectors.data.shape == (len(eigenvalues.cycles), len(structural_nids), 6)
+        assert vectors.node_gridtype[:, 0].tolist() == structural_nids
+
+        assert len(eigenvalues.cycles) == 8, eigenvalues.cycles
+        fluid = np.asarray(list(op2.eigenvalues_fluid.values())[0].cycles)
+        assert len(fluid) == 6, fluid
+        assert abs(fluid[0]) < 1.0, fluid[0]  # constant-pressure mode
+        assert np.all(np.diff(fluid) >= 0.0), fluid
 
     def test_cd_displacement(self):
         log = get_logger(level=LOG_LEVEL)

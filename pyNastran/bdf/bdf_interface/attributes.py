@@ -104,6 +104,7 @@ if TYPE_CHECKING:  # pragma: no cover
         NSMs, NSMADD,
 
         PMIC, ACPLNW, AMLREG, ACMODL, MICPNT,  # MATPOR,
+        MATF10C, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, ACMODPE, IPLANE,
         SUPORT, SUPORT1,
         BOLT, BOLTFOR, BOLTSEQ, BOLTFRC, BOLTLD,
         PELAST, PDAMPT, PBUSHT, TIC,
@@ -140,6 +141,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     # 'axic': ['AXIC'],  # removed
     # 'axif': ['AXIF'],  # removed
     'acmodl': ['ACMODL'],
+    'acmodpe': ['ACMODPE'],
     'grdset': ['GRDSET'],
     #'gridb': ['GRIDB'],  # removed
     'seqgp': ['SEQGP'],
@@ -190,7 +192,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     #'properties_acoustic' : ['PACABS'],
     'properties': [
         #  acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
         # 0d
         'PELAS', 'PGAP', 'PFAST', 'PWELD',
@@ -217,7 +219,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'materials': ['MAT1', 'MAT2', 'MAT3', 'MAT8', 'MAT9', 'MAT10', 'MAT11',
                   'MAT3D', 'MATG',
                   # acoustic
-                  'MATPOR'],
+                  'MATPOR', 'MAT10C'],
     'hyperelastic_materials': ['MATHE', 'MATHP'],
     'creep_materials': ['CREEP'],
     'MATT1': ['MATT1'],
@@ -409,6 +411,11 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'acplnw': ['ACPLNW'],
     'amlreg': ['AMLREG'],
     'micpnt': ['MICPNT'],
+    'matf10c': ['MATF10C'],
+    'panels': ['PANEL'],
+    'aloads': ['ALOAD'],
+    'acoustic_loads': ['ACPRESS', 'ACPNVEL', 'ACPOLE1', 'ACPOLE2'],
+    'iplanes': ['IPLANE'],
 
     # parametric
     'pset': ['PSET'],
@@ -1058,6 +1065,16 @@ class BDFAttributes:
         self.acplnw: dict[int, ACPLNW] = {}
         self.amlreg: dict[int, AMLREG] = {}
         self.micpnt: dict[int, MICPNT] = {}
+        #: stores MATF10C (same id as its MAT10C)
+        self.matf10c: dict[int, MATF10C] = {}
+        #: stores PANEL by its first name
+        self.panels: dict[str, PANEL] = {}
+        #: stores ALOAD (ALOAD=SID)
+        self.aloads: dict[int, ALOAD] = {}
+        #: stores ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2 (referenced by ALOAD)
+        self.acoustic_loads: dict[int, list[ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2]] = {}
+        #: stores IPLANE (referenced by AMLREG)
+        self.iplanes: dict[int, IPLANE] = {}
 
         # --------------------------- aero defaults --------------------------
         # aero cards
@@ -1105,6 +1122,7 @@ class BDFAttributes:
 
         # acoustic
         self.acmodl: Optional[ACMODL] = None
+        self.acmodpe: Optional[ACMODPE] = None
 
         # ------ SOL 144 ------
         #: stores AEROS

@@ -131,13 +131,12 @@ SORT2_TABLE_NAME_MAP = {
     'OEFRMS2': 'OEFRMS1',
     'OEFNO2': 'OEFNO1',
 
-    # ONR / OEE
-    'ONRGY2': 'ONRGY1',
 }
 
 SORT1_TABLES = list(SORT2_TABLE_NAME_MAP.values())
 SORT1_TABLES.extend([
     'BOUGV1',
+    'ONRGY2',  # PARAM,OUMU element kinetic energy; not SORT2 strain energy
     'OUG1F',
     'BOUGF1',
     'OUG1',

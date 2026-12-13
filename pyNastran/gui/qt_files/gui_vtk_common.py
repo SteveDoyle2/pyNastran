@@ -29,6 +29,8 @@ from pyNastran.gui.utils.vtk.vtk_vector import build_glyph
 from pyNastran.gui.utils.vtk.vtk_edges import create_edges_from_grid
 from pyNastran.gui.utils.vtk.vtk_utils import map_element_centroid_to_node_fringe_result
 from pyNastran.gui.menus.menus import Group
+from pyNastran.gui.menus.groups_modify.group_actors import (
+    get_visible_group_element_ids, update_group_actors)
 
 
 #class Interactor(vtkGenericRenderWindowInteractor):
@@ -558,6 +560,11 @@ class GuiVTKCommon(GuiQtCommon):
         if update_groups and name not in self.groups:
             self.groups[name] = group
         eids = group.element_ids
+        # the groups drawn as their own actor (is_visible=True) are hidden
+        # in the main actor, so they aren't covered by it
+        visible_eids = get_visible_group_element_ids(self.groups)
+        if len(visible_eids):
+            eids = np.setdiff1d(eids, visible_eids)
         # without groups (e.g., headless), the element mask is built on the
         # first group that hides something; 'main' doesn't need it
         is_all = (len(eids) == len(self.element_ids) and
@@ -566,6 +573,15 @@ class GuiVTKCommon(GuiQtCommon):
             self.show_eids(eids)
         assert isinstance(name, str), name
         self.group_active = name
+
+    def update_group_actors(self, render: bool=True) -> None:
+        """
+        Rebuilds the actors of the groups with is_visible=True and re-posts
+        the active group, so the main actor hides those elements
+        """
+        if self.group_active in self.groups:
+            self.post_group_by_name(self.group_active)
+        update_group_actors(self, render=render)
 
     def create_group_with_name(self, name: str,
                                eids: np.ndarray,
