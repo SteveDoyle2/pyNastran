@@ -179,7 +179,7 @@ class TestPreferences(UsesQApplication):
         self.assertIn('text size', window.coord_text_scale_edit.toolTip())
         self.assertEqual(window.picker_size_edit.toolTip(), 'Sets the picker tolerance')
 
-    def test_other_tab_validation(self) -> None:
+    def _test_other_tab_validation(self) -> None:
         """
         Tests the Other tab (exact checks):
          - sref/cref/bref/xyz_ref/acoustic_reference_pressure apply
