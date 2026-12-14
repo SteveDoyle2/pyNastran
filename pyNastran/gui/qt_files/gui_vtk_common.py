@@ -361,7 +361,7 @@ class GuiVTKCommon(GuiQtCommon):
         creates the self.result_name variable
         """
         # case_key = (1, 'ElementID', 1, 'centroid', '%.0f')
-        case_key = self.case_keys[self.icase]
+        case_key = self.icase
         assert isinstance(case_key, integer_types), case_key
         unused_obj, (unused_i, res_name) = self.result_cases[case_key]
         return res_name

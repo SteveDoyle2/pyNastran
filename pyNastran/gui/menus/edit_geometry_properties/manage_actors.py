@@ -6,6 +6,7 @@ http://www.saltycrane.com/blog/2007/12/pyqt-43-qtableview-qabstracttablemodel/
 http://stackoverflow.com/questions/12152060/how-does-the-keypressevent-method-work-in-this-program
 """
 from __future__ import annotations
+import os
 from typing import Any, TYPE_CHECKING
 from pyNastran.gui.limits import MAX_POINT_SIZE, MAX_LINE_WIDTH
 #from pyNastran.gui.qt_version import qt_version #qt_int
@@ -16,7 +17,7 @@ from qtpy import QtCore, QtGui
 from qtpy.QtWidgets import (
     QLabel, QLineEdit, QPushButton, QTableView, QApplication,
     QDoubleSpinBox, QSlider, QSpinBox, QCheckBox, QHBoxLayout, QGridLayout, QVBoxLayout,
-    QButtonGroup, QColorDialog, QAbstractItemView,
+    QButtonGroup, QColorDialog, QAbstractItemView, QComboBox, QWidget,
 )
 
 #from pyNastran.gui.menus.menu_utils import eval_float_from_string
@@ -28,6 +29,14 @@ from pyNastran.gui.menus.edit_geometry_properties.group_tree import GroupTreeVie
 from pyNastran.gui.menus.edit_geometry_properties.group_names import NON_ACTOR_KEYS
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import EditGeometryPropertiesObject
+
+#: the Scale choices for a point actor with a ``point_value`` (e.g., 'conm2');
+#: 'points' -> fixed-size points.  The box is editable, so 'power:0.25' or
+#: 'expr:sqrt(abs(v))' can be typed (see point_scaling.SCALE_NAMES; that module
+#: isn't imported here to keep this dialog free of vtk)
+POINT_SCALE_OFF = 'points'
+POINT_SCALE_CHOICES = (POINT_SCALE_OFF, 'linear', 'sqrt', 'cbrt', 'square',
+                       'log', 'rank', 'constant', 'range')
 
 
 class SingleChoiceQTableView(QTableView):
@@ -207,6 +216,8 @@ class EditGeometryProperties(PyDialog):
         |  Line_Width     2       |
         |  Point_Size     2       |
         |  Bar_Scale      2       |
+        |  Scale          linear  |  (point actors with a point_value)
+        |  Value          mass    |
         |  Opacity        0.5     |
         |  Show/Hide              |
         |                         |
@@ -311,6 +322,14 @@ class EditGeometryProperties(PyDialog):
                                           #"border:1px solid rgb(255, 170, 255); "
                                           "}")
 
+        # a merged row (e.g., 'CBAR_y' + 'CBAR_z') keeps a color per actor,
+        # so it gets one color button per actor instead of color_edit
+        self.merged_colors = QWidget(self)
+        self.merged_colors_layout = QHBoxLayout(self.merged_colors)
+        self.merged_colors_layout.setContentsMargins(0, 0, 0, 0)
+        self.merged_color_edits = {}
+        self.merged_colors.setVisible(False)
+
         self.representation_label = QLabel('Representation:')
         self.checkbox_toggle = QCheckBox('Toggle')
         self.checkbox_wire = QCheckBox('Wireframe')
@@ -390,9 +409,10 @@ class EditGeometryProperties(PyDialog):
         self.bar_scale_edit = QDoubleSpinBox(self)
         #self.bar_scale_edit.setRange(0.01, 1.0)  # was 0.1
         #self.bar_scale_edit.setRange(0.05, 5.0)
-        self.bar_scale_edit.setDecimals(1)
-        #self.bar_scale_edit.setSingleStep(bar_scale / 10.)
-        self.bar_scale_edit.setSingleStep(0.1)
+        # 2 decimals: 1 rounded the Nastran default (0.15) to 0.2 on selection
+        self.bar_scale_edit.setDecimals(2)
+        self.bar_scale_edit.setRange(0.01, 100.)
+        self.bar_scale_edit.setSingleStep(0.05)
         self.bar_scale_edit.setValue(bar_scale)
 
         #if self.use_slider:
@@ -409,6 +429,20 @@ class EditGeometryProperties(PyDialog):
             self.bar_scale_edit.setVisible(False)
             #self.bar_scale_slider_edit.setVisible(False)
             #self.bar_scale_slider_edit.setEnabled(False)
+
+        # point actors (e.g., 'conm2') drawn as spheres sized by a value
+        self.point_scale = QLabel('Scale:')
+        self.point_scale_edit = QComboBox(self)
+        self.point_scale_edit.setEditable(True)
+        self.point_scale_edit.setInsertPolicy(QComboBox.NoInsert)
+        self.point_scale_edit.addItems(POINT_SCALE_CHOICES)
+        self.point_scale_edit.setToolTip(
+            "how the points are sized by the value; 'points' -> fixed-size points\n"
+            "also: 'power:P' (e.g., power:0.25), 'expr:EXPR' (e.g., expr:sqrt(abs(v)))")
+        self.point_value = QLabel('Value:')
+        self.point_value_edit = QLineEdit('')
+        self.point_value_edit.setReadOnly(True)
+        self._seed_point_scale(actor_obj)
 
         # show/hide
         self.checkbox_show = QCheckBox("Show")
@@ -477,6 +511,7 @@ class EditGeometryProperties(PyDialog):
         self.point_size_edit.setVisible(False)
         self.bar_scale.setVisible(False)
         self.bar_scale_edit.setVisible(False)
+        self._set_point_scale_visible(False)
         self.opacity.setVisible(False)
         self.opacity_edit.setVisible(False)
         self.opacity_slider_edit.setVisible(False)
@@ -548,8 +583,54 @@ class EditGeometryProperties(PyDialog):
             self.name_edit.setText(f'{len(names)} actors: ' + ', '.join(names[:3]) +
                                    ('...' if len(names) > 3 else ''))
         self.update_active_name(name, set_text=not self.is_group_mode)
+        self._update_point_size_widgets(names)
         self._show_mixed_state(names)
         self._seed_show_checkbox(names)
+        self._update_merged_colors(names)
+
+    def _update_merged_colors(self, names: list[str]) -> None:
+        """
+        A merged row (one ``merge_name``) shows a color button per actor, so
+        selecting the row doesn't flatten distinct colors (e.g., bar y=green,
+        z=blue).  Line width, opacity, bar scale, ... apply to every actor.
+        """
+        layout = self.merged_colors_layout
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.merged_color_edits = {}
+
+        if not _is_merged_row(names, self.out_data):
+            if not self.merged_colors.isHidden():
+                # undo only what a previous merged row hid
+                self.color_edit.setVisible(True)
+            self.merged_colors.setVisible(False)
+            return
+
+        prefix = os.path.commonprefix(names)
+        for name in names:
+            label = name[len(prefix):].lstrip('_') or name
+            button = QPushButton(label)
+            button.setToolTip(name)
+            _set_button_color(button, self.out_data[name].color)
+            button.clicked.connect(
+                lambda checked=False, namei=name: self.on_merged_color(namei))
+            layout.addWidget(button)
+            self.merged_color_edits[name] = button
+        self.color_edit.setVisible(False)
+        self.merged_colors.setVisible(True)
+        _set_mixed(self.color, False)
+
+    def on_merged_color(self, name: str) -> None:
+        """called when one actor's color button in a merged row is clicked"""
+        obj = self.out_data[name]
+        col = QColorDialog.getColor(QtGui.QColor(*obj.color), self,
+                                    f'Choose a {name} color')
+        if col.isValid():
+            obj.color = col.getRgbF()[:3]
+            _set_button_color(self.merged_color_edits[name], obj.color)
+        self.on_apply(force=self.force)
 
     def _seed_show_checkbox(self, names: list[str]) -> None:
         """
@@ -580,17 +661,22 @@ class EditGeometryProperties(PyDialog):
         """
         if len(names) < 2:
             for label in (self.color, self.opacity, self.line_width,
-                          self.point_size, self.bar_scale):
+                          self.point_size, self.bar_scale, self.point_scale):
                 _set_mixed(label, False)
             return
 
         objs = [self.out_data[name] for name in names]
-        for label, attr in ((self.color, 'color'),
-                            (self.opacity, 'opacity'),
-                            (self.line_width, 'line_width'),
-                            (self.point_size, 'point_size'),
-                            (self.bar_scale, 'bar_scale')):
-            values = {getattr(obj, attr, None) for obj in objs}
+        # a merged row keeps its per-actor colors (see _update_merged_colors)
+        color_objs = objs[:1] if _is_merged_row(names, self.out_data) else objs
+        # a merged row's boxes have an unused point_size; only the points count
+        point_objs = [obj for obj in objs if _is_point_actor(obj)] or objs
+        for label, attr, objsi in ((self.color, 'color', color_objs),
+                                   (self.opacity, 'opacity', objs),
+                                   (self.line_width, 'line_width', objs),
+                                   (self.point_size, 'point_size', point_objs),
+                                   (self.bar_scale, 'bar_scale', objs),
+                                   (self.point_scale, 'point_scale', objs)):
+            values = {getattr(obj, attr, None) for obj in objsi}
             _set_mixed(label, len(values) > 1)
 
     def update_active_name(self, name: str, set_text: bool=True) -> None:
@@ -625,6 +711,7 @@ class EditGeometryProperties(PyDialog):
             self.allow_update = True
         else:  # pragma: no cover
             raise NotImplementedError(obj)
+        self._seed_point_scale(obj)
 
         #allowed_representations = [
             #'main', 'surface', 'coord', 'toggle', 'wire', 'point', 'bar']
@@ -725,6 +812,7 @@ class EditGeometryProperties(PyDialog):
 
             #if self.representation in ['wire', 'surface']:
 
+        self._update_point_size_widgets([name])
         self._is_seeding = True
         self.opacity_edit.setValue(opacity)
         #if self.use_slider:
@@ -749,6 +837,8 @@ class EditGeometryProperties(PyDialog):
 
         grid.addWidget(self.color, irow, 0)
         grid.addWidget(self.color_edit, irow, 1)
+        # same cell; only one of color_edit / merged_colors is shown
+        grid.addWidget(self.merged_colors, irow, 1)
         irow += 1
 
         grid.addWidget(self.opacity, irow, 0)
@@ -781,6 +871,13 @@ class EditGeometryProperties(PyDialog):
             grid.addWidget(self.bar_scale_slider_edit, irow, 1)
         else:
             grid.addWidget(self.bar_scale_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.point_scale, irow, 0)
+        grid.addWidget(self.point_scale_edit, irow, 1)
+        irow += 1
+        grid.addWidget(self.point_value, irow, 0)
+        grid.addWidget(self.point_value_edit, irow, 1)
         irow += 1
 
         wire_surf_checkboxes = QButtonGroup(self)
@@ -835,6 +932,8 @@ class EditGeometryProperties(PyDialog):
         self.line_width_edit.valueChanged.connect(self.on_line_width)
         self.point_size_edit.valueChanged.connect(self.on_point_size)
         self.bar_scale_edit.valueChanged.connect(self.on_bar_scale)
+        # picked from the list or typed + Enter (not on every keystroke)
+        self.point_scale_edit.activated.connect(self.on_point_scale)
 
         if self.use_slider:
             self.opacity_slider_edit.valueChanged.connect(self.on_opacity_slider)
@@ -864,10 +963,14 @@ class EditGeometryProperties(PyDialog):
     def closeEvent(self, event) -> None:
         self.on_cancel()
 
+    def _active_names(self) -> list[str]:
+        """the selected actor names"""
+        names = getattr(self, 'active_names', None) or [self.active_key]
+        return [name for name in names if name in self.out_data]
+
     def _targets(self):
         """the actor objects the current edit applies to"""
-        names = getattr(self, 'active_names', None) or [self.active_key]
-        return [self.out_data[name] for name in names if name in self.out_data]
+        return [self.out_data[name] for name in self._active_names()]
 
     def _set_on_targets(self, attr: str, value) -> None:
         """
@@ -943,7 +1046,13 @@ class EditGeometryProperties(PyDialog):
             return
         self.is_point_size_edit_active = True
         point_size = self.point_size_edit.value()
-        self._set_on_targets('point_size', point_size)
+        # a merged row (spline boxes + points): only the points have a size
+        point_objs = [obj for obj in self._targets() if _is_point_actor(obj)]
+        if point_objs:
+            for obj in point_objs:
+                obj.point_size = point_size
+        else:
+            self._set_on_targets('point_size', point_size)
         _set_mixed(self.point_size, False)
         if not self.is_point_size_edit_slider_active:
             if self.use_slider:
@@ -979,6 +1088,78 @@ class EditGeometryProperties(PyDialog):
             self.is_bar_scale_edit_active = False
         self.on_apply(force=self.force)
         self.is_bar_scale_edit_active = False
+
+    def _seed_point_scale(self, obj: AltGeometry | CoordProperties) -> None:
+        """shows Scale/Value only for point actors with a ``point_value``"""
+        point_value = getattr(obj, 'point_value', '')
+        self._set_point_scale_visible(bool(point_value))
+        if not point_value:
+            return
+        scale = obj.point_scale or POINT_SCALE_OFF
+        self._is_seeding = True
+        self.point_scale_edit.setCurrentText(scale)
+        self.point_value_edit.setText(point_value)
+        self._is_seeding = False
+
+    def _update_point_size_widgets(self, names: list[str]) -> None:
+        """
+        Point Size is shown if any selected actor is a point actor, including
+        a point actor drawn as scaled spheres (its representation is then
+        'surface', but the point size sets the sphere size; see
+        set_point_scaling).
+
+        Notes
+        -----
+        A merged row (a spline's boxes + structure points) is seeded from its
+        first actor, the boxes ('toggle'), which would hide Point Size, so the
+        value is seeded from the first point actor instead.
+        """
+        objs = [self.out_data[name] for name in names
+                if name != 'main' and isinstance(self.out_data[name], AltGeometry)]
+        if not objs:
+            return
+        point_objs = [obj for obj in objs if _is_point_actor(obj)]
+        show_points = bool(point_objs)
+        if show_points and len(objs) > 1:
+            # like the other widgets: the first shown point actor wins
+            visible = [obj for obj in point_objs if obj.is_visible]
+            point_size = (visible or point_objs)[0].point_size
+            self._is_seeding = True
+            self.point_size_edit.setValue(point_size)
+            if self.use_slider:
+                self.point_size_slider_edit.setValue(point_size)
+            self._is_seeding = False
+        widgets = [self.point_size, self.point_size_edit]
+        if self.use_slider:
+            widgets.append(self.point_size_slider_edit)
+        for widget in widgets:
+            widget.setEnabled(show_points)
+            widget.setVisible(show_points)
+
+    def _set_point_scale_visible(self, is_visible: bool) -> None:
+        for widget in (self.point_scale, self.point_scale_edit,
+                       self.point_value, self.point_value_edit):
+            widget.setVisible(is_visible)
+
+    def on_point_scale(self) -> None:
+        """
+        Draws the point actor(s) as spheres sized by the value, or as points.
+
+        The scale is checked when it's applied (on_update_geometry_properties);
+        a bad one is logged and the actor keeps its previous scale.
+        """
+        if self._is_seeding:
+            return
+        scale = self.point_scale_edit.currentText().strip()
+        if scale in ('', POINT_SCALE_OFF, 'none', 'None'):
+            scale = ''
+        for obj in self._targets():
+            if getattr(obj, 'point_value', ''):
+                obj.point_scale = scale
+        _set_mixed(self.point_scale, False)
+        self.on_apply(force=self.force)
+        # after the apply, which flips the representation (point <-> surface)
+        self._update_point_size_widgets(self._active_names())
 
     def on_bar_scale_slider(self):
         """
@@ -1079,6 +1260,26 @@ def _first_visible_name(names: list[str], out_data: dict[str, Any]) -> str:
         if getattr(out_data[name], 'is_visible', False):
             return name
     return names[0]
+
+
+def _is_merged_row(names: list[str], out_data: dict[str, Any]) -> bool:
+    """True if ``names`` is exactly one merged row (2+ actors, one merge_name)"""
+    merge_names = {getattr(out_data[name], 'merge_name', '') for name in names}
+    return len(names) > 1 and len(merge_names) == 1 and '' not in merge_names
+
+
+def _set_button_color(button: QPushButton, color: tuple[int, int, int]) -> None:
+    """paints a color button; ``color`` is the 0-255 AltGeometry.color"""
+    button.setStyleSheet(
+        'QPushButton {background-color: rgb(%s, %s, %s);}' % tuple(color))
+
+
+def _is_point_actor(obj: Any) -> bool:
+    """True for an actor drawn as points (or as spheres scaled by a value)"""
+    if not isinstance(obj, AltGeometry):
+        return False
+    return (obj.representation in ('point', 'wire+point') or
+            bool(obj.point_value and obj.point_scale))
 
 
 def _set_mixed(label: QLabel, is_mixed: bool) -> None:

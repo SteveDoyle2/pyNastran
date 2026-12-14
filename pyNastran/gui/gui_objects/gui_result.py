@@ -489,7 +489,7 @@ class GuiResult(GuiResultCommon):
                  scalar: npt.NDArray[np.int_] | npt.NDArray[np.float64],
                  mask_value: Optional[int]=None, nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None, ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  data_map: Any=None,
                  data_format: Optional[str]=None,
                  scale_type: str='',
@@ -657,7 +657,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __rsub__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -668,7 +668,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __sub__(self, new):
         return self.__add__(-new)
@@ -688,7 +688,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __mod__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -702,7 +702,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __abs__(self):
         subcase_id, header, title, location = self._validate(self)
@@ -710,7 +710,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __rtruediv__(self, new):
         subcase_id, header, title, location = self._validate(new)
@@ -722,7 +722,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     def __truediv__(self, new):
         return self.__mul__(1. / new)
@@ -738,7 +738,7 @@ class GuiResult(GuiResultCommon):
         return GuiResult(subcase_id, header, title, location, scalar,
                          mask_value=self.max_value,
                          nlabels=None, labelsize=None, ncolors=None,
-                         colormap='jet', data_map=None, data_format=None, uname='GuiResult')
+                         colormap='', data_map=None, data_format=None, uname='GuiResult')
 
     #def __div__(self, new):
         #return self.__mul__(1. / new)
@@ -917,7 +917,7 @@ class GuiResultIDs(GuiResult):
                  ids: Any, scalar: Any,
                  mask_value: Optional[int]=None, nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None, ncolors: Optional[int]=None,
-                 colormap: str='jet', data_map: Any=None,
+                 colormap: str='', data_map: Any=None,
                  data_format: Optional[str]=None, uname: str='GuiResult'):
         """a GuiResult with node/element ids"""
         self.ids = ids

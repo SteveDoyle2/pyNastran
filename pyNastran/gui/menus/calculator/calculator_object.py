@@ -450,7 +450,7 @@ class CalculatorObject(BaseGui):
 
         subcase_id = 0
         res = GuiResult(subcase_id, name, name, location, scalar,
-                        data_format=data_format, colormap=self.settings.colormap,
+                        data_format=data_format, colormap='',
                         uname='Calculator')
         icases = self._add_to_folder(name, res)
         icase = icases[0]

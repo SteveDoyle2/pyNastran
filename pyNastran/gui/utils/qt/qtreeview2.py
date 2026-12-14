@@ -114,13 +114,12 @@ class QTreeView2(QTreeView):
 
         cases_to_delete = list(set(cases_to_delete) - self.cases_deleted)
         cases_to_delete.sort()
-        if len(cases_to_delete) == 0: # can this happen?
+        if len(cases_to_delete) == 0:
             # this happens when you cleared out a data block by
-            # deleting to entries, but not the parent
+            # delete entries, but not the parent
             #
             # we'll just hide the row now
             msg = ''
-            return
         elif len(cases_to_delete) == 1:
             msg = 'Are you sure you want to delete 1 result case load_case=%s' % cases_to_delete[0]
         else:
@@ -199,6 +198,9 @@ class QTreeView2(QTreeView):
     def on_delete(self):
         """interface for deleting rows"""
         rows = self.find_list_index()
+        if len(rows) == 0:
+            # Delete key with nothing selected
+            return
         self.remove_rows(rows)
         #self.model().removeRow(row)
         #self.parent().on_delete(index.row())

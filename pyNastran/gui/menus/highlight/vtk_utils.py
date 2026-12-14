@@ -150,10 +150,10 @@ def get_label_priority(gui: MainWindow, ids: np.ndarray,
     centroidal result (and vice versa) aren't prioritized.
     """
     icase = getattr(gui, 'icase_fringe', None)
-    # case_keys is a list; icase_fringe indexes it
-    if icase is None or not 0 <= icase < len(gui.case_keys):
+    # icase_fringe is the result_cases key (delete_cases leaves holes)
+    if icase is None or icase not in gui.result_cases:
         return None
-    case_key = gui.case_keys[icase]
+    case_key = icase
     obj, (itime, res_name) = gui.result_cases[case_key]
     if obj.get_location(itime, res_name) != location:
         return None

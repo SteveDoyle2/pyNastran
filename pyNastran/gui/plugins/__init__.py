@@ -12,6 +12,8 @@ plugin_name_to_path = [
     # Nastran tools (Module.formats = ('nastran',) / ('nastran', 'nastran3'))
     ('run_nastran', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_nastran', 'run_nastran_object.py'),
      'RunNastranPlugin'),
+    ('run_test_bdf', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_test_bdf', 'run_test_bdf.py'),
+     'RunTestBdfPlugin'),
     ('load_combination', os.path.join(PLUGIN_DIR, '..', 'menus', 'load_combination', 'load_combination_plugin.py'),
      'LoadCombinationPlugin'),
     ('modal_tables', os.path.join(PLUGIN_DIR, '..', 'menus', 'modal_tables', 'modal_tables.py'),

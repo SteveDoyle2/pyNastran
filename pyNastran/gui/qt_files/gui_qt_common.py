@@ -878,9 +878,8 @@ class GuiQtCommon(GuiAttributes):
             vector: return the vector
             either: return vector if it's not None; otherwise return the fringe
         """
-        key = self.case_keys[icase]
-        assert isinstance(key, integer_types), key
-        (obj, (i, name)) = self.result_cases[key]
+        assert isinstance(icase, integer_types), icase
+        (obj, (i, name)) = self.result_cases[icase]
         #subcase_id = obj.subcase_id
         #method = obj.get_methods(i, name)[0]
         fringe, vector = obj.get_fringe_vector_result(i, name)  ## TODO: buggy?
@@ -905,16 +904,40 @@ class GuiQtCommon(GuiAttributes):
         ask : bool; default=True
             TODO: does nothing...
 
+        Notes
+        -----
+        The case ids are not renumbered (case_keys gets holes), so icase is
+        always the result_cases key, never a position in case_keys.
+        If a shown case (fringe/disp/vector) is deleted, the results are
+        cleared and the sidebar moves to the next remaining case.
+
         """
-        for icase in icases_to_delete:
-            if icase not in self.case_keys:
-                continue
-            self.case_keys.remove(icase)
+        icases_deleted = [icase for icase in icases_to_delete
+                          if icase in self.result_cases]
+        active_cases = {self.icase, self.icase_fringe,
+                        self.icase_disp, self.icase_vector}
+        icase_old = self.icase
+        is_active_deleted = bool(active_cases.intersection(icases_deleted))
+        if is_active_deleted:
+            # clear before deleting; on_clear_results needs the active case
+            self.on_clear_results(show_msg=False)
+
+        for icase in icases_deleted:
+            if icase in self.case_keys:
+                self.case_keys.remove(icase)
             del self.result_cases[icase]
 
             # we leave this, so we can still cycle the results without renumbering the cases
             #self.ncases -= 1
-        self.res_widget.set_case_keys(self.case_keys)
+
+        res_widget: ResultsSidebar = self.res_widget
+        if is_active_deleted and icase_old >= 0:
+            # The spinner isn't synced on every path (e.g., cycle_results_explicit),
+            # so point it at the deleted case; set_case_keys then moves to the
+            # next remaining case.
+            res_widget.icase = icase_old
+            res_widget.update_icase(icase_old)
+        res_widget.set_case_keys(self.case_keys)
         self.log_command(f'self.delete_cases(icases_to_delete={icases_to_delete}, ask={ask})')
 
     def _get_sidebar_data(self, unused_name: str) -> list[Any]:
@@ -1007,12 +1030,13 @@ class GuiQtCommon(GuiAttributes):
                 # cycle=False skips that check
                 return None
 
-        try:
-            key = self.case_keys[icase]
-        except (KeyError, TypeError):
-            print('icase=%r case_keys=%s' % (icase, str(self.case_keys)))
-            raise
-        icase = key
+        # icase is the result_cases key, not a position in case_keys;
+        # delete_cases leaves holes, so case_keys[icase] would shift.
+        # IndexError lets on_cycle_results/on_rcycle_results skip the hole.
+        if icase not in self.model_data.result_cases:
+            raise IndexError(f'icase={icase!r} is not a valid case; '
+                             f'case_keys={self.case_keys}')
+        key = icase
         self.icase = icase
         #assert self.icase >= 0, 'icase=%i key=%s case_keys=%s' % (icase, key, self.case_keys)
 
@@ -1897,6 +1921,8 @@ class GuiQtCommon(GuiAttributes):
                                   is_pickable: bool=False,
                                   ugrid: vtkUnstructuredGrid=None,
                                   visible_in_geometry_properties: bool=True,
+                                  point_value: str='',
+                                  merge_name: str='',
                                   ) -> None:
         """
         Creates an AltGeometry object
@@ -1934,6 +1960,13 @@ class GuiQtCommon(GuiAttributes):
         visible_in_geometry_properties : bool; default=True
             True: show up in ``Edit Geometry Properties`` menu
             False: don't show up
+        point_value : str; default=''
+            the name of the per-point ``VALUE_ARRAY`` the points can be
+            scaled by (e.g., 'mass'); '' -> not scalable
+            (see ``pyNastran.gui.utils.vtk.point_scaling``)
+        merge_name : str; default=''
+            actors sharing a ``merge_name`` are one row in the
+            ``Edit Geometry Properties`` menu
 
         """
         if ugrid is None:
@@ -1948,6 +1981,7 @@ class GuiQtCommon(GuiAttributes):
                 representation=representation, display=display,
                 is_visible=is_visible, is_pickable=is_pickable,
                 visible_in_geometry_properties=visible_in_geometry_properties,
+                point_value=point_value, merge_name=merge_name,
             )
         if follower_nodes is not None:
             self.follower_nodes[name] = follower_nodes

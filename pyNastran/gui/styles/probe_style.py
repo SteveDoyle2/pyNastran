@@ -58,7 +58,7 @@ class ProbeResultStyle(vtkInteractorStyleTrackballCamera):
             #print('pick_state =', gui.pick_state)
 
         icase = gui.icase
-        key = gui.case_keys[icase]
+        key = icase
         location = gui.get_case_location(key)
 
         if location == 'centroid':

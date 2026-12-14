@@ -2773,7 +2773,7 @@ def build_normals_quality(settings: Settings,
                 location='centroid', scalar=normals[:, 2], data_format='%.2f')
             nxyz_res = NormalResult(0, 'Normals', 'Normals',
                                     nlabels=2, labelsize=5, ncolors=2,
-                                    colormap=colormap, data_format='%.1f',
+                                    data_format='%.1f',
                                     uname='NormalResult', normals=normals)
 
         if is_element_quality:

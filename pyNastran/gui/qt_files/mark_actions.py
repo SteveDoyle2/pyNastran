@@ -118,7 +118,7 @@ class MarkActions:
         """won't handle multiple cell_ids/node_xyz"""
         if icase is None:
             icase = self.gui.icase_fringe
-        case_key = self.gui.case_keys[icase]
+        case_key = icase
         result_name = self.gui.result_name
 
         grid = self.gui.grid
@@ -242,7 +242,7 @@ class MarkActions:
         """should handle multiple cell_ids"""
         if icase is None:
             icase = self.gui.icase_fringe
-        case_key = self.gui.case_keys[icase] # int for object
+        case_key = icase # int for object
         case = self.gui.result_cases[case_key]
 
         (obj, (i, res_name)) = case
@@ -329,7 +329,7 @@ class MarkActions:
         """should handle multiple cell_ids"""
         if icase is None:
             icase = self.gui.icase_fringe
-        case_key = self.gui.case_keys[icase] # int for object
+        case_key = icase # int for object
         case = self.gui.result_cases[case_key]
 
         (obj, (i, res_name)) = case

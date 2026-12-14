@@ -6,6 +6,8 @@ that adds:
 
  - collapsible group rows ('Coords', 'Bar Axes', ...) built by ``group_names.py``
  - extended selection, so ctrl/shift-click picks an arbitrary set of actors
+ - merged rows: actors sharing a ``merge_name`` (a spline's boxes + points)
+   are one row
 
 Both mechanisms feed the same output: ``selected_names()`` returns the flat list
 of actor names the edits should apply to.  Selecting a group row implicitly
@@ -20,7 +22,7 @@ from qtpy import QtCore, QtGui
 from qtpy.QtWidgets import QTreeView, QAbstractItemView
 
 from pyNastran.gui.menus.edit_geometry_properties.group_names import (
-    group_geometry_names, PRIMARY_NAME)
+    group_geometry_names, merge_geometry_names, PRIMARY_NAME)
 
 # stashed on each QStandardItem so we can recover the actor name(s) from a row
 NAME_ROLE = Qt.UserRole + 1
@@ -60,19 +62,26 @@ class GroupTreeView(QTreeView):
 
         groups = group_geometry_names(data, group_func=self.group_func,
                                       rules=self.group_rules)
+        # merge across the standalone rows too, not just within a group
+        standalone = [names[0] for group_name, names in groups if group_name is None]
+        standalone_rows = dict(
+            (namesi[0], (label, namesi))
+            for label, namesi in merge_geometry_names(standalone, data))
         for group_name, names in groups:
             if group_name is None:
-                for namei in names:
-                    root.appendRow(_make_item(namei, namei, is_group=False))
+                row = standalone_rows.get(names[0])
+                if row is not None:
+                    root.appendRow(_make_row_item(*row))
                 continue
 
-            label = f'{group_name}  ({len(names)})'
+            rows = merge_geometry_names(names, data)
+            label = f'{group_name}  ({len(rows)})'
             group_item = _make_item(label, names, is_group=True)
             font = group_item.font()
             font.setBold(True)
             group_item.setFont(font)
-            for namei in names:
-                group_item.appendRow(_make_item(namei, namei, is_group=False))
+            for row in rows:
+                group_item.appendRow(_make_row_item(*row))
             root.appendRow(group_item)
 
         self.setModel(model)
@@ -125,14 +134,11 @@ class GroupTreeView(QTreeView):
         return False
 
     def select_name(self, name: str) -> None:
-        """selects the row for a single actor name"""
+        """selects the row for a single actor name (or its merged row)"""
         model = self.model()
-        matches = model.match(
-            model.index(0, 0), NAME_ROLE, name, 1,
-            Qt.MatchExactly | Qt.MatchRecursive)
-        if not matches:
+        index = _find_row(model, model.invisibleRootItem(), name)
+        if index is None:
             return
-        index = matches[0]
         self.setCurrentIndex(index)
         self.selectionModel().select(
             index,
@@ -158,6 +164,28 @@ class GroupTreeView(QTreeView):
                 self.parent2.on_delete_names(names)
             return
         QTreeView.keyPressEvent(self, event)
+
+
+def _find_row(model: QtGui.QStandardItemModel, parent: QtGui.QStandardItem,
+              name: str) -> Optional[QtCore.QModelIndex]:
+    """the index of the (non-group) row that holds actor ``name``"""
+    for irow in range(parent.rowCount()):
+        item = parent.child(irow)
+        if item.data(IS_GROUP_ROLE):
+            index = _find_row(model, item, name)
+            if index is not None:
+                return index
+            continue
+        payload = item.data(NAME_ROLE)
+        if payload == name or (isinstance(payload, list) and name in payload):
+            return model.indexFromItem(item)
+    return None
+
+
+def _make_row_item(label: str, names: list[str]) -> QtGui.QStandardItem:
+    """an actor row; a merged row (2+ names) carries the list of names"""
+    payload = names[0] if len(names) == 1 else names
+    return _make_item(label, payload, is_group=False)
 
 
 def _make_item(label: str, payload, is_group: bool) -> QtGui.QStandardItem:

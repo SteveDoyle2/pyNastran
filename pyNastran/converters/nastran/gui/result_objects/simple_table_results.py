@@ -15,7 +15,7 @@ class SimpleTableResults(Table):
     def __init__(self, subcase_id, headers, eids, eid_max, scalars,
                  methods,
                  data_format=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  location='centroid',
                  set_max_min=False, uname='Geometry'):
         """this is a centroidal result
@@ -191,7 +191,7 @@ class PlateForceTableResults(SimpleTableResults):
                  element_ncorner: np.ndarray,
                  geometry: Optional[ResultGeometry]=None,
                  data_format=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  location='centroid',
                  set_max_min=False, uname='Geometry'):
         """

@@ -1,12 +1,123 @@
 from __future__ import annotations
-from typing import Any, Callable, TypeVar, TYPE_CHECKING
+import os
+import sys
+from dataclasses import dataclass
+from typing import Any, Callable, Optional, TypeVar, TYPE_CHECKING
 
+from pyNastran.gui import ICON_PATH
+from pyNastran.gui.menus.menu_layout import MenuLayout
 from pyNastran.gui.utils.qt.pydialog import make_font
 if TYPE_CHECKING:  # pragma: no cover
     from qtpy.QtWidgets import QWidget
 
 Preferences = dict[str, Any]
 WidgetType = TypeVar('WidgetType')
+FuncType = TypeVar('FuncType', bound=Callable[..., Any])
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """a Tools menu entry made by ``@tool`` (see ``tool``)"""
+    text: str
+    name: str = ''
+    icon: str = ''
+    shortcut: str = ''
+    tip: str = ''
+    checked: Optional[bool] = None
+    formats: Optional[tuple[str, ...]] = None
+    menu: str = 'tools'
+
+
+def tool(text: str, *, name: str='', icon: str='', shortcut: str='', tip: str='',
+         checked: Optional[bool]=None,
+         formats: Optional[tuple[str, ...]]=None,
+         menu: str='tools') -> Callable[[FuncType], FuncType]:
+    """
+    Makes a plugin method a menu entry (the easy way to make a plugin)
+
+    Parameters
+    ----------
+    text : str
+        the menu text (e.g., 'Wireframe', '&Mass Summary...')
+    name : str; default='' -> '<class name>.<method name>'
+        the action name (``gui.actions[name]``); it must be unique in the GUI
+    icon : str; default='' (none)
+        an image: a full path, a file next to the plugin's .py file, or a
+        pyNastran icon name (e.g., 'twireframe.png')
+    shortcut : str; default='' (none)
+        e.g., 'Ctrl+Shift+W'
+    tip : str; default='' -> text without '&' and '...'
+        the tooltip / status bar text
+    checked : bool; default=None (a plain action)
+        True/False makes a checkable action with that initial state; the
+        method is then called with the new state (``method(self, is_checked)``)
+    formats : tuple[str, ...]; default=None -> the plugin's ``formats``
+        only show this entry for these formats (() -> always)
+    menu : str; default='tools'
+        the menu: 'file', 'view', 'tools', 'window', 'help', 'toolbar'
+        (an icon button), or any other text for a new top-level menu
+        (e.g., 'My Tools'); the entries go at the end of the menu (override
+        ``Module.edit_menus`` to put them somewhere else)
+
+    Examples
+    --------
+    >>> class Wireframe(Module):
+    ...     @tool('Wireframe')
+    ...     def on_wireframe(self) -> None:
+    ...         self.gui.on_wireframe()
+
+    Notes
+    -----
+    The entries are in the order the methods are defined (base classes
+    first).  Override ``get_tools_checkables`` instead for full control;
+    ``@tool`` is only used by the default ``get_tools_checkables``.
+    """
+    def decorator(func: FuncType) -> FuncType:
+        func.plugin_tool = ToolSpec(text, name=name, icon=icon,
+                                    shortcut=shortcut, tip=tip, checked=checked,
+                                    formats=None if formats is None else tuple(formats),
+                                    menu=menu)
+        return func
+    return decorator
+
+
+def get_tool_methods(cls: type) -> list[tuple[str, ToolSpec]]:
+    """
+    The ``@tool`` methods of a plugin class
+
+    Returns
+    -------
+    methods : list[(method name, ToolSpec)]
+        in definition order (base classes first; an override keeps its
+        base class position)
+    """
+    methods: dict[str, ToolSpec] = {}
+    for klass in reversed(cls.__mro__):
+        for attr_name, value in vars(klass).items():
+            spec = getattr(value, 'plugin_tool', None)
+            if isinstance(spec, ToolSpec):
+                methods[attr_name] = spec
+            elif attr_name in methods:  # overridden without @tool
+                del methods[attr_name]
+    return list(methods.items())
+
+
+def get_tool_name(cls: type, attr_name: str, spec: ToolSpec) -> str:
+    """the action name of a ``@tool`` method: ``spec.name`` or '<class>.<method>'"""
+    return spec.name or f'{cls.__name__}.{attr_name}'
+
+
+def _icon_filename(icon: str, cls: type) -> str:
+    """full path of an icon: as is, next to the plugin file, or a pyNastran icon"""
+    if not icon or os.path.isabs(icon):
+        return icon
+    module = sys.modules.get(cls.__module__)
+    plugin_file = getattr(module, '__file__', None)
+    if plugin_file:
+        local = os.path.join(os.path.dirname(os.path.abspath(plugin_file)), icon)
+        if os.path.exists(local):
+            return local
+    return os.path.join(ICON_PATH, icon)
 
 
 class Module:
@@ -25,6 +136,20 @@ class Module:
     ``self.preferences`` is every GUI preference (the Preferences menu
     values, e.g., ``self.preferences['font_size']``); it's kept current
     by ``on_update``.
+
+    Easy to hard (each step is optional; see
+    ``pyNastran/gui/plugins/examples``):
+
+    1. decorate a method with ``@tool('Text')`` -> a Tools menu entry
+    2. ``@tool(icon=, shortcut=, tip=, checked=)`` -> icon/shortcut/toggle
+    3. ``formats`` / ``@tool(formats=)`` / ``post_load_geometry``
+    4. results: add fringe cases (``headless_cases.add_fringe_case``)
+    5. windows: ``add_window`` (follows the GUI font size), ``on_update``
+    6. ``script_methods``: callable from scripts/the headless GUI
+    7. ``persistent``: data kept between GUI sessions
+    8. full control: override ``get_tools_checkables``/``get_tool_formats``
+    9. menus: ``@tool(menu='view')``; reorder/move/remove any menu entry
+       or menu with ``edit_menus``
 
     Set ``formats`` (e.g., ``('nastran', 'nastran3')``) to only show the
     tools while one of those formats is loaded; () -> always shown.
@@ -50,18 +175,26 @@ class Module:
 
     Persistence
     -----------
-    A plugin loaded at runtime (e.g., by a script from a .py file) is gone
-    when that GUI closes.  Set ``persistent = True`` to opt in to being
-    registered as a user tool (``~/pynastrangui_tools.json``; see
-    ``pyNastran.gui.user_tools.add_user_tool``), so every later GUI loads
-    it.  The loader decides when to register; the GUI never writes the
-    file on its own.
+    Set ``persistent = True`` to keep the plugin's data (the files it
+    read, its window entries, ...) when the GUI is closed and reopened:
+
+    - ``get_state()`` returns the data as a JSON-serializable dict; it's
+      saved when the GUI closes (and by ``save_state()``)
+    - ``set_state(state)`` is called once, right after the plugin is made
+      (before its window exists), with the saved dict ({} if none)
+
+    The defaults keep the dict in ``self.state``, so a plugin can just
+    update ``self.state`` (e.g., in its window's ``closeEvent``) and read
+    it back when it makes its window; override ``get_state`` to read a
+    window that's open.  The states of every plugin are in one file next to
+    the GUI settings (``MainWindow.plugin_states_filename``).  A plugin that
+    isn't persistent is never asked.
     """
     formats: tuple[str, ...] = ()
     #: the public methods a script can call (see Scripting); () -> none
     script_methods: tuple[str, ...] = ()
-    #: opt in to being registered as a user tool when loaded at runtime
-    #: (see Persistence); False -> the plugin lives only in that GUI
+    #: opt in to saving the plugin's data between GUI sessions (see
+    #: Persistence); False -> nothing is saved
     persistent: bool = False
 
     @classmethod
@@ -94,6 +227,46 @@ class Module:
         self.gui = gui
         self.preferences: Preferences = get_gui_preferences(gui)
         self.windows: list[QWidget] = []
+        #: the saved data of a persistent plugin (see Persistence)
+        self.state: dict[str, Any] = {}
+
+    def get_state(self) -> dict[str, Any]:
+        """
+        Gets the data to save (persistent plugins only; see Persistence)
+
+        Returns
+        -------
+        state : dict[str, Any]
+            JSON-serializable (str/int/float/bool/None, lists, dicts);
+            default=``self.state``
+        """
+        return self.state
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        """
+        Restores the saved data (persistent plugins only; see Persistence)
+
+        Parameters
+        ----------
+        state : dict[str, Any]
+            what ``get_state`` returned last time ({} if nothing was saved)
+        """
+        self.state = state
+
+    def save_state(self) -> bool:
+        """
+        Saves the states of the GUI's persistent plugins now (e.g., when a
+        plugin window closes), instead of waiting for the GUI to close
+
+        Returns
+        -------
+        is_saved : bool
+            False for a GUI without plugin states (e.g., a test stub)
+        """
+        save_plugin_states = getattr(self.gui, 'save_plugin_states', None)
+        if save_plugin_states is None:
+            return False
+        return save_plugin_states()
 
     def get_tool_formats(self) -> dict[str, tuple[str, ...]]:
         """
@@ -102,9 +275,64 @@ class Module:
         Returns
         -------
         tool_formats : dict[str, tuple[str, ...]]
-            tool name -> formats (overrides ``formats``); () -> all formats
+            tool name -> formats (overrides ``formats``); () -> all formats;
+            default: the ``@tool(formats=...)`` entries
         """
-        return {}
+        cls = type(self)
+        return {get_tool_name(cls, attr_name, spec): spec.formats
+                for attr_name, spec in get_tool_methods(cls) if spec.formats is not None}
+
+    def get_tool_menus(self) -> dict[str, str]:
+        """
+        Gets the menus of individual tools
+
+        Returns
+        -------
+        tool_menus : dict[str, str]
+            tool name -> menu ('view', 'toolbar', 'My Tools', ...);
+            a tool that isn't listed goes in the Tools menu;
+            default: the ``@tool(menu=...)`` entries
+        """
+        cls = type(self)
+        return {get_tool_name(cls, attr_name, spec): spec.menu
+                for attr_name, spec in get_tool_methods(cls) if spec.menu != 'tools'}
+
+    def edit_menus(self, menus: MenuLayout) -> Optional[MenuLayout]:
+        """
+        Edits the menus (advanced): reorder, move, insert, or remove entries
+        and menus
+
+        Parameters
+        ----------
+        menus : dict[str, list]
+            menu key -> items; edit it in place (or return a new dict)
+
+            - keys: 'file', 'view', 'tools', 'window', 'help', 'toolbar',
+              'hidden' (shortcut-only actions), and one per plugin-made
+              top-level menu (its text)
+            - items: action names (``self.gui.actions``), '' (a
+              separator), or ``[submenu text, action name, ...]``
+            - the key order is the menu bar order; a new key is a new
+              top-level menu
+            - a removed built-in menu is emptied; a removed plugin menu is
+              deleted
+
+        Returns
+        -------
+        menus : dict[str, list] or None
+            None -> ``menus`` was edited in place
+
+        Notes
+        -----
+        Called every time the menus are rebuilt (startup, every model load,
+        Reload Tools), after the plugin entries were added, in plugin load
+        order; each plugin gets the previous plugin's result, so read the
+        lists instead of assuming positions.  Unknown action names are
+        skipped (logged), entries tied to other formats are hidden after the
+        edits, and repeated separators are dropped.  An exception drops this
+        plugin's edits (logged).  The default does nothing.
+        """
+        return None
 
     def post_load_geometry(self) -> None:
         """called after every geometry load"""
@@ -182,7 +410,8 @@ class Module:
 
     def get_tools_checkables(self):
         """
-        Gets the module's tools and checkables
+        Gets the module's tools and checkables (default: the ``@tool`` methods)
+
         Returns
         -------
         tools : list[tool]
@@ -203,7 +432,44 @@ class Module:
             'load_bdf' : False,
         }
         """
-        return [], {}
+        tools = []
+        checkables = {}
+        cls = type(self)
+        for attr_name, spec in get_tool_methods(cls):
+            name = get_tool_name(cls, attr_name, spec)
+            func = getattr(self, attr_name)
+            if spec.checked is not None:
+                checkables[name] = spec.checked
+                func = self._checkable_callback(name, func)
+            else:
+                func = _no_checked_arg(func)
+            tip = spec.tip or spec.text.replace('&', '').rstrip('.')
+            tools.append((name, spec.text, _icon_filename(spec.icon, cls),
+                          spec.shortcut or None, tip, func))
+        return tools, checkables
+
+    def _checkable_callback(self, name: str,
+                            func: Callable[[bool], Any]) -> Callable[[], Any]:
+        """calls func with the action's checked state"""
+        def callback(*unused_args: Any) -> Any:
+            action = self.gui.actions.get(name)
+            return func(bool(action.isChecked()) if action is not None else True)
+        return callback
+
+
+def _no_checked_arg(func: Callable[[], Any]) -> Callable[..., Any]:
+    """
+    calls func without the ``checked`` argument Qt passes to ``triggered``
+
+    Notes
+    -----
+    QAction.triggered sends ``checked`` (False for a plain action); PyQt
+    drops it for a bound method without arguments, but it lands in the
+    first argument of anything with defaults (e.g., ``lambda view='x': ...``).
+    """
+    def callback(*unused_args: Any) -> Any:
+        return func()
+    return callback
 
 
 def get_gui_preferences(gui) -> Preferences:

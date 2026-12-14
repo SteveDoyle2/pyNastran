@@ -520,7 +520,7 @@ def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: s
         raise ValueError(f'values has shape {values.shape}; expected ({nexpected}, ) '
                          f'for location={location!r}')
     res = GuiResult(0, header=title, title=title, location=location, scalar=values,
-                    data_format=data_format, colormap=gui.settings.colormap)
+                    data_format=data_format, colormap='')
     icases = gui.load_actions.add_results([(folder, [(title, res)])])
     return icases[0]
 

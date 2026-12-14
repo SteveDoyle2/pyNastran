@@ -71,6 +71,9 @@ NAN_COLOR = (0.6, 0.6, 0.6)
 COLOR_SCALES = ('linear', 'log')
 # the smooth colormap resolution of the point legend
 NCOLORS = 256
+# size (largest sphere radius / view height) per unit of the actor's
+# point_size when size isn't passed; the 'conm2' point_size=4 -> 0.03
+POINT_SIZE_TO_SIZE = 0.0075
 
 ScaleType = str | Callable[[np.ndarray], np.ndarray]
 ValueType = np.ndarray | dict[int, float] | list[float]
@@ -453,7 +456,7 @@ def _add_legend(gui: MainWindow, name: str, color_function: vtkColorTransferFunc
 def set_point_scaling(gui: MainWindow, name: str,
                       scale: Optional[ScaleType]='linear',
                       value: Optional[ValueType]=None,
-                      size: float=0.03, resolution: int=12,
+                      size: Optional[float]=None, resolution: int=12,
                       render: bool=True,
                       ids: Optional[np.ndarray]=None,
                       min_size: Optional[float]=None,
@@ -483,10 +486,12 @@ def set_point_scaling(gui: MainWindow, name: str,
         per id ({element id: value} for 'conm2'; points without a value
         aren't drawn); None uses the actor's ``VALUE_ARRAY`` (for 'conm2',
         the mass)
-    size : float; default=0.03
+    size : float; default=None -> POINT_SIZE_TO_SIZE x the actor's point_size
         radius of the largest sphere as a fraction of the view height
         (the diameters are built with ``gui.settings.dim_max`` and the
-        glyph scale factor is view height / dim_max)
+        glyph scale factor is view height / dim_max).  The default lets the
+        ``Edit Geometry Properties`` Point Size grow/shrink the spheres
+        (0.03 for the 'conm2' point_size=4)
     resolution : int; default=12
         sphere resolution
     render : bool; default=True
@@ -536,6 +541,9 @@ def set_point_scaling(gui: MainWindow, name: str,
     geometry_property = gui.geometry_properties[name]
     _remove_legend(gui, name)
 
+    # Edit Geometry Properties shows (and edits) this; a callable has no name
+    geometry_property.point_scale = '' if scale is None else (
+        scale if isinstance(scale, str) else 'custom')
     if scale is None:
         if name in gui.point_glyphs:
             del gui.point_glyphs[name]
@@ -559,6 +567,8 @@ def set_point_scaling(gui: MainWindow, name: str,
             raise ValueError(f'actor={name!r} has no {VALUE_ARRAY!r} point array; pass value')
         value = vtk_to_numpy(value_array).astype('float64')
     value = values_by_id(point_ids, value, npoints, ids=ids, name='value')
+    if size is None:
+        size = POINT_SIZE_TO_SIZE * max(1, geometry_property.point_size)
     if not size > 0.:
         raise ValueError(f'size={size} must be > 0')
 

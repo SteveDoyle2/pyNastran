@@ -8,7 +8,7 @@ class TransientElementResults:
     deflects = False
     def __init__(self, subcase_id, titles, headers, unused_scalars,
                  scales, data_formats=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  set_max_min=False, uname='NastranGeometry'):
         """
         subcase_id : int

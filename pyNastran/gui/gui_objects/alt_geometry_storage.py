@@ -19,6 +19,9 @@ class AltGeometry:
                  is_visible: bool=True,
                  is_pickable: bool=False, label_actors=None,
                  visible_in_geometry_properties: bool=True,
+                 point_value: str='',
+                 point_scale: str='',
+                 merge_name: str='',
                  ):
         """
         Creates an AltGeometry object
@@ -58,6 +61,18 @@ class AltGeometry:
         visible_in_geometry_properties : bool; default=True
             True: show up in ``Edit Geometry Properties`` menu
             False: don't show up
+        point_value : str; default=''
+            the name of the per-point value the actor can be scaled by
+            (e.g., 'mass' for the 'conm2' actor); '' -> not scalable.  The
+            ``Edit Geometry Properties`` menu shows Scale/Value only when set.
+        point_scale : str; default=''
+            how the points are sized by ``point_value``
+            (see ``pyNastran.gui.utils.vtk.point_scaling.SCALES``);
+            '' -> fixed-size points
+        merge_name : str; default=''
+            actors with the same ``merge_name`` (e.g., a spline's boxes and
+            its structure points) are shown as one row named ``merge_name``
+            in the ``Edit Geometry Properties`` menu; '' -> its own row
 
         """
         representation_map = {
@@ -111,12 +126,19 @@ class AltGeometry:
         self.representation = representation
 
         self.visible_in_geometry_properties = visible_in_geometry_properties
+        assert isinstance(point_value, str), point_value
+        assert isinstance(point_scale, str), point_scale
+        assert isinstance(merge_name, str), merge_name
+        self.point_value = point_value
+        self.point_scale = point_scale
+        self.merge_name = merge_name
 
     def __deepcopy__(self, memo):
         """doesn't copy the label_actors to speed things up?"""
         keys = ['name', '_color', 'display', 'line_width', 'point_size', '_opacity',
                 '_representation', 'is_visible', 'bar_scale', 'is_pickable',
-                'visible_in_geometry_properties']
+                'visible_in_geometry_properties',
+                'point_value', 'point_scale', 'merge_name']
         cls = self.__class__
         result = cls.__new__(cls)
         idi = id(self)

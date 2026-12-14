@@ -12,7 +12,7 @@ class Table(GuiResultCommon):
                  nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None,
                  ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='Geometry'):
         """

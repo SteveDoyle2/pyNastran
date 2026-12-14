@@ -2670,6 +2670,8 @@ def check_all_spline_boxes(test: NastranGUI, model: BDF) -> None:
      - one cell per box that is on a SPLINE and exists on a CAERO
        (union over all splines, so boxes shared by 2 splines count once)
      - it's in the 'Splines' Edit Geometry Properties group
+     - each spline's boxes + structure points (and the all_spline_* pair)
+       share a merge_name, so they're one row in that menu
     """
     caero_box_ids = np.hstack([caero.box_ids.ravel()
                                for caero in model.caeros.values()])
@@ -2679,6 +2681,14 @@ def check_all_spline_boxes(test: NastranGUI, model: BDF) -> None:
     grid = test.alt_grids['all_spline_boxes']
     assert grid.GetNumberOfCells() == nboxes_expected, (grid.GetNumberOfCells(), nboxes_expected)
     assert group_of('all_spline_boxes', rules=NASTRAN_GROUP_RULES) == 'Splines'
+
+    props = test.geometry_properties
+    assert props['all_spline_boxes'].merge_name == 'all_splines'
+    assert props['all_spline_points'].merge_name == 'all_splines'
+    for spline_id, spline in model.splines.items():
+        merge_name = f"{spline.type.lower().split('_')[0]}_{spline_id}"
+        for suffix in ('_boxes', '_structure_points'):
+            assert props[merge_name + suffix].merge_name == merge_name, merge_name + suffix
 
 
 def check_wingbox_groups(groups: dict[str, Any]) -> BDF:

@@ -11,7 +11,7 @@ class LayeredTableResults(Table):
                  scalars: np.ndarray,
                  methods,
                  data_formats=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap: str='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap: str='',
                  set_max_min=False, uname: str='LayeredTableResults'):
         """this is a centroidal result
 

@@ -120,6 +120,10 @@ class ResultsWindow(QWidget):
     def clear_data(self):
         self.model.clear()
         self.tree_view.data = []
+        # new data -> new case ids; stale ids would make remove_rows hide
+        # a row without deleting its cases
+        # TODO: rows for deleted cases come back if the same form is reloaded
+        self.tree_view.cases_deleted = set()
         self.model.setHorizontalHeaderLabels([self.tr(self.name)])
 
     def addItems(self, parent, elements, level=0, count_check=False):

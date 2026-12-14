@@ -3,7 +3,7 @@ defines:
  - res_obj, title = create_res_obj(
        islot, headers, header, A, fmt_dict, result_type,
        is_deflection=False, is_force=False,
-       dim_max=None, xyz_cid0=None, colormap='jet')
+       dim_max=None, xyz_cid0=None, colormap='')
  - B, nids_index, fmt_dict_without_index, names_without_index = load_deflection_csv(
        out_filename, encoding='latin1')
  - A, fmt_dict, names = load_csv(out_filename, encoding='latin1')
@@ -33,7 +33,7 @@ def create_res_obj(islot: int,
                    A: dict[str, np.ndarray],
                    fmt_dict, result_type,
                    is_deflection: bool=False, is_force: bool=False,
-                   dim_max=None, xyz_cid0=None, colormap: str='jet') -> tuple[Any, str]:
+                   dim_max=None, xyz_cid0=None, colormap: str='') -> tuple[Any, str]:
     """
     Parameters
     ----------

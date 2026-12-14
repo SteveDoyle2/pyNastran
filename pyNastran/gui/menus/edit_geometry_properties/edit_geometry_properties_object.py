@@ -14,6 +14,7 @@ from pyNastran.gui.menus.edit_geometry_properties.group_names import get_group_r
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.qt_files.base_gui import BaseGui
+from pyNastran.gui.utils.vtk.point_scaling import set_point_scaling, validate_scale
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.gui import MainWindow
 
@@ -309,10 +310,21 @@ class EditGeometryPropertiesObject(BaseGui):
         if point_size1 != point_size2:
             prop.SetPointSize(point_size2)
             changed = True
-        if representation == 'bar' and bar_scale1 != bar_scale2:
-            #print('name=%s rep=%r bar_scale1=%s bar_scale2=%s' % (
-                #name, representation, bar_scale1, bar_scale2))
+            # 'custom' is a callable from the API; it can't be redone by name
+            if (alt_prop.point_value and alt_prop.point_scale not in ('', 'custom')
+                    and group.point_scale == alt_prop.point_scale):
+                # scaled spheres: their size follows the point size
+                # (set_point_scaling reads alt_prop.point_size, already copied)
+                set_point_scaling(self.gui, name, scale=alt_prop.point_scale, render=False)
+        if alt_prop.point_value and group.point_scale != alt_prop.point_scale:
+            lines += self._set_point_scale(name, group, alt_prop)
+
+        if representation == 'bar' and bar_scale1 != bar_scale2 and bar_scale2 > 0.0:
+            # bar_scale isn't copied by map_group1_results_to_group2, so
+            # alt_prop.bar_scale is the scale that's drawn until this sets it
             self.set_bar_scale(name, bar_scale2)
+            alt_prop.bar_scale = bar_scale2
+            changed = True
 
         if is_visible1 != is_visible2:
             actor.SetVisibility(is_visible2)
@@ -334,6 +346,34 @@ class EditGeometryPropertiesObject(BaseGui):
             prop.Modified()
         return lines
 
+    def _set_point_scale(self, name: str, group: AltGeometry,
+                         alt_prop: AltGeometry) -> list[str]:
+        """
+        Draws a point actor (e.g., 'conm2') as spheres sized by its
+        ``point_value`` or as points (``group.point_scale=''``).
+
+        A bad scale is logged and ``group`` goes back to the current one.
+        The format's optional ``on_point_scale_changed(name, scale)`` hook is
+        called afterwards (Nastran saves the 'conm2' scale).
+        """
+        gui = self.gui
+        scale = group.point_scale
+        try:
+            validate_scale(scale or None)
+        except ValueError as error:
+            gui.log_error(f'{name}: {error}')
+            group.point_scale = alt_prop.point_scale
+            return []
+        set_point_scaling(gui, name, scale=scale or None, render=False)
+        # set_point_scaling flips the representation (point <-> surface);
+        # keep the dialog's copy in step, so a later apply doesn't undo it
+        group.representation = alt_prop.representation
+        hook = getattr(gui, 'on_point_scale_changed', None)
+        if hook is not None:
+            hook(name, alt_prop.point_scale)
+        scale_str = repr(scale) if scale else 'None'
+        return [f'    # set_point_scaling(self, {name!r}, scale={scale_str})\n']
+
     def set_bar_scale(self, name: str, bar_scale: float) -> None:
         """
         Sets the bar scale
@@ -346,7 +386,6 @@ class EditGeometryPropertiesObject(BaseGui):
            the scaling factor
 
         """
-        print(f'set_bar_scale - GuiCommon2; name={name!r} bar_scale={bar_scale}')
         if bar_scale <= 0.0:
             return
         assert bar_scale > 0.0, 'bar_scale=%r' % bar_scale
@@ -372,8 +411,8 @@ class EditGeometryPropertiesObject(BaseGui):
             bad_eids = gui.bar_eids[name][izero]
             gui.log.error('The following elements have zero length...%s' % bad_eids)
 
-        # v = dxyz / length_xyz *  bar_scale
-        # xyz2 = xyz1 + v
+        # bar_lines are at a scale of 1.0 (the axis is L long), so the axis
+        # is L * bar_scale long
 
         nnodes = len(length_xyz)
         grid = gui.alt_grids[name]
@@ -381,7 +420,7 @@ class EditGeometryPropertiesObject(BaseGui):
         for i in range(nnodes):
             #unused_point = points.GetPoint(2*i+1)
             #print(unused_point)
-            node = xyz1[i, :] + length_xyz[i] * bar_scale * dxyz[i, :]
+            node = xyz1[i, :] + bar_scale * dxyz[i, :]
             #print(unused_point, node)
             points.SetPoint(2 * i + 1, *node)
 
@@ -402,7 +441,9 @@ def map_group1_results_to_group2(group1: CoordProperties | AltGeometry,
         assert isinstance(group1, AltGeometry), group1
         keys = ('point_size', 'opacity',
                 '_color',  # 'color_float',
-                'is_visible', 'line_width', 'representation', 'bar_scale')
+                'is_visible', 'line_width', 'representation')
+        # bar_scale is left to _update_geometry_properties_actor: copying it
+        # first would make the new scale look already applied (never drawn)
 
     for key in keys:
         if not hasattr(group1, key):

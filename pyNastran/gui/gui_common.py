@@ -2,6 +2,7 @@
 # pylint: disable=W0201,C0301
 import os.path
 import contextlib
+import copy
 from math import ceil
 from functools import partial
 from collections import defaultdict
@@ -49,6 +50,9 @@ from .qt_files.scalar_bar import ScalarBar
 
 from .gui_objects.alt_geometry_storage import AltGeometry
 
+from .menus.menu_layout import (
+    MENU_KEY_ALIASES, NON_MENUBAR_KEYS, MenuLayout, check_layout, clean_separators, get_menu_key)
+from .plugins.module import Module
 from .menus.menus import (
     on_set_modify_groups, Group,
     ResultsSidebar,
@@ -704,6 +708,17 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         menu_items = self._create_menu_items(actions)
         self._populate_menu(menu_items)
+        # the layout that update_menus starts from (plugins add to/edit it)
+        # (in menu bar order: Tools goes after View)
+        self.base_menu_items = {}
+        for key, (menu, items) in menu_items.items():
+            if menu is None:
+                continue
+            key = MENU_KEY_ALIASES.get(key, key)
+            self.base_menu_items[key] = (menu, list(items))
+            self.applied_menu_layout[key] = clean_separators(list(items))
+            if key == 'view' and hasattr(self, 'menu_tools'):
+                self.base_menu_items['tools'] = (self.menu_tools, [])
 
         settings: Settings = self.settings
         self.actions['show_info'].setChecked(settings.show_info)
@@ -716,9 +731,10 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                              formats: Optional[dict[str, tuple[str, ...]]]=None,
                              default_formats: tuple[str, ...]=(),
                              checkables: Optional[dict[str, bool]]=None,
-                             icon_path: str='') -> list[str]:
+                             icon_path: str='',
+                             menus: Optional[dict[str, str]]=None) -> list[str]:
         """
-        Creates actions and adds them to the Tools menu as a group
+        Creates actions and adds them to the Tools menu (or another menu) as a group
 
         Parameters
         ----------
@@ -735,6 +751,10 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             action name -> is_checked for checkable actions
         icon_path : str; default=''
             the directory of the icons ('' -> the icon is a full path)
+        menus : dict[str, str]; default=None -> all in the Tools menu
+            action name -> the menu it goes in: 'file', 'view', 'tools',
+            'window', 'help', 'toolbar', or the text of a new top-level
+            menu (see ``pyNastran.gui.menus.menu_layout``)
 
         Returns
         -------
@@ -748,6 +768,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         """
         if formats is None:
             formats = {}
+        if menus is None:
+            menus = {}
         tools = [tuple(tool) if len(tool) == 7 else tuple(tool) + (True,)
                  for tool in tools]
         unique_tools = []
@@ -761,6 +783,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         for name in names:
             fmts = formats.get(name, default_formats)
             self.tools_menu_formats[name] = tuple(fmt.lower() for fmt in fmts)
+            self.tools_menu_locations[name] = get_menu_key(menus.get(name, 'tools'))
         self.tools_menu_groups.setdefault(group, []).extend(names)
         if hasattr(self, 'menu_tools'):
             self.update_tools_menu()
@@ -770,6 +793,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         """removes a Tools menu group and deletes its actions"""
         for name in self.tools_menu_groups.pop(group, []):
             self.tools_menu_formats.pop(name, None)
+            self.tools_menu_locations.pop(name, None)
             action = self.actions.pop(name, None)
             if action is not None:
                 action.deleteLater()
@@ -785,33 +809,158 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         return fmt in formats
 
     def update_tools_menu(self) -> None:
-        """
-        Rebuilds the Tools menu for the loaded format (self.format).
+        """Rebuilds the menus for the loaded format (see ``update_menus``)"""
+        self.update_menus()
 
-        Tools tied to other formats are hidden (and their shortcuts
-        disabled); empty groups are dropped.  "Manage" actions
-        (``tools_menu_footer``) are always last.
+    def get_menu_layout(self) -> MenuLayout:
         """
-        # QMenu.clear doesn't delete the actions (the main window owns them)
-        self.menu_tools.clear()
-        items: list[str] = []
+        The menus before the plugins' ``edit_menus``
+
+        Returns
+        -------
+        layout : dict[str, list]
+            menu key -> items (see ``pyNastran.gui.menus.menu_layout``):
+            the built-in entries, then one group per Tools menu group
+            (e.g., 'nastran' or a plugin) in the menu each action asked for;
+            the Tools menu ends with ``tools_menu_footer`` (e.g., "User Tools...")
+        """
+        layout: MenuLayout = {key: list(items)
+                              for key, (unused_menu, items) in self.base_menu_items.items()}
         for names in self.tools_menu_groups.values():
-            available = []
+            by_menu: dict[str, list[str]] = {}
             for name in names:
-                is_available = self.is_tool_available(name)
-                self.actions[name].setVisible(is_available)
-                if is_available:
-                    available.append(name)
-            if available:
-                items.extend(available)
-                items.append('')
+                key = self.tools_menu_locations.get(name, 'tools')
+                by_menu.setdefault(key, []).append(name)
+            for key, group_names in by_menu.items():
+                items = layout.setdefault(key, [])
+                if items:
+                    items.append('')
+                items.extend(group_names)
         footer = [name for name in getattr(self, 'tools_menu_footer', [])
                   if name in self.actions]
-        items.extend(footer)
-        if items and items[-1] == '':
-            items.pop()
-        self.menu_tools.setEnabled(bool(items))
-        self._populate_menu({'tools': (self.menu_tools, items)}, actions=self.actions)
+        if 'tools' in layout and footer:
+            layout['tools'].extend([''] + footer)
+
+        # plugin-made top-level menus go after Tools (before Window, Help)
+        base_keys = list(self.base_menu_items)
+        new_keys = [key for key in layout if key not in self.base_menu_items]
+        if new_keys and 'tools' in base_keys:
+            itools = base_keys.index('tools') + 1
+            keys = base_keys[:itools] + new_keys + base_keys[itools:]
+            layout = {key: layout[key] for key in keys}
+        return layout
+
+    def update_menus(self) -> MenuLayout:
+        """
+        Rebuilds the menus: the built-in entries, the plugins' entries, then
+        each plugin's ``edit_menus`` (in load order)
+
+        Returns
+        -------
+        layout : dict[str, list]
+            the menus that were built (see ``pyNastran.gui.menus.menu_layout``)
+
+        Notes
+        -----
+        Called at startup, after a model is loaded (the format changes
+        which tools are available), and when the tools are reloaded.
+        Entries tied to other formats are hidden (and their shortcuts
+        disabled) after the edits, so ``edit_menus`` can move them.  A menu
+        is only cleared and refilled when its entries changed, so the
+        untouched built-in menus keep anything added to them by hand.
+        """
+        if not self.base_menu_items:
+            return {}
+        layout = self.get_menu_layout()
+        for module_name, module in getattr(self, 'modules', {}).items():
+            edit_menus = getattr(module, 'edit_menus', None)
+            if edit_menus is None or getattr(edit_menus, '__func__', None) is Module.edit_menus:
+                continue
+            edited = copy.deepcopy(layout)
+            try:
+                out = edit_menus(edited)
+                layout = check_layout(edited if out is None else out)
+            except Exception as error:
+                # a broken plugin shouldn't take down the gui; its edits are dropped
+                self.log_error(f'plugin {module_name!r}: edit_menus failed; '
+                               f'{type(error).__name__}: {error}')
+        for name in self.tools_menu_formats:
+            self.actions[name].setVisible(self.is_tool_available(name))
+        for key, items in layout.items():
+            self._update_one_menu(key, self._available_menu_items(key, items))
+        for key in list(self.applied_menu_layout):
+            if key not in layout:
+                # a built-in menu a plugin dropped is emptied; a plugin menu is removed
+                self._update_one_menu(key, [])
+                plugin_menu = self.plugin_menus.pop(key, None)
+                if plugin_menu is not None:
+                    self.menubar.removeAction(plugin_menu.menuAction())
+                    plugin_menu.deleteLater()
+                    del self.applied_menu_layout[key]
+        self._order_menubar(list(layout))
+        return layout
+
+    def _available_menu_items(self, key: str, items: list[Any]) -> list[Any]:
+        """drops unknown actions (logged) and the ones hidden for the format"""
+        available = []
+        for item in items:
+            if isinstance(item, list):
+                missing = [name for name in item[1:] if name not in self.actions]
+                if missing:
+                    self.log_warning(f'menu {key!r}: unknown actions {missing}; skipping submenu {item[0]!r}')
+                    continue
+                available.append(item)
+            elif item == '':
+                available.append(item)
+            elif item not in self.actions:
+                self.log_warning(f'menu {key!r}: unknown action {item!r}; skipping')
+            elif self.is_tool_available(item):
+                available.append(item)
+        return clean_separators(available)
+
+    def _update_one_menu(self, key: str, items: list[Any]) -> None:
+        """refills a menu/toolbar if its items changed (makes a plugin's top-level menu)"""
+        menu = self.base_menu_items[key][0] if key in self.base_menu_items else self.plugin_menus.get(key)
+        if menu is None:
+            menu = QMenu(key, self)
+            self.plugin_menus[key] = menu
+            self.menubar.addMenu(menu)
+            self.applied_menu_layout[key] = None
+        if key == 'tools':
+            menu.setEnabled(bool(items))
+        elif key in self.plugin_menus:
+            # e.g., every entry is for another format
+            menu.menuAction().setVisible(bool(items))
+        if self.applied_menu_layout.get(key) == items:
+            return
+        # QMenu/QToolBar.clear doesn't delete the actions (the main window owns them)
+        menu.clear()
+        self._populate_menu({key: (menu, items)}, actions=self.actions)
+        self.applied_menu_layout[key] = items
+
+    def _order_menubar(self, keys: list[str]) -> None:
+        """puts the menu bar in layout order (the hidden menu stays last)"""
+        menus = []
+        for key in keys:
+            if key in NON_MENUBAR_KEYS:
+                continue
+            menu = self.base_menu_items[key][0] if key in self.base_menu_items else self.plugin_menus.get(key)
+            if isinstance(menu, QMenu):
+                menus.append(menu)
+        wanted = [menu.menuAction() for menu in menus]
+        current = self.menubar.actions()
+        # menus that aren't in the layout keep their order, after the layout's
+        hidden = getattr(self, 'menu_hidden', None)
+        hidden_action = None if hidden is None else hidden.menuAction()
+        wanted += [action for action in current
+                   if action not in wanted and action is not hidden_action]
+        if hidden_action is not None:
+            wanted.append(hidden_action)
+        if current == wanted:
+            return
+        for action in current:
+            self.menubar.removeAction(action)
+        self.menubar.addActions(wanted)
 
     def _populate_menu(self, menu_items: dict[str, tuple[Any, Any]],
                        actions=None) -> None:

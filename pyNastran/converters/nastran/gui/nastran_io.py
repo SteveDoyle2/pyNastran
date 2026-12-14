@@ -1,6 +1,7 @@
 # pylint: disable=E1101,C1801,C0103
 """Defines the GUI IO file for Nastran."""
 from __future__ import annotations
+from copy import deepcopy
 import os
 import sys
 from pathlib import PurePath
@@ -457,6 +458,20 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         set_point_scaling(gui, name, scale=scale)
         # saved, so the next model (and session) opens the same way
         gui.settings.nastran_settings.mass_scale = scale or ''
+        # an open Edit Geometry Properties must see the new scale, or its
+        # stale copy would undo this on its next apply.  A copy, like the
+        # dialog's own: an alias would make the dialog's edits look applied
+        gui.on_update_geometry_properties_override_dialog(
+            {name: deepcopy(gui.geometry_properties[name])})
+
+    def on_point_scale_changed(self, name: str, scale: str) -> None:
+        """
+        Edit Geometry Properties changed how a point actor is scaled; the
+        masses ('conm2') save it, so the next model opens the same way
+        (same as ``toggle_mass_scaling``)
+        """
+        if name == 'conm2':
+            self.gui.settings.nastran_settings.mass_scale = scale
 
     def _apply_mass_scaling(self) -> None:
         """draws the masses as spheres if the saved setting says so"""
@@ -1138,20 +1153,22 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             # such that we have z fighting, so based on the aero index,
             # we calculate a z offset.
             zfighting_offset = 0.0001 * (iaero + 1)
-            grid_name = f'{spline_type}_{spline_id:d}_structure_points'
+            # the boxes + structure points are one row in Edit Geometry Properties
+            merge_name = f'{spline_type}_{spline_id:d}'
+            grid_name = f'{merge_name}_structure_points'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=1.0, point_size=5,
-                representation='point', is_visible=False)
+                representation='point', is_visible=False, merge_name=merge_name)
             msg = f', which is required by {grid_name!r}'
             stored_msgi = self._add_nastran_nodes_to_grid(
                 grid_name, structure_points, model, msg, store_msg=True)
 
             zfighting_offset = 0.0001 * (iaero + 2)
-            grid_name = f'{spline_type}_{spline_id:d}_boxes'
+            grid_name = f'{merge_name}_boxes'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=0.3,
                 line_width=4,
-                representation='toggle', is_visible=False)
+                representation='toggle', is_visible=False, merge_name=merge_name)
             stored_msgi2 = self.set_caero_control_surface_grid(
                 grid_name, aero_box_ids,
                 box_id_to_caero_element_map, caero_points,
@@ -1167,7 +1184,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             grid_name = 'all_spline_points'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=1.0, point_size=5,
-                representation='point', is_visible=False)
+                representation='point', is_visible=False, merge_name='all_splines')
             msg = f', which is required by {grid_name!r}'
             stored_msgi = self._add_nastran_nodes_to_grid(
                 grid_name, all_structure_points, model, msg, store_msg=True)
@@ -1182,7 +1199,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 gui.create_alternate_vtk_grid(
                     grid_name, color=BLUE_FLOAT, opacity=0.3,
                     line_width=4,
-                    representation='toggle', is_visible=False)
+                    representation='toggle', is_visible=False,
+                    merge_name='all_splines')
                 zfighting_offset = 0.0001 * (iaero + 1)
                 # missing boxes were already reported per spline above, so
                 # the duplicate message is dropped
@@ -1852,18 +1870,21 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                     print('eids     = %r' % eids)
                     print('all_eids = %r' % self.element_ids.tolist())
                 # if bar_type not in ['ROD', 'TUBE']:
+                # y + z are one row in Edit Geometry Properties (own colors)
                 bar_y = bar_type + '_y'
                 bar_z = bar_type + '_z'
 
                 gui.create_alternate_vtk_grid(
                     bar_y, color=GREEN_FLOAT, line_width=5, opacity=1.,
-                    point_size=5, representation='bar', bar_scale=scale, is_visible=False)
+                    point_size=5, representation='bar', bar_scale=scale, is_visible=False,
+                    merge_name=bar_type)
                 gui.create_alternate_vtk_grid(
                     bar_z, color=BLUE_FLOAT, line_width=5, opacity=1.,
-                    point_size=5, representation='bar', bar_scale=scale, is_visible=False)
+                    point_size=5, representation='bar', bar_scale=scale, is_visible=False,
+                    merge_name=bar_type)
 
-                self._add_nastran_lines_xyz_to_grid(bar_y, lines_bar_y, eids)
-                self._add_nastran_lines_xyz_to_grid(bar_z, lines_bar_z, eids)
+                self._add_nastran_lines_xyz_to_grid(bar_y, lines_bar_y, eids, scale)
+                self._add_nastran_lines_xyz_to_grid(bar_z, lines_bar_z, eids, scale)
 
                 # form = ['Geometry', None, []]
                 i = np.searchsorted(self.element_ids, eids)
@@ -1892,8 +1913,20 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             geo_form.append(bar_form)
         return icase
 
-    def _add_nastran_lines_xyz_to_grid(self, name: str, lines, eids) -> None:
-        """creates the bar orientation vector lines"""
+    def _add_nastran_lines_xyz_to_grid(self, name: str, lines, eids,
+                                       bar_scale: float) -> None:
+        """
+        creates the bar orientation vector lines
+
+        Parameters
+        ----------
+        lines : (nlines, 6) float
+            [centroid, centroid + axis * L * bar_scale] per element
+        bar_scale : float
+            the scale the lines were built with; ``gui.bar_lines`` stores
+            them at a scale of 1.0 (axis length = L), which is what
+            ``set_bar_scale`` scales from
+        """
         nlines = len(lines)
         nnodes = nlines * 2
         if nlines == 0:  # pragma: no cover
@@ -1906,7 +1939,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         bar_eids = np.asarray(eids, dtype='int32')
         bar_lines = np.asarray(lines, dtype='float32').reshape(nlines, 6)
         self.bar_eids[name] = bar_eids
-        self.bar_lines[name] = bar_lines
+        unit_lines = bar_lines.copy()
+        unit_lines[:, 3:] = bar_lines[:, :3] + (bar_lines[:, 3:] - bar_lines[:, :3]) / bar_scale
+        self.bar_lines[name] = unit_lines
 
         nodes = bar_lines.reshape(nlines * 2, 3)
         points = numpy_to_vtk_points(nodes)
@@ -2825,7 +2860,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                             form0, icase: int,
                             subcase_id: int,
                             xref_loads: bool=True,
-                            colormap: str='jet') -> int:
+                            colormap: str='') -> int:
         """
         Applied loads include:
         ----------------------
@@ -4010,7 +4045,7 @@ def _create_masses(gui: MainWindow,
     gui.create_alternate_vtk_grid(
         'conm2', color=ORANGE_FLOAT, line_width=5, opacity=1., point_size=4,
         follower_function=update_conm2s_function,
-        representation='point')
+        representation='point', point_value='mass')
     return nconm2
 
 

@@ -137,7 +137,7 @@ class TestHighlightLabels(unittest.TestCase):
         nids = gui.node_ids[:10]
 
         def _fringe(icase: int) -> np.ndarray:
-            obj, (itime, res_name) = gui.result_cases[gui.case_keys[icase]]
+            obj, (itime, res_name) = gui.result_cases[icase]
             fringe = obj.get_fringe_vector_result(itime, res_name)[0]
             ieids = np.searchsorted(gui.element_ids, eids)
             return np.asarray(fringe, dtype='float64')[ieids]

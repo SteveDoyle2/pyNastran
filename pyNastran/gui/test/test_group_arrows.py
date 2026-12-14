@@ -202,7 +202,7 @@ class TestGroupArrows(unittest.TestCase):
 
         unused_name, value, unused_xyz = gui.mark_actions.get_result_by_cell_id(
             cell_id, xyz, icase=icase)
-        obj, (i, res_name) = gui.result_cases[gui.case_keys[icase]]
+        obj, (i, res_name) = gui.result_cases[icase]
         full = obj.get_fringe_result(i, res_name)
         self.assertEqual(float(value), float(full[cell_id]))
 

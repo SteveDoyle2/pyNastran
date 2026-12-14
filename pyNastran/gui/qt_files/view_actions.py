@@ -374,7 +374,7 @@ class ViewActions:
             camera.SetViewUp(0., -1., 0.)
             camera.SetPosition(0., 0., -1.)
         else:  # pragma: no cover
-            self.log_error('invalid camera code...{code!r}')
+            self.gui.log_error(f'invalid camera code {code!r}; use +x, -x, +y, -y, +z, or -z')
             return
         self._update_camera(camera)
         self.rend.ResetCamera()

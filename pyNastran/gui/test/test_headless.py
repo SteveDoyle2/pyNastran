@@ -1,6 +1,7 @@
 """tests pyNastran.gui.headless (offscreen screenshots)"""
 from __future__ import annotations
 import io
+from copy import deepcopy
 import os
 import json
 import contextlib
@@ -40,7 +41,7 @@ from pyNastran.gui.utils.vtk.screen_scale import view_height
 from pyNastran.gui.utils.vtk.vtk_utils import COORD_TEXT_FONT_SIZE, COORD_TEXT_FONT_SIZE_MIN
 from pyNastran.gui.utils.vtk.point_scaling import (
     set_point_scaling, is_point_scaled, point_scaling_options, sphere_diameters,
-    validate_scale, ID_ARRAY, VALUE_ARRAY)
+    validate_scale, GLYPH_SCALE_ARRAY, ID_ARRAY, POINT_SIZE_TO_SIZE, VALUE_ARRAY)
 from pyNastran.gui.utils.colormaps import colormap_dict
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS)
@@ -590,6 +591,87 @@ class TestHeadless(unittest.TestCase):
         assert settings.use_above_range_color is True
         assert settings.use_below_range_color is False
         assert np.allclose(settings.above_range_color, (0., 1., 0.), atol=1e-12)
+
+    def test_gui_default_colormap(self):
+        """
+        Results default to colormap='' ("Default" in the legend), which
+        follows the Preferences colormap (Settings.colormap):
+         - every result but Normals is '' (Normals keep 'jet' for the
+           front/back face colors)
+         - Settings.set_colormap recolors a Default result
+         - the legend window shows '' as "Default" (index 0) and returns ''
+           for it; a named colormap round-trips as itself
+        Tolerances: colors to 1e-3; everything else exact.
+        """
+        from pyNastran.gui.gui_objects.gui_result import NormalResult
+        from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
+        dirname = self.enterContext(tempfile.TemporaryDirectory())
+        bdf_filename, op2_filename = _shell_bar_aero(dirname)
+        gui = _create_gui(300, 200)
+        load_model(gui, bdf_filename, op2_filename)
+        settings = gui.settings
+        color_function = gui.color_function
+
+        nnormals = 0
+        for icase, (obj, (i, resname)) in gui.result_cases.items():
+            colormap = obj.get_nlabels_labelsize_ncolors_colormap(i, resname)[3]
+            if isinstance(obj, NormalResult):
+                nnormals += 1
+                assert colormap == 'jet', (icase, colormap)
+            else:
+                assert colormap in {'', None}, (icase, obj.class_name, colormap)  # None: also Default
+        assert nnormals > 0
+
+        titles = get_case_titles(gui)
+        icase = [icase for icase, title in titles.items() if title.startswith('Displacement')][0]
+        gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
+        cmin, cmax = color_function.GetRange()
+        value75 = cmin + 0.75 * (cmax - cmin)
+        for colormap in ('viridis', 'jet'):
+            settings.set_colormap(colormap, render=False)
+            assert gui.scalar_bar.colormap == colormap, gui.scalar_bar.colormap
+            is_yellow = np.allclose(color_function.GetColor(value75), (1., 1., 0.), atol=1e-3)
+            assert is_yellow == (colormap == 'jet'), (colormap, color_function.GetColor(value75))
+        with self.assertRaises(ValueError):
+            settings.set_colormap('cat')
+
+        # the legend window: '' <-> "Default"
+        obj, (i, resname) = gui.result_cases[icase]
+        min_value, max_value = obj.get_min_max(i, resname)
+        scale, phase, default_scale, default_phase = gui.legend_obj.get_legend_disp(gui.icase_disp)
+        arrow_scale, default_arrow_scale = gui.legend_obj.get_legend_vector(gui.icase_vector)
+        data = {
+            'icase_fringe': icase, 'icase_disp': gui.icase_disp,
+            'icase_vector': gui.icase_vector,
+            'is_fringe': True, 'font_size': 8, 'title': 'disp',
+            'min_value': min_value, 'max_value': max_value, 'filter_value': None,
+            'scale': scale, 'default_scale': default_scale, 'arrow_scale': arrow_scale,
+            'default_arrow_scale': default_arrow_scale, 'phase': phase,
+            'default_phase': default_phase,
+            'nlabels': None, 'default_nlabels': None, 'labelsize': None,
+            'default_labelsize': None, 'ncolors': None, 'default_ncolors': None,
+            'colormap': '', 'default_colormap': '',
+            'default_format': '%g', 'format': '%g',
+            'use_above_range_color': False, 'above_range_color': (1., 0., 1.),
+            'use_below_range_color': False, 'below_range_color': (0.3, 0.3, 0.3),
+            'is_low_to_high': True, 'is_discrete': False, 'is_horizontal': False,
+            'is_shown': True, 'clicked_ok': False, 'close': False,
+        }
+        window = LegendPropertiesWindow(data, show_animation_button=False)
+        assert window.colormap_edit.currentIndex() == 0
+        assert window.colormap_edit.currentText() == 'Default'
+        assert window.on_validate()
+        assert window.out_data['colormap'] == ''
+        window.colormap_edit.setCurrentIndex(window.colormap_edit.findText('viridis'))
+        assert window.on_validate()
+        assert window.out_data['colormap'] == 'viridis'
+        gui.legend_obj.apply_legend(window.out_data)
+        assert obj.get_nlabels_labelsize_ncolors_colormap(i, resname)[3] == 'viridis'
+        window.on_default_colormap()
+        assert window.colormap_edit.currentText() == 'Default'
+        assert window.on_validate()
+        gui.legend_obj.apply_legend(window.out_data)
+        assert obj.get_nlabels_labelsize_ncolors_colormap(i, resname)[3] == ''
 
     def test_headless_formats(self):
         """
@@ -1308,6 +1390,10 @@ class TestPointScaling(unittest.TestCase):
            in every tile (rtol 1e-6, parallel view) and resets after
          - toggle_mass_scaling flips it; save_views(point_scales=) scales
            only for that call
+         - Edit Geometry Properties Scale (point_value='mass'): applies,
+           saves mass_scale, a bad scale is kept out (exact)
+         - its Point Size sizes the spheres: constant diameters =
+           2 x POINT_SIZE_TO_SIZE x point_size x dim_max (4 -> 8 doubles; rtol 1e-12)
          - a bad scale name / value length raises ValueError
          - the actor stores the element ids (10, 11, 12)
          - square, rank, constant, range (min_size 0.1), power:0.5 = sqrt,
@@ -1417,6 +1503,41 @@ class TestPointScaling(unittest.TestCase):
         gui.toggle_mass_scaling()
         assert not is_point_scaled(gui, 'conm2')
 
+        # Edit Geometry Properties: the Scale of a point_value actor applies,
+        # syncs the dialog's copy, and is saved like the toolbar toggle
+        prop = gui.geometry_properties['conm2']
+        assert prop.point_value == 'mass'
+        out_data = {'conm2': deepcopy(prop)}
+        out_data['conm2'].point_scale = 'cbrt'
+        gui.on_update_geometry_properties(out_data, name='conm2')
+        assert is_point_scaled(gui, 'conm2')
+        assert (prop.point_scale, prop.representation) == ('cbrt', 'surface')
+        assert out_data['conm2'].representation == 'surface'
+        assert gui.settings.nastran_settings.mass_scale == 'cbrt'
+        out_data['conm2'].point_scale = 'bad'  # logged; the scale is kept
+        gui.on_update_geometry_properties(out_data, name='conm2')
+        assert prop.point_scale == out_data['conm2'].point_scale == 'cbrt'
+        # the Point Size sizes the spheres (constant: every one the same)
+        def diameters() -> np.ndarray:
+            array = gui.alt_grids['conm2'].GetPointData().GetArray(GLYPH_SCALE_ARRAY)
+            return vtk_to_numpy(array).astype('float64')
+        dim_max = float(gui.settings.dim_max)
+        out_data['conm2'].point_scale = 'constant'
+        gui.on_update_geometry_properties(out_data, name='conm2')
+        assert np.allclose(diameters(), 2 * POINT_SIZE_TO_SIZE * 4 * dim_max, rtol=1e-12)
+        out_data['conm2'].point_size = 8
+        gui.on_update_geometry_properties(out_data, name='conm2')
+        assert prop.point_size == 8
+        assert np.allclose(diameters(), 2 * POINT_SIZE_TO_SIZE * 8 * dim_max, rtol=1e-12)
+        out_data['conm2'].point_size = 4
+        gui.on_update_geometry_properties(out_data, name='conm2')
+
+        out_data['conm2'].point_scale = ''
+        gui.on_update_geometry_properties(out_data, name='conm2')
+        assert not is_point_scaled(gui, 'conm2')
+        assert (prop.point_scale, prop.representation) == ('', 'point')
+        assert gui.settings.nastran_settings.mass_scale == ''
+
         with self.assertRaises(ValueError):
             set_point_scaling(gui, 'conm2', scale='bad')
         with self.assertRaises(ValueError):
@@ -1508,6 +1629,42 @@ class TestPointScaling(unittest.TestCase):
         assert np.allclose(xyz, expected, atol=1e-6), xyz
         os.remove(bdf_filename)
         os.rmdir(dirname0)
+
+
+class TestBarScale(unittest.TestCase):
+    def test_bar_scale(self):
+        """
+        Edit Geometry Properties Bar Scale on a 2-long CBAR
+
+        Tests (rtol 1e-6; the points are float32):
+         - the axis is drawn bar_scale x L long (0.15 by default)
+         - a new bar_scale from the menu is drawn (0.5 -> 1.0 long) and stored
+         - reapplying the same bar_scale is idempotent
+        """
+        model = BDF(debug=None)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [2., 0., 0.])
+        model.add_cbar(10, 1, [1, 2], [0., 1., 0.], None)
+        model.add_pbarl(1, 1, 'ROD', [0.1])
+        model.add_mat1(1, 1e7, None, 0.3)
+        gui = _create_gui(300, 200)
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'bar.bdf')
+            model.write_bdf(bdf_filename)
+            assert load_model(gui, bdf_filename) == 'nastran'
+
+        def axis_length() -> float:
+            points = gui.alt_grids['ROD_y'].GetPoints()
+            return float(np.linalg.norm(np.subtract(points.GetPoint(1), points.GetPoint(0))))
+
+        prop = gui.geometry_properties['ROD_y']
+        assert np.isclose(axis_length(), 0.15 * 2., rtol=1e-6), axis_length()
+        for unused_i in range(2):
+            out_data = {'ROD_y': deepcopy(prop)}
+            out_data['ROD_y'].bar_scale = 0.5
+            gui.on_update_geometry_properties(out_data, name='ROD_y')
+            assert prop.bar_scale == 0.5
+            assert np.isclose(axis_length(), 0.5 * 2., rtol=1e-6), axis_length()
 
 
 class TestHeadlessLoadArrows(unittest.TestCase):

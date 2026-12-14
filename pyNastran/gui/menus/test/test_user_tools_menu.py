@@ -1,13 +1,19 @@
 """tests user tools in the MainWindow Tools menu and the User Tools menu (requires qtpy)"""
 import importlib.metadata
+import json
 import os
 import sys
 import tempfile
 
+from qtpy.QtWidgets import QApplication
+from cpylog import capture_log
+
 import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
+from pyNastran.gui import ICON_PATH
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.plugins import PLUGIN_ENTRY_POINT_GROUP
+from pyNastran.gui.menus.loaded_plugins import get_loaded_plugins_text
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
 from pyNastran.gui.user_tools import read_user_tools, write_user_tools
 
@@ -59,7 +65,7 @@ class TestUserToolsMenu(UsesQApplication):
         Tests (exact checks, no tolerances):
          - a *.py user tool from the json is in the Tools menu and runs
          - a tool whose __init__ raises is logged and skipped
-         - the Tools menu always ends with User Tools.../Reload Tools
+         - the Tools menu always ends with Loaded Plugins.../User Tools.../Reload Tools
          - Reload Tools re-executes an edited *.py tool (new action, old one removed)
          - the menu adds a row (on_browse), saves the json, and reloads the tools
          - a partial row is an error (nothing written)
@@ -68,6 +74,7 @@ class TestUserToolsMenu(UsesQApplication):
            subclasses as <name>/<stem>.<class>
          - Default unchecks every tool; applying unloads all user tools
          - removing every row and applying removes the tools from the Tools menu
+           (Loaded Plugins.../User Tools.../Reload Tools are left)
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
             tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
@@ -93,7 +100,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(gui.menu_tools.isEnabled())
                 texts = _menu_texts(gui)
                 self.assertIn('Tool 1', texts)
-                self.assertEqual(texts[-2:], ['User Tools...', 'Reload Tools'])
+                self.assertEqual(texts[-3:], ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 gui.actions['tmp_action1'].trigger()
                 self.assertEqual(gui.tmp_tool_ran, 'tmp_action1')
 
@@ -167,7 +174,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertTrue(window.on_apply())
                 self.assertEqual(gui.user_tool_names, [])
                 self.assertTrue(all(not value['enabled'] for value in read_user_tools(tools_json).values()))
-                self.assertEqual(_menu_texts(gui), ['User Tools...', 'Reload Tools'])
+                self.assertEqual(_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
 
                 # remove everything -> only User Tools.../Reload Tools are left
                 for irow in reversed(range(window.table.rowCount())):
@@ -176,7 +183,7 @@ class TestUserToolsMenu(UsesQApplication):
                 window.on_ok()
                 self.assertEqual(read_user_tools(tools_json), {})
                 self.assertEqual(gui.user_tool_names, [])
-                self.assertEqual(_menu_texts(gui), ['User Tools...', 'Reload Tools'])
+                self.assertEqual(_menu_texts(gui), ['Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 gui.on_set_user_tools()
             finally:
                 for name in list(sys.modules):
@@ -259,6 +266,111 @@ class TestUserToolsMenu(UsesQApplication):
                     if name.startswith('pynastrangui_user_tool_'):
                         sys.modules.pop(name)
 
+    def test_plugin_states(self) -> None:
+        """
+        Tests persistent plugin data (Module.persistent; exact checks, no tolerances):
+         - the states file is next to the settings file (<base>_plugins.json)
+         - a persistent plugin gets {} when nothing is saved
+         - closing the GUI saves its get_state (the window's text); a
+           non-persistent plugin and a non-json state aren't saved (logged)
+         - a new GUI with the same settings restores it (set_state before the
+           window exists; the window is made with the saved text)
+         - Module.save_state saves now; states of plugins that aren't loaded
+           are kept
+         - a bad states file is logged and the plugin gets {}
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            formats_json = os.path.join(tmp_dir, 'pynastrangui_formats.json')
+            settings_json = os.path.join(tmp_dir, 'pyNastranGUI.json')
+            states_json = os.path.join(tmp_dir, 'pyNastranGUI_plugins.json')
+            tool_py = os.path.join(tmp_dir, 'tmp_state_tool.py')
+            with open(tool_py, 'w') as py_file:
+                py_file.write(
+                    'from qtpy.QtWidgets import QDialog, QLineEdit\n'
+                    'from pyNastran.gui.plugins.module import Module\n'
+                    'class StateTool(Module):\n'
+                    '    persistent = True\n'
+                    '    def __init__(self, gui):\n'
+                    '        super().__init__(gui)\n'
+                    '        self.window = None\n'
+                    '        self.restored = None\n'
+                    '    def set_state(self, state):\n'
+                    '        super().set_state(state)\n'
+                    '        self.restored = (dict(state), self.window)\n'
+                    '    def get_state(self):\n'
+                    '        if self.window is not None:\n'
+                    "            self.state['text'] = self.window.edit.text()\n"
+                    '        return self.state\n'
+                    '    def get_tools_checkables(self):\n'
+                    "        return [('tmp_state', 'State', '', None, 'tip', self.on_tool)], {}\n"
+                    '    def on_tool(self):\n'
+                    '        if self.window is None:\n'
+                    '            self.window = self.add_window(QDialog())\n'
+                    '            self.window.edit = QLineEdit(self.window)\n'
+                    "            self.window.edit.setText(self.state.get('text', ''))\n"
+                    '        return self.window\n'
+                    'class PlainTool(Module):\n'
+                    '    def get_state(self):\n'
+                    "        return {'never': 'saved'}\n"
+                    'class BadStateTool(Module):\n'
+                    '    persistent = True\n'
+                    '    def get_state(self):\n'
+                    "        return {'not_json': {1, 2}}\n")
+            write_user_tools({
+                'tmp_state': {'path': tool_py, 'class': 'StateTool'},
+                'tmp_plain': {'path': tool_py, 'class': 'PlainTool'},
+                'tmp_bad_state': {'path': tool_py, 'class': 'BadStateTool'},
+            }, tools_json)
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': formats_json,
+                'user_tools_filename': tools_json,
+                'settings_filename': settings_json,
+            }
+            try:
+                gui = MainWindow(inputs)
+                gui.is_gui = False
+                self.assertEqual(gui.plugin_states_filename, states_json)
+                tool = gui.modules['tmp_state']
+                self.assertEqual(tool.restored, ({}, None))
+                tool.on_tool().edit.setText('hello')
+                gui._close_plugins()  # what closing the GUI does
+                with open(states_json, 'r') as json_file:
+                    states = json.load(json_file)
+                # run_test_bdf is a built-in persistent plugin (never opened -> {})
+                self.assertEqual(states, {'run_test_bdf': {}, 'tmp_state': {'text': 'hello'}})
+
+                # another GUI session: restored before the window exists
+                with open(states_json, 'w') as json_file:
+                    json.dump({'tmp_state': {'text': 'hello'}, 'tmp_unloaded': {'a': 1}},
+                              json_file)
+                gui2 = MainWindow(inputs)
+                gui2.is_gui = False
+                tool2 = gui2.modules['tmp_state']
+                self.assertEqual(tool2.restored, ({'text': 'hello'}, None))
+                window = tool2.on_tool()
+                self.assertEqual(window.edit.text(), 'hello')
+                window.edit.setText('bye')
+                self.assertTrue(tool2.save_state())
+                with open(states_json, 'r') as json_file:
+                    states = json.load(json_file)
+                self.assertEqual(states, {'run_test_bdf': {}, 'tmp_state': {'text': 'bye'},
+                                          'tmp_unloaded': {'a': 1}})
+                window.close()
+
+                with open(states_json, 'w') as json_file:
+                    json_file.write('{not json')
+                gui3 = MainWindow(inputs)
+                gui3.is_gui = False
+                self.assertEqual(gui3.modules['tmp_state'].restored, ({}, None))
+            finally:
+                for name in list(sys.modules):
+                    if name.startswith('pynastrangui_user_tool_'):
+                        sys.modules.pop(name)
+
     def test_tool_formats(self) -> None:
         """
         Tests the format-dependent Tools menu (exact checks, no tolerances):
@@ -298,7 +410,7 @@ class TestUserToolsMenu(UsesQApplication):
                                  ('nastran', 'nastran3'))
                 # nothing loaded
                 self.assertEqual(_menu_texts(gui),
-                                 ['Any Tool', '', 'User Tools...', 'Reload Tools'])
+                                 ['Any Tool', '', 'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertFalse(gui.actions['tmp_cart3d'].isVisible())
                 self.assertFalse(gui.actions['shear_moment_torque'].isVisible())
 
@@ -306,7 +418,7 @@ class TestUserToolsMenu(UsesQApplication):
                                      stop_on_failure=True)
                 self.assertEqual(_menu_texts(gui),
                                  ['CFD Regions...', '', 'Cart3d Tool', 'Any Tool', '',
-                                  'User Tools...', 'Reload Tools'])
+                                  'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['tmp_cart3d'].isVisible())
 
                 gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
@@ -314,12 +426,13 @@ class TestUserToolsMenu(UsesQApplication):
                 # the built-in nastran plugins (plugins/__init__.py) are shown too
                 self.assertEqual(_menu_texts(gui),
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
-                                  '', 'Run Nastran...', '', 'Load Case Combination...',
+                                  '', 'Run Nastran...', '', 'Test BDF...', '', 'Load Case Combination...',
                                   '', 'Modal Tables...', '', 'V-g / V-f Flutter...',
                                   '', 'Dynamic Results...',
                                   '', 'Bar/Beam Force Diagrams...',
                                   '', 'Contact / Glue...',
-                                  '', 'Any Tool', '', 'User Tools...', 'Reload Tools'])
+                                  '', 'Any Tool', '',
+                                  'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
                 # create_coord is nastran only (not nastran3)
                 self.assertEqual(gui.tools_menu_formats['create_coord'], ('nastran',))
@@ -327,6 +440,282 @@ class TestUserToolsMenu(UsesQApplication):
             finally:
                 sys.modules.pop('pynastrangui_user_tool_tmp_fmt', None)
 
+
+    def test_loaded_plugins(self) -> None:
+        """
+        Tests Tools > Loaded Plugins... (exact checks, no tolerances):
+         - every loaded plugin has a block with its class, source (pyNastran
+           file / user tool json path), formats, tools, script methods
+           (signature without self, then the first docstring line), and persistent
+         - a user tool whose __init__ raises is under 'Not loaded' with the error
+         - Reload Tools doesn't repeat the user tool errors
+         - with a nastran model, a nastran3-only tool is marked hidden
+         - the window is read-only, shows get_loaded_plugins_text, and Copy
+           puts all of it on the clipboard
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            tool_py = os.path.join(tmp_dir, 'tmp_listed_tool.py')
+            with open(tool_py, 'w') as py_file:
+                py_file.write(
+                    'from pyNastran.gui.plugins.module import Module\n'
+                    'class ListedTool(Module):\n'
+                    '    """sums things for the plugin list test"""\n'
+                    "    formats = ('nastran',)\n"
+                    "    script_methods = ('total',)\n"
+                    '    persistent = True\n'
+                    '    def get_tools_checkables(self):\n'
+                    "        return [('tmp_listed', 'Listed Tool...', '', None, 'tip', print)], {}\n"
+                    '    def total(self, values: list, scale: float = 1.0) -> float:\n'
+                    '        """adds the values"""\n'
+                    '        return scale * sum(values)\n'
+                    'class Broken(ListedTool):\n'
+                    '    def __init__(self, gui):\n'
+                    "        raise RuntimeError('broken tool')\n")
+            write_user_tools({
+                'tmp_listed': {'path': tool_py, 'class': 'ListedTool'},
+                'tmp_broken': {'path': tool_py, 'class': 'Broken'},
+            }, tools_json)
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
+                'user_tools_filename': tools_json,
+                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
+            }
+            try:
+                gui = MainWindow(inputs)
+                gui.is_gui = False
+                self.assertEqual(gui.plugin_sources['tmp_listed'], ('user tool', tool_py))
+                self.assertEqual(gui.plugin_sources['modal_tables'][0], 'pyNastran')
+                text = get_loaded_plugins_text(gui)
+                self.assertTrue(text.startswith(
+                    f'Loaded plugins: {len(gui.modules)}  (loaded format: none)\n'))
+                block = text.split('\ntmp_listed\n')[1].split('\n\n')[0]
+                self.assertEqual(block.splitlines(), [
+                    '  class:          ListedTool (pynastrangui_user_tool_tmp_listed)',
+                    f'  source:         user tool  {tool_py}',
+                    '  formats:        nastran',
+                    '  tools:          Listed Tool... (tmp_listed)',
+                    '  script methods: total(values: list, scale: float = 1.0) -> float',
+                    '                      adds the values',
+                    '  persistent:     yes',
+                    '  description:    sums things for the plugin list test',
+                ])
+                self.assertIn('\nmodal_tables\n', text)
+                self.assertIn('  script methods: (none)\n', text)
+                not_loaded = text.split('\nNot loaded\n')[1]
+                self.assertIn(f'  tmp_broken  [user tool]  {tool_py}\n'
+                              '      RuntimeError: broken tool\n', not_loaded)
+
+                gui.reload_tools()
+                errors = [error for error in gui.plugin_load_errors if error[0] == 'tmp_broken']
+                self.assertEqual(len(errors), 1)
+
+                gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
+                                     stop_on_failure=True)
+                text = get_loaded_plugins_text(gui)
+                self.assertIn('(loaded format: nastran)', text)
+                self.assertIn('Mass Properties... (mass_properties)'
+                              '  [hidden for nastran; shown for nastran3]', text)
+                self.assertIn('  tools:          Listed Tool... (tmp_listed)\n', text)
+
+                window = gui.on_show_loaded_plugins()
+                self.assertTrue(window.text_edit.isReadOnly())
+                self.assertEqual(window.text, text)
+                self.assertEqual(window.on_copy(), text)
+                self.assertEqual(QApplication.clipboard().text(), text)
+                window.close()
+            finally:
+                sys.modules.pop('pynastrangui_user_tool_tmp_listed', None)
+                sys.modules.pop('pynastrangui_user_tool_tmp_broken', None)
+
+    def test_example_plugins(self) -> None:
+        """
+        Tests pyNastran/gui/plugins/examples loaded as a user tool folder
+        (exact checks, no tolerances):
+         - every example class loads (<folder>/<stem>.<class>)
+         - @tool: menu text, default tip (text without ...), pyNastran icon
+           by name, checkable entries (example 2/8), per-entry formats
+         - each entry runs on a nastran model: the load hook ran once, the
+           fringe case is added, the window label matches the model, the
+           script method counts every element, the persistent count goes up
+         - Loaded Plugins... lists the script method of example 6
+         - example 9: @tool(menu=) entries in View, the toolbar, and a new
+           'Example 9' menu; edit_menus moved its View entry first, removed
+           Help > Report Issue, and put 'Example 9' after File; the
+           menus aren't duplicated by a model load or Reload Tools; with
+           the examples unloaded, the built-in menus are back
+        """
+        examples_dir = os.path.join(PKG_PATH, 'gui', 'plugins', 'examples')
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            write_user_tools({'examples': {'path': examples_dir, 'class': ''}}, tools_json)
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
+                'user_tools_filename': tools_json,
+                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
+            }
+            names = {
+                1: 'examples/example1_wireframe.WireframeExample',
+                2: 'examples/example2_icon_toggle.IconToggleExample',
+                3: 'examples/example3_formats_hooks.FormatsHooksExample',
+                4: 'examples/example4_fringe.FringeExample',
+                5: 'examples/example5_window.WindowExample',
+                6: 'examples/example6_script.ScriptExample',
+                7: 'examples/example7_persistent.PersistentExample',
+                8: 'examples/example8_full_control.FullControlExample',
+                9: 'examples/example9_menus.MenusExample',
+            }
+            try:
+                gui = MainWindow(inputs)
+                gui.is_gui = False
+                self.assertEqual(sorted(gui.user_tool_names), sorted(names.values()))
+                modules = {level: gui.modules[name] for level, name in names.items()}
+
+                tools, checkables = modules[2].get_tools_checkables()
+                self.assertEqual([tool[0] for tool in tools], ['IconToggleExample.on_wireframe', 'IconToggleExample.on_toggle'])
+                self.assertEqual(tools[0][2], os.path.join(ICON_PATH, 'twireframe.png'))
+                self.assertEqual(tools[0][3], 'Ctrl+Shift+F2')
+                self.assertEqual(tools[1][4], 'Wireframe Toggle (example 2)')
+                self.assertEqual(checkables, {'IconToggleExample.on_toggle': False})
+                self.assertTrue(gui.actions['IconToggleExample.on_toggle'].isCheckable())
+                self.assertEqual(modules[3].get_tool_formats(), {'FormatsHooksExample.on_any_format': ()})
+                self.assertEqual(gui.tools_menu_formats['FormatsHooksExample.on_model_size'], ('nastran', 'nastran3'))
+                self.assertEqual(gui.tools_menu_formats['example8_view_x'], ())
+                self.assertTrue(gui.actions['example8_edges'].isChecked())
+
+                gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
+                                     stop_on_failure=True)
+                self.assertEqual(modules[3].nloads, 1)
+                for level in names:
+                    for action_name in gui.tools_menu_groups[names[level]]:
+                        with self.subTest(level=level, action=action_name):
+                            self.assertTrue(gui.actions[action_name].isVisible())
+                            gui.actions[action_name].trigger()
+                self.assertTrue(gui.actions['IconToggleExample.on_toggle'].isChecked())
+
+                ncases = len(gui.result_cases)
+                icase = modules[4].on_distance()
+                self.assertEqual(len(gui.result_cases), ncases + 1)
+                self.assertEqual(icase, ncases)
+                window = modules[5].on_open()
+                self.assertEqual(window.size_label.text(),
+                                 f'{gui.nnodes} nodes, {gui.nelements} elements')
+                window.close()
+                info = modules[6].count_cells()
+                self.assertEqual(info['nelements'], gui.nelements)
+                self.assertEqual(sum(info['counts'].values()), gui.nelements)
+                nruns = modules[7].state['nruns']  # the menu entry ran once
+                self.assertEqual(modules[7].on_run(), nruns + 1)
+                text = get_loaded_plugins_text(gui)
+                self.assertIn('count_cells(min_count: int = 1) -> dict[str, Any]', text)
+                self.assertIn('Wireframe (example 9) (MenusExample.on_wireframe)  [view menu]', text)
+                self.assertIn('Model Size (example 9) (MenusExample.on_model_size)  [Example 9 menu]', text)
+                self.assertIn('edits menus:    yes (edit_menus)', text)
+
+                # example 9: menus (checked again after a reload)
+                for unused_i in range(2):
+                    view_actions = gui.menu_view.actions()
+                    self.assertIs(view_actions[0], gui.actions['MenusExample.on_wireframe'])
+                    self.assertTrue(view_actions[1].isSeparator())
+                    self.assertEqual(view_actions.count(gui.actions['MenusExample.on_wireframe']), 1)
+                    self.assertIn(gui.actions['MenusExample.on_surface'], gui.toolbar.actions())
+                    self.assertNotIn(gui.actions['report_issue'], gui.menu_help.actions())
+                    menubar = [action.text() for action in gui.menubar.actions()
+                               if action.isVisible()]
+                    self.assertEqual(menubar, ['&File', 'Example 9', '&View', 'Tools', '&Window', '&Help'])
+                    menu9 = gui.plugin_menus['Example 9']
+                    self.assertEqual(menu9.actions(), [gui.actions['MenusExample.on_model_size']])
+                    # the example 9 entries aren't in the Tools menu
+                    self.assertNotIn(gui.actions['MenusExample.on_model_size'], gui.menu_tools.actions())
+                    gui.reload_tools()
+
+                # unload the examples: the built-in menus are back
+                write_user_tools({}, tools_json)
+                gui.load_user_tools()
+                self.assertEqual(gui.plugin_menus, {})
+                self.assertIs(gui.menu_view.actions()[0], gui.actions['set_preferences'])
+                self.assertIn(gui.actions['report_issue'], gui.menu_help.actions())
+                menubar = [action.text() for action in gui.menubar.actions() if action.isVisible()]
+                self.assertEqual(menubar, ['&File', '&View', 'Tools', '&Window', '&Help'])
+                self.assertNotIn('MenusExample.on_surface', gui.actions)
+            finally:
+                for name in list(sys.modules):
+                    if name.startswith('pynastrangui_user_tool_examples'):
+                        sys.modules.pop(name)
+
+    def test_plugin_menu_edits(self) -> None:
+        """
+        Tests bad Module.edit_menus (exact checks, no tolerances):
+         - an edit_menus that raises (after editing) or returns a non-dict
+           is logged and its edits are dropped; the next plugin still runs
+         - an unknown action name is logged and skipped; repeated
+           separators are dropped
+         - a dropped built-in menu (Window) is emptied
+         - a plugin menu whose entries are all for another format is hidden
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            # a folder with the class blank -> every Module subclass loads
+            plugin_dir = os.path.join(tmp_dir, 'plugins')
+            os.makedirs(plugin_dir)
+            tool_py = os.path.join(plugin_dir, 'tmp_menu_tool.py')
+            with open(tool_py, 'w') as py_file:
+                py_file.write(
+                    'from pyNastran.gui.plugins.module import Module, tool\n'
+                    'class BadEdit(Module):\n'
+                    "    @tool('Bad (tmp)', menu='View')\n"
+                    '    def on_bad(self) -> None:\n'
+                    '        pass\n'
+                    '    def edit_menus(self, menus):\n'
+                    "        menus['view'].clear()\n"
+                    "        raise RuntimeError('boom')\n"
+                    'class BadReturn(Module):\n'
+                    '    def edit_menus(self, menus):\n'
+                    "        return ['not a dict']\n"
+                    'class UnknownEdit(Module):\n'
+                    "    @tool('Cart3d Only (tmp)', menu='Tmp Menu', formats=('cart3d',))\n"
+                    '    def on_cart3d(self) -> None:\n'
+                    '        pass\n'
+                    '    def edit_menus(self, menus):\n'
+                    "        menus['view'][0:0] = ['no_such_action', '', '']\n"
+                    "        del menus['window']\n")
+            write_user_tools({'tmp_menu': {'path': plugin_dir, 'class': ''}}, tools_json)
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
+                'user_tools_filename': tools_json,
+                'settings_filename': os.path.join(tmp_dir, 'pyNastranGUI.json'),
+            }
+            try:
+                gui = MainWindow(inputs)
+                gui.log, msgs = capture_log('debug')
+                layout = gui.update_menus()
+                self.assertEqual(len(gui.user_tool_names), 3)
+                self.assertTrue(any("edit_menus failed; RuntimeError: boom" in msg for msg in msgs), msgs)
+                self.assertTrue(any("edit_menus failed; TypeError: edit_menus must return a dict" in msg
+                                    for msg in msgs), msgs)
+                self.assertTrue(any("unknown action 'no_such_action'" in msg for msg in msgs), msgs)
+
+                view_actions = gui.menu_view.actions()
+                self.assertIs(view_actions[0], gui.actions['set_preferences'])
+                self.assertIs(view_actions[-1], gui.actions['BadEdit.on_bad'])
+                self.assertEqual(gui.menu_window.actions(), [])
+                self.assertNotIn('window', layout)
+                tmp_menu = gui.plugin_menus['Tmp Menu']
+                self.assertFalse(tmp_menu.menuAction().isVisible())
+                self.assertEqual(tmp_menu.actions(), [])
+            finally:
+                for name in list(sys.modules):
+                    if name.startswith('pynastrangui_user_tool_tmp_menu'):
+                        sys.modules.pop(name)
 
 if __name__ == '__main__':  # pragma: no cover
     import unittest

@@ -30,7 +30,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 ANIMATE_TOOLTIP_OFF = 'This must be a displacement-like result to animate'
 ANIMATE_TOOLTIP_ON = 'Creates an scale/phase/time animation'
-DEFAULT_COLORMAP = 'jet'
+# the Color Map entry for '': the result uses the Preferences colormap
+DEFAULT_COLORMAP_LABEL = 'Default'
 
 
 class LegendPropertiesWindow(PyDialog):
@@ -154,8 +155,8 @@ class LegendPropertiesWindow(PyDialog):
 
     def _update_defaults_to_blank(self):
         """Changes the default (None) to a blank string"""
-        if self._default_colormap in {None, ''}:
-            self._default_colormap = DEFAULT_COLORMAP
+        if self._default_colormap is None:
+            self._default_colormap = ''
         if self._default_labelsize in {None, -1}:
             self._default_labelsize = ''
         if self._default_ncolors in {None, -1}:
@@ -163,8 +164,8 @@ class LegendPropertiesWindow(PyDialog):
         if self._default_nlabels in {None, -1}:
             self._default_nlabels = ''
 
-        if self._colormap in {None, ''}:
-            self._colormap = DEFAULT_COLORMAP
+        if self._colormap is None:
+            self._colormap = ''
         if self._labelsize in {None, -1}:
             self._labelsize = ''
         if self._ncolors in {None, -1}:
@@ -263,8 +264,8 @@ class LegendPropertiesWindow(PyDialog):
             self._default_colormap = default_colormap
             self._is_fringe = is_fringe
 
-            if colormap in {None, ''}:
-                colormap = DEFAULT_COLORMAP  ## TODO: support changing the default
+            if colormap is None:
+                colormap = ''
             if labelsize in {None, -1}:
                 labelsize = ''
             if ncolors in {None, -1}:
@@ -342,10 +343,7 @@ class LegendPropertiesWindow(PyDialog):
             self.ncolors_edit.setText(str(ncolors))
             self.ncolors_edit.setStyleSheet(QLINEEDIT_GOOD)
 
-            colormap_index = 0
-            if colormap != '':
-                colormap_index = colormap_keys.index(str(colormap))
-            self.colormap_edit.setCurrentIndex(colormap_index)
+            self.colormap_edit.setCurrentIndex(_colormap_index(colormap))
             self._set_legend_fringe(self._is_fringe)
 
         if update:
@@ -505,11 +503,12 @@ class LegendPropertiesWindow(PyDialog):
         self.colormap_label = QLabel('Color Map:')
         self.colormap_edit = QComboBox(self)
         self.colormap_button = QPushButton("Default")
+        self.colormap_edit.addItem(DEFAULT_COLORMAP_LABEL)
         for key in colormap_keys:
             self.colormap_edit.addItem(key)
-
-        if self._colormap != '':
-            self.colormap_edit.setCurrentIndex(colormap_keys.index(self._colormap))
+        self.colormap_edit.setToolTip(
+            f'{DEFAULT_COLORMAP_LABEL}: the Preferences color map (follows it when changed)')
+        self.colormap_edit.setCurrentIndex(_colormap_index(self._colormap))
 
         # colors for values outside min/max (otherwise clamped to the end colors)
         self.above_range_checkbox = QCheckBox('Above Max Color:')
@@ -858,7 +857,7 @@ class LegendPropertiesWindow(PyDialog):
 
     def on_default_colormap(self):
         """action when user clicks 'Default' for the color map"""
-        self.colormap_edit.setCurrentIndex(colormap_keys.index(self._default_colormap))
+        self.colormap_edit.setCurrentIndex(_colormap_index(self._default_colormap))
 
     def on_above_range_checkbox(self) -> None:
         """enables the above-max color button"""
@@ -949,7 +948,7 @@ class LegendPropertiesWindow(PyDialog):
             nlabels, flag4 = check_positive_int_or_blank(self.nlabels_edit)
             ncolors, flag5 = check_positive_int_or_blank(self.ncolors_edit)
             labelsize, flag6 = check_positive_int_or_blank(self.labelsize_edit)
-            colormap = str(self.colormap_edit.currentText())
+            colormap = _colormap_from_index(self.colormap_edit.currentIndex())
             if flag_fmt and 'i' in format_value:
                 format_value = '%i'
             flag_fringe = all([flag1, flag2, flag3, flag4, flag5, flag6, flag_fmt])
@@ -1022,6 +1021,25 @@ class LegendPropertiesWindow(PyDialog):
         """closes the windows and reverts the legend"""
         self.out_data['close'] = True
         self.close()
+
+
+def _colormap_index(colormap: str | None) -> int:
+    """
+    The Color Map combo index of a result colormap
+
+    Notes
+    -----
+    '' (or None) is index 0, "Default": the result follows the Preferences
+    colormap (Settings.colormap) instead of being pinned to one.
+    """
+    if colormap in {None, ''}:
+        return 0
+    return colormap_keys.index(str(colormap)) + 1
+
+
+def _colormap_from_index(index: int) -> str:
+    """Color Map combo index -> result colormap ('' for Default)"""
+    return '' if index <= 0 else colormap_keys[index - 1]
 
 
 def _color_int(color: tuple[float, float, float]) -> tuple[int, int, int]:

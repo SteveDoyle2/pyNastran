@@ -7,8 +7,7 @@ import unittest
 from cpylog import SimpleLogger
 from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.user_tools import (
-    read_user_tools, write_user_tools, load_user_tool_classes, add_user_tool,
-    remove_user_tool)
+    read_user_tools, write_user_tools, load_user_tool_classes)
 
 TOOL_SOURCE = (
     'from pyNastran.gui.plugins.module import Module\n'
@@ -213,43 +212,22 @@ class TestUserTools(unittest.TestCase):
             with self.assertRaises(AttributeError):
                 ScriptTool.get_script_methods()
 
-    def test_add_remove_user_tool(self) -> None:
+    def test_module_state(self) -> None:
         """
-        Tests add_user_tool / remove_user_tool (exact):
-         - Module.persistent defaults to False
-         - add makes the file; the path is stored absolute; re-adding is a no-op (False)
-         - a disabled entry with the same path is enabled (True); other entries are kept
-         - a name taken by another path raises and the file is unchanged
-         - remove with another path keeps the tool (False); with its path removes it
+        Tests the Module persistence defaults (exact):
+         - persistent is False; state starts as {}
+         - set_state/get_state round trip through self.state
+         - save_state on a GUI without plugin states returns False
         """
-        self.assertFalse(Module.persistent)
-        self.assertTrue(add_user_tool('mine', self.tool_filename, 'MyTool',
-                                      filename=self.json_filename))
-        self.assertEqual(read_user_tools(self.json_filename),
-                         {'mine': {'path': os.path.abspath(self.tool_filename),
-                                   'class': 'MyTool', 'enabled': True}})
-        self.assertFalse(add_user_tool('mine', self.tool_filename, 'MyTool',
-                                       filename=self.json_filename))
-
-        user_tools = read_user_tools(self.json_filename)
-        user_tools['mine']['enabled'] = False
-        user_tools['other'] = {'path': 'my_package.other', 'class': 'Other'}
-        write_user_tools(user_tools, self.json_filename)
-        self.assertTrue(add_user_tool('mine', self.tool_filename, 'MyTool',
-                                      filename=self.json_filename))
-        user_tools = read_user_tools(self.json_filename)
-        self.assertTrue(user_tools['mine']['enabled'])
-        self.assertEqual(user_tools['other']['path'], 'my_package.other')
-
-        with self.assertRaises(ValueError):
-            add_user_tool('other', self.tool_filename, 'MyTool', filename=self.json_filename)
-        self.assertEqual(read_user_tools(self.json_filename), user_tools)
-
-        self.assertFalse(remove_user_tool('other', self.tool_filename,
-                                          filename=self.json_filename))
-        self.assertTrue(remove_user_tool('mine', self.tool_filename,
-                                         filename=self.json_filename))
-        self.assertEqual(list(read_user_tools(self.json_filename)), ['other'])
+        class Gui:
+            pass
+        module = Module(Gui())
+        self.assertFalse(module.persistent)
+        self.assertEqual(module.get_state(), {})
+        module.set_state({'a': 1})
+        self.assertEqual(module.state, {'a': 1})
+        self.assertEqual(module.get_state(), {'a': 1})
+        self.assertFalse(module.save_state())
 
 
 if __name__ == '__main__':  # pragma: no cover

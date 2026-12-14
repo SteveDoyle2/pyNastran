@@ -171,7 +171,9 @@ def create_headless_gui(width: int=1600, height: int=1000,
     - On Windows, ``QVTKRenderWindowInteractor`` switches VTK to offscreen
       rendering when the Qt platform is ``offscreen``.
     - The window is never closed, so the user's GUI settings are loaded
-      (colors, etc.), but never saved.
+      (colors, etc.), but never saved.  Likewise, the persistent plugins
+      (``Module.persistent``) get their saved data, but it's only written
+      by ``gui.save_plugin_states()``.
     - The saved settings include which Nastran result types are loaded, so
       a results file can silently show only displacements (e.g., stress was
       turned off in the interactive GUI).  ``load_all_results=True`` turns

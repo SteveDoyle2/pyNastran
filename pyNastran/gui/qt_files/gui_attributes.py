@@ -266,6 +266,15 @@ class GuiAttributes:
         self.tools_menu_groups: dict[str, list[str]] = {}
         # Tools menu action name -> formats it applies to; () -> all formats
         self.tools_menu_formats: dict[str, tuple[str, ...]] = {}
+        # Tools menu group action name -> the menu it's in ('tools', 'view', ...,
+        # or a plugin-made top-level menu's text); see menus/menu_layout.py
+        self.tools_menu_locations: dict[str, str] = {}
+        # the built-in menus: layout key ('file', 'view', ...) -> (QMenu/QToolBar, items)
+        self.base_menu_items: dict[str, tuple[Any, list[Any]]] = {}
+        # what each menu holds now (update_menus only refills a changed menu)
+        self.applied_menu_layout: dict[str, Any] = {}
+        # plugin-made top-level menus: text -> QMenu
+        self.plugin_menus: dict[str, Any] = {}
 
         # actor_slots
         self.corner_text_actors: dict[int, vtkTextActor] = {}
@@ -1370,7 +1379,7 @@ class GuiAttributes:
         """string labels {code: label} of a categorical result case (None = numeric)"""
         if icase is None or icase not in self.case_keys:
             return None
-        obj, (i, name) = self.result_cases[self.case_keys[icase]]
+        obj, (i, name) = self.result_cases[icase]
         return obj.get_labels(i, name) if hasattr(obj, 'get_labels') else None
 
     def get_result_by_xyz_cell_id(self, node_xyz: np.ndarray,

@@ -274,14 +274,14 @@ def load_point_data(ugrid: vtkUnstructuredGrid,
                 node_res = ForceTableResults(
                     subcase_id, titles, headers, dxyz, unused_scalar, scales,
                     data_formats=data_formats, nlabels=None, labelsize=None, ncolors=None,
-                    colormap='jet', set_max_min=True, uname='ForceTableResults')
+                    colormap='', set_max_min=True, uname='ForceTableResults')
                 node_res.validate()
             elif 'displacement' in lower_array_name:
                 dxyz = data
                 node_res = DisplacementResults(
                     subcase_id, titles, headers, xyz, dxyz, unused_scalar, scales,
                     data_formats=data_formats, nlabels=None, labelsize=None, ncolors=None,
-                    colormap='jet', set_max_min=True, uname='DisplacementResults')
+                    colormap='', set_max_min=True, uname='DisplacementResults')
             else:
                 print((array_name, array_type, class_name), headers)
                 continue

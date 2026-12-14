@@ -1604,6 +1604,24 @@ class Settings:
         if render:
             self.parent.vtk_interactor.Render()
 
+    def set_colormap(self, colormap: str, render: bool=True) -> None:
+        """
+        Sets the Preferences colormap
+
+        Notes
+        -----
+        Results with colormap='' (the legend's "Default") use it, so they
+        all follow the change; a result whose legend Color Map was set to
+        a named colormap keeps that one.
+        """
+        if colormap not in COLORMAPS:
+            raise ValueError(f'colormap={colormap!r} not in {list(COLORMAPS)}')
+        self.colormap = colormap
+        self._refresh_fringe()
+        self.parent.log_command(f'self.settings.set_colormap({colormap!r})')
+        if render:
+            self.parent.vtk_interactor.Render()
+
     def _refresh_fringe(self) -> None:
         """redraws the current fringe and legend with the current settings"""
         parent = self.parent

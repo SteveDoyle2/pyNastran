@@ -1018,12 +1018,12 @@ class LoadActions(BaseGui):
         for header in headers:
             if is_scalar:
                 out = create_res_obj(islot, headers, header, A, fmt_dict, result_type,
-                                     colormap=settings.colormap)
+                                     colormap='')
             else:
                 out = create_res_obj(islot, headers, header, A, fmt_dict, result_type,
                                      is_deflection=is_deflection, is_force=is_force,
                                      dim_max=settings.dim_max, xyz_cid0=gui.xyz_cid0,
-                                     colormap=settings.colormap)
+                                     colormap='')
             res_obj, title = out
             formi.append((header, res_obj, title))
         self.add_results([(out_filename_short, formi)], update=update)

@@ -13,7 +13,7 @@ class Cart3dGeometry(GuiResultCommon):
     """Stores the cart3d results."""
     def __init__(self, subcase_id, labels,
                  nodes, elements, regions, area, cnormals,
-                 colormap: str='jet',
+                 colormap: str='',
                  uname: str='Cart3dGeometry'):
         GuiResultCommon.__init__(self)
         self.colormap_default = colormap

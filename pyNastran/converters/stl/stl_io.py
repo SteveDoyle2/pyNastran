@@ -79,7 +79,7 @@ class STL_IO:
     def _fill_stl_case(self, cases, ID, elements, nodes, normals, areas):
         """adds the sidebar results"""
         self.gui.isubcase_name_map[ID] = ('STL', '')
-        colormap = 'jet'
+        colormap = ''
         nelements = elements.shape[0]
         nnodes = nodes.shape[0]
         icase = 0
@@ -100,7 +100,7 @@ class STL_IO:
                            location='centroid', scalar=normals[:, 2])
         nxyz_res = NormalResult(0, 'Normals', 'Normals',
                                 nlabels=2, labelsize=5, ncolors=2,
-                                colormap=colormap, data_format='%.1f',
+                                data_format='%.1f',
                                 uname='NormalResult')
         cases[icase] = (eid_res, (itime, 'ElementID'))
         cases[icase + 1] = (nid_res, (itime, 'NodeID'))

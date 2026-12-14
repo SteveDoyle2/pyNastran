@@ -32,6 +32,7 @@ from pyNastran.gui.utils.qt.checks.qlineedit import QLINEEDIT_GOOD, QLINEEDIT_ER
 
 from pyNastran.gui.menus.menu_utils import eval_float_from_string
 from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES
+from pyNastran.gui.utils.colormaps import colormap_keys as COLORMAPS
 from pyNastran.gui.gui_objects.settings import (
     FLUENT_PRESSURE_TYPES,
     FONT_SIZE, FONT_SIZE_MIN, FONT_SIZE_MAX,
@@ -46,7 +47,7 @@ from pyNastran.gui.gui_objects.settings import (
     SHEAR_MOMENT_TORQUE_POINT_SIZE, SHEAR_MOMENT_TORQUE_LINE_WIDTH,
     OPACITY_MIN, OPACITY_MAX,
     USE_PARALLEL_PROJECTION, IS_TRACKBALL_CAMERA, LIGHTING,
-    IS_DISCRETE_COLORS, LEGEND_TEXT_SIZE, LEGEND_TEXT_SIZE_MIN, LEGEND_TEXT_SIZE_MAX,
+    IS_DISCRETE_COLORS, DEFAULT_COLORMAP, LEGEND_TEXT_SIZE, LEGEND_TEXT_SIZE_MIN, LEGEND_TEXT_SIZE_MAX,
     NASTRAN_BOOL_KEYS,
     POINT_SIZE_MIN, POINT_SIZE_MAX,
     COORD_TEXT_SCALE_MIN, COORD_TEXT_SCALE_MAX,
@@ -187,6 +188,7 @@ class PreferencesWindow(PyDialog):
         self._lighting = data.get('lighting', LIGHTING)
         self._is_discrete_colors = data.get('is_discrete_colors', IS_DISCRETE_COLORS)
         self._legend_text_size = data.get('legend_text_size', LEGEND_TEXT_SIZE)
+        self._colormap = data.get('colormap', DEFAULT_COLORMAP)
         self._use_gradient_background = data['use_gradient_background']  # bool
         self._show_corner_coord = data['show_corner_coord']
         self._annotation_size = data['annotation_size']  # int
@@ -403,6 +405,14 @@ class PreferencesWindow(PyDialog):
         self.discrete_colors_checkbox.setToolTip(
             'Checked: the fringe and legend are Number of Colors constant bands\n'
             'Unchecked: a smooth blend (default)')
+
+        self.colormap_label = QLabel('Color Map:')
+        self.colormap_pulldown = QComboBox(self)
+        self.colormap_pulldown.addItems(COLORMAPS)
+        self.colormap_pulldown.setCurrentText(self._colormap)
+        self.colormap_pulldown.setToolTip(
+            'The color map of every result whose Legend > Color Map is "Default"\n'
+            '(Normals keep their front/back face colors)')
 
         self.legend_text_size_label = QLabel('Legend Text Size:')
         self.legend_text_size_edit = QSpinBox(self)
@@ -753,6 +763,10 @@ class PreferencesWindow(PyDialog):
 
         grid.addWidget(self.discrete_colors_label, irow, 0)
         grid.addWidget(self.discrete_colors_checkbox, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.colormap_label, irow, 0)
+        grid.addWidget(self.colormap_pulldown, irow, 1)
         irow += 1
 
         grid.addWidget(self.legend_text_size_label, irow, 0)
@@ -1195,6 +1209,7 @@ class PreferencesWindow(PyDialog):
         self.lighting_pulldown.currentTextChanged.connect(self.on_lighting)
         self.discrete_colors_checkbox.clicked.connect(self.on_discrete_colors)
         self.legend_text_size_edit.valueChanged.connect(self.on_legend_text_size)
+        self.colormap_pulldown.currentTextChanged.connect(self.on_colormap)
 
         self.coord_scale_edit.valueChanged.connect(self.on_coord_scale)
         self.coord_scale_edit.editingFinished.connect(self.on_coord_scale)
@@ -1247,6 +1262,7 @@ class PreferencesWindow(PyDialog):
         self.discrete_colors_checkbox.setChecked(IS_DISCRETE_COLORS)
         self.on_discrete_colors()
         self.legend_text_size_edit.setValue(LEGEND_TEXT_SIZE)
+        self.colormap_pulldown.setCurrentText(DEFAULT_COLORMAP)
         #self.highlight_line_width_edit.setValue(HIGHLIGHT_LINE_WIDTH)
 
         self.background_color1_float = BACKGROUND_COLOR
@@ -1612,6 +1628,12 @@ class PreferencesWindow(PyDialog):
         if self.win_parent is not None:
             self.settings.set_legend_text_size(text_size)
 
+    def on_colormap(self, colormap: str) -> None:
+        """sets the color map of the results that use Default"""
+        self._colormap = colormap
+        if self.win_parent is not None:
+            self.settings.set_colormap(colormap)
+
     def on_trackball_camera(self) -> None:
         """set the nastran properties preferences"""
         is_checked = self.trackball_camera_checkbox.isChecked()
@@ -1937,6 +1959,7 @@ def main():  # pragma: no cover
         'lighting': 'shaded',
         'is_discrete_colors': False,
         'legend_text_size': 14,
+        'colormap': 'jet',
         'annotation_color': (1., 0., 0.),  # red
         'annotation_size': 11,
         'picker_size': 10.,

@@ -184,7 +184,7 @@ def get_rod_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, rod_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Rod ' + word)
+        colormap='', uname='Rod ' + word)
 
     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
                                        form_dict, header_dict, methods,
@@ -381,7 +381,7 @@ def get_bar_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, bar_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Bar ' + word)
+        colormap='', uname='Bar ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,
@@ -541,7 +541,7 @@ def get_beam_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, beam_ieids, ieid_max, scalars_array, methods,
         data_formats=None,
-        colormap='jet', location='node', uname='Beam ' + word)
+        colormap='', location='node', uname='Beam ' + word)
 
     times = case._times
     for itime, dt in enumerate(times):
@@ -754,7 +754,7 @@ def get_plate_stress_strains(cases: CasesDict,
     res = LayeredTableResults(
         subcase_id, headers, plates_ieids, ieid_max, scalars_array, methods,
         data_formats=None,
-        colormap='jet', uname='Plate ' + word)
+        colormap='', uname='Plate ' + word)
 
     if 'fiber_curvature' in case_headers:
         layer_names = {
@@ -1197,7 +1197,7 @@ def get_composite_plate_stress_strains(cases: CasesDict,
         subcase_id, headers, composite_plates_ieids,
         ieid_max, scalars_array, methods,
         data_formats=None,
-        colormap='jet', uname=uname)
+        colormap='', uname=uname)
     form_names = res.form_names
 
     #times = case._times
@@ -1493,7 +1493,7 @@ def get_solid_stress_strains2(cases: CasesDict,
 #     res = SimpleTableResults(
 #         subcase_id, headers, solid_ieids, ieid_max, scalars_array, methods,
 #         data_format=data_format,
-#         colormap='jet', uname=uname)
+#         colormap='', uname=uname)
 #     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
 #                                        form_dict, header_dict, methods,
 #                                        name='Solid')
@@ -1594,7 +1594,7 @@ def get_spring_stress_strains(cases: CasesDict,
     res = SimpleTableResults(
         subcase_id, headers, spring_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Spring ' + word)
+        colormap='', uname='Spring ' + word)
 
     icase = add_simple_methods_to_form(icase, cases, key, subcase_id, word, res, case,
                                        form_dict, header_dict, methods,

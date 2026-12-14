@@ -330,10 +330,10 @@ def _fill_fluent_case(cases: dict[int, Any],
     result_labels = result_labels or {}
     # reorg the ids
     #element_ids = np.unique(np.hstack([tris[:, 0], quads[:, 0]]))
-    #colormap = 'jet'
+    #colormap = ''
     icase = 0
     itime = 0
-    colormap = 'jet'
+    colormap = ''
 
     nid_res = GuiResult(idi, header='NodeID', title='NodeID',
                         location='node', scalar=node_id)

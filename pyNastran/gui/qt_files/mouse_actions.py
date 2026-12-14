@@ -815,7 +815,7 @@ class MouseActions:
                 #method = 'get_result_by_cell_id()' # self.model_type
                 #print('pick_state =', self.pick_state)
 
-            key = gui.case_keys[icase]
+            key = icase
             location = gui.get_case_location(key)
 
             if location is None:
@@ -877,7 +877,7 @@ class MouseActions:
             ncases = len(gui.result_cases)
             for icase in range(ncases):
                 gui.cycle_results(icase, update=False)
-                key = gui.case_keys[icase]
+                key = icase
                 location = gui.get_case_location(key)
 
                 # RuntimeError: invalid pick location

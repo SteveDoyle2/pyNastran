@@ -484,7 +484,7 @@ class LegendObject(BaseGui):
         location = 'centroid'
 
         if gui.icase_disp is not None:
-            key = gui.case_keys[gui.icase_disp]
+            key = gui.icase_disp
             assert isinstance(key, integer_types), key
             (objd, (i, res_name)) = gui.result_cases[key]
             scale_old = objd.get_scale(i, res_name)
@@ -498,7 +498,7 @@ class LegendObject(BaseGui):
                             update_legend_window=False, show_msg=False)
 
         if gui.icase_vector is not None:
-            key = gui.case_keys[gui.icase_vector]
+            key = gui.icase_vector
             assert isinstance(key, integer_types), key
             (objv, (i, res_name)) = gui.result_cases[key]
             #arrow_scale_old = objv.get_arrow_scale(i, res_name)
@@ -512,7 +512,7 @@ class LegendObject(BaseGui):
                               update_legend_window=False, show_msg=False)
 
         if gui.icase_fringe is not None:
-            key = gui.case_keys[gui.icase_fringe]
+            key = gui.icase_fringe
             assert isinstance(key, integer_types), key
             (obj, (i, res_name)) = gui.result_cases[key]
             subcase_id = obj.subcase_id
@@ -647,7 +647,7 @@ class LegendObject(BaseGui):
         #title = None
         gui = self.gui
         if icase_fringe is not None:
-            key = gui.case_keys[icase_fringe]
+            key = icase_fringe
             assert isinstance(key, integer_types), key
             (obj, (i, res_name)) = gui.result_cases[key]
             is_method_array = obj.is_method_array
@@ -685,7 +685,7 @@ class LegendObject(BaseGui):
         default_phase = None
         gui: MainWindow = self.gui
         if icase_disp is not None:
-            key = gui.case_keys[icase_disp]
+            key = icase_disp
             (objd, (i, res_name)) = gui.result_cases[key]
             scale = objd.get_scale(i, res_name)
             phase = objd.get_phase(i, res_name)
@@ -700,7 +700,7 @@ class LegendObject(BaseGui):
         default_arrow_scale = None
         gui: MainWindow = self.gui
         if icase_vector is not None:
-            key = gui.case_keys[icase_vector]
+            key = icase_vector
             (objv, (i, res_name)) = gui.result_cases[key]
             arrow_scale = objv.get_scale(i, res_name)
             default_arrow_scale = objv.get_default_scale(i, res_name)

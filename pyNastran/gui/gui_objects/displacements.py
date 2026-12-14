@@ -17,7 +17,7 @@ class VectorTable(GuiResultCommon):
                  nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None,
                  ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='Geometry'):
         """
@@ -421,7 +421,7 @@ class VectorTable(GuiResultCommon):
 class ElementalTableResults(VectorTable):
     def __init__(self, subcase_id, titles, headers, dxyz, unused_scalar,
                  scales, data_formats=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  set_max_min=False, uname='Geometry'):
         """this is a centroidal result"""
         linked_scale_factor = False
@@ -472,7 +472,7 @@ class ForceTableResults(VectorTable):
                  nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None,
                  ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='ForceTableResults'):
         """this is a nodal force result"""
@@ -562,7 +562,7 @@ class DisplacementResults(VectorTable):
                  scales: np.ndarray,
                  data_formats=None,
                  nlabels=None, labelsize=None, ncolors=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='DisplacementResults'):
         """
