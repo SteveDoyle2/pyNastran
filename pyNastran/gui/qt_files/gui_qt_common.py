@@ -20,10 +20,12 @@ from vtkmodules.vtkRenderingCore import (
     vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper,
     vtkColorTransferFunction)
 from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper
+from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCenters, vtkGlyph3D
+from vtkmodules.vtkFiltersSources import vtkArrowSource
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
-from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
+from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkPolyData
 from pyNastran.utils.numpy_utils import integer_types
 
 from pyNastran.gui.gui_objects.names_storage import NamesStorage
@@ -79,6 +81,8 @@ class GuiQtCommon(GuiAttributes):
         self._group_coords = {}
         self._group_shown = {}
         self._names_storage = NamesStorage()
+        # shell normal arrows for the 'Normal' case
+        self.normal_arrow_actor: Optional[vtkActor] = None
 
         self.vtk_version = VTK_VERSION_SPLIT
         #if not IS_TESTING or not pyNastran.is_pynastrangui_exe:  # pragma: no cover
@@ -247,6 +251,7 @@ class GuiQtCommon(GuiAttributes):
         point_data.SetActiveVectors(None)
         self.arrow_actor.SetVisibility(False)
         self.arrow_actor_centroid.SetVisibility(False)
+        self._hide_normal_arrows()
 
         prop = self.geom_actor.GetProperty()
         prop.SetColor(WHITE_FLOAT)
@@ -1012,6 +1017,8 @@ class GuiQtCommon(GuiAttributes):
         #assert self.icase >= 0, 'icase=%i key=%s case_keys=%s' % (icase, key, self.case_keys)
 
 
+        self._hide_normal_arrows()
+
         # these will be fixed later in this function
         self.icase_fringe = None
         self.icase_disp = None
@@ -1302,6 +1309,9 @@ class GuiQtCommon(GuiAttributes):
         point_data.SetActiveScalars(None)
         self.icase_fringe = icase
 
+        obj = self.model_data.result_cases[icase][0]
+        self._show_normal_arrows(getattr(obj, 'normals', None))
+
         #if is_legend_shown is None:
             #is_legend_shown = self.scalar_bar.is_shown
         #self.update_scalar_bar(legend_title, min_value, max_value,
@@ -1341,6 +1351,84 @@ class GuiQtCommon(GuiAttributes):
             imax=imax, max_value=max_value,
         )
         self.vtk_interactor.Render()
+
+    def _show_normal_arrows(self, normals: Optional[np.ndarray]) -> None:
+        """
+        Draws a normal arrow at the center of each shell cell
+
+        Parameters
+        ----------
+        normals : (ncells, 3) float ndarray or None
+            unit normals in grid-cell order; NaN/0 rows (non-shells) are skipped
+            None : hide the arrows
+
+        Notes
+        -----
+        The arrow length is ``dim_mean``, the mean element edge length
+        (Nastran: mean of the per-element min edge length).
+        """
+        self._hide_normal_arrows()
+        if normals is None:
+            return
+        grid: vtkUnstructuredGrid = self.grid
+        ncells = grid.GetNumberOfCells()
+        if normals.shape != (ncells, 3):
+            self.log.warning(f'cannot plot normal arrows; normals.shape={normals.shape} '
+                             f'and ncells={ncells}')
+            return
+
+        mag = norm(np.nan_to_num(normals), axis=1)
+        ishell = np.where(np.isfinite(normals).all(axis=1) & (mag > 0.))[0]
+        nshells = len(ishell)
+        if nshells == 0:
+            return
+
+        cell_centers = vtkCellCenters()
+        cell_centers.SetInputData(grid)
+        cell_centers.Update()
+        centers = vtk_to_numpy(cell_centers.GetOutput().GetPoints().GetData())
+        if centers.shape[0] != ncells:  # pragma: no cover
+            # vtkCellCenters can drop empty cells (VTK_EMPTY_CELL)
+            self.log.warning(f'cannot plot normal arrows; ncenters={centers.shape[0]} '
+                             f'and ncells={ncells}')
+            return
+
+        poly = vtkPolyData()
+        points = vtkPoints()
+        numpy_to_vtk_points(centers[ishell, :], points=points, dtype='<f', deep=1)
+        poly.SetPoints(points)
+        unit_normals = normals[ishell, :] / mag[ishell, np.newaxis]
+        poly.GetPointData().SetVectors(numpy_to_vtk(unit_normals, deep=1))
+
+        arrow_length = self.dim_mean
+        # keep a reference to the source; a temporary vtkArrowSource() is
+        # garbage collected and SetSourceConnection then segfaults
+        arrow_source = vtkArrowSource()
+        glyphs = vtkGlyph3D()
+        glyphs.SetInputData(poly)
+        glyphs.SetSourceConnection(arrow_source.GetOutputPort())
+        glyphs.SetVectorModeToUseVector()
+        glyphs.SetScaleModeToDataScalingOff()
+        glyphs.SetScaleFactor(arrow_length)
+        glyphs.OrientOn()
+
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(glyphs.GetOutputPort())
+        mapper.ScalarVisibilityOff()
+
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.GetProperty().SetColor(1., 1., 0.)  # yellow; visible on red/blue faces
+        self.rend.AddActor(actor)
+        self.normal_arrow_actor = actor
+
+    def _hide_normal_arrows(self) -> None:
+        """removes the shell normal arrows (see ``_show_normal_arrows``)"""
+        # getattr: FakeGUIMethods (testing) doesn't call GuiQtCommon.__init__
+        actor = getattr(self, 'normal_arrow_actor', None)
+        if actor is not None:
+            self.rend.RemoveActor(actor)
+            self.normal_arrow_actor = None
 
     def numpy_array_to_vtk_array(self,
                                  name: str,

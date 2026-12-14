@@ -127,7 +127,6 @@ class ToolActions:
             a string of 'xyz', 'Rtz', 'Rtp' (xyz, cylindrical, spherical)
             that changes the axis names
 
-        .. todo::  coord_type is not supported ('xyz' ONLY)
         .. todo::  Can only set one coordinate system
 
         .. seealso::
@@ -421,6 +420,7 @@ class ToolActions:
         coord_text_scale0 = settings.coord_text_scale
         linewidth0 = settings.coord_linewidth
         settings.scale_coord(magnify, render=False)
+        self.gui.screen_scale_magnify = float(magnify)
         settings.update_coord_text_scale(coord_text_scale0*magnify, render=False)
         #settings.scale_coord_text(magnify, render=False)
         #settings.update_coord_scale(
@@ -484,6 +484,7 @@ class ToolActions:
             else:
                 raise NotImplementedError(geom_actor)
         self.settings.scale_coord(magnify=1.0, render=False)
+        self.gui.screen_scale_magnify = 1.0
         self.settings.update_coord_text_scale(coord_text_scale0, render=True)
         #self.settings.scale_coord_text(magnify=1.0, render=True)
         #self.settings.update_coord_scale(coord_scale=coord_scale0,

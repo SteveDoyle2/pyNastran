@@ -373,22 +373,22 @@ class MainWindow(GuiCommon, NastranIO):
         Notes
         -----
         A user tool with the same name as an already loaded plugin
-        (e.g., an entry point) is skipped.
+        (e.g., an entry point) is skipped.  Disabled tools aren't loaded.
         """
         user_tools = read_user_tools(self.user_tools_filename, log=self.log)
         class_map = load_user_tool_classes(user_tools, self.log)
         names = []
         for name, my_class in class_map.items():
+            # a directory's tools are named <name>/<stem>.<class>
+            source = user_tools[name]['path'] if name in user_tools else my_class.__module__
             if name in self.modules:
-                self.log_warning(f'plugin {name!r} is already loaded; skipping user tool '
-                                 f'{user_tools[name]["path"]}')
+                self.log_warning(f'plugin {name!r} is already loaded; skipping user tool {source}')
                 continue
             try:
                 self.modules[name] = my_class(self)
             except Exception as error:
                 # a broken user tool must not stop the GUI from starting
-                self.log_error(f'failed to create user tool {name!r} '
-                               f'({user_tools[name]["path"]}): {error}')
+                self.log_error(f'failed to create user tool {name!r} ({source}): {error}')
                 continue
             names.append(name)
         self.user_tool_names = names

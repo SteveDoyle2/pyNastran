@@ -69,6 +69,8 @@ BASE_TOOL_SHORTCUTS = {
 
     # groups
     'modify_groups': 'CTRL+G',
+    'model_browser': 'CTRL+B',
+    'goto_id': 'CTRL+J',
     #create_groups_by_visible_result': (   'Create Groups By Visible Result', '', '',       'Create Groups'),
     #'create_groups_by_property_id': (      'Create Groups By Property ID',    '', '',       'Create Groups'),
     #'create_groups_by_model_group': (      'Create Groups By Model Group',    '', '',       'Create Groups'),

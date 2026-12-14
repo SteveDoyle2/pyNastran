@@ -141,7 +141,7 @@ gui_pyqt5 = [
 ]
 gui = [
     'pyNastran[nogui]',
-    'vtk>=9.0,<9.7', # rendering library
+    'vtk>=9.0,<9.8', # rendering library
     'imageio < 3.0',
     'pillow >= 8.4.0',
     'natsort',

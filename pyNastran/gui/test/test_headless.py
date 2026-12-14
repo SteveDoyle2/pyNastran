@@ -36,6 +36,8 @@ from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO
 if IS_IMAGEIO:
     import imageio.v3 as imageio3
 from pyNastran.gui.menus.clipping.clip_utils import parse_clip
+from pyNastran.gui.utils.vtk.screen_scale import view_height
+from pyNastran.gui.utils.vtk.vtk_utils import COORD_TEXT_FONT_SIZE, COORD_TEXT_FONT_SIZE_MIN
 from pyNastran.gui.utils.vtk.point_scaling import (
     set_point_scaling, is_point_scaled, point_scaling_options, sphere_diameters,
     validate_scale, ID_ARRAY, VALUE_ARRAY)
@@ -573,11 +575,12 @@ class TestHeadless(unittest.TestCase):
         """
         Each input format/extension loads and writes an image:
          - format=None guesses like pyNastranGUI: .bdf/.op2 -> nastran,
-           .h5 -> nastran3 (MSC h5), .obj -> obj (Wavefront)
-         - format='nastran' loads a pyNastran BDF .h5 (+ OP2 .h5 results)
-           and a pickled BDF .obj
+           .h5 -> its contents (pyNastran BDF h5 + OP2 h5 results -> nastran,
+           MSC h5 -> nastran3), .obj -> obj (Wavefront)
+         - format='nastran' loads a pickled BDF .obj
         Also a regression test for nastran3 (a CQUAD8 without midside nodes
         crashed VTK) and the BDF hdf5 loader (CBEAM offt, encoding).
+        A disabled format (nastran3) says so instead of "import failed".
         Tolerances: none (element counts are exact).
         """
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
@@ -594,7 +597,7 @@ class TestHeadless(unittest.TestCase):
             # (name, input_format, geometry, results)
             cases = [
                 ('bdf_op2', None, bdf_filename, op2_filename),
-                ('bdf_h5', 'nastran', bdf_h5_filename, op2_h5_filename),
+                ('bdf_h5', None, bdf_h5_filename, op2_h5_filename),
                 ('pickle_obj', 'nastran', obj_filename, None),
                 ('msc_h5', None, msc_h5_filename, None),
                 ('wavefront_obj', None, wavefront_filename, None),
@@ -615,6 +618,12 @@ class TestHeadless(unittest.TestCase):
             assert nelements['pickle_obj'] == nelements['bdf_op2'], nelements
             assert nelements['msc_h5'] == 29, nelements
             assert nelements['wavefront_obj'] == 375, nelements
+
+            gui = create_headless_gui(200, 100, default_settings=True)
+            gui.settings.format_enabled['nastran3'] = False
+            gui.update_formats()
+            with self.assertRaisesRegex(RuntimeError, 'disabled'):
+                gui.on_load_geometry(msc_h5_filename, geometry_format='nastran3')
 
 
     def test_headless_objects_camera_clip(self):
@@ -1255,8 +1264,13 @@ class TestPointScaling(unittest.TestCase):
          - the actor stores the masses as its 'value' array (exact)
          - sphere_diameters: linear 1:8:64, cbrt 1:2:4, sqrt, log, and a
            callable, largest = 2 x max_radius (rtol 1e-12)
-         - scaled -> 'surface' representation, glyph bounds = the largest
-           diameter (rtol 2e-2, tessellated); None -> back to 'point'
+         - scaled -> 'surface' representation, glyph bounds = size x the
+           view height (rtol 2e-2, tessellated); None -> back to 'point'
+         - zooming in 4x shrinks the spheres with the view height (constant
+           on screen); coords are coord_scale x the view height (rtol 1e-6) and
+           the coord text is a fixed font size (exact)
+         - a magnify=2 screenshot keeps the coord/sphere model-unit sizes
+           in every tile (rtol 1e-6, parallel view) and resets after
          - toggle_mass_scaling flips it; save_views(point_scales=) scales
            only for that call
          - a bad scale name / value length raises ValueError
@@ -1301,7 +1315,64 @@ class TestPointScaling(unittest.TestCase):
         actor = gui.geometry_actors['conm2']
         actor.GetMapper().Update()
         bounds = actor.GetMapper().GetInput().GetBounds()
-        assert np.isclose(bounds[5] - bounds[4], 0.2 * dim_max, rtol=2e-2), bounds
+        # drawn as a fraction of the view height (constant on screen)
+        camera = gui.rend.GetActiveCamera()
+        height = view_height(camera)
+        assert np.isclose(bounds[5] - bounds[4], 0.2 * height, rtol=2e-2), (bounds, height)
+
+        # zoom in 4x: the view height and the spheres (in model units) shrink
+        # (Zoom, not Dolly: the GUI camera may be parallel)
+        camera.Zoom(4.)
+        gui.rend.ResetCameraClippingRange()
+        gui.Render()
+        height2 = view_height(camera)
+        assert height2 < height / 3., (height, height2)
+        actor.GetMapper().Update()
+        bounds = actor.GetMapper().GetInput().GetBounds()
+        assert np.isclose(bounds[5] - bounds[4], 0.2 * height2, rtol=2e-2), (bounds, height2)
+
+        # magnified screenshot (also each animation frame): VTK renders the
+        # tiles with a 1/magnify view; the coords (SetScale(magnify)) and the
+        # spheres (screen_scale_magnify) keep their model-unit size, so they
+        # fill the same fraction of the image as of the screen
+        camera.SetParallelProjection(True)  # exact 1/magnify tiles
+        gui.Render()
+        axes0 = gui.axes[0]
+        glyph = gui.point_glyphs['conm2'][1]
+
+        def _sizes() -> tuple[float, float]:
+            return axes0.GetTotalLength()[0] * axes0.GetScale()[0], glyph.GetScaleFactor()
+
+        screen_sizes = _sizes()
+        tile_sizes = []
+        # priority -1: runs after the screen-scale observer
+        tag = gui.rend.AddObserver(
+            'StartEvent', lambda unused_obj, unused_event: tile_sizes.append(_sizes()), -1.0)
+        magnify_png = os.path.join(dirname0, 'magnify.png')
+        gui.on_take_screenshot(fname=magnify_png, magnify=2, show_msg=False)
+        gui.rend.RemoveObserver(tag)
+        os.remove(magnify_png)
+        assert len(tile_sizes) >= 4, tile_sizes  # 2x2 tiles
+        assert np.allclose(tile_sizes, [screen_sizes] * len(tile_sizes), rtol=1e-6), (
+            screen_sizes, tile_sizes)
+        assert gui.screen_scale_magnify == 1.0
+        gui.Render()  # the next render puts the screen sizes back
+        assert np.allclose(_sizes(), screen_sizes, rtol=1e-12)
+
+        # coordinate systems: coord_scale x the view height at the origin;
+        # text is a fixed font size in pixels
+        for axes in gui.axes.values():
+            origin = axes.GetUserTransform().GetPosition()
+            length = gui.settings.coord_scale * view_height(camera, origin)
+            assert np.isclose(axes.GetTotalLength()[0], length, rtol=1e-6)
+            caption = axes.GetXAxisCaptionActor2D()
+            assert caption.GetTextActor().GetTextScaleMode() == caption.GetTextActor().TEXT_SCALE_MODE_NONE
+            font_size = max(COORD_TEXT_FONT_SIZE_MIN,
+                            round(COORD_TEXT_FONT_SIZE * gui.settings.coord_text_scale))
+            assert caption.GetCaptionTextProperty().GetFontSize() == font_size
+        gui.settings.set_coord_text_scale(1.0, render=False)
+        caption = gui.axes[0].GetXAxisCaptionActor2D()
+        assert caption.GetCaptionTextProperty().GetFontSize() == COORD_TEXT_FONT_SIZE
         set_point_scaling(gui, 'conm2', scale=None, render=False)
         assert not is_point_scaled(gui, 'conm2')
         assert gui.geometry_properties['conm2'].representation == 'point'

@@ -31,6 +31,8 @@ from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.utils import get_setting
 from pyNastran.gui.utils.colormaps import colormap_keys as COLORMAPS
 from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES, update_actor_lighting
+from pyNastran.gui.utils.vtk.screen_scale import update_screen_scaled_actors
+from pyNastran.gui.utils.vtk.vtk_utils import update_axis_text_size
 from pyNastran.utils import object_attributes  # object_stats
 
 from pyNastran.gui.qt_files.colors import (
@@ -105,18 +107,18 @@ ANNOTATION_COLOR = BLACK_FLOAT
 POINT_SIZE_MIN = 5.0
 POINT_SIZE_MAX = 30.0
 
-COORD_TEXT_SCALE = 0.5  # percent of nominal
-COORD_TEXT_SCALE_MIN = 0.1
-COORD_TEXT_SCALE_MAX = 2000.
+COORD_TEXT_SCALE = 0.5  # x COORD_TEXT_FONT_SIZE (28) -> 14 pixels
+COORD_TEXT_SCALE_MIN = 0.1  # percent (Preferences)
+COORD_TEXT_SCALE_MAX = 2000.  # percent (Preferences)
 
 CORNER_TEXT_SIZE = 14
 CORNER_TEXT_SIZE_MIN = 7
 CORNER_TEXT_SIZE_MAX = 30
 CORNER_TEXT_COLOR = BLACK_FLOAT
 
-COORD_SCALE = 0.05  # in percent of max dimension
-COORD_SCALE_MIN = 0.1
-COORD_SCALE_MAX = 1000.
+COORD_SCALE = 0.05  # fraction of the view height (constant on screen)
+COORD_SCALE_MIN = 0.1  # percent (Preferences)
+COORD_SCALE_MAX = 1000.  # percent (Preferences)
 
 MAGNIFY = 5
 MAGNIFY_MIN = 1
@@ -135,7 +137,8 @@ NASTRAN_COLOR_KEYS = [
     'nastran_caero_color', 'nastran_rbe_line_color',
     'nastran_plotel_color',
 ]
-NASTRAN_STR_KEYS = ['nastran_version', 'nastran_mass_scale']
+NASTRAN_STR_KEYS = ['nastran_version', 'nastran_mass_scale',
+                    'nastran_executable', 'nastran_run_args']
 NASTRAN_BOOL_KEYS = [
     'nastran_create_coords',
     'nastran_is_properties',
@@ -430,6 +433,11 @@ class NastranSettings:
         #:   'linear', 'sqrt', 'cbrt', 'log' -> spheres sized by mass
         #:   (see ``pyNastran.gui.utils.vtk.point_scaling.SCALES``)
         self.mass_scale = ''
+
+        #: Run Nastran: the executable ('' -> 'nastran' on the PATH) and the
+        #: keywords; the launcher must wait for the job (bat=no for NX on Windows)
+        self.executable = ''
+        self.run_args = 'scr=yes old=no bat=no'
         #self.show_control_surfaces = True
         #self.show_conm = True
 
@@ -896,12 +904,13 @@ class Settings:
                      default=COORD_SCALE, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['coord_text_scale'],
                      default=COORD_TEXT_SCALE, save=True, auto_type=float)
+        # the *_MIN/*_MAX limits are percents (the Preferences spin boxes)
         self.coord_scale = force_ranged(
             self.coord_scale,
-            min_value=COORD_SCALE_MIN, max_value=COORD_SCALE_MAX)
+            min_value=COORD_SCALE_MIN / 100., max_value=COORD_SCALE_MAX / 100.)
         self.coord_text_scale = force_ranged(
             self.coord_text_scale,
-            min_value=COORD_TEXT_SCALE_MIN, max_value=COORD_TEXT_SCALE_MAX)
+            min_value=COORD_TEXT_SCALE_MIN / 100., max_value=COORD_TEXT_SCALE_MAX / 100.)
 
         # this is for the 3d annotation
         _set_setting(self, settings, setting_keys, ['annotation_color'],
@@ -1243,21 +1252,8 @@ class Settings:
         #if coord_text_scale:
             #self.update_coord_text_scale(coord_text_scale=coord_text_scale, render=False)
 
-        dim_max = self.dim_max
-        scale = coord_scale * dim_max
-
-        for unused_coord_id, axes in self.parent.axes.items():
-            axes.SetTotalLength(scale, scale, scale) # was coord_scale
-            #axes.SetScale(magnify, magnify, magnify)
-            #if linewidth:
-                #xaxis = axes.GetXAxisShaftProperty()
-                #yaxis = axes.GetXAxisShaftProperty()
-                #zaxis = axes.GetXAxisShaftProperty()
-                #lw = xaxis.GetLineWidth()  #  1.0
-                #xaxis.SetLineWidth(linewidth)
-                #yaxis.SetLineWidth(linewidth)
-                #zaxis.SetLineWidth(linewidth)
-            #print(f'coord_scale coord_id={unused_coord_id} scale={scale} lw={linewidth}')
+        # the length is coord_scale x the view height; applied at render time
+        update_screen_scaled_actors(self.parent)
 
         if render:
             self.parent.vtk_interactor.Render()
@@ -1275,8 +1271,8 @@ class Settings:
         if coord_text_scale is None:
             coord_text_scale = self.coord_text_scale
 
-        update_axes_text_size(self.parent.axes, coord_text_scale,
-                              width=1.0, height=0.25)
+        for axis in self.parent.axes.values():
+            update_axis_text_size(axis, coord_text_scale)
         if render:
             self.parent.vtk_interactor.Render()
 
@@ -1645,27 +1641,6 @@ class Settings:
                 value = str(value)
             msg += '  %r = %r\n' % (key, value)
         return msg
-
-
-def update_axes_text_size(axes: dict[int, vtkAxes],
-                          coord_text_scale: float,
-                          width: float=1.0, height: float=0.25):
-    """updates the coordinate system text size"""
-    # width doesn't set the width
-    # it being very large (old=0.1) makes the width constraint inactive
-
-    for unused_coord_id, axis in axes.items():
-        #print(f'coord_text_scale coord_id={unused_coord_id} coord_text_scale={coord_text_scale}')
-        texts = [
-            axis.GetXAxisCaptionActor2D(),
-            axis.GetYAxisCaptionActor2D(),
-            axis.GetZAxisCaptionActor2D(),
-        ]
-        # this doesn't set the width
-        # this being very large (old=0.1) makes the width constraint inactive
-        for text in texts:
-            text.SetWidth(coord_text_scale * width)
-            text.SetHeight(coord_text_scale * height)
 
 
 def isfloat(value) -> bool:

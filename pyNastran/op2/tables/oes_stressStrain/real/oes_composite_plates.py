@@ -607,6 +607,9 @@ class RealCompositePlateArray(OES_Object):
         imax = 6
         imin = 7
         ivm = 8
+        if self.is_strain:
+            # e12 is the engineering shear strain; the tensor shear is e12/2
+            t12 = t12 / 2.
         mid = (o11 + o22) / 2
         do11_22 = o11 - o22
         radius = np.sqrt((do11_22 / 2)**2 + t12**2)
@@ -614,9 +617,16 @@ class RealCompositePlateArray(OES_Object):
         maxi = mid + radius
         mini = mid - radius
 
+        # checked against NX (static_solid_shell_bar.op2): the strain max
+        # shear is the engineering shear (2*radius); the stress is radius
         if self.is_von_mises:
             # https://en.wikipedia.org/wiki/Von_Mises_yield_criterion
             ovm = np.sqrt(maxi**2 + mini**2 - maxi*mini)
+            if self.is_strain:
+                # same 2/3 factor as the NX plate/solid von Mises strain
+                ovm *= 2. / 3.
+        elif self.is_strain:
+            ovm = 2. * radius
         else:
             # https://ansyshelp.ansys.com/public/account/secured?returnurl=/Views/Secured/corp/v251/en/wb_sim/ds_Maximum_Stress.html
             ovm = (maxi - mini) / 2.

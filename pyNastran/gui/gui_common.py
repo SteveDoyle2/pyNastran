@@ -406,6 +406,13 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 #('axis', 'Show/Hide Axis', 'axis.png', None, 'Show/Hide Global Axis', self.on_show_hide_axes),
 
                 # groups
+                # show/hide
+                ('model_browser',     'Model Browser...',  '', 'Show/Hide elements by property, material, element type, or include file', self.model_browser_obj.show_menu, is_visible),
+                ('goto_id',           'Go To ID...',       '', 'Find, label, and center on node/element ids', self.goto_id_obj.set_menu, is_visible),
+                ('model_check',       'Model Check...',    '', 'Find disconnected/unconstrained parts and coincident nodes of the shown elements', self.model_check_obj.show_menu, is_visible),
+                ('contact_display',   'Contact / Glue...', '', 'Show the source/target surfaces of the contact (BCTSET) and glue (BGSET) pairs', self.contact_display_obj.show_menu, is_visible),
+                ('show_all_elements', 'Show All Elements', '', 'Show every element (undoes Hide/Show Only)', self.visibility_actions.show_all_elements, is_visible),
+
                 ('modify_groups',                     'Modify Groups...',                '', 'Create/Edit/Delete Groups', self.on_set_modify_groups, is_visible),
                 ('create_groups_by_visible_result',   'Create Groups By Visible Result', '', 'Create Groups', self.create_groups_by_visible_result, is_visible),
                 ('create_groups_by_property_id',      'Create Groups By Property ID',    '', 'Create Groups', self.create_groups_by_property_id, is_visible),
@@ -610,6 +617,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
             'legend', 'animation', 'calculator', 'geo_properties',
+            '', 'model_browser', 'goto_id', 'show_all_elements', 'model_check', 'contact_display', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
         ]
@@ -1303,15 +1311,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         """
         all_eids = self.get_all_eids()
         ishow = np.flatnonzero(np.isin(all_eids, eids))
-
-        #eids_off = np.setdiff1d(all_eids, eids)
-        #j = np.setdiff1d(all_eids, eids_off)
-
-        # keep the CFD Regions menu's hidden regions hidden
-        ishow = self.cfd_regions_obj.filter_ids_to_show(ishow)
-        # keep the Clipping menu's clipped elements hidden
-        ishow = self.clipping_obj.filter_ids_to_show(ishow)
-        self.show_ids_mask(ishow)
+        # keeps the CFD Regions/Clipping menus' hidden elements hidden
+        self.visibility_actions.show_cells(ishow)
 
     def hide_eids(self, eids: np.ndarray) -> None:
         """hides the specified element IDs"""

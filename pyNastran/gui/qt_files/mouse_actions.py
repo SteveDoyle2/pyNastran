@@ -13,6 +13,9 @@ from vtkmodules.vtkRenderingLOD import vtkLODActor
 from vtkmodules.vtkCommonDataModel import vtkSelection
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 
+from qtpy.QtGui import QCursor
+from qtpy.QtWidgets import QMenu, QInputDialog
+
 from pyNastran.bdf.utils import write_patran_syntax_dict
 
 from pyNastran.gui.vtk_common_core import vtkIdTypeArray
@@ -403,14 +406,67 @@ class MouseActions:
     def on_area_pick_callback(self, eids: list[int],
                               nids: list[int],
                               name: str) -> None:
-        """prints the message when area_pick succeeds"""
+        """
+        prints the message when area_pick succeeds and, for elements,
+        pops up the Hide/Show Only/Create Group menu
+        """
+        gui = self.gui
         msg = ''
         if eids is not None and len(eids):
             msg += write_patran_syntax_dict({'Elem' : eids})
         if nids is not None and len(nids):
             msg += '\n' + write_patran_syntax_dict({'Node' : nids})
         if msg:
-            self.gui.log_info('\n%s' % msg.lstrip())
+            gui.log_info('\n%s' % msg.lstrip())
+
+        if eids is None or len(eids) == 0 or name != 'main':
+            return
+        gui.visibility_actions.last_picked_element_ids = np.asarray(eids)
+        # the popup blocks; a headless GUI (never shown) or a test can't answer it
+        if gui.isVisible() and not gui.IS_GUI_TESTING:
+            self.show_area_pick_menu(len(eids))
+
+    def show_area_pick_menu(self, nelements: int) -> Optional[str]:
+        """
+        Pops up the actions for the area picked elements at the cursor
+
+        Returns
+        -------
+        action : str or None
+            the chosen action (None if the menu was closed)
+        """
+        gui = self.gui
+        visibility_actions = gui.visibility_actions
+        menu = QMenu(gui)
+        menu.addSection(f'{nelements} picked elements')
+        hide_action = menu.addAction('Hide')
+        isolate_action = menu.addAction('Show Only')
+        group_action = menu.addAction('Create Group...')
+        menu.addSeparator()
+        show_all_action = menu.addAction('Show All')
+        action = menu.exec_(QCursor.pos())
+
+        eids = visibility_actions.last_picked_element_ids
+        if action is hide_action:
+            visibility_actions.hide_elements(eids)
+            name = 'hide'
+        elif action is isolate_action:
+            visibility_actions.isolate_elements(eids)
+            name = 'isolate'
+        elif action is group_action:
+            group_name, is_ok = QInputDialog.getText(
+                gui, 'Create Group', 'Group Name:', text='')
+            if not is_ok:
+                return None
+            visibility_actions.create_group_from_elements(
+                eids, name=group_name.strip() or None)
+            name = 'group'
+        elif action is show_all_action:
+            visibility_actions.show_all_elements()
+            name = 'show_all'
+        else:
+            return None
+        return name
 
     def on_area_pick(self, is_eids: bool=True,
                      is_nids: bool=True,

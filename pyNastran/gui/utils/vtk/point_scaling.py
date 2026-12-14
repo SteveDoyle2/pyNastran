@@ -4,7 +4,8 @@ sized and (optionally) colored by a per-point value, instead of fixed-size
 dots.
 
 The size is ``scale(value)`` normalized so the largest is ``size`` x the
-model size.  ``value`` defaults to the actor's own point-data array
+view height, so the spheres stay the same size on screen while zooming
+(see pyNastran.gui.utils.vtk.screen_scale).  ``value`` defaults to the actor's own point-data array
 ``VALUE_ARRAY`` ('value'); the Nastran 'conm2' actor stores each mass
 (CONM2/CMASS1/CMASS2 Mass(), deck units, no WTMASS) there and the element id
 in ``ID_ARRAY``, so values can also be given per element id.
@@ -50,6 +51,7 @@ from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.gui.qt_files.scalar_bar import fill_color_function
+from pyNastran.gui.utils.vtk.screen_scale import update_screen_scaled_actors
 
 if TYPE_CHECKING:  # pragma: no cover
     from vtkmodules.vtkCommonDataModel import vtkDataSet
@@ -482,8 +484,9 @@ def set_point_scaling(gui: MainWindow, name: str,
         aren't drawn); None uses the actor's ``VALUE_ARRAY`` (for 'conm2',
         the mass)
     size : float; default=0.03
-        radius of the largest sphere as a fraction of the model size
-        (``gui.settings.dim_max``)
+        radius of the largest sphere as a fraction of the view height
+        (the diameters are built with ``gui.settings.dim_max`` and the
+        glyph scale factor is view height / dim_max)
     resolution : int; default=12
         sphere resolution
     render : bool; default=True
@@ -592,6 +595,8 @@ def set_point_scaling(gui: MainWindow, name: str,
 
     glyph = sphere_glyph(alt_grid, GLYPH_SCALE_ARRAY, resolution=resolution,
                          color_array=color_name)
+    gui.point_glyphs[name] = (alt_grid, glyph)
+    update_screen_scaled_actors(gui)
     mapper.SetInputConnection(glyph.GetOutputPort())
     if color_name:
         mapper.SetLookupTable(color_function)
@@ -605,7 +610,6 @@ def set_point_scaling(gui: MainWindow, name: str,
     geometry_property.representation = 'surface'
     prop.SetRepresentationToSurface()
     prop.SetLighting(True)
-    gui.point_glyphs[name] = (alt_grid, glyph)
     actor.Modified()
     if render:
         gui.Render()

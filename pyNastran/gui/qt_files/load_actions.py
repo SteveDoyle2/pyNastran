@@ -145,6 +145,11 @@ class LoadActions(BaseGui):
                 except Exception:
                     self.gui.log_error("method %r does not exist" % clear_name)
             gui.log_info(f'reading {geometry_format} file {display_name!r}')
+            if name == 'main':
+                # the loader sets the categories of the new model (if it has any)
+                gui.model_browser_obj.clear()
+                gui.model_check_obj.clear()
+                gui.contact_display_obj.clear()
 
             try:
                 time0 = time_module.time()
@@ -257,7 +262,14 @@ class LoadActions(BaseGui):
 
         if geometry_format and geometry_format.lower() not in self.gui.supported_formats:
             is_failed = True
-            msg = f'The import for the {geometry_format!r} module failed.\n'
+            gui = self.gui
+            all_fmt_order = getattr(gui, 'all_fmt_order', [])
+            if (geometry_format.lower() in all_fmt_order and hasattr(gui, 'is_format_enabled')
+                    and not gui.is_format_enabled(geometry_format.lower())):
+                msg = (f'The {geometry_format!r} format is disabled; enable it in '
+                       'Preferences -> Formats.\n')
+            else:
+                msg = f'The import for the {geometry_format!r} module failed.\n'
             self.gui.log_error(msg)
             if IS_TESTING:  # pragma: no cover
                 raise RuntimeError(msg)

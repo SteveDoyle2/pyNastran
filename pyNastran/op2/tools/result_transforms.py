@@ -34,6 +34,13 @@ x-axis is projected onto the element plane and defines the new x-axis; if it
 is (nearly) normal to the element, the projection is singular and the
 transformed components are NaN (the invariants are unchanged).
 
+For a cylindrical/spherical system, plates project the system's z-axis
+(the cylinder axis) instead of its x-axis, and y is the hoop (+theta/+phi)
+direction, so a cylindrical skin gives xx=axial, yy=hoop regardless of the
+element normal direction (see get_plate_transform).  Where z is normal to
+the plate (end caps), the local R axis is projected instead (xx=radial,
+yy=hoop).
+
 Principal values, von Mises, and max shear are invariant, so they aren't
 transformed (the GUI only offers 'Material' for them).
 
@@ -853,8 +860,65 @@ def get_plate_material_axes(geometry: ResultGeometry,
     return material_axes, centroid
 
 
+def get_plate_transform(element_axes: np.ndarray, coord: Coord, xyz_cid0: np.ndarray,
+                        ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the in-plane transform from the element (or material) frame to
+    coordinate system coord.
+
+    Parameters
+    ----------
+    element_axes : (n, 3, 3) float np.ndarray
+        rows are the element x, y, z axes (see get_plate_element_axes)
+    coord : Coord
+        the target coordinate system
+    xyz_cid0 : (n, 3) float np.ndarray
+        the points (element centroids or nodes) in the basic frame
+
+    Returns
+    -------
+    cos, sin : (n,) float np.ndarray
+        the angle from the element x-axis to the target x-axis
+        (see get_plate_rotation)
+    flip : (n,) float np.ndarray
+        +1: target y = normal x target x; -1: target y = -(normal x target x)
+
+    Notes
+    -----
+    - rectangular: the x-axis is projected; y = normal x x (flip=+1)
+    - cylindrical: the z-axis (cylinder axis) is projected; y is the
+      direction of +theta (hoop).  A cylinder skin gives xx=axial,
+      yy=hoop, xy=axial-hoop shear, independent of the element normal
+      direction.  Where z is normal to the plate (end caps), R is projected
+      instead: xx=radial, yy=hoop.
+    - spherical: same as cylindrical with phi (azimuth) as the hoop
+      direction; xx is meridional (pointing toward the +z pole), yy=hoop.
+      At the poles, R and z are both normal -> NaN.
+    """
+    xyz_cid0 = np.asarray(xyz_cid0, dtype='float64').reshape(-1, 3)
+    npoint = len(xyz_cid0)
+    beta = coord.beta()
+    coord_type = coord.type[-1]
+    if coord_type == 'R':
+        cos, sin = get_plate_rotation(element_axes, np.repeat(beta[np.newaxis, 0, :], npoint, axis=0))
+        return cos, sin, np.ones(npoint, dtype='float64')
+
+    coord_axes = get_coord_axes(coord, xyz_cid0)
+    target_x = np.repeat(beta[np.newaxis, 2, :], npoint, axis=0)
+    cos, sin = get_plate_rotation(element_axes, target_x, fallback_x=coord_axes[:, 0, :])
+
+    # hoop direction: cylindrical theta / spherical phi
+    hoop = coord_axes[:, 1, :] if coord_type == 'C' else coord_axes[:, 2, :]
+    # y = normal x x = -sin*ex + cos*ey
+    y = -sin[:, np.newaxis] * element_axes[:, 0, :] + cos[:, np.newaxis] * element_axes[:, 1, :]
+    flip = np.where(np.einsum('ni,ni->n', y, hoop) < 0., -1., 1.)
+    return cos, sin, flip
+
+
 def get_plate_rotation(element_axes: np.ndarray,
-                       coord_axes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                       target_x: np.ndarray,
+                       fallback_x: Optional[np.ndarray]=None,
+                       ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the in-plane rotation from the element frame to the projected
     target frame.
@@ -863,24 +927,36 @@ def get_plate_rotation(element_axes: np.ndarray,
     ----------
     element_axes : (n, 3, 3) float np.ndarray
         rows are the element x, y, z axes (see get_plate_element_axes)
-    coord_axes : (n, 3, 3) float np.ndarray
-        rows are the target x, y, z axes (see get_coord_axes)
+    target_x : (n, 3) float np.ndarray
+        the vector projected onto the element as the new x-axis
+        (see get_plate_transform)
+    fallback_x : (n, 3) float np.ndarray; default=None
+        projected where target_x is singular
 
     Returns
     -------
     cos, sin : (n,) float np.ndarray
         the angle from the element x-axis to the projected target x-axis
-        (positive about the element normal); NaN where the target x-axis
-        is within 0.06 degrees of the normal (singular projection)
+        (positive about the element normal); NaN where the projection is
+        singular (within 0.06 degrees of the normal) and there's no
+        (non-singular) fallback
+
+    Notes
+    -----
+    The new y-axis is normal x new x, so it follows the element normal.
     """
     normal = element_axes[:, 2, :]
-    target_x = _project(coord_axes[:, 0, :], normal)
-    norm_x = np.linalg.norm(target_x, axis=1)
+    xproj = _project(target_x, normal)
+    norm_x = np.linalg.norm(xproj, axis=1)
+    is_singular = norm_x < _PROJECTION_TOL
+    if fallback_x is not None and is_singular.any():
+        xproj[is_singular] = _project(fallback_x[is_singular], normal[is_singular])
+        norm_x[is_singular] = np.linalg.norm(xproj[is_singular], axis=1)
     # the target x-axis is (nearly) normal to the plate -> singular -> NaN
     norm_x[norm_x < _PROJECTION_TOL] = np.nan
-    target_x /= norm_x[:, np.newaxis]
-    cos = np.einsum('ni,ni->n', target_x, element_axes[:, 0, :])
-    sin = np.einsum('ni,ni->n', target_x, element_axes[:, 1, :])
+    xproj /= norm_x[:, np.newaxis]
+    cos = np.einsum('ni,ni->n', xproj, element_axes[:, 0, :])
+    sin = np.einsum('ni,ni->n', xproj, element_axes[:, 1, :])
     return cos, sin
 
 
@@ -902,7 +978,8 @@ def rotate_tensor_2d(sxx: np.ndarray, syy: np.ndarray, sxy: np.ndarray,
 
 def transform_plate_stress_data(data: np.ndarray,
                                 cos: np.ndarray, sin: np.ndarray,
-                                is_stress: bool) -> np.ndarray:
+                                is_stress: bool,
+                                flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates plate stress/strain data.
 
@@ -914,6 +991,8 @@ def transform_plate_stress_data(data: np.ndarray,
         see get_plate_rotation
     is_stress : bool
         strains use engineering shear (gamma_xy = 2 * eps_xy)
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -932,6 +1011,8 @@ def transform_plate_stress_data(data: np.ndarray,
     data2 = data.copy()
     sxx, syy, sxy = rotate_tensor_2d(
         data[..., 1], data[..., 2], data[..., 3] * shear_factor, cosi, sini)
+    if flip is not None:
+        sxy = sxy * flip[np.newaxis, :, np.newaxis]
     data2[..., 1] = sxx
     data2[..., 2] = syy
     data2[..., 3] = sxy / shear_factor
@@ -940,7 +1021,8 @@ def transform_plate_stress_data(data: np.ndarray,
 
 
 def transform_plate_force_data(data: np.ndarray,
-                               cos: np.ndarray, sin: np.ndarray) -> np.ndarray:
+                               cos: np.ndarray, sin: np.ndarray,
+                               flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates plate forces.
 
@@ -951,6 +1033,8 @@ def transform_plate_force_data(data: np.ndarray,
         bending moments/length, and transverse shears/length
     cos, sin : (n,) float np.ndarray
         see get_plate_rotation
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -967,13 +1051,19 @@ def transform_plate_force_data(data: np.ndarray,
     ty = data[..., 7]
     data2[..., 6] = cosi * tx + sini * ty
     data2[..., 7] = -sini * tx + cosi * ty
+    if flip is not None:
+        # mxy, bmxy, ty
+        flipi = flip[np.newaxis, :]
+        for icol in (2, 5, 7):
+            data2[..., icol] *= flipi
     return data2
 
 
 def transform_composite_data(data: np.ndarray,
                              cos: np.ndarray, sin: np.ndarray,
                              ply_theta: np.ndarray,
-                             is_stress: bool) -> np.ndarray:
+                             is_stress: bool,
+                             flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates composite ply stress/strain from the ply frame to the projected
     target frame.
@@ -989,6 +1079,8 @@ def transform_composite_data(data: np.ndarray,
         the ply angles (degrees) from the material x-axis
     is_stress : bool
         strains use engineering shear (e12, e1z, e2z)
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -1006,13 +1098,15 @@ def transform_composite_data(data: np.ndarray,
     data2 = data.copy()
     s11, s22, s12 = rotate_tensor_2d(
         data[..., 0], data[..., 1], data[..., 2] * shear_factor, cosi, sini)
+    flipi = 1. if flip is None else flip[np.newaxis, :, np.newaxis]
+    s12 = s12 * flipi
     data2[..., 0] = s11
     data2[..., 1] = s22
     data2[..., 2] = s12 / shear_factor
     t1z = data[..., 3]
     t2z = data[..., 4]
     data2[..., 3] = cosi * t1z + sini * t2z
-    data2[..., 4] = -sini * t1z + cosi * t2z
+    data2[..., 4] = (-sini * t1z + cosi * t2z) * flipi
     data2[..., 5] = np.degrees(0.5 * np.arctan2(2 * s12, s11 - s22))
     return data2
 

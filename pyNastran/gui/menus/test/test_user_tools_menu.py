@@ -1,4 +1,5 @@
 """tests user tools in the MainWindow Tools menu and the User Tools menu (requires qtpy)"""
+import importlib.metadata
 import os
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import tempfile
 import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
+from pyNastran.gui.plugins import PLUGIN_ENTRY_POINT_GROUP
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
 from pyNastran.gui.user_tools import read_user_tools, write_user_tools
 
@@ -30,8 +32,25 @@ def _write_tool(filename: str, action_name: str, text: str) -> None:
 
 
 def _menu_texts(gui: MainWindow) -> list[str]:
-    """the Tools menu text ('' is a separator)"""
-    return [action.text() for action in gui.menu_tools.actions()]
+    """
+    the Tools menu text ('' is a separator) without the tools of installed
+    packages' entry point plugins (they depend on the environment)
+    """
+    entry_texts = set()
+    for entry_point in importlib.metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP):
+        module = gui.modules.get(entry_point.name)
+        if module is not None:
+            tools, unused_checkables = module.get_tools_checkables()
+            entry_texts.update(tool[1] for tool in tools)
+    texts = []
+    for action in gui.menu_tools.actions():
+        text = action.text()
+        if text in entry_texts:
+            if texts and texts[-1] == '':
+                texts.pop()  # the plugin's separator
+            continue
+        texts.append(text)
+    return texts
 
 
 class TestUserToolsMenu(UsesQApplication):
@@ -44,6 +63,10 @@ class TestUserToolsMenu(UsesQApplication):
          - Reload Tools re-executes an edited *.py tool (new action, old one removed)
          - the menu adds a row (on_browse), saves the json, and reloads the tools
          - a partial row is an error (nothing written)
+         - unchecking Enabled keeps the tool in the json but unloads it
+         - a directory (on_browse_dir; blank Class) loads each file's Module
+           subclasses as <name>/<stem>.<class>
+         - Default unchecks every tool; applying unloads all user tools
          - removing every row and applying removes the tools from the Tools menu
         """
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -95,7 +118,7 @@ class TestUserToolsMenu(UsesQApplication):
                     'user_tools': read_user_tools(tools_json),
                 }
                 window = UserToolsWindow(data, win_parent=gui)
-                self.assertEqual(window.table.columnCount(), 3)
+                self.assertEqual(window.table.columnCount(), 4)
                 window.on_add()
                 window.on_browse(path=tool2_py)
                 irow = window.table.rowCount() - 1
@@ -111,6 +134,40 @@ class TestUserToolsMenu(UsesQApplication):
                 window.table.item(window.table.rowCount() - 1, 0).setText('partial')
                 self.assertFalse(window.on_apply())
                 self.assertNotIn('partial', read_user_tools(tools_json))
+                window.table.setCurrentCell(window.table.rowCount() - 1, 0)
+                window.on_remove()
+
+                # disable one tool
+                self.assertTrue(window.is_enabled(irow))
+                window.set_enabled(irow, False)
+                self.assertTrue(window.on_apply())
+                self.assertFalse(read_user_tools(tools_json)['tmp_tool2']['enabled'])
+                self.assertNotIn('tmp_tool2', gui.user_tool_names)
+                self.assertNotIn('Tool 3', _menu_texts(gui))
+                window.set_enabled(irow, True)
+
+                # a directory of tools; Class is blank
+                tools_dir = os.path.join(tmp_dir, 'tmp_tools_dir')
+                os.makedirs(tools_dir)
+                _write_tool(os.path.join(tools_dir, 'tool_a.py'), 'tmp_action_a', 'Tool A')
+                window.on_add()
+                window.on_browse_dir(path=tools_dir)
+                irow_dir = window.table.rowCount() - 1
+                self.assertEqual(window._text(irow_dir, 0), 'tmp_tools_dir')
+                self.assertTrue(window.on_apply())
+                self.assertEqual(read_user_tools(tools_json)['tmp_tools_dir']['class'], '')
+                # Broken raises in __init__ -> logged and skipped
+                self.assertIn('tmp_tools_dir/tool_a.MyTool', gui.user_tool_names)
+                self.assertNotIn('tmp_tools_dir/tool_a.Broken', gui.user_tool_names)
+                self.assertIn('Tool A', _menu_texts(gui))
+
+                # Default -> every user tool is disabled
+                window.on_default()
+                self.assertFalse(any(window.is_enabled(i) for i in range(window.table.rowCount())))
+                self.assertTrue(window.on_apply())
+                self.assertEqual(gui.user_tool_names, [])
+                self.assertTrue(all(not value['enabled'] for value in read_user_tools(tools_json).values()))
+                self.assertEqual(_menu_texts(gui), ['User Tools...', 'Reload Tools'])
 
                 # remove everything -> only User Tools.../Reload Tools are left
                 for irow in reversed(range(window.table.rowCount())):
@@ -122,8 +179,9 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(_menu_texts(gui), ['User Tools...', 'Reload Tools'])
                 gui.on_set_user_tools()
             finally:
-                for name in ('tmp_tool', 'tmp_broken', 'tmp_tool2'):
-                    sys.modules.pop(f'pynastrangui_user_tool_{name}', None)
+                for name in list(sys.modules):
+                    if name.startswith('pynastrangui_user_tool_'):
+                        sys.modules.pop(name)
 
     def test_tool_formats(self) -> None:
         """
@@ -176,8 +234,11 @@ class TestUserToolsMenu(UsesQApplication):
 
                 gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
                                      stop_on_failure=True)
+                # the built-in nastran plugins (plugins/__init__.py) are shown too
                 self.assertEqual(_menu_texts(gui),
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
+                                  '', 'Run Nastran...', '', 'Load Case Combination...',
+                                  '', 'Modal Tables...', '', 'Dynamic Results...',
                                   '', 'Any Tool', '', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
                 # create_coord is nastran only (not nastran3)

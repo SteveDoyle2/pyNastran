@@ -53,7 +53,7 @@ from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d, max_shear
 from pyNastran.op2.tools.result_transforms import (
     PLATE_NCORNER_BY_ELEMENT_TYPE, COMPOSITE_NCORNER_BY_ELEMENT_TYPE,
     ResultGeometry, get_coord_axes,
-    get_plate_element_axes_from_geometry, get_plate_material_axes, get_plate_rotation,
+    get_plate_element_axes_from_geometry, get_plate_material_axes, get_plate_transform,
     transform_composite_data,
     transform_plate_stress_data, get_solid_material_axes, transform_solid_stress_data)
 if TYPE_CHECKING:  # pragma: no cover
@@ -619,18 +619,17 @@ class PlateStressStrainData(_StressStrainData):
         coord = geometry.coords[cid]
         element_axes, centroid = get_plate_element_axes_from_geometry(
             geometry, self.element_id, self.element_ncorner)
-        cos, sin = get_plate_rotation(element_axes, get_coord_axes(coord, centroid))
+        cos, sin, flip = get_plate_transform(element_axes, coord, centroid)
         transformed = copy.copy(self)
         transformed.centroid_data = transform_plate_stress_data(
-            self.centroid_data, cos, sin, self.is_stress)
+            self.centroid_data, cos, sin, self.is_stress, flip)
 
         if len(self.element_node):
             ielement = _index_of(self.element_id, self.element_node[:, 0])
             node_xyz = geometry.node_xyz(self.element_node[:, 1])
-            cos, sin = get_plate_rotation(element_axes[ielement, :, :],
-                                          get_coord_axes(coord, node_xyz))
+            cos, sin, flip = get_plate_transform(element_axes[ielement, :, :], coord, node_xyz)
             transformed.node_data = transform_plate_stress_data(
-                self.node_data, cos, sin, self.is_stress)
+                self.node_data, cos, sin, self.is_stress, flip)
         return transformed
 
     def _layer_index(self, layer: str | int | tuple[int, ...]) -> list[int]:
@@ -998,8 +997,7 @@ class CompositeStressStrainData(_StressStrainData):
         """
         material_axes, centroid = get_plate_material_axes(
             geometry, self.element_id, self.element_ncorner)
-        cos, sin = get_plate_rotation(
-            material_axes, get_coord_axes(geometry.coords[cid], centroid))
+        cos, sin, flip = get_plate_transform(material_axes, geometry.coords[cid], centroid)
 
         ply_theta = np.full((len(self.element_id), len(self.ply_id)), np.nan)
         ply_ids = self.ply_id.tolist()
@@ -1013,7 +1011,7 @@ class CompositeStressStrainData(_StressStrainData):
 
         transformed = copy.copy(self)
         transformed.centroid_data = transform_composite_data(
-            self.centroid_data, cos, sin, ply_theta, self.is_stress)
+            self.centroid_data, cos, sin, ply_theta, self.is_stress, flip)
         return transformed
 
     def _ply_index(self, ply: str | int | tuple[int, ...]) -> np.ndarray:

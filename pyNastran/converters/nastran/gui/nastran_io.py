@@ -117,10 +117,13 @@ from pyNastran.gui.gui_objects.force_results import ForceResults2
 from pyNastran.converters.nastran.gui.types import CasesDict
 from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGroups
 from pyNastran.converters.nastran.gui.element_groups import (
-    get_bdf_property_names, get_bdf_material_names)
+    get_bdf_property_names, get_bdf_material_names,
+    get_bdf_element_type_groups, get_bdf_include_file_groups)
 from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
-from .geometry_helper import NastranGeometryHelper, get_material_arrays, get_suport_node_ids
+from .geometry_helper import (
+    NastranGeometryHelper, get_material_arrays, get_suport_node_ids, get_model_check_data,
+    get_contact_data)
 from .results_helper import NastranGuiResults, fill_responses, _get_times
 from .acoustic_results import (
     fill_nastran_acoustic, get_acoustic_times, get_acoustic_reference_pressure,
@@ -911,9 +914,20 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 gui.group_actions.create_groups_by_nastran_model(
                     get_bdf_property_names(model), get_bdf_material_names(model),
                     model.model_groups)
+                element_ids = np.asarray(gui.element_ids)
+                model_browser_obj = gui.model_browser_obj
+                model_browser_obj.add_category(
+                    'Element Type', get_bdf_element_type_groups(model, element_ids))
+                model_browser_obj.add_category(
+                    'Include File', get_bdf_include_file_groups(model, element_ids))
+                constrained_node_ids, node_links = get_model_check_data(model)
+                gui.model_check_obj.set_model(np.asarray(gui.node_ids), self.xyz_cid0,
+                                              constrained_node_ids, node_links)
+                gui.contact_display_obj.set_contact(*get_contact_data(model))
             except Exception as error:
                 # the groups are a convenience; a bad group must not stop the model from loading
-                gui.log_error(f'cannot create the property/material/model groups: {error}')
+                gui.log_error(f'cannot create the property/material/model groups, '
+                              f'Model Browser categories, Model Check, or contact data: {error}')
                 if IS_TESTING:
                     raise
         else:
@@ -2242,8 +2256,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         #print('nelements=%s eid_map=%s' % (nelements, self.eid_map))
         if nelements and isfinite(min_edge_length):
-            mean_edge_length = np.nanmean(min_edge_length) * 2.5
-            self.gui.set_glyph_scale_factor(mean_edge_length)  # was 1.5
+            # min_edge_length is the only per-element edge length we have
+            dim_mean = np.nanmean(min_edge_length)
+            self.gui.dim_mean = dim_mean
+            self.gui.set_glyph_scale_factor(dim_mean * 2.5)  # was 1.5
 
         if (self.make_offset_normals_dim or nastran_settings.is_element_quality) and nelements:
             icase, normals = build_normals_quality(

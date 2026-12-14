@@ -36,12 +36,17 @@ from pyNastran.gui.qt_files.group_actions import GroupActions
 from pyNastran.gui.qt_files.mouse_actions import MouseActions
 from pyNastran.gui.qt_files.load_actions import LoadActions
 from pyNastran.gui.qt_files.mark_actions import MarkActions
+from pyNastran.gui.qt_files.visibility_actions import VisibilityActions
 from pyNastran.gui.utils.qt.pydialog import make_font
 
 from pyNastran.gui.menus.legend.legend_object import LegendObject
 from pyNastran.gui.menus.highlight.highlight_object import HighlightObject, MarkObject
 from pyNastran.gui.menus.preferences.preferences_object import PreferencesObject
 from pyNastran.gui.menus.cfd_regions.cfd_regions_object import CfdRegionsObject
+from pyNastran.gui.menus.model_browser.model_browser_object import ModelBrowserObject
+from pyNastran.gui.menus.goto_id import GoToIdObject
+from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
+from pyNastran.gui.menus.contact_display.contact_display import ContactDisplayObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
 if IS_MATPLOTLIB:
@@ -139,6 +144,7 @@ class GuiAttributes:
         self.mouse_actions = MouseActions(self)
         self.load_actions = LoadActions(self)
         self.mark_actions = MarkActions(self)
+        self.visibility_actions = VisibilityActions(self)
 
         self.legend_obj = LegendObject(self)
         self.camera_obj = CameraObject(self)
@@ -148,6 +154,10 @@ class GuiAttributes:
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
         self.cfd_regions_obj = CfdRegionsObject(self)
+        self.model_browser_obj = ModelBrowserObject(self)
+        self.goto_id_obj = GoToIdObject(self)
+        self.model_check_obj = ModelCheckObject(self)
+        self.contact_display_obj = ContactDisplayObject(self)
         if IS_CUTTING_PLANE:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
@@ -159,6 +169,8 @@ class GuiAttributes:
         self.min_max_actors = []
 
         self.glyph_scale_factor = 1.0
+        # mean element edge length; sizes the shell normal arrows
+        self.dim_mean = 1.0
         self.html_logging = False
 
         # the result type being currently shown
@@ -292,6 +304,9 @@ class GuiAttributes:
         # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
         # spheres (see pyNastran.gui.utils.vtk.point_scaling)
         self.point_glyphs: dict[str, tuple] = {}
+        # screenshot magnification for the screen-scaled point spheres
+        # (see pyNastran.gui.utils.vtk.screen_scale)
+        self.screen_scale_magnify = 1.0
         # {point actor name: its point-color legend (vtkScalarBarActor)}
         self.point_legends: dict[str, Any] = {}
 

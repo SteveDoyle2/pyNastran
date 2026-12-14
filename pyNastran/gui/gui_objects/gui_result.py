@@ -307,7 +307,8 @@ class NormalResult(GuiResultCommon):
                  nlabels=2, labelsize=5, ncolors=2,
                  colormap: str='jet',
                  data_format: str='%.1f',
-                 uname: str='NormalResult'):
+                 uname: str='NormalResult',
+                 normals: Optional[np.ndarray]=None):
         """
         subcase_id : int
             the flag that points to self.subcases for a message
@@ -323,9 +324,19 @@ class NormalResult(GuiResultCommon):
             the type of data result (e.g. '%i', '%.2f', '%.3f')
         uname : str
             some unique name for ...
+        normals : (ncells, 3) float ndarray; default=None
+            the unit normal of each cell (same order as the grid cells);
+            non-shell cells are NaN or 0.0 and get no arrow.
+            None : only color the front (red) and back (blue) faces
+
+        Notes
+        -----
+        When normals is set, the GUI also draws a normal arrow at the
+        center of each shell (pointing out of the red/front face).
         """
         GuiResultCommon.__init__(self)
         self.scalar = None
+        self.normals = normals
         self.subcase_id = subcase_id
         self.title = title
         self.header = header

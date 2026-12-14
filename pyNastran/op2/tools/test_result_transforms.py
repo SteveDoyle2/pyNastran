@@ -14,7 +14,7 @@ from pyNastran.op2.tools.nodal_averaging import (
 from pyNastran.op2.tools.result_transforms import (
     ResultGeometry, create_coord, get_coord_axes, get_transform_names, transform_name_to_cid,
     transform_vectors_to_coord, transform_vectors_to_basic,
-    get_plate_element_axes, get_plate_rotation, rotate_tensor_2d,
+    get_plate_element_axes, get_plate_rotation, get_plate_transform, rotate_tensor_2d,
     transform_plate_stress_data, transform_plate_force_data,
     transform_solid_stress_data, get_plate_material_axes, transform_composite_data)
 
@@ -141,7 +141,7 @@ class TestResultTransforms(unittest.TestCase):
             [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]],
             [[0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]],
         ])
-        cos, sin = get_plate_rotation(element_axes, coord_axes)
+        cos, sin = get_plate_rotation(element_axes, coord_axes[:, 0, :])
         assert np.allclose([cos[0], sin[0]], [0., 1.])
         # x is normal to the plate -> singular
         assert np.isnan(cos[1]) and np.isnan(sin[1])
@@ -277,6 +277,202 @@ class TestResultTransforms(unittest.TestCase):
             vm1 = von_mises_3d(*[data[..., i] for i in range(6)], is_stress)
             vm2 = von_mises_3d(*[data2[..., i] for i in range(6)], is_stress)
             assert np.allclose(vm1, vm2, atol=1e-10)
+
+    def test_cylindrical_spherical_stress(self) -> None:
+        """
+        Stress transforms into rotated/offset CORD2C/CORD2S frames (rid
+        chain) at random points, checked against independently built bases.
+
+        Tests:
+         - get_coord_axes matches finite-difference d(xyz)/d(q) unit vectors
+           of transform_node_to_global (atol=1e-6) and is a proper rotation
+         - CORD2S theta is the polar angle from z, phi the azimuth (atol=1e-12)
+         - Lame thick cylinder (sr=A-B/r^2, st=A+B/r^2, sz=C) built in basic
+           recovers (sr, st, sz, 0, 0, 0) for stress and strain (atol=1e-9)
+         - an arbitrary spherical (R, theta, phi) tensor round trips through
+           basic, and through a cylindrical CORDM output frame (atol=1e-9)
+         - plates (get_plate_transform, atol=1e-9), with random in-plane
+           element x-axes and random normal signs (outward/inward):
+            - cylinder skin: xx=axial (z), yy=hoop (theta), xy=s_z,theta
+            - cylinder end cap: xx=radial, yy=hoop, xy=s_r,theta
+            - sphere skin: xx=meridional toward the +z pole (-theta),
+              yy=hoop (phi), xy=-s_theta,phi
+            - plate forces (mxy, bmxy, ty) and composites (t12, t2z) get the
+              same hoop-direction y-axis
+        """
+        rng = np.random.default_rng(10)
+        model = BDF(debug=None)
+        model.add_cord2r(10, [1., -2., 3.], [1.3, -1.5, 4.], [2., -1., 3.2])
+        origin = np.array([0.5, 1., -1.])
+        model.add_cord2c(1, origin, origin + [0.2, 0.3, 0.9], origin + [1., -0.4, 0.1], rid=10)
+        model.add_cord2s(2, origin, origin + [-0.3, 0.6, 0.7], origin + [0.9, 0.5, 0.1], rid=10)
+        model.cross_reference()
+        cyl = model.coords[1]
+        sph = model.coords[2]
+
+        npoint = 40
+        xyz = rng.normal(scale=3., size=(npoint, 3))
+        cyl_axes = get_coord_axes(cyl, xyz)
+        sph_axes = get_coord_axes(sph, xyz)
+
+        # finite-difference axes: unit(d xyz_basic / d q_i)
+        h = 1e-6
+        for coord, axes in ((cyl, cyl_axes), (sph, sph_axes)):
+            local = coord.transform_node_to_local_array(xyz)
+            for i in range(3):
+                dq = np.zeros(3)
+                dq[i] = h
+                dxyz = np.array([coord.transform_node_to_global(q + dq) -
+                                 coord.transform_node_to_global(q - dq) for q in local])
+                dxyz /= np.linalg.norm(dxyz, axis=1)[:, np.newaxis]
+                assert np.allclose(axes[:, i, :], dxyz, atol=1e-6), (coord.type, i)
+            assert np.allclose(np.einsum('nij,nkj->nik', axes, axes), np.eye(3), atol=1e-12)
+            assert np.allclose(np.linalg.det(axes), 1.0)
+
+        def to_data(tensor: np.ndarray) -> np.ndarray:
+            data = np.zeros((1, len(tensor), 10))
+            data[0, :, :6] = np.column_stack([
+                tensor[:, 0, 0], tensor[:, 1, 1], tensor[:, 2, 2],
+                tensor[:, 0, 1], tensor[:, 1, 2], tensor[:, 0, 2]])
+            return data
+
+        def from_local(local: np.ndarray, bases: list[np.ndarray]) -> np.ndarray:
+            """sum_ij s_ij e_i e_j^T in basic"""
+            tensor = np.zeros((len(local), 3, 3))
+            for i in range(3):
+                for j in range(3):
+                    tensor += local[:, i, j, np.newaxis, np.newaxis] * np.einsum(
+                        'ni,nj->nij', bases[i], bases[j])
+            return tensor
+
+        basic = np.repeat(np.eye(3)[np.newaxis], npoint, axis=0)
+
+        # Lame cylinder; basis from the local rectangular position
+        beta = cyl.beta()
+        p = (xyz - cyl.origin) @ beta.T
+        r = np.hypot(p[:, 0], p[:, 1])
+        zero = np.zeros(npoint)
+        e_r = np.column_stack([p[:, 0] / r, p[:, 1] / r, zero]) @ beta
+        e_t = np.column_stack([-p[:, 1] / r, p[:, 0] / r, zero]) @ beta
+        e_z = np.repeat(beta[2:3], npoint, axis=0)
+        A, B, C = 50., 300., 20.
+        sr = A - B / r**2
+        st = A + B / r**2
+        sz = np.full(npoint, C)
+        local = np.zeros((npoint, 3, 3))
+        local[:, 0, 0] = sr
+        local[:, 1, 1] = st
+        local[:, 2, 2] = sz
+        data = to_data(from_local(local, [e_r, e_t, e_z]))
+        expected = np.column_stack([sr, st, sz, zero, zero, zero])
+        for is_stress in (True, False):
+            datai = data.copy()
+            if not is_stress:
+                datai[..., 3:6] *= 2.  # engineering shear
+            data2 = transform_solid_stress_data(datai, basic, cyl_axes, is_stress)
+            assert np.allclose(data2[0, :, :6], expected, atol=1e-9), is_stress
+
+        # spherical; basis from the local rectangular position
+        beta = sph.beta()
+        p = (xyz - sph.origin) @ beta.T
+        R = np.linalg.norm(p, axis=1)
+        theta = np.arccos(p[:, 2] / R)
+        phi = np.arctan2(p[:, 1], p[:, 0])
+        rtp = sph.transform_node_to_local_array(xyz)
+        assert np.allclose(rtp[:, 1], np.degrees(theta), atol=1e-12)
+        dphi = (np.radians(rtp[:, 2]) - phi + np.pi) % (2 * np.pi) - np.pi
+        assert np.allclose(dphi, 0., atol=1e-12)
+        e_r = np.column_stack([np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi),
+                               np.cos(theta)]) @ beta
+        e_theta = np.column_stack([np.cos(theta) * np.cos(phi), np.cos(theta) * np.sin(phi),
+                                   -np.sin(theta)]) @ beta
+        e_phi = np.column_stack([-np.sin(phi), np.cos(phi), zero]) @ beta
+        local = rng.normal(size=(npoint, 3, 3)) * 100.
+        local = 0.5 * (local + local.transpose(0, 2, 1))
+        tensor = from_local(local, [e_r, e_theta, e_phi])
+        expected = to_data(local)[0, :, :6]
+        data2 = transform_solid_stress_data(to_data(tensor), basic, sph_axes, is_stress=True)
+        assert np.allclose(data2[0, :, :6], expected, atol=1e-9)
+
+        # CORDM=cylindrical output frame -> spherical target
+        tensor_cyl = np.einsum('nij,njk,nlk->nil', cyl_axes, tensor, cyl_axes)
+        data2 = transform_solid_stress_data(to_data(tensor_cyl), cyl_axes, sph_axes, is_stress=True)
+        assert np.allclose(data2[0, :, :6], expected, atol=1e-9)
+
+        e_r_s = e_r  # spherical R
+
+        # plates: element frame = random in-plane x, random normal sign
+        def element_frames(normal: np.ndarray, tangent1: np.ndarray,
+                           tangent2: np.ndarray) -> np.ndarray:
+            angle = rng.uniform(0., 2 * np.pi, npoint)[:, np.newaxis]
+            sign = rng.choice([-1., 1.], npoint)[:, np.newaxis]
+            normal = sign * normal
+            ex = np.cos(angle) * tangent1 + np.sin(angle) * tangent2
+            return np.stack([ex, np.cross(normal, ex), normal], axis=1)
+
+        def plate_data(tensor: np.ndarray, element_axes: np.ndarray) -> np.ndarray:
+            """element-frame (xx, yy, xy) of a basic tensor"""
+            ex = element_axes[:, 0]
+            ey = element_axes[:, 1]
+            data = np.zeros((1, npoint, 1, 8))
+            data[0, :, 0, 1] = np.einsum('ni,nij,nj->n', ex, tensor, ex)
+            data[0, :, 0, 2] = np.einsum('ni,nij,nj->n', ey, tensor, ey)
+            data[0, :, 0, 3] = np.einsum('ni,nij,nj->n', ex, tensor, ey)
+            return data
+
+        local = rng.normal(size=(npoint, 3, 3)) * 100.
+        local = 0.5 * (local + local.transpose(0, 2, 1))
+        beta = cyl.beta()
+        p = (xyz - cyl.origin) @ beta.T
+        r = np.hypot(p[:, 0], p[:, 1])
+        e_r = np.column_stack([p[:, 0] / r, p[:, 1] / r, zero]) @ beta
+        e_t = np.column_stack([-p[:, 1] / r, p[:, 0] / r, zero]) @ beta
+        e_z = np.repeat(beta[2:3], npoint, axis=0)
+        tensor = from_local(local, [e_r, e_t, e_z])  # (R, theta, z)
+        sph_tensor = from_local(local, [e_r_s, e_theta, e_phi])  # (R, theta, phi)
+        cases = [
+            # name, coord, tensor, (normal, tangent1, tangent2), expected (xx, yy, xy)
+            ('cylinder skin', cyl, tensor, (e_r, e_t, e_z), (local[:, 2, 2], local[:, 1, 1], local[:, 1, 2])),
+            ('cylinder cap', cyl, tensor, (e_z, e_r, e_t), (local[:, 0, 0], local[:, 1, 1], local[:, 0, 1])),
+            ('sphere skin', sph, sph_tensor, (e_r_s, e_theta, e_phi), (local[:, 1, 1], local[:, 2, 2], -local[:, 1, 2])),
+        ]
+        for name, coord, tensori, bases, expected in cases:
+            element_axes = element_frames(*bases)
+            cos, sin, flip = get_plate_transform(element_axes, coord, xyz)
+            for is_stress in (True, False):
+                data = plate_data(tensori, element_axes)
+                if not is_stress:
+                    data[..., 3] *= 2.  # engineering shear
+                data2 = transform_plate_stress_data(data, cos, sin, is_stress, flip)
+                expectedi = np.column_stack(expected)
+                if not is_stress:
+                    expectedi[:, 2] *= 2.
+                assert np.allclose(data2[0, :, 0, 1:4], expectedi, atol=1e-9), (name, is_stress)
+
+            # plate forces: membrane/bending tensors and (tx, ty) as a vector
+            fdata = np.zeros((1, npoint, 8))
+            fdata[..., :3] = plate_data(tensori, element_axes)[..., 0, 1:4]
+            fdata[..., 3:6] = 2. * fdata[..., :3]
+            fdata[0, :, 6] = np.einsum('ni,ni->n', element_axes[:, 0], bases[1] + 3. * bases[2])
+            fdata[0, :, 7] = np.einsum('ni,ni->n', element_axes[:, 1], bases[1] + 3. * bases[2])
+            fdata2 = transform_plate_force_data(fdata, cos, sin, flip)
+            assert np.allclose(fdata2[0, :, :3], np.column_stack(expected), atol=1e-9), name
+            assert np.allclose(fdata2[0, :, 3:6], 2. * np.column_stack(expected), atol=1e-9), name
+
+            # composite with the material frame = element frame and 0 degree plies
+            cdata = np.zeros((1, npoint, 1, 9))
+            cdata[..., 0:3] = plate_data(tensori, element_axes)[..., 1:4]
+            cdata2 = transform_composite_data(cdata, cos, sin, np.zeros((npoint, 1)),
+                                              is_stress=True, flip=flip)
+            assert np.allclose(cdata2[0, :, 0, :3], np.column_stack(expected), atol=1e-9), name
+        # (tx, ty) for the cylinder skin: the shear vector e_t + 3 e_z -> (axial, hoop) = (3, 1)
+        element_axes = element_frames(e_r, e_t, e_z)
+        cos, sin, flip = get_plate_transform(element_axes, cyl, xyz)
+        fdata = np.zeros((1, npoint, 8))
+        fdata[0, :, 6] = np.einsum('ni,ni->n', element_axes[:, 0], e_t + 3. * e_z)
+        fdata[0, :, 7] = np.einsum('ni,ni->n', element_axes[:, 1], e_t + 3. * e_z)
+        fdata2 = transform_plate_force_data(fdata, cos, sin, flip)
+        assert np.allclose(fdata2[0, :, 6:8], [3., 1.], atol=1e-12)
 
     def test_static_solid_shell_bar(self) -> None:
         """

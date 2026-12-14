@@ -11,6 +11,13 @@ from vtkmodules.vtkCommonCore import vtkStringArray
 from vtkmodules.vtkCommonDataModel import vtkSelection, vtkPolyData
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
 from vtkmodules.vtkRenderingLabel import vtkPointSetToLabelHierarchy
+try:
+    from vtkmodules.vtkRenderingOpenGL2 import vtkOpenGLBatchedLabeledDataMapper
+except ImportError:
+    # VTK < 9.7; use the label hierarchy.  vtkFastLabeledDataMapper (9.4-9.6,
+    # deprecated in 9.7) isn't used: in the 9.6.2/9.7.2 wheels it draws
+    # nothing (no vertex cells) or crashes (vertex cells / LabelIds mode)
+    vtkOpenGLBatchedLabeledDataMapper = None
 
 from pyNastran.gui.vtk_rendering_core import vtkBillboardTextActor3D, vtkActor2D
 
@@ -26,19 +33,23 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 # once a case has more than this many individual (billboard) labels, they're
-# merged into one decluttered label actor; see add_labels
+# merged into one label actor; see add_labels
 MAX_INDIVIDUAL_LABELS = 500
 
 
 class MergedLabelActor(vtkActor2D):
     """
-    One decluttered actor for many mark/probe labels
+    One actor for many mark/probe labels
     (replaces > MAX_INDIVIDUAL_LABELS vtkBillboardTextActor3D)
 
     Notes
     -----
-    Only the labels that fit on the screen without overlapping are drawn;
-    zoomed in, all the labels in view are drawn.
+    VTK >= 9.7: vtkOpenGLBatchedLabeledDataMapper draws every label in one
+    pass (500k labels: ~1 s to build); labels may overlap when zoomed out.
+    VTK < 9.7: the labels are decluttered by a vtkPointSetToLabelHierarchy;
+    only the labels that fit on the screen without overlapping are drawn
+    (500k labels: ~3.5 s to build, ~0.25 s per frame).  Zoomed in, all the
+    labels in view are drawn either way.
     GetTextProperty mimics vtkBillboardTextActor3D, so the annotation
     size/color settings work on both.
     """
@@ -46,16 +57,24 @@ class MergedLabelActor(vtkActor2D):
         super().__init__()
         self.texts: list[str] = []
         self.xyz = np.zeros((0, 3), dtype='float64')
+        # VTK >= 9.7
+        self.batched_mapper: Optional[vtkOpenGLBatchedLabeledDataMapper] = None
+        # VTK < 9.7
         self.hierarchy: Optional[vtkPointSetToLabelHierarchy] = None
 
     def GetTextProperty(self):
         """the text property of all the labels"""
+        if self.batched_mapper is not None:
+            return self.batched_mapper.GetLabelTextProperty()
         return self.hierarchy.GetTextProperty()
 
     def Modified(self) -> None:
         """rebuilds the labels (e.g., a new font size)"""
         super().Modified()
-        self.hierarchy.Modified()
+        if self.batched_mapper is not None:
+            self.batched_mapper.Modified()
+        else:
+            self.hierarchy.Modified()
 
 
 class MarkActions:
@@ -709,8 +728,9 @@ def add_labels(gui: MainWindow, slot: list[Any], texts: list[str],
 def create_merged_label_actor(gui: MainWindow, texts: list[str],
                               xyz: np.ndarray) -> MergedLabelActor:
     """
-    Creates one decluttered label actor for many labels and adds it to the
-    renderer; the text style matches ``create_annotation``
+    Creates one label actor for many labels and adds it to the renderer;
+    the text style matches ``create_annotation``.  See MergedLabelActor for
+    the VTK >= 9.7 (batched) vs older (decluttered) behavior.
 
     Parameters
     ----------
@@ -738,19 +758,27 @@ def create_merged_label_actor(gui: MainWindow, texts: list[str],
     points.GetPointData().AddArray(labels)
 
     settings = gui.settings
-    template = create_label_hierarchy_actor(
-        points, label_size=settings.annotation_size, label_array_name='labels')
-    label_mapper = template.GetMapper()
-
     actor = MergedLabelActor()
+    if vtkOpenGLBatchedLabeledDataMapper is not None:
+        label_mapper = vtkOpenGLBatchedLabeledDataMapper()
+        label_mapper.SetInputData(points)
+        label_mapper.SetLabelModeToLabelFieldData()
+        label_mapper.SetFieldDataName('labels')
+        actor.batched_mapper = label_mapper
+    else:
+        template = create_label_hierarchy_actor(
+            points, label_size=settings.annotation_size, label_array_name='labels')
+        label_mapper = template.GetMapper()
+        actor.hierarchy = label_mapper.GetInputAlgorithm()
+
     actor.SetMapper(label_mapper)
     actor.PickableOff()
     actor.DragableOff()
     actor.texts = list(texts)
     actor.xyz = xyz
-    actor.hierarchy = label_mapper.GetInputAlgorithm()
 
     text_prop = actor.GetTextProperty()
+    text_prop.SetFontSize(settings.annotation_size)
     text_prop.SetFontFamilyToArial()
     text_prop.BoldOn()
     text_prop.ShadowOn()

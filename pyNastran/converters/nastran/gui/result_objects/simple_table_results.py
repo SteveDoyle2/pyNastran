@@ -6,7 +6,7 @@ from pyNastran.femutils.utils import safe_norm
 from pyNastran.gui.gui_objects.table import Table
 from pyNastran.op2.tools.result_transforms import (
     MATERIAL, ResultGeometry, get_transform_names, transform_name_to_cid,
-    get_coord_axes, get_plate_element_axes_from_geometry, get_plate_rotation,
+    get_plate_element_axes_from_geometry, get_plate_transform,
     transform_plate_force_data)
 CaseTuple = tuple[int, int, str]
 
@@ -242,10 +242,10 @@ class PlateForceTableResults(SimpleTableResults):
             cid = transform_name_to_cid(self.transform)
             element_axes, centroid = get_plate_element_axes_from_geometry(
                 self.geometry, self.element_id, self.element_ncorner)
-            cos, sin = get_plate_rotation(
-                element_axes, get_coord_axes(self.geometry.coords[cid], centroid))
+            cos, sin, flip = get_plate_transform(
+                element_axes, self.geometry.coords[cid], centroid)
             self.transformed_scalars[self.transform] = transform_plate_force_data(
-                self.transformed_scalars[MATERIAL], cos, sin)
+                self.transformed_scalars[MATERIAL], cos, sin, flip)
         return self.transformed_scalars[self.transform]
 
     def get_annotation(self, i, name):

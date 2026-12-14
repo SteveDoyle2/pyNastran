@@ -3899,11 +3899,14 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             else:
 
                 class_instance = card_class.add_card(card_obj, comment=comment)
+            # same as _add_card_helper; the GUI's Include File groups use it
+            class_instance.ifile = ifile
             add_card_function(class_instance)
 
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
-            add_card_function(card, card_obj, comment=comment)
+            obj = add_card_function(card, card_obj, comment=comment)
+            _set_ifile(obj, ifile)
         else:
             #raise RuntimeError(card_obj)
             self.reject_cards.append(card_obj)

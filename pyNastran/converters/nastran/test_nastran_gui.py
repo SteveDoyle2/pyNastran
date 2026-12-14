@@ -21,6 +21,7 @@ except ModuleNotFoundError:  # pyparsing is missing
     IS_MATPLOTLIB = False
 
 import vtkmodules
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtk import vtkRenderLargeImage, vtkAxesActor, vtkOrientationMarkerWidget
 
 from cpylog import SimpleLogger
@@ -601,6 +602,42 @@ class TestNastranGUI(unittest.TestCase):
             ntransformed, ncomposite = _check_coord_transforms(bdf_filename, op2_filename)
             assert ntransformed > 0, base
         assert ncomposite > 0
+
+    def test_normal_arrows(self) -> None:
+        """
+        The 'Normal' case draws an arrow at each shell centroid.
+
+        Tests (mixed solid/shell/bar model):
+         - one arrow per shell (solids/bars have NaN normals -> no arrow)
+         - arrow directions equal the NormalX/Y/Z normals (atol=1e-6)
+         - arrow length is dim_mean, the mean edge length (exact)
+         - arrows are removed on a case change and on clear results
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        icase = [key for key, (obj, unused_name) in test.result_cases.items()
+                 if isinstance(obj, NormalResult)][0]
+        normals = test.result_cases[icase][0].normals
+        ishell = np.isfinite(normals).all(axis=1)
+        assert 0 < ishell.sum() < len(normals), ishell
+
+        test.cycle_results(icase)
+        glyphs = test.normal_arrow_actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+        arrows = glyphs.GetInput()
+        assert arrows.GetNumberOfPoints() == ishell.sum()
+        vectors = vtk_to_numpy(arrows.GetPointData().GetVectors())
+        assert np.allclose(vectors, normals[ishell], atol=1e-6)
+        # mean element edge length; the force arrows are 2.5x this
+        assert glyphs.GetScaleFactor() == test.dim_mean
+        assert np.isclose(test.glyph_scale_factor, 2.5 * test.dim_mean)
+
+        test.cycle_results(icase - 1)
+        assert test.normal_arrow_actor is None
+        test.cycle_results(icase)
+        assert test.normal_arrow_actor is not None
+        test.on_clear_results()
+        assert test.normal_arrow_actor is None
 
     def test_create_user_coord(self):
         """

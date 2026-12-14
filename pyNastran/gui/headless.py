@@ -38,7 +38,7 @@ Command line::
     python -m pyNastran.gui.headless bwb_saero.bdf --opacity 0.3 --opacity caero=0.5
     python -m pyNastran.gui.headless bwb_saero.bdf --group skin=1:5000 --group_pid spar=10,11
     python -m pyNastran.gui.headless bwb_saero.bdf --groups_by_property
-    python -m pyNastran.gui.headless model.h5 -f nastran     # pyNastran BDF h5 (not MSC h5)
+    python -m pyNastran.gui.headless model.h5               # pyNastran BDF h5, fluent h5, or MSC h5
     python -m pyNastran.gui.headless bwb_saero.bdf --view=-y --save_camera cam.json
     python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --camera cam.json --clip "y>0" --clip "z<50"
     python -m pyNastran.gui.headless solid.bdf --clip_box 0,10,-5,5,0,2 --clip_box_rotate 0,0,1,30 --clip_mode elements
@@ -266,8 +266,8 @@ def load_model(gui: MainWindow, input_filename: str | Any,
     input_format : str; default=None
         the GUI format (nastran, cart3d, stl, ...)
         None : guess from the extensions like pyNastranGUI (.bdf/.op2 -> nastran,
-               .h5 -> nastran3 (MSC h5), .obj -> obj); use 'nastran' for a pyNastran
-               BDF .h5 / pickled .obj
+               .h5 -> its format tag: nastran (pyNastran BDF/OP2), fluent, or
+               nastran3 (MSC h5); .obj -> obj); use 'nastran' for a pickled .obj
 
     Returns
     -------
@@ -1433,7 +1433,7 @@ def _add_title(gui: MainWindow, title: str, size: int) -> None:
     coordinate.SetCoordinateSystemToNormalizedViewport()
     coordinate.SetValue(*xy)
     actor.PickableOff()
-    gui.rend.AddActor2D(actor)
+    gui.rend.AddViewProp(actor)  # AddActor2D was removed in VTK 9.7
     _TITLE_ACTORS[id(gui)] = actor
 
 
@@ -1441,7 +1441,7 @@ def _remove_title(gui: MainWindow) -> None:
     """removes the ``_add_title`` caption"""
     actor = _TITLE_ACTORS.pop(id(gui), None)
     if actor is not None:
-        gui.rend.RemoveActor2D(actor)
+        gui.rend.RemoveViewProp(actor)
 
 
 def save_tiles(gui: MainWindow, png_filename: str, tiles: list[dict[str, Any]],

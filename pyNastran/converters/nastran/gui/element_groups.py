@@ -5,6 +5,11 @@ defines:
  - get_element_groups(element_ids, pids, mids, property_names, material_names,
                       model_groups, log)
  - get_model_group_element_groups(element_ids, pids, mids, model_groups, log)
+ - get_id_groups(word, ids, names, log)
+ - get_model_browser_categories(element_ids, pids, mids, property_names,
+                                material_names, model_groups, log)
+ - get_bdf_element_type_groups(model, element_ids)
+ - get_bdf_include_file_groups(model, element_ids)
  - get_bdf_property_names(model) / get_bdf_material_names(model)
  - type_title(card_type, title)
  - is_material_result_name(name)
@@ -26,6 +31,7 @@ title is left off when the deck doesn't have one).
 
 """
 from __future__ import annotations
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -90,15 +96,8 @@ def get_element_groups(element_ids: np.ndarray,
 
     """
     groups: dict[str, np.ndarray] = {}
-    for word, ids, names in [('PID', pids[:, np.newaxis], property_names),
-                             ('MID', mids, material_names)]:
-        uids = np.unique(ids[ids > 0]).tolist()
-        if len(uids) > nlimit:
-            log.warning(f'skipping the {word} groups; {len(uids)} groups > nlimit={nlimit}')
-            continue
-        for idi in uids:
-            name = _clean_name(f'{word} {idi} {names.get(idi, "")}')
-            groups[name] = np.where((ids == idi).any(axis=1))[0]
+    groups.update(get_id_groups('PID', pids[:, np.newaxis], property_names, log, nlimit=nlimit))
+    groups.update(get_id_groups('MID', mids, material_names, log, nlimit=nlimit))
 
     comment_groups = get_model_group_element_groups(element_ids, pids, mids, model_groups, log)
     for name, ielements in comment_groups.items():
@@ -150,6 +149,176 @@ def get_model_group_element_groups(element_ids: np.ndarray,
         if is_group.any():
             groups[_clean_name(name)] = np.where(is_group)[0]
     return groups
+
+
+def get_id_groups(word: str, ids: np.ndarray, names: dict[int, str],
+                  log: SimpleLogger, nlimit: int=1000) -> dict[str, np.ndarray]:
+    """
+    Gets one element group per id (e.g., one per property id).
+
+    Parameters
+    ----------
+    word : str
+        the name prefix (e.g., 'PID' -> 'PID 2 PSHELL: skin')
+    ids : (nelements, ncolumns) int ndarray
+        the id(s) of each element (e.g., PSHELL MID1-4 side by side);
+        <= 0 is no id
+    names : dict[int, str]
+        id -> 'PSHELL: skin'; an id that's missing gets no suffix
+    log : SimpleLogger
+        the logger
+    nlimit : int; default=1000
+        no groups are made when there are more than this many ids
+
+    Returns
+    -------
+    groups : dict[name, ielements]
+        the 0-based element (vtk cell) indices; never empty
+
+    Notes
+    -----
+    An element with several ids (e.g., a PSHELL with MID1 != MID2) is in
+    several groups.
+    """
+    groups: dict[str, np.ndarray] = {}
+    uids = np.unique(ids[ids > 0]).tolist()
+    if len(uids) > nlimit:
+        log.warning(f'skipping the {word} groups; {len(uids)} groups > nlimit={nlimit}')
+        return groups
+    for idi in uids:
+        name = _clean_name(f'{word} {idi} {names.get(idi, "")}')
+        groups[name] = np.where((ids == idi).any(axis=1))[0]
+    return groups
+
+
+def get_model_browser_categories(element_ids: np.ndarray,
+                                 pids: np.ndarray, mids: np.ndarray,
+                                 property_names: dict[int, str],
+                                 material_names: dict[int, str],
+                                 model_groups: dict[str, ModelGroup],
+                                 log: SimpleLogger) -> dict[str, dict[str, np.ndarray]]:
+    """
+    Gets the Model Browser's 'Property', 'Material', and 'Model Group'
+    categories (see ``get_element_groups`` for the arguments).
+
+    The elements without a property (material) are in 'No Property'
+    ('No Material'), so checking every item shows every element.
+
+    Returns
+    -------
+    categories : dict[category, dict[item_name, ielements]]
+        ielements are the 0-based element (vtk cell) indices
+    """
+    pid_groups = get_id_groups('PID', pids[:, np.newaxis], property_names, log)
+    mid_groups = get_id_groups('MID', mids, material_names, log)
+    if pid_groups:
+        no_pid = np.flatnonzero(pids <= 0)
+        if len(no_pid):
+            pid_groups['No Property'] = no_pid
+    if mid_groups:
+        no_mid = np.flatnonzero(~(mids > 0).any(axis=1))
+        if len(no_mid):
+            mid_groups['No Material'] = no_mid
+    categories = {
+        'Property': pid_groups,
+        'Material': mid_groups,
+        'Model Group': get_model_group_element_groups(element_ids, pids, mids, model_groups, log),
+    }
+    return categories
+
+
+def _get_bdf_element_cards(model: BDF, element_ids: np.ndarray) -> list:
+    """
+    Gets the card of each GUI element (None if the id isn't found).
+
+    The GUI cells come from elements, masses, rigid elements, and plotels,
+    so all of them are checked (in that order).
+    """
+    card_dicts = [model.elements, model.masses, model.rigid_elements, model.plotels]
+    cards = []
+    for eid in element_ids.tolist():
+        card = None
+        for card_dict in card_dicts:
+            card = card_dict.get(eid)
+            if card is not None:
+                break
+        cards.append(card)
+    return cards
+
+
+def _group_by_label(labels: list[str]) -> dict[str, np.ndarray]:
+    """['CQUAD4', 'CTRIA3', 'CQUAD4'] -> {'CQUAD4': [0, 2], 'CTRIA3': [1]}"""
+    ulabels, inverse = np.unique(np.array(labels, dtype='object'), return_inverse=True)
+    return {str(label): np.flatnonzero(inverse == i) for i, label in enumerate(ulabels)}
+
+
+def get_bdf_element_type_groups(model: BDF, element_ids: np.ndarray) -> dict[str, np.ndarray]:
+    """
+    Gets the elements of each card type (e.g., 'CQUAD4').
+
+    Parameters
+    ----------
+    model : BDF
+        the loaded model
+    element_ids : (nelements, ) int ndarray
+        the GUI element ids (``gui.element_ids``; not sorted)
+
+    Returns
+    -------
+    groups : dict[card_type, ielements]
+        the 0-based element (vtk cell) indices; ids that aren't in the
+        model are 'Unknown'
+    """
+    cards = _get_bdf_element_cards(model, np.asarray(element_ids))
+    labels = ['Unknown' if card is None else card.type for card in cards]
+    return _group_by_label(labels)
+
+
+def get_bdf_include_file_groups(model: BDF, element_ids: np.ndarray) -> dict[str, np.ndarray]:
+    """
+    Gets the elements defined in each file (the main deck and its INCLUDEs).
+
+    Parameters
+    ----------
+    model : BDF
+        the loaded model
+    element_ids : (nelements, ) int ndarray
+        the GUI element ids (``gui.element_ids``; not sorted)
+
+    Returns
+    -------
+    groups : dict[filename, ielements]
+        filename is relative to the main deck's folder; the 0-based element
+        (vtk cell) indices; {} if the model wasn't read from a file (e.g.,
+        an OP2 geometry), so there are no file names
+
+    Notes
+    -----
+    Uses ``card.ifile`` (the index into ``model.active_filenames``), which
+    ``read_bdf`` sets on every card.  Cards without it (e.g., made with
+    ``add_*``) are 'Unknown'.
+    """
+    filenames = list(getattr(model, 'active_filenames', []))
+    if not filenames:
+        return {}
+    main_dirname = os.path.dirname(os.path.abspath(filenames[0]))
+    short_names = []
+    for filename in filenames:
+        try:
+            short_names.append(os.path.relpath(os.path.abspath(filename), main_dirname))
+        except ValueError:
+            # relpath fails for a file on another drive (Windows)
+            short_names.append(filename)
+
+    cards = _get_bdf_element_cards(model, np.asarray(element_ids))
+    labels = []
+    for card in cards:
+        ifile = getattr(card, 'ifile', None)
+        if ifile is None or not 0 <= ifile < len(short_names):
+            labels.append('Unknown')
+        else:
+            labels.append(short_names[ifile])
+    return _group_by_label(labels)
 
 
 def get_bdf_property_names(model: BDF) -> dict[int, str]:

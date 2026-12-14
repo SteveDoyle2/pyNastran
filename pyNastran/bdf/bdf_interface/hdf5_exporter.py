@@ -195,6 +195,9 @@ def export_bdf_to_hdf5_file(hdf5_file, model: BDF, exporter=None):
     unused_attrs = object_attributes(model, mode='both', keys_to_skip=None,
                                      filter_properties=True)
     encoding = model.get_encoding()
+    # tags the file for pyNastranGUI's .h5 format detection (vs. MSC h5/fluent);
+    # an attribute, so the loaders that walk the root keys don't see it
+    hdf5_file.attrs['format'] = 'pynastran'
 
     if 'GRID' in model.card_count:
         model.log.debug('exporting nodes')

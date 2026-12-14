@@ -437,7 +437,7 @@ class PreferencesWindow(PyDialog):
         self.coord_scale_edit.setDecimals(3)
         self.coord_scale_edit.setSingleStep(1.0)
         self.coord_scale_edit.setValue(self._coord_scale)
-        self.coord_scale_edit.setToolTip('Increase/decrease the coordinate system size')
+        self.coord_scale_edit.setToolTip('Increase/decrease the coordinate system size (% of the view height; constant while zooming)')
 
         self.coord_text_scale_label = QLabel('Coordinate System Text Scale:')
         self.coord_text_scale_button = QPushButton("Default")
@@ -447,7 +447,7 @@ class PreferencesWindow(PyDialog):
         self.coord_text_scale_edit.setDecimals(3)
         self.coord_text_scale_edit.setSingleStep(2.)
         self.coord_text_scale_edit.setValue(self._coord_text_scale)
-        self.coord_text_scale_edit.setToolTip('Increase/decrease the coordinate system text size')
+        self.coord_text_scale_edit.setToolTip('Increase/decrease the coordinate system text size (100% = 28 pixels)')
 
         # Show corner coord
         self.corner_coord_label = QLabel('Show Corner Coordinate System:')
