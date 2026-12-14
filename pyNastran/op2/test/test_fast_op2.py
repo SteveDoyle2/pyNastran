@@ -1135,6 +1135,31 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
         with FastOP2(path) as op2:
             self.assertIn("MATK", op2["ONRGY1"][1]["DMIG"].element_ids)
 
+    def test_unit_kinetic_energy_onrgy2(self):
+        """Verify ONRGY2 unit kinetic energy reading, table_name, eigns and mode_cycles against LAMA and read_op2."""
+        path = self._model("elements", "modes_elements_ese_sort2.op2")
+        ref_op2 = read_op2(path, debug=False)
+        lama = list(ref_op2.eigenvalues.values())[0]
+
+        with FastOP2(path) as op2:
+            self.assertIn("ONRGY2", op2)
+            self.assertIn("OEKE1", op2)
+            unit_ke = op2.unit_kinetic_energy
+            self.assertIn(1, unit_ke)
+            quad = unit_ke[1]["QUAD4"]
+            self.assertEqual(quad.table_name, "ONRGY2")
+            np.testing.assert_allclose(quad.eigns, lama.eigenvalues, rtol=1e-5)
+            np.testing.assert_allclose(quad.mode_cycles, lama.cycles, rtol=1e-5)
+
+            ref_quad = ref_op2.op2_results.unit_kinetic_energy.cquad4_kinetic_energy[1]
+            pos = {e: j for j, e in enumerate(quad.element_ids)}
+            for i in range(len(quad.steps)):
+                ref_eids = ref_quad.element[i] if ref_quad.element.ndim == 2 else ref_quad.element
+                keep = ref_eids != 0
+                cols = [pos[e] for e in ref_eids[keep]]
+                np.testing.assert_allclose(quad.energy[i, cols], ref_quad.data[i, keep, 0], rtol=1e-5)
+                np.testing.assert_allclose(quad.percent[i, cols], ref_quad.data[i, keep, 1], rtol=1e-5)
+
     BLOCK_IDENTITY_MODELS = (
         "aero/aerobeam.op2", "aero/cpmopt.op2", "nx/normalized_mass_density/s200tpgdsobj2e.op2",
         "nx/normalized_mass_density/s200tpgext1.op2", "other/cc508a.op2", "other/dofm12.op2", "other/see101nd.op2",

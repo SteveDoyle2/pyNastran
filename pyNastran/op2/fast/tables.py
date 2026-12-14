@@ -775,12 +775,12 @@ class GridPointWeightDict(dict):
 
 @dataclass
 class StrainEnergyTable:
-    """Container for element strain energy results (ONRGY1 / ONRGY2)."""
+    """Container for element strain or kinetic energy results (ONRGY1 / ONRGY2 / OEKE1)."""
     subcase: int
     element_name: str
     element_ids: np.ndarray       # (N,) element IDs (int or str for DMIG)
-    energy: np.ndarray            # (N_steps, N) or (N,) strain energy
-    percent: np.ndarray           # (N_steps, N) or (N,) percent of total strain energy
+    energy: np.ndarray            # (N_steps, N) or (N,) strain or kinetic energy
+    percent: np.ndarray           # (N_steps, N) or (N,) percent of total energy
     density: np.ndarray           # (N_steps, N) or (N,) energy density
     steps: np.ndarray = field(default_factory=lambda: np.array([], dtype=float))
     superelement: str = ""
@@ -788,6 +788,9 @@ class StrainEnergyTable:
     design_cycle: int = 0
     se_id: int = 0
     aux: Optional[np.ndarray] = None
+    eigns: Optional[np.ndarray] = None
+    mode_cycles: Optional[np.ndarray] = None
+    table_name: str = "ONRGY1"
 
     def __repr__(self) -> str:
         s_str = f", steps={len(self.steps)}" if len(self.steps) > 1 else ""
@@ -1615,13 +1618,16 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                 continue
 
             hdr_data = op2.read_record_bytes(hdr_rec)
-            ints = struct.unpack_from(f"{op2.endian}10{op2.mmap_io.int_fmt}", hdr_data, 0)
-            flts = struct.unpack_from(f"{op2.endian}10{'d' if w == 8 else 'f'}", hdr_data, 0)
+            nwords_hdr = min(len(hdr_data) // w, 20)
+            ints = struct.unpack_from(f"{op2.endian}{nwords_hdr}{op2.mmap_io.int_fmt}", hdr_data, 0)
+            flts = struct.unpack_from(f"{op2.endian}{nwords_hdr}{'d' if w == 8 else 'f'}", hdr_data, 0)
             approach_code = int(ints[0])
             subcase = int(ints[3])
             mode_num = int(ints[4])
             device_code = approach_code % 10
             analysis_code = (approach_code - device_code) // 10
+            eigr = float(flts[13]) if len(flts) > 13 else 0.0
+            freq = float(flts[15]) if len(flts) > 15 else 0.0
 
             ident = read_block_identity(hdr_data, w)
             superelement = ident["superelement"]
@@ -1674,6 +1680,8 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                     "element_name": ename,
                     "all_eids": [],
                     "steps": [],
+                    "eigns": [],
+                    "mode_cycles": [],
                     "eid_list": [],
                     "energy_list": [],
                     "percent_list": [],
@@ -1690,6 +1698,8 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
                     grouped[key]["all_eids"].append(eid)
 
             grouped[key]["steps"].append(step_val)
+            grouped[key]["eigns"].append(eigr)
+            grouped[key]["mode_cycles"].append(freq)
             grouped[key]["eid_list"].append(eids)
             grouped[key]["energy_list"].append(energy)
             grouped[key]["percent_list"].append(percent)
@@ -1751,6 +1761,9 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
             design_cycle=grp["design_cycle"],
             se_id=grp["se_id"],
             aux=aux_arr,
+            eigns=np.array(grp["eigns"], dtype=np.float64 if w == 8 else np.float32),
+            mode_cycles=np.array(grp["mode_cycles"], dtype=np.float64),
+            table_name=table_name,
         )
 
         if subcase not in results:
@@ -1758,6 +1771,16 @@ def read_strain_energy(op2: "FastOP2", table_name: str = "ONRGY1") -> dict[int, 
         results[subcase][ename] = table
 
     return results
+
+
+def read_unit_kinetic_energy(op2: "FastOP2", table_name: str = "ONRGY2") -> dict[int, dict[str, StrainEnergyTable]]:
+    """Reads element unit kinetic energy results (ONRGY2 / PARAM,OUMU)."""
+    return read_strain_energy(op2, table_name=table_name)
+
+
+def read_kinetic_energy(op2: "FastOP2", table_name: str = "OEKE1") -> dict[int, dict[str, StrainEnergyTable]]:
+    """Reads element kinetic energy results (OEKE1)."""
+    return read_strain_energy(op2, table_name=table_name)
 
 
 def read_grid_point_forces(op2: "FastOP2", table_name: str = "OGPFB1") -> dict[int, GridPointForcesTable]:
@@ -2456,9 +2479,10 @@ TABLE_DISPATCHERS: dict[str, Callable[["FastOP2", str], Any]] = {
     # Grid Point Weight Generator (Mass & CG)
     "OGPWG": read_grid_point_weight,
 
-    # Strain Energy
+    # Strain / Kinetic Energy
     "ONRGY1": read_strain_energy,
-    "ONRGY2": read_strain_energy,
+    "ONRGY2": read_unit_kinetic_energy,
+    "OEKE1": read_kinetic_energy,
     "RANCONS": read_strain_energy,
 
     # Grid Point Force Balance

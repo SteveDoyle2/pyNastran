@@ -61,8 +61,10 @@ from pyNastran.op2.fast.tables import (
     read_grid_point_stresses,
     read_grid_point_weight,
     read_hisadd,
+    read_kinetic_energy,
     read_r1tabrg,
     read_strain_energy,
+    read_unit_kinetic_energy,
 )
 
 if TYPE_CHECKING:
@@ -242,7 +244,15 @@ class FastOP2:
 
     def is_strain_energy(self, name: str) -> bool:
         """Returns True if block `name` is an element strain energy table."""
-        return name in ("ONRGY1", "ONRGY2")
+        return name in ("ONRGY1", "ONRGY")
+
+    def is_unit_kinetic_energy(self, name: str) -> bool:
+        """Returns True if block `name` is an element unit kinetic energy table (PARAM,OUMU)."""
+        return name == "ONRGY2"
+
+    def is_kinetic_energy(self, name: str) -> bool:
+        """Returns True if block `name` is an element kinetic energy table."""
+        return name == "OEKE1"
 
     def is_grid_point_forces(self, name: str) -> bool:
         """Returns True if block `name` is a Grid Point Force Balance table."""
@@ -302,8 +312,16 @@ class FastOP2:
         return read_grid_point_weight(self, table_name=table_name)
 
     def read_strain_energy(self, table_name: str = "ONRGY1") -> dict[int, dict[str, StrainEnergyTable]]:
-        """Reads element strain energy results (ONRGY1 / ONRGY2)."""
+        """Reads element strain energy results (ONRGY1 / ONRGY)."""
         return read_strain_energy(self, table_name=table_name)
+
+    def read_unit_kinetic_energy(self, table_name: str = "ONRGY2") -> dict[int, dict[str, StrainEnergyTable]]:
+        """Reads element unit kinetic energy results (ONRGY2 / PARAM,OUMU)."""
+        return read_unit_kinetic_energy(self, table_name=table_name)
+
+    def read_kinetic_energy(self, table_name: str = "OEKE1") -> dict[int, dict[str, StrainEnergyTable]]:
+        """Reads element kinetic energy results (OEKE1)."""
+        return read_kinetic_energy(self, table_name=table_name)
 
     def read_grid_point_forces(self, table_name: str = "OGPFB1") -> dict[int, GridPointForcesTable]:
         """Reads Grid Point Force Balance results (OGPFB1 / OGPFB2)."""
@@ -443,6 +461,28 @@ class FastOP2:
         if "OGPWG" in self:
             return self.read_grid_point_weight("OGPWG")
         return GridPointWeightDict()
+
+    @property
+    def strain_energy(self) -> dict[int, dict[str, StrainEnergyTable]]:
+        """Returns element strain energy (ONRGY1) dictionary."""
+        for tbl in ("ONRGY1", "ONRGY"):
+            if tbl in self:
+                return self.read_strain_energy(tbl)
+        return {}
+
+    @property
+    def unit_kinetic_energy(self) -> dict[int, dict[str, StrainEnergyTable]]:
+        """Returns element unit kinetic energy (ONRGY2 / PARAM,OUMU) dictionary."""
+        if "ONRGY2" in self:
+            return self.read_unit_kinetic_energy("ONRGY2")
+        return {}
+
+    @property
+    def kinetic_energy(self) -> dict[int, dict[str, StrainEnergyTable]]:
+        """Returns element kinetic energy (OEKE1) dictionary."""
+        if "OEKE1" in self:
+            return self.read_kinetic_energy("OEKE1")
+        return {}
 
     @property
     def matrices(self) -> dict[str, Any]:

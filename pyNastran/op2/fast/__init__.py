@@ -19,6 +19,9 @@ from pyNastran.op2.fast.tables import (
     StrainEnergyTable,
     VectorDict,
     VectorTable,
+    read_kinetic_energy,
+    read_strain_energy,
+    read_unit_kinetic_energy,
 )
 
 __all__ = [
@@ -39,6 +42,9 @@ __all__ = [
     "GridPointWeightData",
     "GridPointWeightDict",
     "StrainEnergyTable",
+    "read_strain_energy",
+    "read_unit_kinetic_energy",
+    "read_kinetic_energy",
     "GridPointForcesTable",
     "GridPointStressTable",
     "GridPointStressDict",
