@@ -379,7 +379,7 @@ class TestAcoustic(unittest.TestCase):
 
     def test_acoustic_examples_bdf(self):
         """
-        models/nx/acoustic decks from make_acoustic_examples.py (NX 2412
+        models/nx/acoustic duct/box decks (NX 2412
         runs; the OP2s are tested in op2/tables/acoustic/test_oac.py).
 
         Tested (exact):

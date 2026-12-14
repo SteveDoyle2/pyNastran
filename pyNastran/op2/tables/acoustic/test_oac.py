@@ -15,8 +15,8 @@ from pyNastran.op2.test.test_op2 import run_op2
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models' / 'nx' / 'acoustic'
 
-# every acoustic run (PARAM,POST,-1) from make_acoustic_capsule.py /
-# make_acoustic_examples.py
+# every acoustic run (PARAM,POST,-1): capsule (make_acoustic_capsule.py) and
+# the duct/box decks
 NAMES = [f'acoustic_capsule_{name}' for name in
          ['outputs108', 'femao108', 'random111', 'modes']]
 NAMES += ['acoustic_duct_loads108', 'acoustic_box_aml_iplane108',
@@ -38,7 +38,7 @@ def _get(results: dict, isubcase: int, sort_method: int):
 class TestAcousticOP2(unittest.TestCase):
     """
     The capsule decks (models/nx/acoustic/make_acoustic_capsule.py) and
-    the duct/box decks (make_acoustic_examples.py) were run once with NX
+    the duct/box decks were run once with NX
     2412; Nastran is not run here.
 
     Tolerances: rtol=1e-6 against the 7 digit f06 values (the f06 is
@@ -198,7 +198,7 @@ class TestAcousticOP2(unittest.TestCase):
 
     def test_acoustic_duct_loads108(self):
         """
-        SOL 108 duct + coupled plate (models/nx/acoustic/make_acoustic_examples.py);
+        SOL 108 duct + coupled plate (models/nx/acoustic);
         mixed CHEXA/CPENTA fluid, CQUAD4/CTRIA3 plate panels.
         SUBCASE 1 = force on the plate, 2 = ACPRESS, 3 = ACPNVEL,
         4 = ACPOLE1 + ACPOLE2.
@@ -288,7 +288,7 @@ class TestAcousticOP2(unittest.TestCase):
     def test_acoustic_box_aml108(self):
         """
         SOL 108 half box with an AML + rigid IPLANE + exterior MICPNTs
-        (make_acoustic_examples.py); 2 hexas are split into 6 CPYRAM5.
+        (models/nx/acoustic); 2 hexas are split into 6 CPYRAM5.
         SUBCASE 1 = ACPOLE1 monopole, 2 = ACPOLE2 dipole; standard and FEMAO.
 
         Tests (tolerance):
@@ -333,7 +333,7 @@ class TestAcousticOP2(unittest.TestCase):
 
     def test_acoustic_capsule_test_op2(self):
         """
-        test_op2 on every acoustic OP2 (capsule + make_acoustic_examples.py):
+        test_op2 on every acoustic OP2 (capsule + duct/box decks):
         f06 writer, HDF5 export/import, pandas and the read/compare of the
         results
         """

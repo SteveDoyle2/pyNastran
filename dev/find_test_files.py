@@ -41,6 +41,12 @@ SKIP_FILES = {
     'pyNastran/converters/dev/ansys/test_ansys.py',
     'pyNastran/converters/dev/lsdyna/test_lsdyna.py',
     'pyNastran/converters/tecplot/models/test_tecplot.py',
+
+    'pyNastran/op2/test/test_op2.py',
+    'pyNastran/bdf/test/test_bdf.py',
+    'pyNastran/gui/menus/test/test_menus_gui.py',
+    'pyNastran/gui/test/test_gui.py',
+
     'pyNastran/op4/test/test_op4.py',
 }
 
