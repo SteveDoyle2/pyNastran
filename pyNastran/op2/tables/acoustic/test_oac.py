@@ -15,8 +15,7 @@ from pyNastran.op2.test.test_op2 import run_op2
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = PKG_PATH / '..' / 'models' / 'nx' / 'acoustic'
 
-# every acoustic run (PARAM,POST,-1): capsule (make_acoustic_capsule.py) and
-# the duct/box decks
+# every acoustic run (PARAM,POST,-1): the capsule and the duct/box decks
 NAMES = [f'acoustic_capsule_{name}' for name in
          ['outputs108', 'femao108', 'random111', 'modes']]
 NAMES += ['acoustic_duct_loads108', 'acoustic_box_aml_iplane108',
@@ -37,7 +36,7 @@ def _get(results: dict, isubcase: int, sort_method: int):
 
 class TestAcousticOP2(unittest.TestCase):
     """
-    The capsule decks (models/nx/acoustic/make_acoustic_capsule.py) and
+    The capsule decks (models/nx/acoustic) and
     the duct/box decks were run once with NX
     2412; Nastran is not run here.
 

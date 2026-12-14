@@ -330,8 +330,8 @@ class TestAcoustic(unittest.TestCase):
         """
         models/nx/acoustic: air-filled aluminum capsule (cylinder + hemispherical
         cap), 88 CTETRA fluid (CD=-1, PSOLID PFLUID, MAT10) + 64 CTRIA3 wall
-        coupled by ACMODL (INCLUDE capsule_mesh.blk); NX 2412 results (made
-        by make_acoustic_capsule.py, PARAM,POST,-1).
+        coupled by ACMODL (INCLUDE capsule_mesh.blk); NX 2412 results
+        (PARAM,POST,-1).
 
         Tested:
          - the reader loads both decks (37 CD=-1 fluid grids); round trip
