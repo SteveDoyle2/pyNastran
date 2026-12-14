@@ -9,8 +9,7 @@ writes the static aeroelastic (SOL 144) result tables:
  - OAEROHMD : hinge moment derivatives (op2_results.trim.hinge_moment_derivatives)
 
 The layout matches NX 2412 (verified byte-for-byte against
-models/bwb/bwb_saero_trim.op2 and
-models/aero/nastranAero/nastran/nastranaero.test_bdf2.op2, except the
+models/bwb/bwb_saero_trim.op2, except the
 title/subtitle/label text, which pyNastran normalizes on read)::
 
   [2] name [-1] [7] (header_code,1,0,0,0,0,0) [-2,1,0] [2] name

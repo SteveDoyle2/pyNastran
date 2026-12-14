@@ -198,7 +198,7 @@ class TestPlateSolid(unittest.TestCase):
 
     def test_plate_strain_curvature(self):
         """
-        STRAIN(STRCUR) plate output (nastranAero; CQUAD4 w/o BILIN)
+        STRAIN(STRCUR) plate output (plate_strcur subcase 3; SOL 101, no BILIN)
 
         Tests:
          - column 0 is 'fiber_curvature' (0.0 for the membrane row, -1.0
@@ -208,9 +208,8 @@ class TestPlateSolid(unittest.TestCase):
            together; derivation=None returns both
         Tolerance: exact
         """
-        op2_model = read_op2(MODEL_PATH / 'aero' / 'nastranAero' / 'nastran' / 'nastranAero.op2',
-                             debug=None)
-        plates = PlateStressStrainData.from_op2(op2_model, 1, is_stress=False)
+        op2_model = read_op2(MODEL_PATH / 'plate_strcur' / 'plate_strcur.op2', debug=None)
+        plates = PlateStressStrainData.from_op2(op2_model, 3, is_stress=False)
         assert plates.is_fiber_distance is False
         assert plates.layer_names == ('membrane', 'curvature'), plates.layer_names
         assert 'fiber_curvature' in plates.result_names

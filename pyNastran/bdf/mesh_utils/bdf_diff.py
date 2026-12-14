@@ -106,6 +106,7 @@ def get_diff_bdfs(bdf_filename1: PathLike, bdf_filename2: PathLike,
 
     old_model = read_bdf(bdf_filename1, xref=False, log=log, skip_cards=skip_cards)
     new_model = read_bdf(bdf_filename2, xref=False, log=log, skip_cards=skip_cards)
+    log = old_model.log  # log=None: read_bdf made one; used for the empty-diff warnings
 
     removed_model = BDF(log=log)
     added_model = BDF(log=log)
