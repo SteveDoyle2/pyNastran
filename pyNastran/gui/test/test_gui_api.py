@@ -116,6 +116,8 @@ class TestGuiApi(unittest.TestCase):
          - a BDF object loads without a file (element ids 1-6) and is
            cross-referenced if it wasn't
          - a model object without a geometry_format fails
+         - infile_name=False (the Load Geometry button's checked flag) opens
+           the file popup instead of failing as a model object
          - add_results returns new contiguous icases depth first for a nested
            form, the values round trip, and the sidebar shows the folder
          - get_current_fringe_case follows cycle_results_explicit and is None
@@ -130,7 +132,18 @@ class TestGuiApi(unittest.TestCase):
         self.assertTrue(gui.on_load_geometry(_plate_model(), geometry_format=None))
         self.assertFalse(gui.on_load_geometry(_plate_model(), geometry_format='nastran'))
 
-        values = np.array([1., 2., np.nan, 4., 5., 6.])
+        # the Load Geometry action passes QAction.triggered's checked=False;
+        # it must go to the file popup, not be treated as a model object
+        calls = []
+        load_actions = gui.load_actions
+        load_actions._load_geometry_filename = lambda *args: calls.append(args) or (True, None)
+        try:
+            self.assertTrue(gui.on_load_geometry(False))
+        finally:
+            del load_actions._load_geometry_filename
+        self.assertEqual(calls, [(None, None)])
+
+        values =np.array([1., 2., np.nan, 4., 5., 6.])
         res = GuiResult(0, 'v', 'v', 'centroid', values)
         bands = [(f'{k}', GuiResult(0, 'b', f'b{k}', 'centroid', values * k), f'band {k}')
                  for k in range(3)]
