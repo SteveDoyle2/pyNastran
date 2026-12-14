@@ -24,7 +24,7 @@ Quick Start
 Instantiating FastOP2
 ~~~~~~~~~~~~~~~~~~~~~
 
-You can use ``FastOP2`` directly or via ``read_op2`` with the ``fast=True`` flag:
+You can use ``FastOP2`` directly or via ``read_op2`` with the ``method='mmap'`` argument:
 
 .. code-block:: python
 
@@ -39,7 +39,7 @@ Or alternatively:
 
     from pyNastran.op2 import read_op2
 
-    op2 = read_op2("model.op2", fast=True)
+    op2 = read_op2("model.op2", method="mmap")
 
 Inspecting File Contents
 ------------------------

@@ -1650,7 +1650,7 @@ def read_op2(op2_filename: Optional[PathLike]=None,
              skip_undefined_matrices: bool=True,
              mode: Optional[str]=None,
              encoding: Optional[str]=None,
-             fast: bool=False) -> Any:
+             method: Optional[str]=None) -> Any:
     """
     Creates the OP2 object without calling the OP2 class.
 
@@ -1688,6 +1688,12 @@ def read_op2(op2_filename: Optional[PathLike]=None,
         {nx, msc, autodesk, optistruct}
     encoding : str
         the unicode encoding (default=None; system default)
+    method : str; default=None
+        The reader implementation to use:
+        - 'mmap': High-performance zero-copy memory-mapped reader (FastOP2)
+        - 'auto': Attempts FastOP2 first; transparently falls back to legacy reader on unsupported formats
+        - 'vectorized': Vectorized reader (op2_vectorized3 / hdf5)
+        - 'legacy' / None: Classic pyNastran OP2 reader
 
     Returns
     -------
@@ -1705,14 +1711,21 @@ def read_op2(op2_filename: Optional[PathLike]=None,
     assert isinstance(load_geometry, bool), load_geometry
     assert isinstance(skip_undefined_matrices, bool), skip_undefined_matrices
 
-    if fast or mode == 'fast':
+    # Determine reader method
+    if method is None:
+        if mode == 'fast':
+            method = 'mmap'
+        elif mode == 'auto':
+            method = 'auto'
+
+    if method in ('mmap', 'fast'):
         from pyNastran.op2.fast_op2 import FastOP2
         return FastOP2(op2_filename, subcases=subcases,
                        include_results=include_results,
                        exclude_results=exclude_results,
                        load_geometry=load_geometry)
 
-    if mode == 'auto':
+    if method == 'auto':
         try:
             from pyNastran.op2.fast_op2 import FastOP2
             return FastOP2(op2_filename, subcases=subcases,
@@ -1722,6 +1735,16 @@ def read_op2(op2_filename: Optional[PathLike]=None,
         except Exception as e:
             if log is not None:
                 log.info(f"FastOP2 bypassed, falling back to legacy OP2 reader: {e}")
+
+    if method == 'vectorized':
+        try:
+            from pyNastran.dev.op2_vectorized3.op2 import OP2 as OP2Vectorized
+            model = OP2Vectorized()
+            model.read_op2(op2_filename)
+            return model
+        except Exception as e:
+            if log is not None:
+                log.warning(f"Vectorized OP2 reader bypassed ({e}), falling back to legacy reader.")
 
     if load_geometry:
         from pyNastran.op2.op2_geom import read_op2_geom

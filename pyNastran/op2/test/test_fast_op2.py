@@ -105,9 +105,9 @@ class TestFastOP2(unittest.TestCase):
                 # Mode index is mode_id - 1
                 np.testing.assert_allclose(dofs, leg_eigs.data[mode_id - 1], rtol=1e-5)
 
-    def test_read_op2_fast_kwarg(self):
-        """Verify read_op2(..., fast=True) returns FastOP2 instance."""
-        op2 = read_op2(self.gpsc1_op2, fast=True)
+    def test_read_op2_method_mmap(self):
+        """Verify read_op2(..., method='mmap') returns FastOP2 instance."""
+        op2 = read_op2(self.gpsc1_op2, method="mmap")
         self.assertIsInstance(op2, FastOP2)
         try:
             self.assertIn("DELTAK", op2)
@@ -765,19 +765,23 @@ class TestFastOP2(unittest.TestCase):
                 self.assertEqual(elem6.element_name, "CQUAD4")
                 self.assertEqual(len(elem6.node_ids), 4)
 
-    def test_read_op2_auto_fallback(self):
-        """Verify read_op2 mode='auto' and fast=True compatibility integration."""
+    def test_read_op2_method_parameter(self):
+        """Verify read_op2 method parameter ('mmap', 'auto', 'legacy')."""
         elem_path = PKG_PATH.parent / "models" / "elements" / "static_elements.op2"
         if elem_path.exists():
-            m1 = read_op2(elem_path, fast=True)
+            m1 = read_op2(elem_path, method="mmap")
             self.assertIsInstance(m1, FastOP2)
             self.assertIn(1, m1.displacements)
             m1.close()
 
-            m2 = read_op2(elem_path, mode="auto")
+            m2 = read_op2(elem_path, method="auto")
             self.assertIsInstance(m2, FastOP2)
             self.assertIn(1, m2.displacements)
             m2.close()
+
+            m3 = read_op2(elem_path, method="legacy")
+            self.assertNotIsInstance(m3, FastOP2)
+            self.assertIn(1, m3.displacements)
 
     def test_block_identity_and_multiblock(self):
         """Verify block identity and multi-block access across design cycles and superelements."""
