@@ -162,6 +162,7 @@ class Results:
         self.grid_point_strain = GridPointStrain()
 
         self.kinetic_energy = KineticEnergy()
+        self.unit_kinetic_energy = UnitKineticEnergy()
         self.strain_energy = StrainEnergy()
         self.ROUGV1 = ROUGV1()   # relative disp/vel/acc/eigenvectors
         self.ROQGM1 = ROQGM1()   # relative mpc forces???
@@ -206,6 +207,7 @@ class Results:
             'thermal_load': self.thermal_load,
             'strain_energy': self.strain_energy,
             'kinetic_energy': self.kinetic_energy,
+            'unit_kinetic_energy': self.unit_kinetic_energy,
             'stress': self.stress,
             'stressa': self.stressa,
             'strain': self.strain,
@@ -240,7 +242,7 @@ class Results:
             self.stress, self.strain,
             self.elastic_strain, self.plastic_strain, self.thermal_strain, self.creep_strain,
             self.stressa,
-            self.kinetic_energy, self.strain_energy,
+            self.kinetic_energy, self.unit_kinetic_energy, self.strain_energy,
             self.ato, self.psd, self.rms, self.no, self.crm,
             self.modal_contribution, self.strength_ratio, self.failure_indices, self.failure_indices_strain,
             self.solution_set,
@@ -383,13 +385,41 @@ class SolutionSet(Load):
 
 
 class Acoustic(Load):
+    """
+    NX acoustic results; see pyNastran.op2.tables.acoustic.oac for the
+    table -> attribute map
+    """
     def __init__(self):
         super().__init__()
         self.displacements = {}
+        self.velocity = {}
+        self.intensity = {}
+        self.power = {}
+        self.incident_power = {}
+        self.transmitted_power = {}
+        self.transmission_loss = {}
+        self.power_psd = {}
+        self.erp = {}
+        self.erp_element = {}
+        self.panel_contributions = {}
+        self.grid_contributions = {}
+        self.reciprocal_panel_contributions = {}
+        self.fluid_modal_contributions = {}
+
+        # FEMAO diagnostics (not subcase results)
+        self.coupling_quality = None     # OACCQ
+        self.femao_max_frequency = None  # OEFMXORD
+        self.femao_performance = None    # OACPERF
 
     def get_table_types(self, include_class: bool=True) -> list[str]:
         tables = [
             'displacements',
+            'velocity', 'intensity',
+            'power', 'incident_power', 'transmitted_power', 'transmission_loss',
+            'power_psd',
+            'erp', 'erp_element',
+            'panel_contributions', 'grid_contributions',
+            'reciprocal_panel_contributions', 'fluid_modal_contributions',
         ]
         if include_class:
             return ['acoustic.' + table for table in tables]
@@ -1235,6 +1265,28 @@ class KineticEnergy:
         ]
         if include_class:
             return ['kinetic_energy.' + table for table in tables]
+        return tables
+
+
+class UnitKineticEnergy(KineticEnergy):
+    def __init__(self):
+        """
+        ONRGY2 - element kinetic energy per unit frequency^2 (PARAM,OUMU,YES;
+        default for SOL 103/200 with ESE and PARAM,POST,-1).
+
+        Notes
+        -----
+        The energy is 1/2*phi^T*M*phi, so it is the EKE (OEKE1) energy divided
+        by omega^2; the percent column is identical to OEKE1 and each mode sums
+        to 0.5 for mass-normalized modes.  NX/MSC write it with the ESE
+        table_code (18), but it is not strain energy and not SORT2.
+        """
+        KineticEnergy.__init__(self)
+
+    def get_table_types(self, include_class: bool=True) -> list[str]:
+        tables = KineticEnergy.get_table_types(self, include_class=False)
+        if include_class:
+            return ['unit_kinetic_energy.' + table for table in tables]
         return tables
 
 

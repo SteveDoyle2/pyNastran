@@ -1713,6 +1713,34 @@ class TestAero(unittest.TestCase):
         save_load_deck(model)
 
 
+    def test_spline1_box_rectangle(self):
+        """
+        SPLINE1/SPLINE2 BOX1/BOX2 select a box rectangle (QRG SPLINE1 remark 3).
+
+        Tests (exact):
+        - CAERO1 111 with 3 chordwise x 4 spanwise boxes (111-122),
+          BOX1=115, BOX2=122 -> 115, 116, 118, 119, 121, 122 (117 and 120 are
+          the leading-edge boxes outside the rectangle)
+        - same for a SPLINE2 on that CAERO1
+        - before cross-referencing, the id range 115-122
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_caero1(111, 1, 1, [0., 0., 0.], 3., [0., 4., 0.], 3.,
+                         nspan=4, nchord=3)
+        model.add_paero1(1)
+        model.add_aero(0.0, 1.0, 1.225)
+        model.add_set1(42, [100, 101, 102])
+        for nid, xyz in ((100, [0., 0., 0.]), (101, [3., 0., 0.]), (102, [0., 4., 0.])):
+            model.add_grid(nid, xyz)
+        spline1 = model.add_spline1(1, 111, 115, 122, 42)
+        spline2 = model.add_spline2(2, 111, 115, 122, 42, cid=0)
+        expected = [115, 116, 118, 119, 121, 122]
+        np.testing.assert_array_equal(spline1.aero_element_ids, np.arange(115, 123))
+        model.cross_reference()
+        np.testing.assert_array_equal(spline1.aero_element_ids, expected)
+        np.testing.assert_array_equal(spline2.aero_element_ids, expected)
+
     def test_spline2(self):
         """checks the SPLINE2 card"""
         log = SimpleLogger(level=LOG_LEVEL)
@@ -1795,6 +1823,80 @@ class TestAero(unittest.TestCase):
         #model.add_set1(sid+1, ids, is_skin=True)
         save_load_deck(model, run_test_bdf=False, run_save_load=False, xref=False,
                        run_renumber=False, run_export_caero=False)
+
+    def test_caero2_interference_tube(self):
+        """
+        CAERO2 slender body skin + interference tube geometry (exact checks).
+
+        Model: AERO ACSID=2 flipped (x_aero = -x_basic, z_aero = -z_basic),
+        nose at aero (-8, 1, 0), X12=24, LSB/LINT AEFACTs as fractions of
+        X12 (0.25 to 1.0: not starting at 0, so a range normalization would
+        fail), WIDTH=0.6, AR=1.5, theta-1 = 45/135/225/315 on interference
+        elements 1-2, theta-2 = 0/90/180/270 on element 3.
+
+        Tests:
+        - skin/tube stations at X1 + fraction*X12 along the aero x axis
+        - skin half-widths from LRSB, height = AR * half-width
+        - tube: constant WIDTH / AR*WIDTH, one theta cell per (element, theta),
+          cells centered on the theta points, outward normals
+        - PAERO2 LTH1/LTH2 cross-reference and uncross-reference
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_cord2r(2, [0., 0., 0.], [0., 0., -1.], [-1., 0., -1.])
+        model.add_aero(velocity=1., cref=1., rho_ref=1., acsid=2)
+        model.add_caero2(1001, 801, 1, [-8., 1., 0.], 24., cp=2,
+                         nsb=0, nint=0, lsb=811, lint=813)
+        model.add_paero2(801, 'Z', 0.6, 1.5, [1], [2], lrsb=812, lrib=None,
+                         lth=[814, 815])
+        model.add_aefact(811, [0.25, 0.5, 1.0])
+        model.add_aefact(812, [0.2, 0.4, 0.6])
+        model.add_aefact(813, [0.25, 0.5, 0.75, 1.0])
+        model.add_aefact(814, [45., 135., 225., 315.])
+        model.add_aefact(815, [0., 90., 180., 270.])
+        model.cross_reference()
+        caero2 = model.caeros[1001]
+        paero2 = model.paeros[801]
+        assert paero2.lth_ref[0].sid == 814 and paero2.lth_ref[1].sid == 815
+
+        # aero (x, y, z) -> basic (-x, y, -z)
+        xyz, elems = caero2.get_points_elements_3d()
+        thetas = np.radians(np.linspace(0., 360., 17))
+        assert xyz.shape == (3 * 17, 3) and elems.shape == (2 * 16, 4)
+        x_expected = -(-8. + 24. * np.array([0.25, 0.5, 1.0]))
+        assert np.allclose(xyz[::17, 0], x_expected)
+        for i, radius in enumerate([0.2, 0.4, 0.6]):
+            yz = xyz[17 * i:17 * (i + 1), 1:]
+            assert np.allclose(yz[:, 0], 1. + radius * np.cos(thetas) *
+                               1.5 / np.sqrt((1.5 * np.cos(thetas))**2 + np.sin(thetas)**2))
+        assert np.allclose(np.abs(xyz[:, 2]).max(), 1.5 * 0.6)
+
+        xyz, elems, ielement, theta = caero2.get_interference_points_elements_3d()
+        assert sorted(set(ielement)) == [1, 2, 3]
+        assert set(theta[ielement <= 2]) == {45., 135., 225., 315.}
+        assert set(theta[ielement == 3]) == {0., 90., 180., 270.}
+        xs = np.unique(np.round(xyz[:, 0], 12))
+        assert np.allclose(np.sort(xs), np.sort(-(-8. + 24. * np.array([0.25, 0.5, 0.75, 1.0]))))
+        y_aero = xyz[:, 1] - 1.
+        z_aero = -xyz[:, 2]
+        assert np.allclose((y_aero / 0.6)**2 + (z_aero / 0.9)**2, 1.)
+        # each cell is centered on its theta point
+        pts = xyz[elems]
+        for i in range(len(elems)):
+            if ielement[i] != 3 or theta[i] != 90.:
+                continue
+            ang = np.degrees(np.arctan2(-pts[i, :, 2] / 0.9, (pts[i, :, 1] - 1.) / 0.6)) % 360.
+            assert 45. - 1e-9 <= ang.min() and ang.max() <= 135. + 1e-9, ang
+        # outward normals
+        normal = np.cross(pts[:, 1] - pts[:, 0], pts[:, 3] - pts[:, 0])
+        radial = pts.mean(axis=1) - np.array([0., 1., 0.])
+        radial[:, 0] = 0.
+        assert (np.einsum('ij,ij->i', normal, radial) > 0).all()
+
+        model.uncross_reference()
+        assert paero2.lth_ref == [None, None] and paero2.lth == [814, 815]
+        model.safe_cross_reference()
+        assert paero2.lth_ref[1].sid == 815
 
     def test_caero2_1(self):
         """checks the CAERO2/PAERO2/AERO/AEFACT card"""
@@ -3188,6 +3290,10 @@ class TestAero(unittest.TestCase):
         gust2 = GUST.add_card(BDFCard(['GUST', sid, dload, wg, x0, V]), comment='gust load')
         gust2.validate()
         gust2.write_card()
+
+        # GUST has no large-field form: size=16 still writes small field
+        gust3 = model.add_gust(sid + 1, dload, 1.0 / 6000., x0, V=6000.)
+        assert gust3.write_card(size=16).startswith('GUST '), gust3.write_card(size=16)
         save_load_deck(model)
 
     def test_csschd(self):
@@ -3415,6 +3521,53 @@ class TestAero(unittest.TestCase):
         # model.add_cord2r(cid, origin, zaxis, xzplane)
         #model.add_monpnt3()
         save_load_deck(model, punch=True)
+
+    def test_group_rows_nx(self):
+        """
+        GROUP ids are stored as rows (exact checks)
+         - add_group with a flat list -> one row; rows are kept
+         - a GROUP card with THRU/BY/ALL rows keeps its rows
+         - get_node_ids/get_element_ids/get_property_ids expand THRU/BY and
+           flag ALL
+         - the description and each META line are read (META used to keep
+           the META keyword and only the last line)
+         - save_load_deck (remove_unused, op2 writer/reader, hdf5) works with
+           a MONPNT3 that references THRU rows (the op2 writer and
+           remove_unused used to assume flat/nested lists)
+        """
+        model = BDF(debug=None, mode='nx')
+        group = model.add_group(1, nodes=[1, 2, 3], elements=[[10, 'THRU', 12]])
+        assert group.nodes == [[1, 2, 3]], group.nodes
+        assert group.elements == [[10, 'THRU', 12]], group.elements
+        assert group.properties == [], group.properties
+
+        card_lines = [
+            'GROUP          2Assembly AA4',
+            '        META    100 RPM',
+            '        META    2nd line',
+            '        GRID           1       2       3',
+            '        GRID           4    THRU       6',
+            '        ELEM          10    THRU      14      BY       2',
+            '        PROP         ALL',
+        ]
+        model.add_card_lines(card_lines, 'GROUP', comment='', has_none=True)
+        group2 = model.group[2]
+        # TODO: the blank at the field boundary is lost (Assembly AA4)
+        assert group2.description == 'AssemblyAA4', group2.description
+        assert group2.meta == ['100 RPM', '2nd line'], group2.meta
+        assert group2.nodes == [[1, 2, 3], [4, 'THRU', 6]], group2.nodes
+        assert group2.get_node_ids() == ([1, 2, 3, 4, 5, 6], False)
+        eids, is_all = group2.get_element_ids()
+        assert eids[:3] == [10, 12, 14] and not is_all, eids
+        assert group2.get_property_ids() == ([], True)
+
+        for nid in range(1, 7):
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_monpnt3('CAT', 'LABEL x=1', 123, [0., 0., 0.], 2, 1, cp=0, cd=0)
+        model.cross_reference()
+        model2 = save_load_deck(model, punch=True)
+        assert model2.group[2].nodes == [[1, 2, 3], [4, 'THRU', 6]], model2.group[2].nodes
+        assert model2.group[2].meta == ['100 RPM', '2nd line'], model2.group[2].meta
 
     def test_bah_plane_bdf(self):
         """tests the bah_plane"""

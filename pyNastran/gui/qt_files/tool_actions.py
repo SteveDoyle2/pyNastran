@@ -289,7 +289,8 @@ class ToolActions:
     #---------------------------------------------------------------------------
     def on_take_screenshot(self, fname: Optional[str]=None,
                            magnify: Optional[int]=None,
-                           show_msg: bool=True) -> None:
+                           show_msg: bool=True,
+                           jpeg_quality: Optional[int]=None) -> None:
         """
         Take a screenshot of a current view and save as a file
 
@@ -303,8 +304,12 @@ class ToolActions:
             int : resolution increase factor
         show_msg : bool; default=True
             log the command
+        jpeg_quality : int; default=None -> vtkJPEGWriter's default (95)
+            the JPEG quality in [0, 100] (only used for .jpg/.jpeg)
 
         """
+        if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
+            raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
         fname, flt = self._get_screenshot_filename(fname)
 
         if not fname:
@@ -329,6 +334,8 @@ class ToolActions:
             fname = fname if ext == '.png' else fname + '.png'
             writer = vtkPNGWriter()
 
+        if jpeg_quality is not None and isinstance(writer, vtkJPEGWriter):
+            writer.SetQuality(jpeg_quality)
         writer.SetInputConnection(render_large.GetOutputPort())
         writer.SetFileName(fname)
         writer.Write()
@@ -342,12 +349,7 @@ class ToolActions:
     def _get_screenshot_filename(self, fname: Optional[str]) -> tuple[str, str]:
         """helper method for ``on_take_screenshot``"""
         if fname not in {None, False}:
-            unused_base, ext = os.path.splitext(os.path.basename(fname))
-            if ext.lower() in ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'ps']:
-                flt = ext.lower()
-            else:
-                flt = 'png'
-            return fname, flt
+            return fname, _screenshot_writer_name(fname, '')
 
         #filt = ''
         #default_png_filename = ''
@@ -393,7 +395,7 @@ class ToolActions:
         self.gui.load_actions._set_last_dir(fname)
         #print("fname=%r" % fname)
         #print("flt=%r" % flt)
-        return fname, flt
+        return fname, _screenshot_writer_name(fname, flt)
 
     def _screenshot_setup(self, magnify: Optional[int],
                           render_large: vtkRenderLargeImage) -> tuple[
@@ -796,3 +798,27 @@ def _export_case(name: str,
             np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
     is_failed = False
     return is_failed, fname
+
+
+def _screenshot_writer_name(fname: str, dialog_filter: str) -> str:
+    """
+    The image writer name ('PNG', 'JPG', 'TIFF', 'BMP', 'PostScript') that
+    ``on_take_screenshot`` matches: from the file extension, else from the
+    save dialog's filter (e.g., 'JPEG Image *.jpg *.jpeg (*.jpg, *.jpeg)').
+
+    Notes
+    -----
+    The extension used to be compared without its leading dot and the
+    dialog filter text against 'JPG', so every screenshot was a PNG
+    (model.jpg was written as model.jpg.png).
+    """
+    ext = os.path.splitext(fname)[1].lower()
+    by_ext = {'.png': 'PNG', '.jpg': 'JPG', '.jpeg': 'JPG', '.tif': 'TIFF', '.tiff': 'TIFF',
+              '.bmp': 'BMP', '.ps': 'PostScript'}
+    if ext in by_ext:
+        return by_ext[ext]
+    for word, name in (('JPEG', 'JPG'), ('TIFF', 'TIFF'), ('BMP', 'BMP'),
+                       ('PostScript', 'PostScript')):
+        if word in dialog_filter:
+            return name
+    return 'PNG'

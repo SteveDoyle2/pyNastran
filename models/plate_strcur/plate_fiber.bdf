@@ -1,0 +1,98 @@
+$pyNastran: version=msc
+$pyNastran: punch=False
+$pyNastran: encoding=utf-8
+$EXECUTIVE CONTROL DECK
+SOL 101
+CEND
+$CASE CONTROL DECK
+DISPLACEMENT(PLOT) = ALL
+ECHO = NONE
+TITLE = STRAIN(FIBER) validation for pyNastran nodal_averaging
+SUBCASE 1
+    LOAD = 3
+    SPC = 1
+    STRAIN(FIBER,BILIN,PLOT) = ALL
+    STRESS(BILIN,PLOT) = ALL
+SUBCASE 2
+    LOAD = 3
+    SPC = 1
+    STRAIN(FIBER,BILIN,MAXS,PLOT) = ALL
+    STRESS(BILIN,MAXS,PLOT) = ALL
+SUBCASE 3
+    LOAD = 3
+    SPC = 1
+    STRAIN(FIBER,PLOT) = ALL
+    STRESS(PLOT) = ALL
+BEGIN BULK
+$PARAMS
+PARAM       POST      -2
+PARAM    POSTEXT     YES
+$NODES
+GRID           1              0.      0.      0.
+GRID           2              1.      0.      0.
+GRID           3              2.      0.      0.
+GRID           4              3.      0.      0.
+GRID           5              4.      0.      0.
+GRID           6              0.      1.      0.
+GRID           7              1.      1.      0.
+GRID           8              2.      1.      0.
+GRID           9              3.      1.      0.
+GRID          10              4.      1.      0.
+GRID          11              0.      2.      0.
+GRID          12              1.      2.      0.
+GRID          13              2.      2.      0.
+GRID          14              3.      2.      0.
+GRID          15              4.      2.      0.
+GRID          16              0.      3.      0.
+GRID          17              1.      3.      0.
+GRID          18              2.      3.      0.
+GRID          19              3.      3.      0.
+GRID          20              4.      3.      0.
+GRID          21              0.      4.      0.
+GRID          22              1.      4.      0.
+GRID          23              2.      4.      0.
+GRID          24              3.      4.      0.
+GRID          25              4.      4.      0.
+$ELEMENTS
+CQUAD4         1       1       1       2       7       6
+CQUAD4         2       1       2       3       8       7
+CQUAD4         3       2       3       4       9       8
+CQUAD4         4       2       4       5      10       9
+CQUAD4         5       1       6       7      12      11             .02
+CQUAD4         6       1       7       8      13      12             .02
+CQUAD4         7       2       8       9      14      13             .02
+CQUAD4         8       2       9      10      15      14             .02
+CQUAD4         9       1      11      12      17      16                
+                             .08      .1     .12      .1
+CQUAD4        10       1      12      13      18      17                
+                             .08      .1     .12      .1
+CQUAD4        11       2      13      14      19      18
+CQUAD4        12       2      14      15      20      19
+CTRIA3        13       1      16      17      22                
+                             .07     .09     .11
+CTRIA3        14       1      16      22      21
+CTRIA3        15       1      17      18      23           -.015
+CTRIA3        16       1      17      23      22           -.015
+CTRIA3        17       2      18      19      24
+CTRIA3        18       2      18      24      23
+CTRIA3        19       2      19      20      25           -.015
+CTRIA3        20       2      19      25      24           -.015
+$PROPERTIES
+PSHELL         1       1      .1       1               1
+PSHELL         2       1      .1       1               1
+            -.03     .08
+$MATERIALS
+MAT1           1    1.+7              .3      .1
+$LOADS
+LOAD           3      1.      1.       2
+FORCE          2       5              1.    100.    -40.      1.
+FORCE          2      10              1.    100.    -20.     1.2
+FORCE          2      15              1.    100.      0.     1.4
+FORCE          2      20              1.    100.     20.     1.6
+FORCE          2      25              1.    100.     40.     1.8
+FORCE          2      25              1.      0.      0.      3.
+FORCE          2       5              1.      0.      0.     -2.
+MOMENT         2      13              1.      .5     -.3      .2
+PLOAD2         2     .05       1    THRU      20
+$SPCs
+SPC1           1  123456       1       6      11      16      21

@@ -68,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.dynamic import (
         DELAY, DPHASE,  # FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
         TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, TF, ROTORG, ROTORD, TIC,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST)
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST, DAMPING)
     from pyNastran.bdf.cards.loads.loads import (
         LSEQ, SLOAD, DAREA, RFORCE, RFORCE1, SPCD, DEFORM,
         LOADCYN, LOADCYH)
@@ -152,14 +152,16 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.contact.msc import BCBODY
     from pyNastran.bdf.cards.contact.contact_common import BCPARA, BCONP
     from pyNastran.bdf.cards.contact.nx_contact import (
-        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCTPARA, BLSEG,
+        BCRPARA, BCTADD, BCTSET, BSURF, BSURFS, BCPROP, BCTPARA, BLSEG,
         BFRIC, BCTPARM)
     from pyNastran.bdf.cards.contact.nx_glue import BGPARM, BGADD, BGSET
     from pyNastran.bdf.cards.parametric.geometry import (
         PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF)
     from pyNastran.bdf.cards.elements.acoustic import (
         PACABS, CAABSF, CHACAB, CHACBR, PAABSF,
-        ACPLNW, AMLREG, ACMODL, MICPNT)
+        ACPLNW, AMLREG, ACMODL, MICPNT,
+        MATF10C, PAABSF1, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2,
+        ACMODPE, IPLANE)
     MaterialDependence = (
         MATT1 | MATT2 | MATT3 | MATT4 | MATT5 | MATT8 | MATT9 | MATT11 |
         MATS1 | MATDMG)  # MATS3, MATS8
@@ -368,10 +370,13 @@ class AddMethods:
     def add_epoint_object(self, epoints: EPOINTs) -> None:
         """adds an EPOINT card"""
         comment = epoints.comment
+        ifile = getattr(epoints, 'ifile', None)  # source file (write_bdfs)
         for nid in epoints.points:
             if nid in self.model.epoints:
                 continue
             epoint = EPOINT(nid, comment=comment)
+            if ifile is not None:
+                epoint.ifile = ifile
             comment = ''
             self.model.epoints[nid] = epoint
 
@@ -583,9 +588,9 @@ class AddMethods:
         self.model._type_to_id_map[acplnw.type].append(key)
 
     def add_amlreg_object(self, amlreg: AMLREG) -> None:
-        """adds an ACPLNW object"""
+        """adds an AMLREG object"""
         key = amlreg.rid
-        assert key not in self.model.acplnw, '\namlreg=\n%s old=\n%s' % (
+        assert key not in self.model.amlreg, '\namlreg=\n%s old=\n%s' % (
             amlreg, self.model.amlreg[key])
         assert key >= 0
         self.model.amlreg[key] = amlreg
@@ -599,7 +604,54 @@ class AddMethods:
         self.model.micpnt[key] = micpnt
         self.model._type_to_id_map[micpnt.type].append(key)
 
-    def add_acoustic_property_object(self, prop: PACABS | PAABSF) -> None:
+    def add_matf10c_object(self, matf10c: MATF10C) -> None:
+        """adds a MATF10C object"""
+        key = matf10c.mid
+        assert key not in self.model.matf10c, f'\nmatf10c=\n{matf10c} old=\n{self.model.matf10c[key]}'
+        assert key > 0, key
+        self.model.matf10c[key] = matf10c
+        self.model._type_to_id_map[matf10c.type].append(key)
+
+    def add_panel_object(self, panel: PANEL) -> None:
+        """adds a PANEL object (keyed by its first name)"""
+        key = panel.names[0]
+        assert key not in self.model.panels, f'\npanel=\n{panel} old=\n{self.model.panels[key]}'
+        self.model.panels[key] = panel
+        self.model._type_to_id_map[panel.type].append(key)
+
+    def add_aload_object(self, aload: ALOAD) -> None:
+        """adds an ALOAD object"""
+        key = aload.sid
+        assert key not in self.model.aloads, f'\naload=\n{aload} old=\n{self.model.aloads[key]}'
+        assert key > 0, key
+        self.model.aloads[key] = aload
+        self.model._type_to_id_map[aload.type].append(key)
+
+    def add_acoustic_load_object(self, load: ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2) -> None:
+        """adds an ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2 object"""
+        key = load.sid
+        assert key > 0, key
+        model = self.model
+        if key in model.acoustic_loads:
+            model.acoustic_loads[key].append(load)
+        else:
+            model.acoustic_loads[key] = [load]
+            model._type_to_id_map[load.type].append(key)
+
+    def add_acmodpe_object(self, acmodpe: ACMODPE) -> None:
+        """adds an ACMODPE object (only one is allowed)"""
+        assert self.model.acmodpe is None, self.model.acmodpe
+        self.model.acmodpe = acmodpe
+
+    def add_iplane_object(self, iplane: IPLANE) -> None:
+        """adds an IPLANE object"""
+        key = iplane.iplane_id
+        assert key not in self.model.iplanes, f'\niplane=\n{iplane} old=\n{self.model.iplanes[key]}'
+        assert key > 0, key
+        self.model.iplanes[key] = iplane
+        self.model._type_to_id_map[iplane.type].append(key)
+
+    def add_acoustic_property_object(self, prop: PACABS | PAABSF | PAABSF1) -> None:
         self.add_property_object(prop)
 
     def add_property_object(self, prop: Property,
@@ -720,6 +772,17 @@ class AddMethods:
         self.model.bsurf[key] = card
         self.model._type_to_id_map[card.type].append(key)
 
+    def add_bcprop_object(self, card: BCPROP, allow_overwrites: bool=False) -> None:
+        """adds an BCPROP object"""
+        key = card.contact_id
+        if key in self.model.bcprop and not allow_overwrites:
+            if not card == self.model.bcprop[key]:
+                raise RuntimeError(f'BCPROP={key} is a duplicate\n'
+                                   f'old:\n{self.model.bcprop[key]}'
+                                   f'new:\n{card}')
+        self.model.bcprop[key] = card
+        self.model._type_to_id_map[card.type].append(key)
+
     def add_bsurfs_object(self, card: BSURFS, allow_overwrites: bool=False) -> None:
         """adds an BSURFS object"""
         key = card.id
@@ -827,8 +890,8 @@ class AddMethods:
         """adds a NOLIN1/NOLIN2/NOLIN3/NOLIN4 object"""
         self._add_dict_list_object('nolins', nolin.sid, nolin)
 
-    def add_rcross_object(self, rcross: RCROSS) -> None:
-        """adds an RCROSS object"""
+    def add_rcross_object(self, rcross: RCROSS | RCROSSC) -> None:
+        """adds an RCROSS/RCROSSC object"""
         self._add_dict_list_object('rcrosses', rcross.sid, rcross)
 
     def add_mfluid_object(self, mfluid: MFLUID) -> None:
@@ -1630,17 +1693,30 @@ class AddMethods:
             model, key, 'nlparm', nlparm, model.nlparms,
             allow_overwrites=False)
 
-    def add_rotor_object(self, rotor: ROTORD | ROTORG) -> None:
-        """adds a ROTORD/ROTORG object"""
+    def add_rotord_object(self, rotor: ROTORD) -> None:
+        """adds a ROTORD object"""
         key = rotor.sid
-        assert key > 0, 'key=%s; rotor=%s\n' % (key, rotor)
-        if key in self.model.rotors:
-            rotor_old = self.model.rotors[key]
-            assert rotor.type == rotor_old.type
-            self.model.rotors[key].nids += rotor.nids
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        model = self.model
+        add_object_to_dict(
+            model, key, 'rotord', rotor, model.rotors,
+            allow_overwrites=False)
+
+    def add_rotorg_object(self, rotor: ROTORG) -> None:
+        """
+        adds a ROTORG object
+
+        ROTORGs with the same RSETID are merged.  ROTORG RSETIDs are a
+        separate id space from the ROTORD SIDs, so they're stored in
+        model.rotorgs.
+        """
+        key = rotor.sid
+        assert key > 0, f'key={key}; rotor={rotor}\n'
+        if key in self.model.rotorgs:
+            self.model.rotorgs[key].nids += rotor.nids
         else:
-            self.model.rotors[key] = rotor
-        self.model._type_to_id_map[rotor.type].append(key)
+            self.model.rotorgs[key] = rotor
+            self.model._type_to_id_map[rotor.type].append(key)
 
     def add_nlpci_object(self, nlpci: NLPCI) -> None:
         """adds an NLPCI object"""
@@ -1668,6 +1744,16 @@ class AddMethods:
         add_object_to_dict(
             model, key, 'tstep', tstep, model.tsteps,
             allow_overwrites=False)
+
+    def add_damping_object(self, damping: DAMPING,
+                           allow_overwrites: bool=False) -> None:
+        """adds a DAMPING object"""
+        key = damping.sid
+        model = self.model
+        assert key > 0, f'sid={key} damping=\n{damping}'
+        add_object_to_dict(
+            model, key, 'damping', damping, model.dampings,
+            allow_overwrites=allow_overwrites)
 
     def add_tstepnl_object(self, tstepnl: TSTEPNL,
                            allow_overwrites: bool=False) -> None:

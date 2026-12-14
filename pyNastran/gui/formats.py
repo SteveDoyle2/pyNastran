@@ -1,12 +1,68 @@
-"""import various codes with backup for failed imports"""
+"""
+Lazily imports the gui format classes.
+
+A format's module is only imported when the format is used (e.g., it's
+enabled in the Preferences "Formats" tab and ``build_fmts`` is called,
+or a model is loaded), so disabled formats are never imported.
+
+Defines:
+ - CLASS_MAP
+ - DEV_FORMATS
+ - FormatClassMap
+ - is_format_enabled_by_default(fmt)
+ - reset_missing_formats()
+"""
+from collections.abc import Iterator, Mapping
+from importlib import import_module
+from typing import Any, Optional
+
 from pyNastran import DEV
-CLASS_MAP = {
-    'nastran_aero': None,
-}
 
 # formats that are only enabled by default for dev versions;
 # a user can enable/disable them in the Preferences "Formats" tab
 DEV_FORMATS = ('nastran3', 'avus', 'degen_geom', 'obj', 'vrml')
+
+# fmt -> [(module, class_name), ...]; the first candidate that imports wins
+# an empty list is a format that's handled by the gui itself (nastran_aero)
+FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
+    'nastran_aero': [],
+    'abaqus': [('pyNastran.converters.abaqus.abaqus_io', 'AbaqusIO')],
+    'avl': [('pyNastran.converters.avl.avl_io', 'AVL_IO')],
+    'bedge': [('pyNastran.converters.aflr.aflr2.bedge_io', 'BEdge_IO')],
+    'cart3d': [('pyNastran.converters.cart3d.cart3d_io', 'Cart3dIO')],
+    'fast': [('pyNastran.converters.fast.fast_io', 'FastIO')],
+    'fld': [('pyNastran.converters.fld.fld_io', 'FLD_IO')],
+    'fluent': [('pyNastran.converters.fluent.fluent_io', 'FluentIO')],
+    'lawgs': [('pyNastran.converters.lawgs.wgs_io', 'LaWGS_IO')],
+    'panair': [('pyNastran.converters.panair.panair_io', 'PanairIO')],
+    'shabp': [('pyNastran.converters.shabp.shabp_io', 'ShabpIO')],
+    'stl': [('pyNastran.converters.stl.stl_io', 'STL_IO')],
+    'su2': [('pyNastran.converters.su2.su2_io', 'SU2_IO')],
+    'surf': [('pyNastran.converters.aflr.surf.surf_io', 'SurfIO')],
+    'tecplot': [('pyNastran.converters.tecplot.tecplot_io', 'TecplotIO')],
+    'tetgen': [('pyNastran.converters.tetgen.tetgen_io', 'TetgenIO')],
+    'ugrid': [('pyNastran.converters.aflr.ugrid.ugrid_io', 'UGRID_IO')],
+    'ugrid3d': [('pyNastran.converters.aflr.ugrid.ugrid_io', 'UGRID_IO')],
+    'usm3d': [('pyNastran.converters.usm3d.usm3d_io', 'Usm3dIO')],
+    'vtk': [('pyNastran.converters.vtk.vtk_io', 'VtkIO'),
+            ('pyNastran.gui.gui_objects.vtk_io', 'VtkIO')],
+
+    # DEV_FORMATS (disabled by default unless DEV)
+    # nastran3 requires tables (PyTables)
+    'nastran3': [('pyNastran.dev.bdf_vectorized3.nastran_io3', 'Nastran3')],
+    'avus': [('pyNastran.converters.dev.avus.avus_io', 'AvusIO')],
+    'degen_geom': [('pyNastran.converters.dev.openvsp.degen_geom_io', 'DegenGeomIO')],
+    'obj': [('pyNastran.converters.dev.obj.obj_io', 'ObjIO')],
+    'vrml': [('pyNastran.converters.dev.vrml.vrml_io', 'Vrml_io')],
+}
+if DEV:
+    FORMAT_MODULES['h5nastran'] = [('pyNastran.dev.h5.h5_nastran_io', 'H5NastranIO')]
+    FORMAT_MODULES['adb'] = [('pyNastran.converters.dev.openvsp.adb_io', 'ADB_IO')]
+
+# fmt -> class (None for nastran_aero); shared by every FormatClassMap
+_CLASS_CACHE: dict[str, Optional[type]] = {}
+# formats with a missing dependency (ModuleNotFoundError)
+_MISSING_FORMATS: set[str] = set()
 
 
 def is_format_enabled_by_default(fmt: str) -> bool:
@@ -16,183 +72,99 @@ def is_format_enabled_by_default(fmt: str) -> bool:
     return True
 
 
-CLASS_MAP['nastran_aero'] = None
-try:
-    from pyNastran.converters.dev.avus.avus_io import AvusIO
-    CLASS_MAP['avus'] = AvusIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
+def reset_missing_formats() -> list[str]:
+    """
+    Forgets the formats with a missing dependency, so they're retried
+    (e.g., after installing the dependency).
 
-try:
-    from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
-    CLASS_MAP['cart3d'] = Cart3dIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.panair.panair_io import PanairIO
-    CLASS_MAP['panair'] = PanairIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.fld.fld_io import FLD_IO
-    CLASS_MAP['fld'] = FLD_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.stl.stl_io import STL_IO
-    CLASS_MAP['stl'] = STL_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.usm3d.usm3d_io import Usm3dIO
-    CLASS_MAP['usm3d'] = Usm3dIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.tecplot.tecplot_io import TecplotIO
-    CLASS_MAP['tecplot'] = TecplotIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.lawgs.wgs_io import LaWGS_IO
-    CLASS_MAP['lawgs'] = LaWGS_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.tetgen.tetgen_io import TetgenIO
-    CLASS_MAP['tetgen'] = TetgenIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.shabp.shabp_io import ShabpIO
-    CLASS_MAP['shabp'] = ShabpIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.su2.su2_io import SU2_IO
-    CLASS_MAP['su2'] = SU2_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.fast.fast_io import FastIO
-    CLASS_MAP['fast'] = FastIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.avl.avl_io import AVL_IO
-    CLASS_MAP['avl'] = AVL_IO
-except ModuleNotFoundError:  # pragma: no cover
-    raise
+    Returns
+    -------
+    missing_formats : list[str]
+        the formats that were missing
+    """
+    missing_formats = sorted(_MISSING_FORMATS)
+    _MISSING_FORMATS.clear()
+    return missing_formats
 
 
-from pyNastran.gui.gui_objects.vtk_io import VtkIO
-CLASS_MAP['vtk'] = VtkIO
+def _import_format_class(fmt: str) -> bool:
+    """
+    Imports the class for a built-in format (cached).
 
-from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-#CLASS_MAP['nastran'] = NastranIO
+    Returns
+    -------
+    is_available : bool
+        False if the format is unknown or a dependency is missing
 
+    Notes
+    -----
+    Only ModuleNotFoundError is caught (a missing optional dependency).
+    Any other error (e.g., a SyntaxError in a converter) is raised.
+    """
+    if fmt in _CLASS_CACHE:
+        return True
+    if fmt in _MISSING_FORMATS or fmt not in FORMAT_MODULES:
+        return False
 
-#from pyNastran.converters.dev.plot3d.plot3d_io import Plot3d_io
-
-try:
-    from pyNastran.converters.aflr.aflr2.bedge_io import BEdge_IO
-    CLASS_MAP['bedge'] = BEdge_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.aflr.surf.surf_io import SurfIO
-    CLASS_MAP['surf'] = SurfIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.aflr.ugrid.ugrid_io import UGRID_IO
-    CLASS_MAP['ugrid'] = UGRID_IO
-    CLASS_MAP['ugrid3d'] = UGRID_IO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.abaqus.abaqus_io import AbaqusIO
-    CLASS_MAP['abaqus'] = AbaqusIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-#---------------------------------------------------------------------
-# pynastrangui-1.4.0-dev includes obj, but not others below line
-#try:
-#    from pyNastran2.nastran_io2 import Nastran2
-#    CLASS_MAP['nastran2'] = Nastran2
-#except ModuleNotFoundError:  # pragma: no cover
-#    pass
-
-try:
-    import tables
-    IS_TABLES = True
-except ModuleNotFoundError:
-    IS_TABLES = False
-
-if IS_TABLES:
-    try:
-        from pyNastran.dev.bdf_vectorized3.nastran_io3 import Nastran3
-        CLASS_MAP['nastran3'] = Nastran3
-    except ModuleNotFoundError:  # pragma: no cover
-        raise
-
-try:
-    from pyNastran.converters.fluent.fluent_io import FluentIO
-    CLASS_MAP['fluent'] = FluentIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-try:
-    from pyNastran.converters.vtk.vtk_io import VtkIO
-    CLASS_MAP['vtk'] = VtkIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
-
-if DEV:
-    try:
-        from pyNastran.dev.h5.h5_nastran_io import H5NastranIO
-        CLASS_MAP['h5nastran'] = H5NastranIO
-    except ModuleNotFoundError:  # pragma: no cover
-        pass
-
-    try:
-        from pyNastran.converters.dev.openvsp.adb_io import ADB_IO
-        CLASS_MAP['adb'] = ADB_IO
-    except ModuleNotFoundError:  # pragma: no cover
-        pass
+    candidates = FORMAT_MODULES[fmt]
+    if len(candidates) == 0:
+        _CLASS_CACHE[fmt] = None
+        return True
+    for module_name, class_name in candidates:
+        try:
+            module = import_module(module_name)
+        except ModuleNotFoundError:
+            continue
+        _CLASS_CACHE[fmt] = getattr(module, class_name)
+        return True
+    _MISSING_FORMATS.add(fmt)
+    return False
 
 
-# DEV_FORMATS are always imported, so they can be enabled in the Preferences
-try:
-    from pyNastran.converters.dev.openvsp.degen_geom_io import DegenGeomIO
-    CLASS_MAP['degen_geom'] = DegenGeomIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
+class FormatClassMap(Mapping):
+    """
+    A read-only {fmt: class} map that imports a format's class on first access.
 
-try:
-    from pyNastran.converters.dev.obj.obj_io import ObjIO
-    CLASS_MAP['obj'] = ObjIO
-except ModuleNotFoundError:  # pragma: no cover
-    pass
+    Parameters
+    ----------
+    overrides : dict[str, type]; default=None
+        user formats; these overwrite the built-in formats
 
-try:
-    from pyNastran.converters.dev.vrml.vrml_io import Vrml_io
-    CLASS_MAP['vrml'] = Vrml_io
-except ModuleNotFoundError:  # pragma: no cover
-    #raise
-    pass
+    Notes
+    -----
+    ``fmt in class_map`` imports the format (so a format with a missing
+    dependency is not "in" the map).  Iterating gives the format names
+    without importing anything, but ``values()``/``items()``/``dict(...)``
+    import every format, so don't use them in the gui.
+    """
+    def __init__(self, overrides: Optional[dict[str, Any]]=None):
+        self.overrides: dict[str, Any] = {} if overrides is None else dict(overrides)
+
+    def __getitem__(self, fmt: str) -> Optional[type]:
+        if fmt in self.overrides:
+            return self.overrides[fmt]
+        if not _import_format_class(fmt):
+            raise KeyError(fmt)
+        return _CLASS_CACHE[fmt]
+
+    def __contains__(self, fmt: object) -> bool:
+        if fmt in self.overrides:
+            return True
+        return isinstance(fmt, str) and _import_format_class(fmt)
+
+    def __iter__(self) -> Iterator[str]:
+        yield from self.overrides
+        for fmt in FORMAT_MODULES:
+            if fmt not in self.overrides and fmt not in _MISSING_FORMATS:
+                yield fmt
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def is_loaded(self, fmt: str) -> bool:
+        """has the format's class been imported (or overridden)?"""
+        return fmt in self.overrides or fmt in _CLASS_CACHE
+
+
+# the built-in formats
+CLASS_MAP = FormatClassMap()

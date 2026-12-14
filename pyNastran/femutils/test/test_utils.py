@@ -19,7 +19,7 @@ from pyNastran.femutils.matrix3d import (
 from pyNastran.femutils.utils import (
     augmented_identity, perpendicular_vector,
     perpendicular_vector2d, vstack_lists,
-    is_monotonic, duplicates, hstack_unique)
+    is_monotonic, duplicates, hstack_unique, pivot_table, ElementRowMap, get_rows)
 from pyNastran.femutils.coord_transforms import cylindrical_rotation_matrix
 
 from pyNastran.femutils.test.utils import is_array_close
@@ -220,6 +220,34 @@ class TestMatrix3d(unittest.TestCase):
 
 class TestNumpyUtils(unittest.TestCase):
     """tests functions in femutils.utils"""
+    def test_pivot_table_unsorted(self):
+        """
+        pivot_table with unsorted (row, col) input
+
+        Tests:
+         - a PCOMP written with plies 1, 2, 4, 3 lands in the right columns
+         - missing (row, col) pairs are NaN
+         - 1D, 2D, and 3D data
+        Tolerance: exact
+        """
+        rows = np.array([16, 16, 23, 23, 23, 23, 17])
+        cols = np.array([2, 1, 1, 2, 4, 3, 1])
+        data = np.array([12., 11., 31., 32., 34., 33., 21.])
+        expected = np.array([
+            [11., 12., np.nan, np.nan],
+            [21., np.nan, np.nan, np.nan],
+            [31., 32., 33., 34.],
+        ])
+        pivot1, rows_new = pivot_table(data, rows, cols, shape=1)
+        assert np.array_equal(rows_new, [16, 17, 23])
+        assert np.array_equal(pivot1, expected, equal_nan=True)
+
+        pivot2, unused_rows = pivot_table(np.column_stack([data, -data]), rows, cols, shape=2)
+        assert np.array_equal(pivot2[:, :, 1], -expected, equal_nan=True)
+
+        pivot3, unused_rows = pivot_table(data[np.newaxis, :, np.newaxis], rows, cols, shape=3)
+        assert np.array_equal(pivot3[0, :, :, 0], expected, equal_nan=True)
+
     def test_hstack_unique(self):
         list_of_arrays = [
             [1, 2, 3], [4, 5, 6, 7, 3],
@@ -326,6 +354,33 @@ class TestNumpyUtils(unittest.TestCase):
         #print('-----------')
         #print('diff')
         #print(v2 - out)
+
+    def test_element_row_map(self):
+        """
+        ElementRowMap / get_rows (exact).
+
+        Tests:
+         - sorted ids: identical to np.searchsorted (no argsort stored)
+         - unsorted (card-blocked) ids: element_id[rows] == ids
+         - ids past the max -> len (np.searchsorted behavior)
+         - get_rows with/without a map
+        """
+        sorted_ids = np.array([1, 5, 7, 20])
+        row_map = ElementRowMap(sorted_ids)
+        assert row_map.isort is None
+        ids = np.array([20, 1, 7])
+        assert_array_equal(row_map.rows(ids), np.searchsorted(sorted_ids, ids))
+        assert_array_equal(get_rows(sorted_ids, ids), [3, 0, 2])
+
+        # e.g., CQUAD4s then CTRIA3s
+        blocked_ids = np.array([10, 30, 40, 2, 20, 35])
+        row_map = ElementRowMap(blocked_ids)
+        assert row_map.isort is not None
+        ids = np.array([35, 2, 40, 10, 20, 30])
+        rows = get_rows(blocked_ids, ids, row_map)
+        assert_array_equal(blocked_ids[rows], ids)
+        assert_array_equal(row_map.rows(np.array([99, 2])), [6, 3])
+        assert len(row_map) == 6
 
     def test_augmented_identity(self):
         """tests augmented_identity"""

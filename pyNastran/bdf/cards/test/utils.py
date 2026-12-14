@@ -133,9 +133,9 @@ def _save_load_deck(model: BDF, dirname: Path,
         model_copy.write_bdf(bdf_file2, size=8, close=False)
         del bdf_file2
 
-    if write_saves and model.save_file_structure:
+    if write_saves and model.save_file_structure and model.active_filenames:
         junk_filename = dirname / 'junk.bdf'
-        bdf_filenames = {0 : junk_filename,}
+        bdf_filenames = {model.active_filenames[0]: junk_filename}
         model.write_bdfs(bdf_filenames)
         os.remove(junk_filename)
 
@@ -280,8 +280,8 @@ def read_write_op2_geom(model: BDF,
         unused_op2_geom = read_op2_geom(op2_filename, log=op2_geom_model.log, xref=False)
     else:
         frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_geom_model.log.warning('skipping op2 reader for %s' % call_frame[1][3])
+        caller_name = frame.f_back.f_code.co_name  # getouterframes reads source files: ~30 ms per call
+        op2_geom_model.log.warning('skipping op2 reader for %s' % caller_name)
     op2_geom_model.log = bkp_log
     os.remove(op2_filename)
 

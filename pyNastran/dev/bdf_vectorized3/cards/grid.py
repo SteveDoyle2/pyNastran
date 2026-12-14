@@ -944,15 +944,16 @@ class POINT(VectorizedBaseCard):
         cp = np.zeros(ncards, dtype='int32')
         xyz = np.zeros((ncards, 3), dtype='float64')
         _xyz_cid0 = np.full((ncards, 3), np.nan, dtype='float64')
-        comment = self.comment
+        comment = {}
         for icard, card in enumerate(self.cards):
             (nid, xyzi, cpi, commenti) = card
             point_id[icard] = nid
             cp[icard] = cpi
             xyz[icard, :] = xyzi
-            comment[icard] = commenti
+            if commenti:
+                comment[nid] = commenti
 
-        self._save(point_id, cp, xyz, _xyz_cid0, comment)
+        self._save(point_id, cp, xyz, _xyz_cid0, comment=comment)
         self.sort()
         icp0 = np.where(self.cp == 0)[0]
         self._xyz_cid0[icp0, :] = self.xyz[icp0, :]

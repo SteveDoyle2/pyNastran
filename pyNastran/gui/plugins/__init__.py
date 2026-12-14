@@ -14,4 +14,8 @@ plugin_name_to_path = [
     #'aero_panels'
 ]
 
+# other packages register plugins (pyNastran.gui.plugins.module.Module subclasses)
+# under this entry point group; see MainWindow._load_entry_point_plugins
+PLUGIN_ENTRY_POINT_GROUP = 'pynastran.gui.plugins'
+
 # consider adding order control based on the function being called

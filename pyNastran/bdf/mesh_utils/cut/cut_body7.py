@@ -9,9 +9,6 @@ from pathlib import Path
 from itertools import count
 from typing import Any, Optional, TYPE_CHECKING
 
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 import numpy as np
 
 from cpylog import SimpleLogger
@@ -323,7 +320,7 @@ def cut_and_generate_body7(
 
     nose_radius = None
     iaxis = 1
-    zaero_obj.add_segmesh(
+    segmesh = zaero_obj.add_segmesh(
         segmesh_id, nstations, nradial, nose_radius, iaxis, itypes,
         x_list, cam_list, yr_list, zr_list, idy_list, idz_list)
 
@@ -338,14 +335,23 @@ def cut_and_generate_body7(
 
     if pbody7_id:
         zaero_model.zaero.add_pbody7(
-            pbody7_id, 1, [-0.2, 1.3, 1.1, 0.0, 0.0, 0])
+            pbody7_id, wake=1, inlet=0, idps=[], flowrates=[],
+            cp_base=-0.2, xs_wake=1.3, xd_wake=1.1, yoffset=0.0, zoffset=0.0)
 
     if output_filename:
         zaero_model.write_bdf(output_filename)
         log.info(f"wrote ZAERO body cards to {str(output_filename)}")
 
-    zaero_model.cross_reference()
+    # Only xref the geometry links needed by get_points_elements_3d.
+    # A full zaero_model.cross_reference() runs BODY7's PANLST check
+    # (_check_panlsts), which fails because this standalone body deck
+    # has no PANLST cards.
+    # TODO: use zaero_model.cross_reference() once PANLST checks are optional
     if nstations > 1:
+        msg = f', which is required by BODY7 eid={body_id}'
+        segmesh.cross_reference(zaero_model)
+        body7.segmesh_refs = [segmesh]
+        body7.acoord_ref = zaero_model.Coord(acoord, msg=msg)
         points, elems = body7.get_points_elements_3d()
 
     out = {

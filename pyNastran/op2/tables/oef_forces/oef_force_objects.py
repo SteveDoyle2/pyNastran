@@ -5,12 +5,12 @@ import copy
 import warnings
 from struct import Struct, pack
 from abc import abstractmethod
-import inspect
 from typing import BinaryIO, TextIO, Optional
 
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types, float_types, integer_float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import (
     BaseElement, get_times_dtype, get_sort_element_sizes, set_as_sort1)
 from pyNastran.op2.result_objects.utils_pandas import (
@@ -203,9 +203,7 @@ class ForceObject(BaseElement):
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
                        new_result: bool, itable: int, itime: int):  # itable=-3, itime=0):
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         # print('new_result=%s itable=%s' % (new_result, itable))
         if new_result and itable != -3:
@@ -965,9 +963,7 @@ class RealSpringDamperForceArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -1491,9 +1487,7 @@ class RealRodForceArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -2135,9 +2129,7 @@ class RealCBeamForceArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -2678,9 +2670,7 @@ class RealCShearForceArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -3532,9 +3522,7 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -4103,9 +4091,7 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -4445,9 +4431,7 @@ class RealCBarFastForceArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -5065,9 +5049,7 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -6161,9 +6143,7 @@ class RealForceMomentArray(RealForceObject):
                   itable: int, new_result: bool,
                   date, is_mag_phase: bool=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)

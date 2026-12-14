@@ -9,9 +9,10 @@ from typing import Optional, Any, TYPE_CHECKING
 
 from qtpy import QtCore
 from qtpy.QtGui import QFont
+from qtpy import QtGui
 from qtpy.QtWidgets import (
     QApplication, QLabel, QPushButton, QLineEdit, QComboBox, QWidget, QRadioButton,
-    QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout)
+    QButtonGroup, QGridLayout, QHBoxLayout, QVBoxLayout, QCheckBox, QColorDialog)
 
 from pyNastran.utils.numpy_utils import float_types
 from pyNastran.utils.locale import func_str, func_str_or_none
@@ -20,6 +21,7 @@ from pyNastran.gui.utils.qt.pydialog import PyDialog, QIntEdit, QFloatEdit, make
 from pyNastran.gui.utils.qt.checks.qlineedit import (
     check_float, check_format, check_name_str,
     check_positive_int_or_blank, QLINEEDIT_GOOD, QLINEEDIT_ERROR)
+from pyNastran.gui.utils.qt.qpush_button_color import QPushButtonColor
 from pyNastran.gui.qt_version import qt_int as qt_version
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -46,6 +48,8 @@ class LegendPropertiesWindow(PyDialog):
     | Number of Labels ____ |
     | Label Size       ____ | (TODO)
     | ColorMap         ____ | (TODO)
+    | x Above Max      color|
+    | x Below Min      color|
     |                       |
     | x Min/Max (Blue->Red) |
     | o Max/Min (Red->Blue) |
@@ -115,6 +119,12 @@ class LegendPropertiesWindow(PyDialog):
         self._default_colormap = data['default_colormap']
         self._colormap = data['colormap']
         #self._default_colormap_settings = data['settings_colormap']
+
+        # global (stored in Settings), not per result
+        self._use_above_range_color = data['use_above_range_color']
+        self._above_range_color = tuple(data['above_range_color'])
+        self._use_below_range_color = data['use_below_range_color']
+        self._below_range_color = tuple(data['below_range_color'])
 
         self._default_is_low_to_high = data['is_low_to_high']
 
@@ -397,6 +407,8 @@ class LegendPropertiesWindow(PyDialog):
             self.ncolors_label, self.ncolors_edit, self.ncolors_button,
             self.grid2_title, self.vertical_radio, self.horizontal_radio,
             self.colormap_label, self.colormap_edit, self.colormap_button,
+            self.above_range_checkbox, self.above_range_color_edit,
+            self.below_range_checkbox, self.below_range_color_edit,
         ]
         for obj in objs:
             obj.setVisible(enable)
@@ -486,6 +498,19 @@ class LegendPropertiesWindow(PyDialog):
         if self._colormap != '':
             self.colormap_edit.setCurrentIndex(colormap_keys.index(self._colormap))
 
+        # colors for values outside min/max (otherwise clamped to the end colors)
+        self.above_range_checkbox = QCheckBox('Above Max Color:')
+        self.above_range_checkbox.setChecked(self._use_above_range_color)
+        self.above_range_checkbox.setToolTip('Color values above Max with a separate color')
+        self.above_range_color_edit = QPushButtonColor(_color_int(self._above_range_color))
+        self.above_range_color_edit.setEnabled(self._use_above_range_color)
+
+        self.below_range_checkbox = QCheckBox('Below Min Color:')
+        self.below_range_checkbox.setChecked(self._use_below_range_color)
+        self.below_range_checkbox.setToolTip('Color values below Min with a separate color')
+        self.below_range_color_edit = QPushButtonColor(_color_int(self._below_range_color))
+        self.below_range_color_edit.setEnabled(self._use_below_range_color)
+
         # --------------------------------------------------------------
         # the header
         self.grid2_title = QLabel('Color Scale:')
@@ -538,6 +563,8 @@ class LegendPropertiesWindow(PyDialog):
                 self.ncolors_label, self.ncolors_edit, self.ncolors_button,
                 self.grid2_title, self.vertical_radio, self.horizontal_radio,
                 self.colormap_label, self.colormap_edit, self.colormap_button,
+                self.above_range_checkbox, self.above_range_color_edit,
+                self.below_range_checkbox, self.below_range_color_edit,
             ]
             for obj in objs:
                 obj.hide()
@@ -622,6 +649,14 @@ class LegendPropertiesWindow(PyDialog):
         grid.addWidget(self.colormap_button, irow, 2)
         irow += 1
 
+        grid.addWidget(self.above_range_checkbox, irow, 0)
+        grid.addWidget(self.above_range_color_edit, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.below_range_checkbox, irow, 0)
+        grid.addWidget(self.below_range_color_edit, irow, 1)
+        irow += 1
+
         ok_cancel_box = QHBoxLayout()
         ok_cancel_box.addWidget(self.apply_button)
         ok_cancel_box.addWidget(self.ok_button)
@@ -666,6 +701,10 @@ class LegendPropertiesWindow(PyDialog):
         self.labelsize_button.clicked.connect(self.on_default_labelsize)
         self.ncolors_button.clicked.connect(self.on_default_ncolors)
         self.colormap_button.clicked.connect(self.on_default_colormap)
+        self.above_range_checkbox.clicked.connect(self.on_above_range_checkbox)
+        self.below_range_checkbox.clicked.connect(self.on_below_range_checkbox)
+        self.above_range_color_edit.clicked.connect(self.on_above_range_color)
+        self.below_range_color_edit.clicked.connect(self.on_below_range_color)
 
         self.animate_button.clicked.connect(self.on_animate)
 
@@ -786,6 +825,36 @@ class LegendPropertiesWindow(PyDialog):
         """action when user clicks 'Default' for the color map"""
         self.colormap_edit.setCurrentIndex(colormap_keys.index(self._default_colormap))
 
+    def on_above_range_checkbox(self) -> None:
+        """enables the above-max color button"""
+        self.above_range_color_edit.setEnabled(self.above_range_checkbox.isChecked())
+
+    def on_below_range_checkbox(self) -> None:
+        """enables the below-min color button"""
+        self.below_range_color_edit.setEnabled(self.below_range_checkbox.isChecked())
+
+    def on_above_range_color(self) -> None:
+        """picks the color for values above max"""
+        color = self._pick_color(self._above_range_color, 'Choose an above max color')
+        if color is not None:
+            self._above_range_color = color
+            self.above_range_color_edit.set_color(color)
+
+    def on_below_range_color(self) -> None:
+        """picks the color for values below min"""
+        color = self._pick_color(self._below_range_color, 'Choose a below min color')
+        if color is not None:
+            self._below_range_color = color
+            self.below_range_color_edit.set_color(color)
+
+    def _pick_color(self, color: tuple[float, float, float],
+                    title: str) -> Optional[tuple[float, float, float]]:
+        """pops a color dialog; None if canceled"""
+        qcolor = QColorDialog.getColor(QtGui.QColor(*_color_int(color)), self, title)
+        if not qcolor.isValid():
+            return None
+        return tuple(float(value) for value in qcolor.getRgbF()[:3])
+
     def on_default_nlabels(self):
         """action when user clicks 'Default' for number of labels"""
         self.nlabels_edit.setStyleSheet(QLINEEDIT_GOOD)
@@ -878,6 +947,10 @@ class LegendPropertiesWindow(PyDialog):
             self.out_data['ncolors'] = ncolors
             self.out_data['labelsize'] = labelsize
             self.out_data['colormap'] = colormap
+            self.out_data['use_above_range_color'] = self.above_range_checkbox.isChecked()
+            self.out_data['above_range_color'] = self._above_range_color
+            self.out_data['use_below_range_color'] = self.below_range_checkbox.isChecked()
+            self.out_data['below_range_color'] = self._below_range_color
 
             self.out_data['is_low_to_high'] = self.low_to_high_radio.isChecked()
             self.out_data['is_horizontal'] = self.horizontal_radio.isChecked()
@@ -913,6 +986,11 @@ class LegendPropertiesWindow(PyDialog):
         """closes the windows and reverts the legend"""
         self.out_data['close'] = True
         self.close()
+
+
+def _color_int(color: tuple[float, float, float]) -> tuple[int, int, int]:
+    """(r, g, b) floats in [0, 1] -> ints in [0, 255]"""
+    return tuple(int(round(255 * value)) for value in color)
 
 
 def set_cell_to_blank_if_value_is_none(cell_edit, value):
@@ -977,6 +1055,11 @@ def main():  # pragma: no cover
 
         'colormap': 'jet',
         'default_colormap': 'jet',
+
+        'use_above_range_color': True,
+        'above_range_color': (1., 0., 1.),
+        'use_below_range_color': False,
+        'below_range_color': (0.3, 0.3, 0.3),
 
         'default_format': '%s',
         'format': '%g',

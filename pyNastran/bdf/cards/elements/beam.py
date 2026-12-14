@@ -16,7 +16,7 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf import MAX_INT
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.cards.elements.bars import (
-    LineElement, init_x_g0, rotate_v_wa_wb, check_offt)
+    LineElement, init_x_g0, rotate_v_wa_wb, check_offt, get_bar_end_points)
 from pyNastran.bdf.bdf_interface.internal_get import node_id
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double_or_blank, integer_double_string_or_blank,
@@ -504,6 +504,11 @@ class CBEAM(LineElement):
         centroid = (xyz1 + xyz2) / 2.
         return centroid
 
+    def Length(self) -> float:
+        """Length between the offset ends (GA + WA, GB + WB), as Nastran uses it."""
+        p1, p2 = get_bar_end_points(self)
+        return float(np.linalg.norm(p2 - p1))
+
     def center_of_mass(self) -> np.ndarray:
         """the centroid formuala is way more complicated if you consider the nonstructural mass axis"""
         elem = self
@@ -527,6 +532,7 @@ class CBEAM(LineElement):
         _v, _ihat, jhat, khat, wa, wb = out
         p1 = xyz1 + wa
         p2 = xyz2 + wb
+        centroid = (p1 + p2) / 2.   # the structural mass is between the offset ends
 
         if prop.type == 'PBEAM':
             rho = prop.Rho()
@@ -590,35 +596,6 @@ class CBEAM(LineElement):
             return centroid
         centroid2 = (centroid * mass_per_length + nsm_centroid * nsm_per_length) / total_mass
         return centroid2
-
-    def center_of_mass_xform(self):
-        """
-        A          B
-        *----------*
-        ^          ^
-        | wa       | wb
-        |          |
-        1----------2
-
-        1-2 are the nodes of the bar
-        A-B defines the axis of the shear center
-
-
-             ^ z
-        +--+ |
-        |  | |
-        |  | 2---> y
-        |  +--+
-        |     |
-        +-----+
-
-        """
-        node1, node2 = self.nodes_ref
-        cda = node1.cid_ref
-        cdb = node2.cid_ref
-        ga = node1.get_position() + cda.transform_node_to_global_assuming_rectangular(self.wa)
-        gb = node2.get_position() + cdb.transform_node_to_global_assuming_rectangular(self.wb)
-        return (ga + gb) / 2.
 
     def get_axes(self, model: BDF) -> tuple[bool, tuple[Any, Any, Any, Any, Any, Any]]:
         """
@@ -826,8 +803,10 @@ class CBEAM(LineElement):
             self.g0_vector = self.g0_ref.get_position() - ga_ref.get_position()
         else:
             self.g0_vector = self.x
-        if model.is_nx:
-            assert self.offt == 'GGG', 'NX only support offt=GGG; offt=%r' % self.offt
+        if model.is_nx and self.offt != 'GGG':
+            # older NX versions only supported offt=GGG; newer ones support all
+            model.log.warning(f'older NX versions only support offt=GGG; '
+                              f'CBEAM eid={self.eid} offt={self.offt!r}')
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         msg = f', which is required by CBEAM eid={self.eid:d}'

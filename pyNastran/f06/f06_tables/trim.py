@@ -7,10 +7,17 @@ from pyNastran.utils.numpy_utils import integer_types
 TrimVariable = tuple[int, str, str, float, str]
 ControllerState = dict[str, float]
 
+# AEROS SYMXZ convention (also used for the OP2 header word 12)
 aero_symmetry_map = {
     -1: 'ANTISYMMETRIC',
     0: 'ASYMMETRIC',
     1: 'SYMMETRIC',
+}
+# AEROS SYMXY uses the opposite sign (-1 = symmetric, i.e., ground effect)
+aero_symmetry_xy_map = {
+    -1: 'SYMMETRIC',
+    0: 'ASYMMETRIC',
+    1: 'ANTISYMMETRIC',
 }
 
 
@@ -74,7 +81,26 @@ class AeroPressure(Statics):
                  elements: np.ndarray,
                  cp: np.ndarray, pressure: np.ndarray,  # labels: np.ndarray,
                  subtitle: str='', title: str='', label: str='',
-                 symxy: int=0, symxz: int=0):
+                 symxy: int=0, symxz: int=0,
+                 box_labels: Optional[np.ndarray]=None,
+                 configuration: str='AEROSG2D'):
+        """
+        Parameters
+        ----------
+        symxy : int; default=0
+            AEROS SYMXY (-1=symmetric, 0=asymmetric, 1=antisymmetric)
+        symxz : int; default=0
+            AEROS SYMXZ (-1=antisymmetric, 0=asymmetric, 1=symmetric)
+        box_labels : (nboxes, ) str ndarray; default=None -> 'LS'
+            the LABEL column (e.g., 'LS' lifting surface, 'ZS'/'YS' body)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name from the OAEROP header
+
+        Notes
+        -----
+        box_labels and configuration are only needed to write OAEROP
+        back to an OP2 (``OP2.write_op2``).
+        """
         super().__init__(title, subtitle, label)
         self.subcase = subcase
         assert isinstance(self.subcase, integer_types), self.subcase
@@ -90,7 +116,10 @@ class AeroPressure(Statics):
         self.elements = elements
         self.pressure = pressure
         self.cp = cp
-        # self.labels = labels
+        if box_labels is None:
+            box_labels = np.full(len(nodes), 'LS')
+        self.box_labels = np.asarray(box_labels)
+        self.configuration = configuration
 
     @classmethod
     def from_f06(cls, subcase: int,
@@ -152,7 +181,7 @@ class AeroPressure(Statics):
                   is_mag_phase: bool=False, is_sort1: bool=True):
         f06_file.write(''.join(header))
         config = 'AEROSG2D'
-        xy_sym = aero_symmetry_map[self.symxy]
+        xy_sym = aero_symmetry_xy_map[self.symxy]
         xz_sym = aero_symmetry_map[self.symxz]
         msg = (
             '                               A E R O S T A T I C   D A T A   R E C O V E R Y   O U T P U T   T A B L E S\n'
@@ -191,7 +220,20 @@ class AeroForce(Statics):
                  force: np.ndarray,
                  force_label: np.ndarray,
                  title: str='', subtitle: str='', label='',
-                 symxy: int=0, symxz: int=0):
+                 symxy: int=0, symxz: int=0,
+                 configuration: str='AEROSG2D'):
+        """
+        Parameters
+        ----------
+        force : (nboxes, 6) float ndarray
+            the k-set force/moment at each box (T1, T2, T3, R1, R2, R3)
+        force_label : (nboxes, ) str ndarray
+            the LABEL column (e.g., 'LS')
+        symxy / symxz : int; default=0
+            AEROS SYMXY / SYMXZ (see ``AeroPressure``)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name; only used to write OAEROF
+        """
         super().__init__(title, subtitle, label)
         self.subcase = subcase
         assert isinstance(self.subcase, integer_types), self.subcase
@@ -206,6 +248,7 @@ class AeroForce(Statics):
         self.nodes = nodes  # centroidal nodes
         self.force = force
         self.force_label = force_label
+        self.configuration = configuration
 
     @classmethod
     def from_f06(cls, subcase: int,
@@ -261,7 +304,7 @@ class AeroForce(Statics):
                   is_mag_phase: bool=False, is_sort1: bool=True):
         f06_file.write(''.join(header))
         config = 'AEROSG2D'
-        xy_sym = aero_symmetry_map[self.symxy]
+        xy_sym = aero_symmetry_xy_map[self.symxy]
         xz_sym = aero_symmetry_map[self.symxz]
         msg = (
             '                               A E R O S T A T I C   D A T A   R E C O V E R Y   O U T P U T   T A B L E S\n'
@@ -375,7 +418,26 @@ class TrimVariables(Statics):
                  data: np.ndarray,
                  ids: Optional[np.ndarray]=None,
                  subcase: int=1, title: str='', subtitle: str='', label: str='',
-                 symxy: int=0, symxz: int=0):
+                 symxy: int=0, symxz: int=0,
+                 configuration: str='AEROSG2D',
+                 trim_type_int: Optional[np.ndarray]=None,
+                 trim_status_int: Optional[np.ndarray]=None):
+        """
+        Parameters
+        ----------
+        symxy / symxz : int; default=0
+            AEROS SYMXY / SYMXZ (see ``AeroPressure``)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name; only used to write OAEROTV
+        trim_type_int / trim_status_int : (nnames, ) int ndarray; default=None
+            the raw OAEROTV codes behind trim_type / trim_status; only used
+            to write OAEROTV (None -> derived from the strings)
+
+        Notes
+        -----
+        The string maps are lossy (status 1 and 2 are both 'Free'; INTERCPT is
+        type 1, 'Rigid body'), which is why the raw codes are kept.
+        """
         super().__init__(title, subtitle, label)
         self.mach = mach
         self.q = q
@@ -396,6 +458,9 @@ class TrimVariables(Statics):
             ids = np.full(nnames, -1, dtype='int32')
         self.ids = ids
         self.data = data
+        self.configuration = configuration
+        self.trim_type_int = trim_type_int
+        self.trim_status_int = trim_status_int
 
     @classmethod
     def from_f06(cls, trim_variables: dict[str, TrimVariable],
@@ -464,7 +529,7 @@ class TrimVariables(Statics):
         f06_file.write(''.join(header))
 
         config = 'AEROSG2D'
-        xy_sym = aero_symmetry_map[self.symxy]
+        xy_sym = aero_symmetry_xy_map[self.symxy]
         xz_sym = aero_symmetry_map[self.symxz]
         msg = (
             ''
@@ -521,7 +586,22 @@ class TrimDerivatives(Statics):
     def __init__(self, mach: float, q: float,
                  cref: float, bref: float, sref: float,
                  names: np.ndarray, derivatives: np.ndarray,
-                 subcase: int=1, title: str='', subtitle: str='', label: str=''):
+                 subcase: int=1, title: str='', subtitle: str='', label: str='',
+                 symxy: int=0, configuration: str='AEROSG2D'):
+        """
+        Parameters
+        ----------
+        cref, bref, sref : int/float
+            NX writes these to the OP2 truncated to integers
+            (e.g., REFC=131.1 -> 131)
+        derivatives : (nnames, 6, 6) float ndarray
+            [name, coefficient (Cx..Cmz), (rigid unsplined, rigid splined,
+            elastic restrained/unrestrained, inertial restrained/unrestrained)]
+        symxy : int; default=0
+            AEROS SYMXY (-1=symmetric); OAEROSCD has no SYMXZ word
+        configuration : str; default='AEROSG2D'
+            the aero configuration name; only used to write OAEROSCD
+        """
         super().__init__(title, subtitle, label)
 
         self.mach = mach
@@ -534,6 +614,8 @@ class TrimDerivatives(Statics):
 
         self.names = names
         self.data = derivatives
+        self.symxy = symxy
+        self.configuration = configuration
 
     def __eq__(self, other) -> bool:
         return True
@@ -631,7 +713,27 @@ class HingeMomentDerivatives(Statics):
     def __init__(self, mach: float, q: float,
                  cref: float, bref: float, sref: float,
                  cs_name: str, names: np.ndarray, derivatives: np.ndarray,
-                 subcase: int=1, title: str='', subtitle: str='', label: str=''):
+                 subcase: int=1, title: str='', subtitle: str='', label: str='',
+                 symxy: int=0, aeros_chord: int=0,
+                 configuration: str='AEROSG2D'):
+        """
+        Parameters
+        ----------
+        cref / sref : int/float
+            from the OP2: OAEROHMD words 15/16, which NX 2412 sets to
+            1 if 1 <= AESURF CREFC (CREFS) < 2, else 0 (not the values; e.g.,
+            CREFC=12.7 -> 0); the f06 prints the real CREFC/CREFS.
+            bref is unused
+        derivatives : (nnames, 5) float ndarray
+            rigid, elastic restrained/unrestrained,
+            inertial restrained/unrestrained
+        symxy : int; default=0
+            AEROS SYMXY (-1=symmetric); OAEROHMD has no SYMXZ word
+        aeros_chord : int; default=0
+            AEROS REFC truncated to an integer (OAEROHMD header word 12)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name; only used to write OAEROHMD
+        """
         super().__init__(title, subtitle, label)
 
         self.mach = mach
@@ -646,6 +748,9 @@ class HingeMomentDerivatives(Statics):
         self.cs_name = cs_name
         self.names = names
         self.data = derivatives
+        self.symxy = symxy
+        self.aeros_chord = aeros_chord
+        self.configuration = configuration
 
     def __eq__(self, other) -> bool:
         return True
@@ -737,7 +842,21 @@ class ControlSurfacePositionHingeMoment(Statics):
                  names: np.ndarray,
                  trim_values: np.ndarray,
                  hinge_moments: np.ndarray,
-                 subcase: int=1, title: str='', subtitle: str='', label: str=''):
+                 subcase: int=1, title: str='', subtitle: str='', label: str='',
+                 symxy: int=0, symxz: int=0,
+                 configuration: str='AEROSG2D'):
+        """
+        Parameters
+        ----------
+        trim_values : (nnames, ) float ndarray
+            the control surface position
+        hinge_moments : (nnames, 5) float ndarray
+            position lower/upper limit, hinge moment, hinge moment lower/upper
+        symxy / symxz : int; default=0
+            AEROS SYMXY / SYMXZ (see ``AeroPressure``)
+        configuration : str; default='AEROSG2D'
+            the aero configuration name; only used to write OAERCSHM
+        """
         super().__init__(title, subtitle, label)
 
         self.mach = mach
@@ -751,6 +870,9 @@ class ControlSurfacePositionHingeMoment(Statics):
         self.names = names
         self.trim_values = trim_values
         self.data = hinge_moments
+        self.symxy = symxy
+        self.symxz = symxz
+        self.configuration = configuration
 
     def __eq__(self, other) -> bool:
         return True

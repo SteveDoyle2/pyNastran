@@ -275,6 +275,13 @@ class DAREA(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
 
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        """
+        No-op: P may be a GRID, SPOINT or EPOINT (component 0), so a
+        grid-only check would report SPOINT/EPOINT loads as missing.
+        """
+        return
+
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
         nodes = self.node_id

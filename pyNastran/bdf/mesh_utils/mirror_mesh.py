@@ -1183,7 +1183,14 @@ def _asymmetrically_mirror_coords(model: BDF,
                                   cids_nominal_set: set[int],
                                   cid_offset: int, plane: str='xz') -> None:
     """
-    leave i the same, flip j, and invert k
+    reflect i and j about the plane; k = i x j (= -reflect(k), so right-handed)
+
+    Notes
+    -----
+    Both i and j must be reflected. Reflecting only j (the old behavior) is
+    only correct for axis-aligned coords (i = [1, 0, 0]); for a general
+    coord (e.g., a canted rudder hinge) i and j are then not orthogonal and
+    add_ijk silently re-orthogonalizes them into a rotated frame.
 
     TODO: doesn't handle CORD1x
     """
@@ -1213,9 +1220,11 @@ def _asymmetrically_mirror_coords(model: BDF,
             origin = coord.origin.copy()
             if plane == 'xz':
                 origin[1] *= -1
+                i[1] *= -1
                 j[1] *= -1
             elif plane == 'xy':
                 origin[2] *= -1
+                i[2] *= -1
                 j[2] *= -1
             else:
                 log.warning(f'skipping coord_id={coord.cid}')

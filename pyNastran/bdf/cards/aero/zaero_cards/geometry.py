@@ -750,7 +750,6 @@ class BODY7(BaseCard):
             segmesh_ref = model.PAero(segmesh_id, msg=msg)  # links to SEGMESH/PAERO7
             segmesh_refs.append(segmesh_ref)
         self.segmesh_refs = segmesh_refs
-        _check_panlsts(model, self.type, self.eid)
 
         # if self.pid is not None:
         # self.pid_ref = model.PAero(self.pid, msg=msg)  # links to PAERO7
@@ -763,6 +762,8 @@ class BODY7(BaseCard):
             self.acoord_ref = model.Coord(self.acoord, msg=msg)
         # self.ascid_ref = model.Acsid(msg=msg)
         self.ascid_ref = model.Coord(0, msg=msg)
+        # last, so a lax-mode warning (zaero_lax_call) leaves the body fully linked
+        _check_panlsts(model, self.type, self.eid)
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         self.cross_reference(model)
@@ -1918,8 +1919,6 @@ class CAERO7(BaseCard):
         self.cp_ref = model.Coord(self.cp, msg=msg)
         self.ascid_ref = model.Acsid(msg=msg)
 
-        _check_panlsts(model, self.type, self.eid)
-
         # if self.nchord == 0:
         # assert isinstance(self.lchord, integer_types), self.lchord
         # self.lchord_ref = model.AEFact(self.lchord, msg)
@@ -1936,6 +1935,8 @@ class CAERO7(BaseCard):
         if self.p_airfoil:
             self.pafoil_ref = get_pafoil(model.zaero, self.p_airfoil, msg)
         self._init_ids()
+        # last, so a lax-mode warning (zaero_lax_call) leaves the wing fully linked
+        _check_panlsts(model, self.type, self.eid)
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         """

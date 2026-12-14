@@ -1,10 +1,7 @@
 from __future__ import annotations
 import sys
-from typing import Any, TYPE_CHECKING
-
-# kills the program when you hit Cntl+C from the command line
 import signal
-signal.signal(signal.SIGINT, signal.SIG_DFL)
+from typing import Any, TYPE_CHECKING
 
 from qtpy.QtWidgets import (
     QWidget, QVBoxLayout, QPushButton, QApplication, QGridLayout,
@@ -894,4 +891,8 @@ def main():  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
+    # kills the program when you hit Cntl+C from the command line
+    # (not at import: signal.signal fails off the main thread, e.g.,
+    # when the headless GUI is driven from a worker thread)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     main()

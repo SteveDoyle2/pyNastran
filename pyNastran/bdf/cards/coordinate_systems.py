@@ -38,6 +38,7 @@ from pyNastran.femutils.coord_transforms import (
     xyz_to_rtz_array, xyz_to_rtp_array,  # xyz to xxx transforms
     rtz_to_xyz_array, rtp_to_xyz_array,  # xxx to xyz transforms
     # rtz_to_rtp_array, rtp_to_rtz_array, # rtp/rtz and rtz/rtp transforms
+    cylindrical_rotation_matrix, spherical_rotation_matrix,
 )
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
@@ -751,6 +752,50 @@ class CoordBase(BaseCard):
         if self.cid == 0:
             return xyz
         return self.transform_vector_to_global_assuming_rectangular(xyz)  # + self.origin
+
+    def transform_cd_vector_to_global(self, vector: np.ndarray,
+                                      xyz_cid0: np.ndarray) -> np.ndarray:
+        """
+        Transforms a vector defined in this displacement (CD) frame at a
+        point to the basic frame.  This is used by CBAR/CBEAM/CBUSH/CGAP
+        orientation vectors (x) and CBAR/CBEAM offsets (wa/wb).
+
+        Parameters
+        ----------
+        vector : (3, ) float ndarray
+            the vector components in the CD frame at the point
+        xyz_cid0 : (3, ) float ndarray
+            the point (e.g., GA) in the basic frame
+
+        Returns
+        -------
+        vector : (3, ) float ndarray
+            the vector in the basic frame
+
+        Notes
+        -----
+        For a cylindrical/spherical frame, the components are along the
+        local (r, theta, z) / (r, theta, phi) unit vectors at the point,
+        not the frame's fixed xyz axes (verified with NX Nastran 2412
+        for CBAR/CBEAM x/wa/wb and CBUSH x, including frames nested
+        2 levels deep).  For a rectangular frame, this is the same as
+        ``transform_vector_to_global_assuming_rectangular``.
+        A point on the cylindrical axis (or spherical origin) uses theta=0
+        (and phi=0).
+
+        """
+        vector = np.asarray(vector, dtype='float64')
+        if self.cid == 0:
+            return vector
+        if self.Type == 'C':
+            rtz = self.transform_node_to_local(xyz_cid0)
+            xform = cylindrical_rotation_matrix([radians(rtz[1])])[0]
+            vector = xform @ vector
+        elif self.Type == 'S':
+            rtp = self.transform_node_to_local(xyz_cid0)
+            xform = spherical_rotation_matrix([radians(rtp[1])], [radians(rtp[2])])[0]
+            vector = xform @ vector
+        return self.transform_vector_to_global_assuming_rectangular(vector)
 
     def _transform_node_to_global_array(self, xyz):
         if self.cid == 0:

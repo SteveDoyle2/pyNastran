@@ -1216,8 +1216,10 @@ def write_caabsf(model, name: str, eids: np.ndarray, nelements: int,
                                        op2_file, op2_ascii)
     for eid in sorted(eids):
         elem = model.elements[eid]
-        data = [eid, elem.pid] + elem.nodes
-        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={elem.nodes}\n')
+        # a triangular face leaves G4 blank (None)
+        nids = [nid if nid is not None else 0 for nid in elem.nodes]
+        data = [eid, elem.pid] + nids
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
         datai = struc.pack(*data)
         assert len(datai) == nfields*4, len(datai)
         op2_file.write(struc.pack(*data))

@@ -7,6 +7,7 @@ import warnings
 import numpy as np
 
 from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.op2_interface.write_utils import write_caller
 #from pyNastran.op2.result_objects.op2_objects import (
     #ScalarObject, get_sort_node_sizes, set_as_sort1,
     #NULL_GRIDTYPE, SORT1_TABLES, SORT2_TABLES)
@@ -55,16 +56,13 @@ class RealBoltArray(RealTableArray):
     def write_op2(self, op2_file, fascii, itable: int, new_result,
                   date, is_mag_phase: bool=False, endian: str='>'):
         """writes an OP2"""
-        import inspect
         allowed_tables = [
             'OBOLT1',
         ]
 
         assert self.table_name in allowed_tables, self.table_name
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_op2: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date)

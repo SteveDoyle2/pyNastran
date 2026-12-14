@@ -2,6 +2,7 @@ import copy
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -341,13 +342,10 @@ class ComplexShearArray(OES_Object):
         record = [eid_device, max_shear_r, max_shear_i, avg_shear_r, avg_shear_i]
         (interleaved; see oes_cshear_complex_5)
         """
-        import inspect
         from struct import Struct
         from pyNastran.op2.op2_interface.write_utils import view_idtype_as_fdtype
         from pyNastran.op2.writer.utils import fdtype_from_data
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
 

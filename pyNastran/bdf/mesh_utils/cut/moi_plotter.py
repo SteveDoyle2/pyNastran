@@ -1904,6 +1904,8 @@ def _get_shell_inertia(element: CTRIA3 | CQUAD4 | CTRIA6 | CQUAD8,
     """
     pid_ref = element.pid_ref
     thicknessi = element.Thickness()
+    # material frame (THETA from G1->G2 or MCID), not the quad element frame,
+    # since the ply angles are measured from the material x-axis
     dxyz, centroid, imat, unused_jmat, element_normal = element.material_coordinate_system()
     #print('imat = ', imat)
     #print('normal = ', normal)

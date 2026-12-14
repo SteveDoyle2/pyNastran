@@ -118,6 +118,9 @@ jobs:
       - name: List dependencies
         run: python -m pip list
 
+      - name: Find test files not in all_tests and untracked .py files
+        run: python dev/find_test_files.py
+
       - name: Run no-SciPy tests
         if: matrix.mode == 'no_scipy'
         run: coverage run pyNastran/all_tests_no_scipy.py

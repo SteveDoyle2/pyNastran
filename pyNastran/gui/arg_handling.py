@@ -17,10 +17,6 @@ if sys.version_info < (3, 10):  # pragma: no cover
 # load in multiple files at once (tecplot, stl)
 SUPPORT_MULTIMODEL = False
 
-# True: --groups flag
-# False: --nogroups flag
-GROUPS_DEFAULT = True
-
 OUTPUT_FORMAT_TO_EXTENSION = {
     'nastran': ['.op2'],
     'cart3d': ['.triq'],
@@ -30,7 +26,9 @@ INPUT_FORMAT_TO_EXTENSION = {
     # an extension should not be added to this list if it is
     # shared with another type
     'nastran': ['.bdf', '.ecd', '.nas', '.op2', '.pch', '.blk', '.neu'],  # '.dat'
-    'h5nastran': ['.h5'],
+    # MSC h5; MainWindow loads h5 with nastran3 (h5nastran isn't in its format list)
+    # a pyNastran BDF/OP2 h5 needs '-f nastran'
+    'nastran3': ['.h5'],
     #'nastran2': ['.bdf', '.ecd', '.nas',],
 
     'stl': ['.stl'],
@@ -209,7 +207,7 @@ def get_inputs(print_inputs: bool=False,
         'postscript': None,  # post_script
         'user_points': None,  # user_points
         'user_geom': None,  # user_geom
-        'is_groups': not GROUPS_DEFAULT,
+        'is_groups': True,
         'log': None,
         'test': False,
     }
@@ -227,11 +225,11 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
     #qt = ' [--qt QT] [--plugin]'
 
     #msg += "  pyNastranGUI INPUT [-f FORMAT] [-o OUTPUT]\n"
-    #msg += '               [-q] [--groups] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
+    #msg += '               [-q] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
 
     # You don't need to throw a -o flag
     #msg += "  pyNastranGUI INPUT OUTPUT [-f FORMAT] [-o OUTPUT]\n"
-    #msg += '               [-q] [--groups] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
+    #msg += '               [-q] [--noupdate] [--log LOG]%s%s\n' % (test, qt)
 
     dev = ''
     dev_list: list[str] = []
@@ -257,11 +255,8 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         '  pyNastranGUI -v | --version\n'
         '  [options] = [-g GSCRIPT] [-p PSCRIPT]\n'
         '              [-u POINTS_FNAME...] [--user_geom GEOM_FNAME...]\n'
+        f'              [-q] [--log LOG]{dev}\n'
     )
-    if GROUPS_DEFAULT:
-        usage += f'              [-q] [--groups] [--log LOG]{dev}\n'
-    else:
-        usage += f'              [-q] [--nogroups] [--log LOG]{dev}\n'
 
     arg_msg = (
         ''
@@ -276,12 +271,8 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         '\n'
     )
 
-    arg_msg += 'Secondary Options:\n'
-    if GROUPS_DEFAULT:
-        arg_msg += '  --groups                        enables groups\n'
-    else:
-        arg_msg += '  --nogroups                      disables groups\n'
     arg_msg += (
+        'Secondary Options:\n'
         '  -g GSCRIPT, --geomscript        path to geometry script file (runs before load geometry)\n'
         '  -p PSCRIPT, --postscript        path to post script file (runs after load geometry)\n'
         '  --user_geom GEOM_FNAME          add user specified geometry (repeatable)\n'
@@ -384,11 +375,6 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
         parent_parser.add_argument('--plugin', help='disables the format check',
                                    action='store_true')
 
-    if GROUPS_DEFAULT:
-        parent_parser.add_argument('--groups', help='enables groups', action='store_true')
-    else:
-        parent_parser.add_argument('--nogroups', help='disables groups', action='store_false')
-
     parent_parser.add_argument('-q', '--quiet',
                                help='prints debug messages (default=True)', action='store_true')
     #parent_parser.add_argument('-h', '--help', help='show this help message and exits',
@@ -399,7 +385,7 @@ def run_argparse(argv: list[str]) -> dict[str, str]:
     #foo_parser = argparse.ArgumentParser(parents=[parent_parser])
     #foo_parser.parse_args(['INPUT', '--format', '--output',
                            #'--geomscript', '--postscript', '--points_fname', '--user_geom',
-                           #'--quiet', '--groups', '--log' '--help'] + dev_list)
+                           #'--quiet', '--log' '--help'] + dev_list)
 
     #msg += "  pyNastranGUI INPUT [-f FORMAT] [-o OUTPUT]\n"
     #parser_no_output = p
@@ -456,7 +442,8 @@ def _update_argparse_argdict(argdict: dict[str, Any]) -> dict[str, Any]:
     argdict['debug'] = not argdict['quiet']
     del argdict['quiet']
 
-    _set_groups_key(argdict)
+    # groups are always on
+    argdict['is_groups'] = True
     swap_key(argdict, 'points_fname', 'user_points')
 
     input_filenames = _add_inputs_outputs(argdict['INPUT'], argdict['input'], word='input')
@@ -526,13 +513,6 @@ def _update_argparse_argdict(argdict: dict[str, Any]) -> dict[str, Any]:
                     ninput_files, input_filenames))
             raise RuntimeError(msg)
     return argdict
-
-
-def _set_groups_key(argdict: dict[str, str]) -> None:
-    if not GROUPS_DEFAULT:
-        swap_key(argdict, 'nogroups', 'is_groups')
-    else:
-        argdict['is_groups'] = argdict['groups']
 
 
 def _update_format(argdict: dict[str, Any],

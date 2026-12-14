@@ -32,6 +32,7 @@ from typing import TextIO, BinaryIO, Optional
 import numpy as np
 
 from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import (
     ScalarObject, get_sort_node_sizes, set_as_sort1,
     NULL_GRIDTYPE, SORT1_TABLES, SORT2_TABLES,
@@ -54,7 +55,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     set_static_case, set_modal_case, set_buckling_case,
     set_transient_case,
     set_freq_case, set_complex_modes_case)
-from pyNastran.op2.result_objects.op2_objects import combination_inplace
+from pyNastran.op2.result_objects.op2_objects import combination_inplace, _write_table_header
 
 table_name_to_table_code = {
     # displacement (msc/nx)
@@ -743,11 +744,18 @@ class TableArray(ScalarObject):  # displacement style table
         self.itotal += 1
         #self.itime += 1
 
-    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
+                       sort2_id: int | None=None):
+        """
+        Writes the IDENT (table 3) record
+
+        Parameters
+        ----------
+        sort2_id : int; default=None -> SORT1
+            SORT2: node_id * 10 + device_code for IDENT word 5; word 2 gets
+            the original sort code (tCode)
+        """
+        write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -844,6 +852,16 @@ class TableArray(ScalarObject):  # displacement style table
             field5 = self.lsdvmns[itime] # load set number
         else:
             raise NotImplementedError(self.analysis_code)
+
+        if sort2_id is not None:
+            # word 5 is the id; the time/frequency is in the data
+            field5 = sort2_id
+            field6 = 0
+            field7 = 0
+            for ifield in (5, 6, 7):
+                ftable3 = set_table3_field(ftable3, ifield, b'i')
+            table_code = self.data_code['tCode']
+            assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
 
         table3 = [
             approach_code, table_code, 0, isubcase, field5,
@@ -979,7 +997,8 @@ class RealTableArray(TableArray):
     def add_modal_case(cls, table_name, node_gridtype, data, isubcase,
                        modes, eigenvalues, mode_cycles,
                        is_sort1=True, is_random=False, is_msc=True,
-                       random_code=0, title='', subtitle='', label=''):
+                       table_code=7, random_code=0,
+                       title='', subtitle='', label=''):
 
         #elif self.analysis_code == 2:  # real eigenvalues
             ## mode number
@@ -995,7 +1014,7 @@ class RealTableArray(TableArray):
                                   is_real=True,
                                   is_sort1=is_sort1, is_random=is_random,
                                   random_code=random_code, title=title, subtitle=subtitle, label=label,
-                                  is_msc=is_msc)
+                                  is_msc=is_msc, table_code=table_code)
         obj = set_modal_case(cls, is_sort1, isubcase, data_code,
                              set_real_table, (node_gridtype, data),
                              modes, eigenvalues, mode_cycles)
@@ -1194,10 +1213,9 @@ class RealTableArray(TableArray):
     def write_op2(self, op2_file, fascii, itable: int, new_result,
                   date, is_mag_phase: bool=False, endian: str='>'):
         """writes an OP2"""
-        import inspect
         allowed_tables = [
             'OUGV1', 'BOUGV1',
-            'OPHIG', 'BOPHIG',
+            'OPHIG', 'BOPHIG', 'BOPHIGS',
             'OUPV1', 'OUXY1', # solution set
             'OQP1', 'OQMG1', 'OQG1', 'OQGV1', 'OPNL1',
             'OPG1', 'BOPG1',
@@ -1207,7 +1225,7 @@ class RealTableArray(TableArray):
             'OVGATO1', 'OVGCRM1', 'OVGNO1',
             'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1', # acceleration
                                   'OPGNO1',            'OPGRMS1', # load vector
-            'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1',            # pressure
+            'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
                                   'OQGNO1', 'OQGPSD1', 'OQGRMS1',
                        'OQMCRM1',           'OQMPSD1', # 'OQMRMS1',#'OQMNO1',
             'OCRPG', 'OCRUG', 'OUG1', 'OVG1', 'OAG1',
@@ -1218,9 +1236,7 @@ class RealTableArray(TableArray):
         ]
         assert self.table_name in allowed_tables, self.table_name
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_op2: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date)
@@ -2139,7 +2155,6 @@ class ComplexTableArray(TableArray):
     def write_op2(self, op2_file: BinaryIO, fascii: TextIO, itable: int, new_result,
                   date, is_mag_phase=False, endian: str='>'):
         """writes an OP2"""
-        import inspect
         allowed_tables = [
             'OUGV1', 'BOUGV1',
             'OQG1', 'OQMG1',
@@ -2152,9 +2167,17 @@ class ComplexTableArray(TableArray):
         ]
         assert self.table_name in allowed_tables, self.table_name
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_op2: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_op2')
+
+        if self.is_op2_sort2:
+            # read as SORT2 and stored as SORT1 (set_as_sort1); writing it as
+            # SORT1 would collide with a SORT1 table in the same slot on
+            # re-read (e.g., OUGV2 + BOUGV1 -> displacements)
+            if itable == -1:
+                subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
+                _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name)
+                itable = -3
+            return self._write_op2_sort2(op2_file, fascii, itable, new_result)
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date)
@@ -2253,6 +2276,63 @@ class ComplexTableArray(TableArray):
             #]
             #op2_file.write(pack(b'%ii' % len(header), *header))
             #fascii.write('footer2 = %s\n' % header)
+        return itable
+
+    @property
+    def is_op2_sort2(self) -> bool:
+        """was the table read as SORT2 (it's stored as SORT1)?"""
+        return self.data_code.get('sort_method', 1) == 2
+
+    @property
+    def op2_table_name(self) -> str:
+        """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
+        if self.is_op2_sort2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
+    def _write_op2_sort2(self, op2_file: BinaryIO, fascii: TextIO,
+                         itable: int, new_result: bool) -> int:
+        """
+        Writes a SORT2 table: one IDENT/DATA pair per node with
+        (time/freq, gridtype, 6 real, 6 imag) per row
+
+        Notes
+        -----
+        Only frequency/time results (analysis_code=5/6) are supported.
+        """
+        if self.analysis_code not in (5, 6):
+            raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
+        if self.size != 4:
+            raise RuntimeError('64-bit not supported in complex tables')
+        node = self.node_gridtype[:, 0]
+        if node.max() > 99999999:
+            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={node.max()}')
+        gridtype = self.node_gridtype[:, 1]
+        times = self.freqs if self.analysis_code == 5 else self._times
+
+        ntimes = self.data.shape[0]
+        ntotal = ntimes * 14
+        record = np.zeros((ntimes, 14), dtype='int32')
+        recordf = record.view('float32')
+        recordf[:, 0] = times
+        for inode, (nid, gridtypei) in enumerate(zip(node.tolist(), gridtype.tolist())):
+            self._write_table_3(op2_file, fascii, new_result, itable, 0,
+                                sort2_id=nid * 10 + self.device_code)
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4*ntotal]
+            op2_file.write(pack(b'%ii' % len(header), *header))
+            fascii.write(f'r4 [4, {itable}, 4]; SORT2 nid={nid}\n')
+            record[:, 1] = gridtypei
+            recordf[:, 2:8] = self.data[:, inode, :].real
+            recordf[:, 8:] = self.data[:, inode, :].imag
+            op2_file.write(record.tobytes())
+            itable -= 1
+            op2_file.write(pack(b'i', 4*ntotal))
+            new_result = False
         return itable
 
     #def write_sort2_as_sort2(self, f06_file, page_num, page_stamp, header, words, is_mag_phase):

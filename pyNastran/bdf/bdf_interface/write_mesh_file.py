@@ -6,10 +6,11 @@ This file defines:
 """
 from __future__ import annotations
 import os
+import re
 import sys
 import warnings
 from pathlib import PurePath
-from io import IOBase
+from io import IOBase, StringIO
 from collections import defaultdict
 from typing import TextIO, Optional, Any, cast, TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from pyNastran.utils import PathLike
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.attributes import BDFAttributes
+from pyNastran.bdf.bdf_interface.write_mesh import Writer
 #from pyNastran.bdf.bdf_interface.write_mesh_utils import (
 #    find_aero_location, write_dict, write_list, get_properties_by_element_type)
 #from pyNastran.bdf.bdf_interface.utils import sorteddict
@@ -30,24 +32,10 @@ from pyNastran.bdf.write_path import write_include
 #    natsorted = sorted
 
 if TYPE_CHECKING:  # pragma: no cover
-    from io import StringIO
     from cpylog import SimpleLogger
     from pyNastran.utils import PathLike
     from pyNastran.bdf.bdf import BDF, DESVAR
     TextFile = StringIO | TextIO
-
-
-class TrashWriter:
-    def __init__(self, log, filename: PathLike=''):
-        self.log = log
-        self.filename = str(filename)
-
-    def write(self, msg):
-        if self.filename:
-            self.log.warning(f'trying to write to {self.filename}\n{str(msg)}')
-
-    def close(self):
-        pass
 
 
 class WriteMesh(BDFAttributes):
@@ -206,25 +194,7 @@ class WriteMesh(BDFAttributes):
             bdf_file, encoding, write_header=write_header)
         #self.apply_wtmass()
 
-        if self.superelement_models:
-            bdf_file.write('$' + '*'*80+'\n')
-            for superelement_tuple, superelement in self.superelement_models.items():
-                if isinstance(superelement_tuple, int):
-                    superelement_id = superelement_tuple
-                    bdf_file.write(f'BEGIN SUPER={superelement_id}\n')
-                else:
-                    word, value, label = superelement_tuple
-                    if label:
-                        bdf_file.write(f'BEGIN {word}={value:d} LABEL={label}\n')
-                    else:
-                        bdf_file.write(f'BEGIN {word}={value:d}\n')
-                superelement.write_bdf(out_filename=bdf_file, encoding=encoding,
-                                       size=size, is_double=is_double,
-                                       interspersed=interspersed, enddata=False,
-                                       sort_cards=sort_cards,
-                                       write_header=False, close=False)
-                bdf_file.write('$' + '*'*80+'\n')
-            bdf_file.write('BEGIN BULK\n')
+        self._write_superelements(bdf_file, encoding, size, is_double, interspersed, sort_cards)
         table_size = None
         writer.write_bulk_data(
             bdf_file, size=size, is_double=is_double,
@@ -237,184 +207,414 @@ class WriteMesh(BDFAttributes):
             is_long_ids=is_long_ids,
             is_csv=is_csv)
 
-    def write_bdfs(self, out_files_map: dict[str, str],
-                   relative_dirname: PathLike='',
+    def _write_superelements(self, bdf_file: TextFile, encoding: str, size: int,
+                             is_double: bool, interspersed: bool, sort_cards: bool) -> None:
+        """Writes the BEGIN SUPER sections (and the main BEGIN BULK after them)."""
+        if not self.superelement_models:
+            return
+        bdf_file.write('$' + '*'*80+'\n')
+        for superelement_tuple, superelement in self.superelement_models.items():
+            if isinstance(superelement_tuple, int):
+                superelement_id = superelement_tuple
+                bdf_file.write(f'BEGIN SUPER={superelement_id}\n')
+            else:
+                word, value, label = superelement_tuple
+                if label:
+                    bdf_file.write(f'BEGIN {word}={value:d} LABEL={label}\n')
+                else:
+                    bdf_file.write(f'BEGIN {word}={value:d}\n')
+            superelement.write_bdf(out_filename=bdf_file, encoding=encoding,
+                                   size=size, is_double=is_double,
+                                   interspersed=interspersed, enddata=False,
+                                   sort_cards=sort_cards,
+                                   write_header=False, close=False)
+            bdf_file.write('$' + '*'*80+'\n')
+        bdf_file.write('BEGIN BULK\n')
+
+    def write_bdfs(self, out_files_map: Optional[dict[PathLike, PathLike]]=None,
+                   relative_dirname: Optional[PathLike]='',
                    encoding: Optional[str]=None,
                    size: int=8, is_double: bool=False,
                    enddata: Optional[bool]=None, close: bool=True,
-                   is_windows: Optional[bool]=None) -> None:
+                   is_windows: Optional[bool]=None,
+                   out_dirname: Optional[PathLike]=None,
+                   suffix: str='',
+                   overwrite: bool=False,
+                   versioning: Optional[str]=None,
+                   sort_cards: bool=True) -> dict[str, str]:
         """
-        Writes the BDF.
+        Writes the BDF back into the files it was read from (main deck + INCLUDEs),
+        so an edited node/element/... lands in its original file.
+
+        Pick at most one of:
+
+        * ``versioning`` (the default, ``'bump'``): a new version beside each
+          original: ``model.bdf`` -> ``model_v2.bdf``, ``model_v2.bdf`` ->
+          ``model_v3.bdf``; an existing version is never overwritten
+        * ``overwrite=True``: rewrite the original files in place
+        * ``out_dirname``: write the same file tree (relative to the main deck)
+          into a new folder; combine with ``suffix`` to also rename the files
+        * ``suffix``: write ``<name><suffix><ext>`` next to each original
+        * ``out_files_map``: an explicit {original file: new file} dict; files
+          that are not in the map are not written (e.g., only one edited INCLUDE)
 
         Parameters
         ----------
-        out_files_map : dict[source_bdf, out_bdf]
-            source_bdf : str
-                the name of the original bdf
-            out_bdf : str
-                the name of the output bdf
+        out_files_map : dict[source_bdf, out_bdf]; default=None
+            source_bdf : the name of an original (main or INCLUDE) file
+            out_bdf : the name (or open file object) to write it to
         relative_dirname : str; default=''
-            A relative path to reference INCLUDEs.
-            ''   : relative to the first bdf in out_files_map
-            path : absolute path
-        encoding : str; default=None -> system specified encoding
+            INCLUDE statements are written relative to this folder
+            ''   : the folder of the new main deck (the original main deck's
+                   folder when the main deck is not written or goes to a file
+                   object)
+            None : the current directory
+            path : that folder
+        encoding : str; default=None -> the encoding the deck was read with
             the unicode encoding
-            latin1, and utf8 are generally good options
         size : int; {8, 16}
             the field size
         is_double : bool; default=False
             False : small field
             True : large field
         enddata : bool; default=None
-            bool - enable/disable writing ENDDATA
+            bool - enable/disable writing ENDDATA (main deck only)
             None - depends on input BDF
         close : bool; default=True
-            should the output file be closed
+            close the files (only matters for file objects in out_files_map)
         is_windows : bool; default=None
             True/False : Windows has a special format for writing INCLUDE
                 files, so the format for a BDF that will run on Linux and
                 Windows is different.
             None : Check the platform
+        out_dirname : PathLike; default=None
+            write the file tree into this folder
+        suffix : str; default=''
+            appended to each file's stem (e.g., '_new')
+        overwrite : bool; default=False
+            rewrite the original files
+        versioning : str; default=None -> 'bump' (if no other option is used)
+            'bump'  : each file gets its own next free version (model_v2.bdf ->
+                      model_v3.bdf, or model_v4.bdf if model_v3.bdf exists)
+            '_v<N>' : every file gets version N, e.g. '_v4' (model.bdf and
+                      model_v2.bdf -> model_v4.bdf); FileExistsError if one exists
+        sort_cards : bool; default=True
+            sort the cards by id within each file
 
-        out_files_map = {}
-        out_files_map[fem.active_filenames[0]] = bdf_filename[:-4] + "_NEW" + bdf_filename[-4:]
-        for ifile, include_filenames in model.include_filenames.items():
-            for include_filename in include_filenames:
-                base, ext = os.path.splitext(include_filename)
-                new_filename = base + "_NEW" + ext
-                out_files_map[include_filename] = new_filename
+        Returns
+        -------
+        out_files_map : dict[str, str]
+            {original file: written file} (absolute paths; file objects as-is)
 
+        Examples
+        --------
+        >>> model = read_bdf('model.bdf')
+        >>> model.nodes[10].xyz[2] += 1.0
+        >>> model.write_bdfs()                                # model_v2.bdf, ...
+        >>> model.write_bdfs(versioning='_v4')                # model_v4.bdf, ...
+        >>> model.write_bdfs(overwrite=True)                  # in place
+        >>> model.write_bdfs(out_dirname='new_model')         # same tree, new folder
+        >>> model.write_bdfs(suffix='_new')                   # model_new.bdf, ...
+
+        Notes
+        -----
+        * Each card goes to the file it was read from (``card.ifile``); cards
+          added in code (``add_grid``, ...) go to the main deck. The cards are
+          written by the same writer as ``write_bdf``, so the file order of the
+          cards within a file is pyNastran's, not the original order.
+        * Every file of the deck is written (an unchanged INCLUDE gets a new
+          version too), so the new main deck only references new files.
+        * All the files are formatted in memory before any file is opened, so
+          ``overwrite=True`` cannot leave a half-written deck behind.
+        * INCLUDE statements are written at the top of the bulk data of the
+          file that had them, with the paths of the new files.
+        * The ``$ INCLUDE processed: ...`` comments that the reader adds are
+          dropped.
+        * TODO: rejected cards (``reject_cards``/``reject_lines``) and comment
+          groups do not record their file; they are written to the main deck.
+        * TODO: the ``BEGIN SUPER`` sections are written to the main deck (like
+          ``write_bdf``); their own INCLUDE files are not kept.
         """
         log = self.log
-        assert isinstance(out_files_map, dict), out_files_map
-        for key, value in out_files_map.items():
-            assert isinstance(key, PathLike), type(key)
-            assert isinstance(value, PathLike), type(value)
-            # assert isinstance(key, PathLike), key
-            # assert isinstance(value, PathLike), value
-        #is_long_ids = False
+        out_files_map = self._get_out_files_map(out_files_map, out_dirname, suffix, overwrite,
+                                                versioning)
 
         is_long_ids, size = self.writer.get_long_ids(size)
-
         ifile_out_filenames = _map_filenames_to_ifile_filname_dict(
             out_files_map, self.active_filenames)
         if len(ifile_out_filenames) == 0:
             log.warning(f'active_filenames = {self.active_filenames}')
-            log.warning(f'ifile_out_filenames = {ifile_out_filenames}')
-            raise RuntimeError(ifile_out_filenames)
-            # bdf_filename = 'temp.bdf'
-            # self.write_bdf(bdf_filename, size=size, is_double=is_double, encoding=encoding,
-            #                close=close)
-            return
-        ifiles = list(sorted(ifile_out_filenames))
-        #print(f'ifiles = {ifiles}')
-        ifile0 = ifiles[0]
-        #print('ifile_out_filenames =', ifile_out_filenames)
+            raise RuntimeError(f'none of the files in out_files_map={out_files_map} were read')
 
-        out_filename0 = ifile_out_filenames[ifile0]
-        #print("out_filename0 =", out_filename0)
-
-        interspersed = False
-        out_filename, size = _output_helper(
-            out_filename0, interspersed, size, is_double, self.log)
-        self.log.debug(f'---starting BDF.write_bdf of {out_filename}---')
+        out_filename0 = ifile_out_filenames[min(ifile_out_filenames)]
+        _out_filename, size = _output_helper(out_filename0, False, size, is_double, log)
         encoding = self.get_encoding(encoding)
-
-        # class DevNull:
-        #     def write(self, *_):
-        #         pass
-        # devnull = DevNull()
-
-        bdf_files, bdf_file0 = _open_bdf_files(
-            ifile_out_filenames, self.active_filenames, encoding, self.log)
-        bdf_files[-1] = bdf_file0 # TrashWriter()
-
-        writer = self.writer
-        if bdf_file0 is not None:
-            writer.write_header(bdf_file0, encoding)
-
-        self.write_bdf_includes(out_files_map, bdf_files, relative_dirname=relative_dirname,
-                                is_windows=is_windows)
-
-        writer.write_params_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        writer.write_nodes_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-
-        writer.write_elements_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        writer.write_properties_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        writer.write_materials_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-
-        writer.write_masses_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        writer.write_rigid_elements_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        writer.write_aero_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-
-        writer.write_common_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        if (enddata is None and 'ENDDATA' in self.card_count) or enddata:
-            if bdf_file0:
-                bdf_file0.write('ENDDATA\n')
-        if close:
-            for bdf_file in bdf_files.values():
-                if bdf_file is not None:
-                    bdf_file.close()
-        del bdf_files
-
-    def write_bdf_includes(self, out_files_map: dict[str, str],
-                           bdf_files,
-                           relative_dirname: str='',
-                           is_windows: bool=True):
-        """
-        Writes the INCLUDE files
-
-        Parameters
-        ----------
-        out_files_map : dict[fname] : fname2
-            fname_in - the nominal bdf that was read
-            fname_out - the bdf that will be written
-        relative_dirname : str; default=None -> os.curdir
-            A relative path to reference INCLUDEs.
-            ''   : relative to the main bdf
-            None : use the current directory
-            path : absolute path
-        is_windows : bool; default=None
-            True/False : Windows has a special format for writing INCLUDE
-                files, so the format for a BDF that will run on Linux and
-                Windows is different.
-            None : Check the platform
-        """
         if relative_dirname is None:
             relative_dirname = os.curdir
         elif relative_dirname == '':
-            out_filename0 = list(out_files_map.keys())[0]
-            relative_dirname = os.path.dirname(os.path.abspath(out_filename0))
-            self.log.debug(f'relative_dirname = {relative_dirname}')
+            main_filename = ifile_out_filenames.get(0, self.active_filenames[0])
+            if _is_file_object(main_filename):
+                main_filename = self.active_filenames[0]
+            relative_dirname = os.path.dirname(os.path.abspath(main_filename))
 
-        self.log.debug('include_filenames:')
-        for ifile, include_filenames in self.include_filenames.items():
-            self.log.debug(f'ifile={ifile:d} {include_filenames}')
-            assert len(include_filenames) > 0, include_filenames
-            bdf_file = bdf_files[ifile]
-            if bdf_file is None:
+        # format everything before opening a file (safe for overwrite=True)
+        texts: dict[int, str] = {}
+        for ifile in sorted(ifile_out_filenames):
+            model_ifile = _model_for_ifile(self, ifile)
+            bdf_file = StringIO()
+            if ifile == 0:
+                self.writer.write_header(bdf_file, encoding)
+                self._write_superelements(bdf_file, encoding, size, is_double, False,
+                                          sort_cards)
+            self._write_includes_ifile(bdf_file, ifile, out_files_map, relative_dirname,
+                                       is_windows)
+            enddata_ifile = enddata if ifile == 0 else False
+            model_ifile.writer.write_bulk_data(
+                bdf_file, size=size, is_double=is_double, interspersed=False,
+                enddata=enddata_ifile, close=False, sort_cards=sort_cards,
+                is_long_ids=is_long_ids)
+            texts[ifile] = _drop_include_comments(bdf_file.getvalue())
+
+        for ifile, text in texts.items():
+            out_filename = ifile_out_filenames[ifile]
+            if _is_file_object(out_filename):
+                out_filename.write(text)
+                if close:
+                    out_filename.close()
                 continue
-            #self.log.info('ifile=%s include_files=%s' % (ifile, include_filenames))
-            for include_filename in include_filenames:
-                assert len(include_filename) > 0, include_filename
-                #print('***', include_filename, '***')
+            log.debug(f'writing {out_filename}')
+            dirname = os.path.dirname(os.path.abspath(out_filename))
+            os.makedirs(dirname, exist_ok=True)
+            with open(out_filename, 'w', encoding=encoding) as bdf_file:
+                bdf_file.write(text)
+        return {key: (value if _is_file_object(value) else os.path.abspath(value))
+                for key, value in out_files_map.items()}
 
-                mapped_include_filename = include_filename
-                if include_filename in out_files_map:
-                    mapped_include_filename = out_files_map[include_filename]
+    def _get_out_files_map(self, out_files_map: Optional[dict[PathLike, PathLike]],
+                           out_dirname: Optional[PathLike], suffix: str,
+                           overwrite: bool, versioning: Optional[str]) -> dict[str, Any]:
+        """
+        Builds the {original file: new file} map for ``write_bdfs``.
 
-                if relative_dirname == '':
-                    # absolute path
-                    rel_include_filename = mapped_include_filename
-                else:
-                    rel_include_filename = os.path.relpath(mapped_include_filename, relative_dirname)
-                bdf_file.write(write_include(rel_include_filename, is_windows=is_windows))
-                #print('* %r *' % (include_filename))
-                #print('** %r **' % (relative_dirname))
-                #print('***', rel_include_filename, '***', '')
-            #msg = '\n        '.join(include_lines) + '\n'
-            #print(msg)
-            #bdf_file.write(msg)
+        Files are keyed by absolute path. With no option, each file gets its next
+        free version (``versioned_files_map``). With ``out_dirname`` the INCLUDE tree is
+        kept relative to the main deck; an INCLUDE outside the main deck's folder
+        goes to ``out_dirname`` itself (an error if two files collide).
+        """
+        nmodes = ((out_files_map is not None) + overwrite + (versioning is not None) +
+                  (out_dirname is not None or bool(suffix)))
+        if nmodes > 1:
+            raise ValueError('write_bdfs: use at most one of out_files_map, overwrite=True, '
+                             f'versioning, or out_dirname/suffix; out_files_map={out_files_map} '
+                             f'overwrite={overwrite} versioning={versioning!r} '
+                             f'out_dirname={out_dirname!r} suffix={suffix!r}')
+        if not self.active_filenames:
+            raise RuntimeError('write_bdfs needs a model read from a file (active_filenames is empty)')
+        if out_files_map is not None:
+            assert isinstance(out_files_map, dict), out_files_map
+            for key, value in out_files_map.items():
+                assert isinstance(key, PathLike), type(key)
+                assert isinstance(value, PathLike) or _is_file_object(value), type(value)
+            return {os.path.abspath(key): value for key, value in out_files_map.items()}
+
+        filenames = [os.path.abspath(fname) for fname in self.active_filenames]
+        if overwrite:
+            return {fname: fname for fname in filenames}
+        if nmodes == 0 or versioning is not None:
+            return versioned_files_map(filenames, 'bump' if versioning is None else versioning)
+
+        main_dirname = os.path.dirname(filenames[0])
+        new_files_map = {}
+        for fname in filenames:
+            if out_dirname is None:
+                new_dirname = os.path.dirname(fname)
+                basename = os.path.basename(fname)
+            else:
+                rel_filename = os.path.relpath(fname, main_dirname)
+                if rel_filename.startswith(os.pardir):
+                    rel_filename = os.path.basename(fname)
+                new_dirname = os.path.join(os.path.abspath(out_dirname), os.path.dirname(rel_filename))
+                basename = os.path.basename(rel_filename)
+            stem, ext = os.path.splitext(basename)
+            new_filename = os.path.join(new_dirname, f'{stem}{suffix}{ext}')
+            if new_filename in new_files_map.values():
+                raise ValueError(f'write_bdfs: two files map to {new_filename!r}; '
+                                 'use out_files_map')
+            new_files_map[fname] = new_filename
+        return new_files_map
+
+    def _write_includes_ifile(self, bdf_file: TextFile, ifile: int,
+                              out_files_map: dict[str, Any], relative_dirname: str,
+                              is_windows: Optional[bool]) -> None:
+        """Writes the INCLUDE statements of one file, pointing at the new files."""
+        for include_filename in self.include_filenames.get(ifile, []):
+            assert len(include_filename) > 0, include_filename
+            mapped_filename = out_files_map.get(os.path.abspath(include_filename), include_filename)
+            if _is_file_object(mapped_filename):
+                mapped_filename = include_filename
+            rel_include_filename = os.path.relpath(mapped_filename, relative_dirname)
+            bdf_file.write(write_include(rel_include_filename, is_windows=is_windows))
+
+
+#: model attributes holding things that are not cards from one file; only the
+#: main deck gets them (see the write_bdfs TODO notes)
+MAIN_DECK_ONLY_ATTRS = ('reject_cards', 'reject_lines', 'model_groups')
+
+
+def _card_ifile(card: Any) -> int:
+    """the file a card was read from; cards made in code (no ifile) -> main deck"""
+    ifile = getattr(card, 'ifile', None)
+    return 0 if ifile is None or ifile < 0 else ifile
+
+
+def _is_card(obj: Any) -> bool:
+    """card objects have a type and a write_card method"""
+    return hasattr(obj, 'write_card') and hasattr(obj, 'type') and not isinstance(obj, type)
+
+
+_DROP = object()
+
+
+def _filter_cards(value: Any, ifile: int) -> tuple[Any, bool]:
+    """
+    Keeps the cards of one file in a (nested) dict/list of cards.
+
+    Returns
+    -------
+    value : the filtered value (``_DROP`` for a card of another file)
+    has_cards : bool; False -> not a card container (kept as-is)
+    """
+    if _is_card(value):
+        return (value if _card_ifile(value) == ifile else _DROP), True
+    if isinstance(value, dict):
+        out = {}
+        has_cards = False
+        for key, valuei in value.items():
+            valuei2, has_cardsi = _filter_cards(valuei, ifile)
+            has_cards = has_cards or has_cardsi
+            if valuei2 is _DROP or (has_cardsi and isinstance(valuei2, (dict, list))
+                                    and len(valuei2) == 0):
+                continue
+            out[key] = valuei2
+        return (out if has_cards else value), has_cards
+    if isinstance(value, list):
+        out = []
+        has_cards = False
+        for valuei in value:
+            valuei2, has_cardsi = _filter_cards(valuei, ifile)
+            has_cards = has_cards or has_cardsi
+            if valuei2 is not _DROP:
+                out.append(valuei2)
+        return (out if has_cards else value), has_cards
+    return value, False
+
+
+def _model_for_ifile(model: BDF, ifile: int) -> BDF:
+    """
+    A shallow copy of the model that only holds the cards of one file.
+
+    Notes
+    -----
+    Every attribute that is a card, or a dict/list (of dicts/lists) of cards, is
+    filtered by ``card.ifile``; a single card of another file becomes None. The
+    cards themselves are shared, not copied.
+    """
+    model_ifile = model.__class__.__new__(model.__class__)
+    for key, value in model.__dict__.items():
+        if key in ('writer', 'superelement_models'):
+            continue
+        if key in MAIN_DECK_ONLY_ATTRS:
+            value2 = value if ifile == 0 else type(value)()
+        else:
+            value2, has_cards = _filter_cards(value, ifile)
+            if value2 is _DROP:
+                value2 = None
+        model_ifile.__dict__[key] = value2
+    model_ifile.superelement_models = {}
+    model_ifile.writer = Writer(model_ifile)
+    return model_ifile
+
+
+def split_version(filename: PathLike) -> tuple[str, str, int, str]:
+    """
+    Splits ``<dirname>/<base>_v<N><ext>`` into (dirname, base, N, ext).
+
+    An unversioned file is version 1. Only a trailing ``_v<integer>`` counts
+    (``model_v2a.bdf`` is base ``model_v2a``, version 1).
+    """
+    filename = os.path.abspath(filename)
+    dirname, basename = os.path.split(filename)
+    stem, ext = os.path.splitext(basename)
+    match = re.fullmatch(r'(.*)_v(\d+)', stem)
+    if match:
+        return dirname, match.group(1), int(match.group(2)), ext
+    return dirname, stem, 1, ext
+
+
+def version_filename(filename: PathLike, version: int) -> str:
+    """``model.bdf`` / ``model_v2.bdf`` with version=4 -> ``model_v4.bdf``"""
+    dirname, base, unused_version, ext = split_version(filename)
+    return os.path.join(dirname, f'{base}_v{version:d}{ext}')
+
+
+def next_version_filename(filename: PathLike) -> str:
+    """
+    The next free version of a file in its own folder.
+
+    ``model.bdf`` -> ``model_v2.bdf``; ``model_v2.bdf`` -> ``model_v3.bdf``; if
+    that exists, ``model_v4.bdf``, ... (an existing file is never returned).
+    """
+    version = split_version(filename)[2] + 1
+    while os.path.exists(version_filename(filename, version)):
+        version += 1
+    return version_filename(filename, version)
+
+
+def versioned_files_map(filenames: list[PathLike], versioning: str='bump') -> dict[str, str]:
+    """
+    {file: versioned file} for a deck's files (see ``BDF.write_bdfs``).
+
+    Parameters
+    ----------
+    filenames : list[PathLike]
+        the main deck and its INCLUDE files
+    versioning : str; default='bump'
+        'bump'  : each file gets its own next free version
+                  (model.bdf -> model_v2.bdf; model_v2.bdf -> model_v3.bdf, or
+                  model_v4.bdf if model_v3.bdf already exists)
+        '_v<N>' : every file gets version N (e.g., '_v4'); the files must not
+                  exist yet
+
+    Raises
+    ------
+    FileExistsError
+        a '_v<N>' file that already exists
+    ValueError
+        an unknown versioning
+    """
+    filenames = [os.path.abspath(fname) for fname in filenames]
+    if versioning == 'bump':
+        return {fname: next_version_filename(fname) for fname in filenames}
+    match = re.fullmatch(r'_v(\d+)', versioning) if isinstance(versioning, str) else None
+    if match is None or int(match.group(1)) < 2:
+        raise ValueError(f"versioning={versioning!r}; expected 'bump' or '_v<N>' (N >= 2)")
+    version = int(match.group(1))
+    files_map = {fname: version_filename(fname, version) for fname in filenames}
+    existing = [fname for fname in files_map.values() if os.path.exists(fname)]
+    if existing:
+        raise FileExistsError(f'versioning={versioning!r}: files already exist: {existing}')
+    return files_map
+
+
+def _drop_include_comments(text: str) -> str:
+    """removes the ``$ INCLUDE processed: <file>`` comments the reader adds"""
+    lines = text.splitlines(keepends=True)
+    return ''.join(line for line in lines if not line.startswith('$ INCLUDE processed:'))
+
+
+def _is_file_object(obj: Any) -> bool:
+    """an open file / StringIO rather than a filename"""
+    return hasattr(obj, 'write') and not isinstance(obj, (str, PurePath))
 
 
 def write_bdf_dict_ids(bdf_file, cards, ids, size, is_double, is_long_ids):
@@ -431,43 +631,25 @@ def write_bdf_dict_ids(bdf_file, cards, ids, size, is_double, is_long_ids):
             bdf_file.write(cards[idi].write_card(size, is_double))
 
 
-def _map_filenames_to_ifile_filname_dict(out_filenames: dict[str, str],
-                                         active_filenames: list[str]) -> dict[int, str]:
+def _map_filenames_to_ifile_filname_dict(out_filenames: dict[str, Any],
+                                         active_filenames: list[str]) -> dict[int, Any]:
     """
-    Converts a old_filename->new_filename dict to a
-    ifile->new_filename dict.
+    Converts an {old_filename: new_filename} dict to an {ifile: new_filename}
+    dict; old files that were not read are skipped.
     """
-    #print('active_filenames = %s' % active_filenames)
     active_filenames_abspath = [os.path.abspath(path) for path in active_filenames]
     ifile_out_filenames = {}
-    unused_out_filename0 = None
     for filename, new_filename in out_filenames.items():
-        assert isinstance(filename, PathLike), 'filename=%r' % filename
-        assert isinstance(new_filename, PathLike), 'new_filename=%r' % new_filename
-        #print('filename = %r' % filename)
+        assert isinstance(filename, PathLike), f'filename={filename!r}'
+        assert isinstance(new_filename, PathLike) or _is_file_object(new_filename), (
+            f'new_filename={new_filename!r}')
         abs_filename = os.path.abspath(filename)
-        #print('abs_filename = %r' % abs_filename)
         if abs_filename not in active_filenames_abspath:
             continue
         ifile = active_filenames_abspath.index(abs_filename)
-        #print('ifile = %r' % ifile)
-        #print('new_filename = %r' % new_filename)
         ifile_out_filenames[ifile] = new_filename
     return ifile_out_filenames
 
-
-def _open_bdf_files(ifile_out_filenames, active_filenames, encoding, log):
-    """opens N bdf files"""
-    bdf_files = {i: TrashWriter(log, fname) for i, fname in enumerate(active_filenames)}
-    for ifile, out_filename in ifile_out_filenames.items():
-        log.debug(f'opening {str(out_filename)}')
-        if hasattr(out_filename, 'read') and hasattr(out_filename, 'write'):
-            bdf_file = out_filename
-        else:
-            bdf_file = open(out_filename, 'w', encoding=encoding)
-        bdf_files[ifile] = bdf_file
-    bdf_file0 = bdf_files[0]
-    return bdf_files, bdf_file0
 
 def _output_helper(out_filename: Optional[str], interspersed: bool,
                    size: int, is_double: bool, log: SimpleLogger) -> tuple[str, int]:

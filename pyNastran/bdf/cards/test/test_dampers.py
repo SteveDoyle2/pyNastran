@@ -293,14 +293,21 @@ class TestDampers(unittest.TestCase):
                                    comment='pbusht')
         pbushtk = model.add_pbusht(pid+1, k_tables=k_tables, comment='pbusht')
         pbushtb = model.add_pbusht(pid+2, b_tables=b_tables, comment='pbusht')
+        # NX: nonlinear force-deflection (KN) + damping force-velocity (BW)
+        pbushtbw = model.add_pbusht(pid+3, kn_tables=[3, 0, 3], bw_tables=[4],
+                                    comment='pbusht kn/bw')
         pbushta.raw_fields()
         pbushtk.raw_fields()
         pbushtb.raw_fields()
+        assert pbushtbw.raw_fields() == ['PBUSHT', pid+3, 'KN', 3, 0, 3, None, None, None, None,
+                                         'BW', 4, None, None, None, None, None]
         model.validate()
         model._verify_bdf()
         model.cross_reference()
         model._verify_bdf()
-        save_load_deck(model, xref='standard', punch=True)
+        model2 = save_load_deck(model, xref='standard', punch=True)
+        assert model2.pbusht[pid+3].bw_tables == [4, None, None, None, None, None]
+        assert model2.pbusht[pid+3].kn_tables == [3, 0, 3, None, None, None]
 
     def test_pbusht_optistruct(self):
         """tests CBUSH, PBUSH, PBUSHT"""

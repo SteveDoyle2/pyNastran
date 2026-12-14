@@ -52,12 +52,52 @@ class SafeXrefMesh(XrefMesh):
         """
         Performs cross referencing in a way that skips data gracefully.
 
+        Bad references are logged as warnings and left unlinked (``*_ref`` is
+        None); nothing is raised for them.
+
         .. warning:: not fully implemented
         """
         if not xref:
             return
         self.log.debug(f'Safe Cross Referencing{word}...')
 
+        xref_obj: CrossReference = self.xref_obj
+        # bad references are logged (log_xref_errors), never raised
+        xref_obj._is_safe_xref = True
+        try:
+            self._safe_cross_reference_sections(
+                xref_nodes, xref_elements, xref_nodes_with_elements, xref_properties,
+                xref_masses, xref_materials, xref_loads, xref_constraints, xref_aero,
+                xref_sets, xref_optimization, create_superelement_geometry)
+        finally:
+            xref_obj._is_safe_xref = False
+            xref_obj.log_xref_errors()
+
+        for superelement_tuple, superelement in sorted(self.superelement_models.items()):
+            if isinstance(superelement_tuple, int):
+                word = f' (Superelement {superelement_tuple:d})'
+            else:
+                wordi, value, label = superelement_tuple
+                if label:
+                    word = f'BEGIN {wordi}={value:d} LABEL={label}\n'
+                else:
+                    word = f'BEGIN {wordi}={value:d}\n'
+
+            superelement.safe_cross_reference(
+                xref=xref, xref_nodes=xref_nodes, xref_elements=xref_elements,
+                xref_nodes_with_elements=xref_nodes_with_elements,
+                xref_properties=xref_properties, xref_masses=xref_masses,
+                xref_materials=xref_materials, xref_loads=xref_loads,
+                xref_constraints=xref_constraints, xref_aero=xref_aero,
+                xref_sets=xref_sets, xref_optimization=xref_optimization,
+                word=word)
+
+    def _safe_cross_reference_sections(
+            self, xref_nodes: bool, xref_elements: bool, xref_nodes_with_elements: bool,
+            xref_properties: bool, xref_masses: bool, xref_materials: bool,
+            xref_loads: bool, xref_constraints: bool, xref_aero: bool, xref_sets: bool,
+            xref_optimization: bool, create_superelement_geometry: bool) -> None:
+        """safe cross references each requested group of cards (see safe_cross_reference)"""
         xref_obj: CrossReference = self.xref_obj
         if xref_nodes:
             xref_obj.safe_cross_reference_nodes()
@@ -86,26 +126,6 @@ class SafeXrefMesh(XrefMesh):
 
         xref_obj.safe_cross_reference_contact()
         xref_obj.safe_cross_reference_superelements(create_superelement_geometry)
-
-        self.pop_xref_errors()
-        for superelement_tuple, superelement in sorted(self.superelement_models.items()):
-            if isinstance(superelement_tuple, int):
-                word = f' (Superelement {superelement_tuple:d})'
-            else:
-                wordi, value, label = superelement_tuple
-                if label:
-                    word = f'BEGIN {wordi}={value:d} LABEL={label}\n'
-                else:
-                    word = f'BEGIN {wordi}={value:d}\n'
-
-            superelement.safe_cross_reference(
-                xref=xref, xref_nodes=xref_nodes, xref_elements=xref_elements,
-                xref_nodes_with_elements=xref_nodes_with_elements,
-                xref_properties=xref_properties, xref_masses=xref_masses,
-                xref_materials=xref_materials, xref_loads=xref_loads,
-                xref_constraints=xref_constraints, xref_aero=xref_aero,
-                xref_sets=xref_sets, xref_optimization=xref_optimization,
-                word=word)
 
     def safe_empty_nodes(self, nids: list[int],
                          msg: str='') -> tuple[list[GRID], list[int]]:

@@ -1,6 +1,7 @@
 from typing import BinaryIO, TextIO, Any
 import numpy as np
 from pyNastran.utils.numpy_utils import float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import BaseElement, set_as_sort1
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
@@ -96,11 +97,8 @@ class OES_Object(BaseElement):
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO, new_result,
                        itable: int, itime: int): #, itable=-3, itime=0):
-        import inspect
         from struct import pack
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(op2_ascii, self, 'write_table_3')
 
         #if itable == -3:
         #print('*writing itable=%s' % itable)

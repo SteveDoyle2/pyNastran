@@ -70,7 +70,8 @@ DRESP_FLAG_TO_RESP_NX = {
     61 : 'TVELO',
     62 : 'TACCL',
 
-    # nx
+    # nx/msc
+    83 : 'STABDER',
     84 : 'FLUTTER',
 }
 
@@ -658,6 +659,7 @@ class EDOM(GeomCommon):
         card_name = 'DOPTPRM'
         card_obj = DOPTPRM
         methods = {
+            176 : self.read_doptprm_nx_44,    # msc/nx 44-word
             184 : self.read_doptprm_nx_46,    # nx_old
             196 : self.read_doptprm_nx_49,    # nx_new
             #296 : self.read_doptprm_msc_74,  # msc
@@ -964,6 +966,101 @@ class EDOM(GeomCommon):
                 'P2RSET' : p2rset,
                 'EDVOUT' : edvout, # float
                 'MXCRTRSP' : mxcrtrsp,
+            }
+            doptprm = DOPTPRM(params)
+            for key, default_value in doptprm.defaults.items():
+                if default_value is None:
+                    continue
+                if key not in params:
+                    continue
+                value_actual = params[key]
+                assert isinstance(default_value, type(value_actual)), f'key={key!r} value={default_value!r} value_actual={value_actual!r}'
+                if isinstance(value_actual, int) and value_actual == default_value:
+                    del doptprm.params[key]
+                elif isinstance(default_value, float) and np.allclose(value_actual, default_value):
+                    del doptprm.params[key]
+            str(doptprm)
+            n += ntotal
+            doptprms.append(doptprm)
+        return n, doptprms
+
+    def read_doptprm_nx_44(self, unused_card, data: bytes,
+                           n: int) -> tuple[int, list[DOPTPRM]]:
+        """
+        Record – DOPTPRM(4306,43,364)
+        Design optimization parameters (44-word variant without EDVOUT/MXCRTRSP).
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 44 * size  # 44 * 4 = 176
+        struct1 = Struct(mapfmt(op2._endian + b'4i 12f 2i 8f 11i f i f 4i', size))
+        ndatai = len(data) - n
+        ncards = ndatai // ntotal
+        assert ndatai % ntotal == 0
+
+        doptprms = []
+        for unused_icard in range(ncards):
+            edata = data[n:n+ntotal]
+            out = struct1.unpack(edata)
+            (aprcod, iprint, desmax, method,  # ints
+             delp, dpmin, ptol, conv1, conv2, gmax, delx, dxmin, delb, gscal, convdv, convpr,  # floats
+             p1, p2,  # ints
+             ct, ctmin, dabobj, delobj, dobj1, dobj2, dx1, dx2,  # floats
+             iscal, itmax, itrmop, iwrite, igmax, jtmax, itrmst, jprint, iprnt1, iprnt2, jwrite,  # ints
+             stpscl,  # float
+             fsdmax,  # int
+             fsdalp,  # float
+             discod, disbeg, plviol, p2rset) = out  # ints
+            params = {
+                # ints
+                'APRCOD' : aprcod,
+                'IPRINT' : iprint,
+                'DESMAX' : desmax,
+                'METHOD' : method,
+                # floats
+                'DELP' : delp,
+                'DPMIN' : dpmin,
+                'PTOL' : ptol,
+                'CONV1' : conv1,
+                'CONV2' : conv2,
+                'GMAX' : gmax,
+                'DELX' : delx,
+                'DXMIN' : dxmin,
+                'DELB' : delb,
+                'GSCAL' : gscal,
+                'CONVDV' : convdv,
+                'CONVPR' : convpr,
+                # ints
+                'P1' : p1,
+                'P2' : p2,
+                # floats
+                'CT' : ct,
+                'CTMIN' : ctmin,
+                'DABOBJ' : dabobj,
+                'DELOBJ' : delobj,
+                'DOBJ1' : dobj1,
+                'DOBJ2' : dobj2,
+                'DX1' : dx1,
+                'DX2' : dx2,
+                # ints
+                'ISCAL' : iscal,
+                'ITMAX' : itmax,
+                'ITRMOP' : itrmop,
+                'IWRITE' : iwrite,
+                'IGMAX' : igmax,
+                'JTMAX' : jtmax,
+                'ITRMST' : itrmst,
+                'JPRINT' : jprint,
+                'IPRNT1' : iprnt1,
+                'IPRNT2' : iprnt2,
+                'JWRITE' : jwrite,
+                'STPSCL' : stpscl,  # float
+                'FSDMAX' : fsdmax,
+                'FSDALP' : fsdalp,  # float
+                'DISCOD' : discod,
+                'DISBEG' : disbeg,
+                'PLVIOL' : plviol,
+                'P2RSET' : p2rset,
             }
             doptprm = DOPTPRM(params)
             for key, default_value in doptprm.defaults.items():
@@ -2130,7 +2227,17 @@ class EDOM(GeomCommon):
                 #print('ints =', ints[i0+6:i1].tolist())
                 #print('floats =', floats[i0+6:i1].tolist())
                 n, idresp, i0, i1, atti = _get_atti(idresp, i0, i1, n)
-            elif response_type == 'FLUTTER' and is_nx: #  flag == 84
+            elif response_type == 'STABDER':  # flag == 83
+                # RTYPE=83 Static aeroelastic stability derivative
+                # 5 UNDEF(2)   None
+                # 7 REGION     I Region identifier for constraint screening
+                # 8 ATTA       I Response attribute (TRIM/AESTAT/AESURF code)
+                # 9 ATTB       I Response attribute
+                # 10 ATTi      I Response component IDs
+                property_type = None
+                region, atta, attb = ints[i0+6:i0+9]
+                atti = ints[i0+9:i1].tolist()
+            elif response_type == 'FLUTTER':  # flag == 84
                 # RTYPE=84 Aeroelastic flutter damping
                 # 5 METHOD CHAR4 Analysis type: PK or PKNL
                 # 6 UNDEF        None

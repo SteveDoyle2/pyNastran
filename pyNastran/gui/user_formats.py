@@ -27,6 +27,8 @@ defines:
  - read_user_formats(filename=None, log=None)
  - write_user_formats(user_formats, filename=None)
  - load_user_format_classes(user_formats, log)
+ - is_file_path(path)
+ - load_module_class(module_name, class_name, log)
  - load_plugin_class(module_name, plugin_file, class_name, log)
 
 """
@@ -221,7 +223,7 @@ def write_user_formats(user_formats: UserFormats,
         json_file.write('\n')
 
 
-def _is_file_path(path: str) -> bool:
+def is_file_path(path: str) -> bool:
     """a *.py file (vs. a dotted module name)"""
     return path.lower().endswith('.py') or '/' in path or '\\' in path
 
@@ -253,14 +255,14 @@ def load_user_format_classes(user_formats: UserFormats,
     for name, value in user_formats.items():
         path = value['path']
         class_name = value['class']
-        if _is_file_path(path):
+        if is_file_path(path):
             if not os.path.exists(path):
                 log.error(f'user format {name!r}: {path} does not exist')
                 continue
             module_name = f'pynastrangui_user_format_{name}'
             cls = load_plugin_class(module_name, path, class_name, log)
         else:
-            cls = _load_module_class(path, class_name, log)
+            cls = load_module_class(path, class_name, log)
         if cls is None:
             continue
         geom_results_funcs = f'get_{name}_wildcard_geometry_results_functions'
@@ -272,7 +274,7 @@ def load_user_format_classes(user_formats: UserFormats,
     return class_map
 
 
-def _load_module_class(module_name: str, class_name: str,
+def load_module_class(module_name: str, class_name: str,
                        log: SimpleLogger) -> Optional[type]:
     """imports class_name from a dotted module (e.g., pyNastran.converters.cart3d.cart3d_io)"""
     try:
@@ -295,6 +297,13 @@ def load_plugin_class(module_name: str, plugin_file: str, class_name: str,
     """Dynamically loads a Python file and returns a specific class from it.
 
     Compatible with Python 3.5-3.15+ (avoids deprecated load_module).
+
+    Notes
+    -----
+    The source is compiled directly instead of ``spec.loader.exec_module``.
+    The loader validates ``__pycache__`` by mtime (whole seconds) and file
+    size, so a same-size edit within the same second (e.g., Reload Tools
+    after a quick edit) would silently re-run the stale bytecode.
     """
     # 1. Generate the module metadata (spec)
     spec = importlib.util.spec_from_file_location(module_name, plugin_file)
@@ -310,7 +319,11 @@ def load_plugin_class(module_name: str, plugin_file: str, class_name: str,
 
     try:
         # 4. Execute the file contents to populate the module
-        spec.loader.exec_module(module)
+        #    (bypasses __pycache__; see Notes)
+        with open(plugin_file, 'rb') as py_file:
+            source = py_file.read()
+        code = compile(source, plugin_file, 'exec')
+        exec(code, module.__dict__)
     except Exception as error:
         # Clean up sys.modules if the plugin has a syntax/runtime error on load
         sys.modules.pop(module_name, None)

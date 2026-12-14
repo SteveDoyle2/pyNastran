@@ -3,6 +3,9 @@ import unittest
 
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF
+from pyNastran.bdf.errors import CrossReferenceError
+from pyNastran.bdf.cards.contact.nx_contact import BCPROP
+from pyNastran.bdf.mesh_utils.remove_unused import remove_unused
 from pyNastran.bdf.cards.test.utils import save_load_deck
 from pyNastran import IS_CI
 
@@ -67,6 +70,74 @@ class TestContact(unittest.TestCase):
         lines2 = out.split('\n')
         for line, line2 in zip(lines, lines2):
             self.assertEqual(line, line2)
+
+    def test_bcprop(self):
+        """
+        checks BCPROP (shell contact region by property id)
+
+        Tests
+        -----
+        - QRG-style card read, THRU expansion, add_bcprop
+        - write_card size 8/16 (exact text)
+        - validate failure (no pids)
+        - xref (Pids from pids_ref), missing pid raises KeyError, uncross
+        - BCTSET referencing BCPROP regions xrefs without errors
+        - remove_unused keeps the PSHELLs referenced only by BCPROP
+        - save_load_deck round trip
+        No numerical tolerances (exact integer ids / text).
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_grid(5, [0., 0., 1.])
+        model.add_grid(6, [1., 0., 1.])
+        model.add_grid(7, [1., 1., 1.])
+        model.add_grid(8, [0., 1., 1.])
+        model.add_mat1(1, 1.0e7, None, 0.3)
+        model.add_pshell(2, mid1=1, t=0.1, mid2=1)
+        model.add_pshell(3, mid1=1, t=0.1, mid2=1)
+        model.add_cquad4(1, 2, [1, 2, 3, 4])
+        model.add_cquad4(2, 3, [5, 6, 7, 8])
+        model.add_pshell(4, mid1=1, t=0.1, mid2=1)  # only used by BCPROP=12
+        model.add_bcprop(12, [4])
+
+        model.add_card(['BCPROP', 10, 2, 'THRU', 3], 'BCPROP')
+        self.assertEqual(model.bcprop[10].pids, [2, 3])
+        bcprop = model.add_bcprop(11, [3], comment='upper')
+        self.assertEqual(bcprop.write_card(size=8),
+                         '$upper\nBCPROP        11       3\n')
+        self.assertEqual(bcprop.write_card(size=16),
+                         '$upper\nBCPROP*               11               3\n*\n')
+
+        with self.assertRaises(AssertionError):
+            BCPROP(99, []).validate()
+        model.validate()
+
+        model.add_bcrpara(10, surf='TOP')
+        model.add_bcrpara(11, surf='BOT')
+        model.add_bctset(100, [11], [10], [0.0], [0.0], [1.0])
+
+        model.cross_reference()
+        self.assertEqual(model.bcprop[11].Pids, [3])
+        self.assertIsNotNone(model.bcprop[11].pids_ref)
+        model.uncross_reference()
+        self.assertIsNone(model.bcprop[11].pids_ref)
+
+        bad_model = BDF(log=log)
+        bad_model.add_bcprop(1, [42])
+        with self.assertRaises(CrossReferenceError) as context:
+            bad_model.cross_reference()
+        self.assertIn('pid=42 not found', str(context.exception))
+
+        model2 = copy.deepcopy(model)
+        remove_unused(model2)
+        self.assertIn(4, model2.properties)
+
+        save_load_deck(model, run_mirror=False, run_convert=False,
+                       run_mass_properties=False, run_loads=False)
 
     def test_contact_2(self):
         eids = [1, 2, 3]

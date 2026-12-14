@@ -227,7 +227,7 @@ class F06Writer(OP2_F06_Common):
             # 'bolt_results',
             'modal_contribution', 'solution_set',
             'strength_ratio', 'failure_indices',
-            'strain_energy', 'kinetic_energy',
+            'strain_energy', 'kinetic_energy', 'unit_kinetic_energy',
             'RADEFFM', 'ROQGM1', 'ROUGV1',
             'RAECONS', 'RASCONS', 'RAFCONS', 'RADCONS',
             'RARCONS', 'RANCONS', 'RAPCONS', 'RAGCONS',
@@ -748,7 +748,8 @@ class F06Writer(OP2_F06_Common):
                         element_name = ''
                         if hasattr(result, 'element_name'):
                             element_name = ' - ' + result.element_name
-                            is_ignored = 'StrainEnergy' not in class_name and 'GridPointForces' not in class_name
+                            is_ignored = ('StrainEnergy' not in class_name and 'KineticEnergy' not in class_name
+                                          and 'GridPointForces' not in class_name)
                             has_nnodes = not hasattr(result, 'nnodes_per_element')
                             if has_nnodes and is_ignored and getpass.getuser() == 'sdoyle':
                                 log.error(f'{class_name} is missing nnodes_per_element')

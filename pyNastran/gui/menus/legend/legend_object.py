@@ -126,6 +126,11 @@ class LegendObject(BaseGui):
             'ncolors': ncolors,
             'colormap': colormap,
 
+            'use_above_range_color': self.settings.use_above_range_color,
+            'above_range_color': self.settings.above_range_color,
+            'use_below_range_color': self.settings.use_below_range_color,
+            'below_range_color': self.settings.below_range_color,
+
             'is_low_to_high': True,
             'is_discrete': True,
             'is_horizontal': gui.scalar_bar.is_horizontal,
@@ -412,6 +417,15 @@ class LegendObject(BaseGui):
             nlabels=nlabels, labelsize=labelsize,
             ncolors=ncolors, colormap=colormap,
             is_shown=is_shown)
+        if 'use_above_range_color' in data:
+            # the out-of-range colors are global (Settings), not per result
+            settings = self.settings
+            out_of_range = (data['use_above_range_color'], tuple(data['above_range_color']),
+                            data['use_below_range_color'], tuple(data['below_range_color']))
+            out_of_range0 = (settings.use_above_range_color, settings.above_range_color,
+                             settings.use_below_range_color, settings.below_range_color)
+            if out_of_range != out_of_range0:
+                settings.set_out_of_range_colors(*out_of_range)
 
     def on_update_legend(self,
                          title: str='Title',

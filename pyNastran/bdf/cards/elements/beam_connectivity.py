@@ -6,38 +6,26 @@ instead of just 1D elements.
 These functions intentionally do not handle offsets.
 Node 1/2 should be the offset/actual coordinates.
 
-The following shapes are fully supported:
- - ROD
- - TUBE
- - BAR
- - BOX
- - L
- - H
- - I1  (I1 is handled correctly because it's doubly symmetric)
- - T
- - T1
- - T2
- - Z
- - HEXA
+The *_setup functions draw each section about an arbitrary origin; the
+*_faces functions (and ``move_section_origins``) then put the element axis
+where Nastran does:
+ - origin='centroid'     : CBAR/PBARL (the axis is the centroid)
+ - origin='shear_center' : CBEAM/PBEAML (the axis is the shear center,
+                           ``section_shear_center``)
 
-The following shapes don't do the shear center correctly:
- - CHAN
- - CHAN1
- - I
- - HAT
+The following shapes are supported:
+ - ROD, TUBE, BAR, BOX
+ - I, I1, H, L, T, T1, T2, Z, HEXA
+ - CHAN, CHAN1, HAT
 
 The following shapes aren't supported:
- - CROSS
- - TUBE2
- - CHAN2 (will be a shear center issue)
- - BOX1  (will be a shear center issue)
- - HAT1  (will be a shear center issue)
- - DBOX  (will be a shear center issue)
+ - CROSS, TUBE2, CHAN2, BOX1, HAT1, DBOX
 
 """
 import numpy as np
 from pyNastran.nptyping_interface import NDArray3float, NDArray33float, NDArrayN3float
 from pyNastran.bdf.cards.aero.utils import elements_from_quad, tri_cap
+from pyNastran.bdf.cards.properties.bars import section_shear_center
 
 Faces = list[list[int]]
 Dim1 = np.ndarray | tuple[float]
@@ -45,6 +33,67 @@ Dim2 = np.ndarray | tuple[float, float]
 Dim3 = np.ndarray | tuple[float, float, float]
 Dim4 = np.ndarray | tuple[float, float, float, float]
 Dim6 = np.ndarray | tuple[float, float, float, float, float, float]
+
+# sections whose *_setup outline is already centered on the centroid (and
+# whose points are not a single perimeter, so the shoelace formula can't be used)
+_CENTERED_SETUPS = {'ROD', 'TUBE', 'BAR', 'BOX'}
+
+
+def _polygon_centroid(yz: np.ndarray) -> np.ndarray:
+    """(y, z) area centroid of a simple polygon (shoelace formula)"""
+    y = yz[:, 0]
+    z = yz[:, 1]
+    y2 = np.roll(y, -1)
+    z2 = np.roll(z, -1)
+    cross = y * z2 - y2 * z
+    area = cross.sum() / 2.
+    return np.array([((y + y2) * cross).sum(), ((z + z2) * cross).sum()]) / (6. * area)
+
+
+def move_section_origins(beam_type: str,
+                         points1: NDArrayN3float, points2: NDArrayN3float,
+                         dim1: np.ndarray, dim2: np.ndarray,
+                         origin: str='centroid') -> tuple[NDArrayN3float, NDArrayN3float]:
+    """
+    Moves the end A/B section outlines (x, y, z) from a *_setup function so the
+    element axis is at the centroid or the shear center.
+
+    Parameters
+    ----------
+    beam_type : str
+        the PBARL/PBEAML TYPE
+    points1, points2 : (npoint, 3) float ndarray
+        the end A/B outlines from the *_setup function
+    dim1, dim2 : list[float]
+        the end A/B DIMi values
+    origin : str; default='centroid'
+        'centroid' : CBAR/PBARL (the CBAR axis is the centroid)
+        'shear_center' : CBEAM/PBEAML (the CBEAM axis is the shear center)
+
+    Returns
+    -------
+    points1, points2 : (npoint, 3) float ndarray
+        the moved outlines (copies)
+
+    Notes
+    -----
+    Each end is moved by its own centroid/shear center, so a tapered PBEAML
+    with an offset shear center (e.g., a CHAN) is drawn skewed, like NX's
+    N1(A)/N1(B).  The outline must be a single perimeter in order
+    (shoelace centroid) unless beam_type is in _CENTERED_SETUPS.
+    """
+    if origin not in ('centroid', 'shear_center'):
+        raise ValueError(f'origin={origin!r} is not in [centroid, shear_center]')
+    points_out = []
+    for points, dim in ((points1, dim1), (points2, dim2)):
+        points = np.array(points, dtype='float64')
+        if beam_type not in _CENTERED_SETUPS:
+            points[:, 1:] -= _polygon_centroid(points[:, 1:])
+        if origin == 'shear_center':
+            points[:, 1:] -= section_shear_center(beam_type, dim)
+        points_out.append(points)
+    return points_out[0], points_out[1]
+
 
 def _transform_points(n1: NDArray3float,
                       n2: NDArray3float,
@@ -96,9 +145,11 @@ def rod_faces(n1: NDArray3float,
               xform: NDArray33float,
               dim1: Dim1,
               dim2: Dim1,
-              ) -> tuple[Faces, np.ndarray, int]: # validated
+              origin: str='centroid') -> tuple[Faces, np.ndarray, int]: # validated
     """defines points in a circle with triangle based end caps"""
     faces, points1, points2 = rod_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'ROD', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array, points_array.shape[0]
 
@@ -170,9 +221,12 @@ def tube_faces(n1: NDArray3float,
                n2: NDArray3float,
                xform: NDArray33float,
                dim1: Dim2,
-               dim2: Dim2) -> tuple[np.ndarray, np.ndarray, int]:  # validated
+               dim2: Dim2,
+               origin: str='centroid') -> tuple[np.ndarray, np.ndarray, int]:  # validated
     """defines a rod with a hole"""
     faces, points1, points2 = tube_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'TUBE', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array, points_array.shape[0]
 
@@ -212,9 +266,12 @@ def bar_setup(dim1: Dim2, dim2: Dim2,
     return faces, points[0], points[1]
 
 def bar_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
-              dim1: Dim2, dim2: Dim2) -> np.ndarray:  # validated
+              dim1: Dim2, dim2: Dim2,
+              origin: str='centroid') -> np.ndarray:  # validated
     """builds the BAR faces"""
     unused_faces, points1, points2 = bar_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'BAR', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return points_array
 
@@ -280,9 +337,12 @@ def box_setup(dim1: Dim4, dim2: Dim4,
 
 def box_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
               dim1: Dim4,
-              dim2: Dim4) -> tuple[Faces, np.ndarray]:  # validated
+              dim2: Dim4,
+              origin: str='centroid') -> tuple[Faces, np.ndarray]:  # validated
     """builds the BOX faces"""
     faces, points1, points2 = box_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'BOX', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -329,7 +389,7 @@ def i_setup(dim1: Dim6, dim2: Dim6):   # validated
     for dim in (dim1, dim2):
         hall, bflange_btm, bflange_top, tweb, tflange_btm, tflange_top = dim
         hweb = hall - tflange_top - tflange_btm
-        ysc = -hall / 2.  # TODO: fix the shear center formula
+        ysc = -hall / 2.  # move_section_origins places the axis
 
         y0 = ysc
         y1 = y0 + tflange_btm
@@ -354,9 +414,12 @@ def i_setup(dim1: Dim6, dim2: Dim6):   # validated
     return faces, points[0], points[1]
 
 def i_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
-            dim1: Dim6, dim2: Dim6):  # validated
+            dim1: Dim6, dim2: Dim6,
+            origin: str='centroid'):  # validated
     """builds the I faces"""
     faces, points1, points2 = i_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'I', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -413,7 +476,7 @@ def i1_setup(dim1: Dim4,
         tflange_btm = tflange_top
 
         hweb = hall - tflange_top - tflange_btm
-        ysc = -hall / 2.  # TODO: fix the shear center formula
+        ysc = -hall / 2.  # move_section_origins places the axis
 
         y0 = ysc
         y1 = y0 + tflange_btm
@@ -441,7 +504,8 @@ def i1_faces(n1: NDArray3float,
              n2: NDArray3float,
              xform: NDArray33float,
              dim1: Dim4,
-             dim2: Dim4):
+             dim2: Dim4,
+             origin: str='centroid'):
     """builds the I1 faces"""
     """
          ^y
@@ -457,6 +521,8 @@ def i1_faces(n1: NDArray3float,
     5-----+----6-----> z
     """
     faces, points1, points2 = i1_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'I1', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -530,9 +596,12 @@ def h_setup(dim1: Dim4,
 
 def h_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
                dim1: Dim4,
-               dim2: Dim4):  # validated
+               dim2: Dim4,
+            origin: str='centroid'):  # validated
     """builds the H faces"""
     faces, points1, points2 = h_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'H', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -549,7 +618,7 @@ def chan_setup(dim1: Dim4,
        |  4-----3
        |        |
        1--------2
-    <----> e/zsc
+    <----> zsc (back of the web)
 
        <--------> bflange
     """
@@ -577,23 +646,7 @@ def chan_setup(dim1: Dim4,
     points = []
     for dim in (dim1, dim2):
         bflange, hall, tweb, tflange = dim
-        # distance from shear center to neutral axis
-        #zsc_na = 3 * bflange ** 2 / (6 * bflange + h) # per msc 2018 refman
-
-        zsc = 0. ## TODO: consider the shear center
-        #if 0:  # pragma: no cover
-            # msc 2018 refman; p.670
-            #h = hall - tflange
-            #tw = tweb
-            #tf = tflange
-            #b = bflange - tw / 2.
-            #bf = bflange - tw
-            #hw = hall - 2. * tf
-            #A = 2 * tf * bf + (h + tf) * tw
-            #zc = bf * tf * (bf + tw) / A
-            #zsc = b**2 * tf / (2*b*tw + 1/3. * h * tf)
-            #E = zs - tw / 2.
-            #zna = zc + zsc
+        zsc = 0.  # back of the web; move_section_origins places the axis
 
         pointsi = np.array([
             [0., hall/2,  zsc], # 0
@@ -612,9 +665,12 @@ def chan_setup(dim1: Dim4,
 
 def chan_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
                dim1: Dim4,
-               dim2: Dim4):  # validated
+               dim2: Dim4,
+               origin: str='centroid'):  # validated
     """builds the CHAN faces"""
     faces, points1, points2 = chan_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'CHAN', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -660,7 +716,7 @@ def chan1_setup(dim1: Dim4,
         [7, 15, 8, 0],
     ]
 
-    zsc = 0.  # TODO: consider the shear center
+    zsc = 0.  # back of the web; move_section_origins places the axis
     points = []
     for dim in (dim1, dim2):
         bflange_out, tweb, hin, hall = dim
@@ -683,9 +739,12 @@ def chan1_setup(dim1: Dim4,
 
 def chan1_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
                 dim1: Dim4,
-                dim2: Dim4):
+                dim2: Dim4,
+                origin: str='centroid'):
     """builds the CHAN1 faces"""
     faces, points1, points2 = chan1_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'CHAN1', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -750,9 +809,12 @@ def z_setup(dim1: Dim4,
 
 def z_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
             dim1: Dim4,
-            dim2: Dim4):
+            dim2: Dim4,
+            origin: str='centroid'):
     """builds the Z faces"""
     faces, points1, points2 = z_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'Z', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -806,9 +868,12 @@ def hexa_setup(dim1: Dim3,
 
 def hexa_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
                dim1: Dim3,
-               dim2: Dim3) -> tuple[Faces, np.ndarray]:
+               dim2: Dim3,
+               origin: str='centroid') -> tuple[Faces, np.ndarray]:
     """builds the HEXA faces"""
     faces, points1, points2 = hexa_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'HEXA', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -862,8 +927,11 @@ def l_setup(dim1: Dim4,
 
 def l_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
             dim1: Dim4,
-            dim2: Dim4):
+            dim2: Dim4,
+            origin: str='centroid'):
     faces, points1, points2 = l_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'L', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -932,9 +1000,12 @@ def t_setup(dim1: Dim4,
 
 def t_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
             dim1: Dim4,
-            dim2: Dim4):
+            dim2: Dim4,
+            origin: str='centroid'):
     """builds the T faces"""
     faces, points1, points2 = t_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'T', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -998,9 +1069,12 @@ def t1_setup(dim1: Dim4,
 
 def t1_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
              dim1: Dim4,
-             dim2: Dim4):  # validated
+             dim2: Dim4,
+             origin: str='centroid'):  # validated
     """builds the T1 faces"""
     faces, points1, points2 = t1_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'T1', points1, points2, dim1, dim2, origin=origin)
     points_list = []
     for nid, points in [(n1, points1), (n2, points2)]:
         pointsi = points @ xform + nid
@@ -1065,9 +1139,12 @@ def t2_setup(dim1: Dim4,
 
 def t2_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
              dim1: Dim4,
-             dim2: Dim4):  # validated
+             dim2: Dim4,
+             origin: str='centroid'):  # validated
     """builds the T2 faces"""
     faces, points1, points2 = t2_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'T2', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
 
@@ -1149,8 +1226,11 @@ def hat_setup(dim1: Dim4,
 
 def hat_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
               dim1: Dim4,
-              dim2: Dim4):
+              dim2: Dim4,
+              origin: str='centroid'):
     """builds the HAT faces"""
     faces, points1, points2 = hat_setup(dim1, dim2)
+    points1, points2 = move_section_origins(
+        'HAT', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array

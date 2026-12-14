@@ -55,7 +55,13 @@ BACKGROUND_COLOR = GREY_FLOAT
 BACKGROUND_COLOR2 = GREY_FLOAT
 
 HIGHLIGHT_COLOR = ORANGE_FLOAT
+# legend colors for values outside min/max (off by default)
+ABOVE_RANGE_COLOR = HOT_PINK_FLOAT
+BELOW_RANGE_COLOR = (0.3, 0.3, 0.3)  # dark grey; NaN is white
 HIGHLIGHT_OPACITY = 0.9
+# fringe color of cells/nodes without a value (NaN); opacity 0 hides them
+NAN_COLOR = (1., 1., 1.)  # white
+NAN_OPACITY = 1.0
 HIGHLIGHT_POINT_SIZE = 12.0
 HIGHLIGHT_LINE_WIDTH = 5.0
 
@@ -75,6 +81,9 @@ OPACITY_MIN = 0.1
 OPACITY_MAX = 1.0
 
 FONT_SIZE = 8
+# the docked windows shown at startup (Window menu)
+LOG_DOCK_VISIBLE = True
+PYTHON_DOCK_VISIBLE = False
 FONT_SIZE_MIN = 7
 FONT_SIZE_MAX = 20
 
@@ -193,6 +202,9 @@ class OtherSettings:
         self.cref = 1.0
         self.bref = 1.0
         self.xyz_ref = np.array([0., 0., 0.])
+        # SPL (dB) reference pressure in Pa (20 uPa = air); used when the
+        # deck doesn't set PREFDB (FLSTCNT/PARAM)
+        self.acoustic_reference_pressure = 2.0e-5
         #('in', 'lbf', 's', 'psi')
         self.units_model_in = ('unitless', '', '', '')
         self.units_length = 'in'
@@ -215,6 +227,7 @@ class OtherSettings:
         self.cref = out_data['cref']
         self.bref = out_data['bref']
         self.xyz_ref = out_data['xyz_ref']
+        self.acoustic_reference_pressure = out_data['acoustic_reference_pressure']
         #self.units_model_in = out_data['units_model_in']
         #self.units_length = out_data['units_length']
         #self.units_area = out_data['units_area']
@@ -270,7 +283,7 @@ class OtherSettings:
                 default=default, save=False, auto_type=str)
             setattr(self, key, tuple(value))
 
-        for key in ['sref', 'bref', 'cref']:
+        for key in ['sref', 'bref', 'cref', 'acoustic_reference_pressure']:
             default = getattr(self, key)
             value = get_setting(settings, setting_keys, [key], default,
                                 auto_type=float)
@@ -593,6 +606,10 @@ class Settings:
         self.use_new_sidebar = USE_NEW_SIDEBAR
         self.use_new_terms = USE_NEW_TERMS
 
+        # docked windows (Application Log / Python Console)
+        self.log_dock_visible = LOG_DOCK_VISIBLE
+        self.python_dock_visible = PYTHON_DOCK_VISIBLE
+
         # probe color
         # this includes:
         #   - min/max actors
@@ -606,6 +623,8 @@ class Settings:
 
         self.highlight_color = HIGHLIGHT_COLOR            # rgb floats
         self.highlight_opacity = HIGHLIGHT_OPACITY        # float
+        self.nan_color = NAN_COLOR                        # rgb floats
+        self.nan_opacity = NAN_OPACITY                    # float in [0, 1]
         self.highlight_point_size = HIGHLIGHT_POINT_SIZE  # int
         self.highlight_line_width = HIGHLIGHT_LINE_WIDTH  # float
 
@@ -641,6 +660,12 @@ class Settings:
         # string
         self.colormap = 'jet'  # 'viridis'
 
+        # colors for values outside the legend min/max
+        self.use_above_range_color = False
+        self.above_range_color = ABOVE_RANGE_COLOR  # rgb floats
+        self.use_below_range_color = False
+        self.below_range_color = BELOW_RANGE_COLOR  # rgb floats
+
         # format name -> is_enabled; only formats that differ from
         # the default (see formats.is_format_enabled_by_default) are stored,
         # so the DEV formats follow the DEV flag unless the user changes them
@@ -656,6 +681,7 @@ class Settings:
         self.nastran_settings = NastranSettings(self.parent)
 
     def finish_startup(self):
+        self.set_nan_color(self.nan_color, self.nan_opacity, render=False, quiet=True)
         self.set_background_color(self.background_color, render=False, quiet=True)
         self.set_background_color2(self.background_color2, render=False, quiet=True)
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
@@ -682,6 +708,8 @@ class Settings:
 
             'highlight_color': self.highlight_color,
             'highlight_opacity': self.highlight_opacity,
+            'nan_color': self.nan_color,
+            'nan_opacity': self.nan_opacity,
             'highlight_point_size': self.highlight_point_size,
             'highlight_line_width': self.highlight_line_width,
 
@@ -720,6 +748,10 @@ class Settings:
             'coord_text_scale': self.coord_text_scale,
             # str
             'colormap': self.colormap,
+            'use_above_range_color': self.use_above_range_color,
+            'above_range_color': self.above_range_color,
+            'use_below_range_color': self.use_below_range_color,
+            'below_range_color': self.below_range_color,
 
             'font_size': self.font_size,
             'annotation_size': self.annotation_size,  # int
@@ -885,6 +917,14 @@ class Settings:
         self.highlight_opacity = force_ranged(
             self.highlight_opacity, min_value=OPACITY_MIN, max_value=OPACITY_MAX)
 
+        # fringe color of NaN values
+        _set_setting(self, settings, setting_keys, ['nan_color'],
+                     default=NAN_COLOR, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['nan_opacity'],
+                     default=NAN_OPACITY, save=True, auto_type=float)
+        self.nan_color = force_color_ranged(self.nan_color, NAN_COLOR)
+        self.nan_opacity = force_ranged(self.nan_opacity, min_value=0.0, max_value=1.0)
+
         _set_setting(self, settings, setting_keys, ['highlight_point_size'],
                      default=HIGHLIGHT_POINT_SIZE, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['highlight_line_width', 'highlight_line_thickness'],
@@ -931,6 +971,17 @@ class Settings:
         _set_setting(self, settings, setting_keys, ['colormap'], default=DEFAULT_COLORMAP, save=True)
         if self.colormap not in COLORMAPS:
             self.colormap = DEFAULT_COLORMAP
+        # legend colors for values outside min/max
+        _set_setting(self, settings, setting_keys, ['use_above_range_color'],
+                     default=False, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['above_range_color'],
+                     default=ABOVE_RANGE_COLOR, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['use_below_range_color'],
+                     default=False, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['below_range_color'],
+                     default=BELOW_RANGE_COLOR, save=True, auto_type=float)
+        self.above_range_color = force_color_ranged(self.above_range_color, ABOVE_RANGE_COLOR)
+        self.below_range_color = force_color_ranged(self.below_range_color, BELOW_RANGE_COLOR)
         # general gui sizing
         screen_shape = _set_setting(self, settings, setting_keys, ['screen_shape'],
                                     default=screen_shape_default, save=False, auto_type=int)
@@ -987,10 +1038,10 @@ class Settings:
 
         self.python_dock_visible = _set_setting(
             self, settings, setting_keys, ['python_dock_visible'],
-            default=False, save=False, auto_type=bool)
+            default=PYTHON_DOCK_VISIBLE, save=False, auto_type=bool)
         self.log_dock_visible = _set_setting(
             self, settings, setting_keys, ['log_dock_visible'],
-            default=True, save=False, auto_type=bool)
+            default=LOG_DOCK_VISIBLE, save=False, auto_type=bool)
 
         font = QtGui.QFont()
         font.setPointSize(self.font_size)
@@ -1134,7 +1185,7 @@ class Settings:
                 follower_actor.Modified()
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
             self.parent.log_command(f'self.settings.set_annotation_size({size})')
 
     def set_coord_scale(self, coord_scale: float, render: bool=True) -> None:
@@ -1173,14 +1224,14 @@ class Settings:
             #print(f'coord_scale coord_id={unused_coord_id} scale={scale} lw={linewidth}')
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def scale_coord(self, magnify: float, render: bool=True) -> None:
         """internal method for scaling the coordinate system size"""
         for unused_coord_id, axes in self.parent.axes.items():
             axes.SetScale(magnify)
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def update_coord_text_scale(self, coord_text_scale: Optional[float]=None,
                                 render: bool=True) -> None:
@@ -1191,7 +1242,7 @@ class Settings:
         update_axes_text_size(self.parent.axes, coord_text_scale,
                               width=1.0, height=0.25)
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
 
     def set_annotation_color(self, color: ColorFloat,
                              render: bool=True) -> None:
@@ -1234,7 +1285,7 @@ class Settings:
                 prop.SetColor(*color)
 
         if render:
-            self.parent.vtk_interactor.GetRenderWindow().Render()
+            self.parent.vtk_interactor.Render()
         self.parent.log_command('self.settings.set_annotation_color(%s, %s, %s)' % color)
 
     #---------------------------------------------------------------------------
@@ -1287,6 +1338,47 @@ class Settings:
         if not quiet:
             self.parent.log_command('self.settings.set_background_color2(%s, %s, %s)' % color)
 
+    def set_out_of_range_colors(self,
+                                use_above_range_color: bool,
+                                above_range_color: ColorFloat,
+                                use_below_range_color: bool,
+                                below_range_color: ColorFloat,
+                                render: bool=True,
+                                quiet: bool=False) -> None:
+        """
+        Sets the legend colors for values above max/below min.
+
+        Parameters
+        ----------
+        use_above_range_color / use_below_range_color : bool
+            False clamps that side to the end color of the colormap
+        above_range_color / below_range_color : (r, g, b) floats in [0, 1]
+            the color (kept even when the side is off)
+        render : bool; default=True
+            rerender
+        quiet : bool; default=False
+            don't log the command
+        """
+        above_range_color = tuple(float(value) for value in above_range_color)
+        below_range_color = tuple(float(value) for value in below_range_color)
+        for name, color in (('above_range_color', above_range_color),
+                            ('below_range_color', below_range_color)):
+            if len(color) != 3 or min(color) < 0. or max(color) > 1.:
+                raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+        self.use_above_range_color = bool(use_above_range_color)
+        self.above_range_color = above_range_color
+        self.use_below_range_color = bool(use_below_range_color)
+        self.below_range_color = below_range_color
+        self.parent.scalar_bar.set_out_of_range_colors(
+            above_range_color if self.use_above_range_color else None,
+            below_range_color if self.use_below_range_color else None)
+        if render:
+            self.parent.vtk_interactor.Render()
+        if not quiet:
+            self.parent.log_command(
+                f'self.settings.set_out_of_range_colors({self.use_above_range_color}, '
+                f'{above_range_color}, {self.use_below_range_color}, {below_range_color})')
+
     def set_highlight_color(self, color: ColorFloat, render: bool=True) -> None:
         """
         Set the highlight color
@@ -1300,6 +1392,48 @@ class Settings:
         if render:
             self.parent.vtk_interactor.Render()
         self.parent.log_command('self.settings.set_highlight_color(%s, %s, %s)' % color)
+
+    def set_nan_color(self, color: ColorFloat,
+                      opacity: Optional[float]=None,
+                      render: bool=True, quiet: bool=False) -> None:
+        """
+        Sets the fringe color of cells/nodes without a value (NaN)
+
+        Parameters
+        ----------
+        color : ColorFloat
+            RGB values as floats in [0, 1]
+        opacity : float; default=None -> keep the current one
+            0.0 : NaN cells are hidden
+            1.0 : solid
+        """
+        color = tuple(float(value) for value in color)
+        if len(color) != 3 or min(color) < 0. or max(color) > 1.:
+            raise ValueError(f'nan_color={color!r} must be 3 floats in [0, 1]')
+        if opacity is None:
+            opacity = self.nan_opacity
+        opacity = float(opacity)
+        if not 0.0 <= opacity <= 1.0:
+            raise ValueError(f'nan_opacity={opacity!r} must be in [0, 1]')
+        self.nan_color = color
+        self.nan_opacity = opacity
+        parent = self.parent
+        if hasattr(parent, 'scalar_bar'):
+            parent.scalar_bar.set_nan_color(color, opacity)
+            # opacity < 1 needs the sampled vtkLookupTable (see ScalarBar.model_lookup_table)
+            grid_mapper = getattr(parent, 'grid_mapper', None)
+            if grid_mapper is not None:
+                parent.scalar_bar.apply_to_mapper(grid_mapper)
+        for lookup_table in getattr(parent, 'alt_grid_lookup_tables', {}).values():
+            lookup_table.SetNanColor(*color, opacity)
+        if render and hasattr(parent, 'vtk_interactor'):
+            parent.vtk_interactor.Render()
+        if not quiet:
+            parent.log_command(f'self.settings.set_nan_color({color}, {opacity})')
+
+    def set_nan_opacity(self, opacity: float, render: bool=True) -> None:
+        """Sets the opacity of NaN fringe values (0: hidden, 1: solid)"""
+        self.set_nan_color(self.nan_color, opacity, render=render)
 
     def set_highlight_opacity(self, opacity: float) -> None:
         """

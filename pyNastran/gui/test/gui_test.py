@@ -1,12 +1,20 @@
 # coding: utf-8
-"""the interface for bdf_test"""
+"""
+Loads many BDFs in the (fake) GUI to see if they work.
+
+Not a pytest test (pytest collects ``*_test.py`` files, so this must import).
+"""
 import os
 import sys
+import traceback
 
+from cpylog import get_logger
 import pyNastran
-from pyNastran.gui.test.test_gui import run_lots_of_files
-from pyNastran.op2.test.test_op2 import get_failed_files
-from pyNastran.op2.test.op2_test import get_all_files
+from pyNastran.gui.errors import NoGeometry
+from pyNastran.bdf.errors import (CrossReferenceError, CardParseSyntaxError,
+                                  DuplicateIDsError, MissingDeckSections)
+from pyNastran.gui.test.test_gui import FakeGUI
+from pyNastran.op2.test.op2_test import get_failed_files, get_all_files
 from pyNastran.utils.dev import get_files_of_type
 
 
@@ -37,10 +45,8 @@ def remove_marc_files(filenames):
     # return names
 
 
-def run(regenerate=True):
-    """Runs the full BDF test suite"""
-    if crash_cards is None:
-        crash_cards = []
+def run(regenerate: bool=True) -> None:
+    """Runs the full GUI BDF test suite"""
     # F:\work\pyNastran\pyNastran\master2\pyNastran\bdf\test
     files = get_files_of_type('tests', '.bdf')
     files += get_files_of_type('tests', '.dat')
@@ -52,9 +58,7 @@ def run(regenerate=True):
 
     failed_cases_filename = 'failed_cases%s%s.in' % (sys.version_info[:2])
     if regenerate:
-        files2 = get_all_files(folders_file, '.bdf')
-        files2 += get_all_files(folders_file, '.nas')
-        files2 += get_all_files(folders_file, '.dat')
+        files2 = get_all_files(folders_file, ['.bdf', '.nas', '.dat'])
         files2 += files
         files2.sort()
     else:
@@ -83,11 +87,8 @@ def run(regenerate=True):
              and os.path.basename(fname) not in skip_files]
 
     print("nfiles = %s" % len(files))
-    check = True
     debug = False
-    failed_files = run_lots_of_files(files, debug=debug,
-                                     encoding='latin1',
-                                     dev=True)
+    failed_files = run_lots_of_files(files, debug=debug)
     ntotal = len(files)
     nfailed = len(failed_files)
     npassed = ntotal - nfailed
@@ -100,24 +101,49 @@ def run(regenerate=True):
     sys.exit('finished...')
 
 
-def run_lots_of_files(files, debug=False, encoding='latin1', dev=True):
-    """used by gui_test.py to run thousands of files"""
-    nfailed = 0
-    ntotal = 0
-    npassed = 0
-    #time0 = time.time()
+# a model with these errors is a bad deck, not a GUI failure (same as test_gui.main)
+EXPECTED_ERRORS = (NoGeometry, CrossReferenceError, CardParseSyntaxError,
+                   DuplicateIDsError, MissingDeckSections, OverflowError)
+
+
+def run_lots_of_files(files: list[str], debug: bool=False) -> list[str]:
+    """
+    Loads thousands of nastran files in the fake GUI
+
+    Parameters
+    ----------
+    files : list[str]
+        the bdf/dat/nas filenames
+    debug : bool; default=False
+        True: debug logging and print the traceback of every failure
+
+    Returns
+    -------
+    failed_files : list[str]
+        the files that raised an unexpected exception
+
+    Notes
+    -----
+    Bad decks (EXPECTED_ERRORS) count as passing, like ``test_gui``.
+    """
+    log = get_logger(log=None, level='debug' if debug else 'error', encoding='utf-8')
     failed_files = []
-    for filename in files:
+    for ifile, filename in enumerate(files):
+        # a new gui per file, so one model can't affect the next
+        test_gui = FakeGUI('nastran')
+        test_gui.log = log
         try:
-            is_passed = run_()
+            test_gui.load_geometry(os.path.abspath(filename))
+        except EXPECTED_ERRORS:
+            if debug:
+                traceback.print_exc(file=sys.stdout)
         except Exception:
+            # any other error is a gui failure; record it and keep going
+            traceback.print_exc(file=sys.stdout)
+            sys.stderr.write(f'**file={filename}\n')
             failed_files.append(filename)
-        if not is_passed:
-            sys.stderr.write('**file=%s\n' % (filename))
-            #failed_cases.append(op2file)
-            nfailed += 1
-        else:
-            npassed += 1
+            continue
+        sys.stderr.write(f'{ifile} {filename}\n')
     return failed_files
 
 

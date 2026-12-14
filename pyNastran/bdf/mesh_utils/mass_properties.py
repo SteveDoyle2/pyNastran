@@ -19,6 +19,7 @@ import numpy as np
 # from pyNastran.bdf.cards.materials import get_mat_props_S
 from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.utils.mathematics import integrate_positive_unit_line
+from pyNastran.bdf.cards.elements.bars import get_bar_end_points
 
 CHECK_MASS = False  # should additional checks be done
 
@@ -971,8 +972,13 @@ def _mass_properties_lines_vectorized(
         mpl = element.MassPerLength()
         if mpl == 0.0:
             continue
-        n1_list.append(xyz[n1])
-        n2_list.append(xyz[n2])
+        if element.type == "CBAR":
+            # length and mass location between the offset ends (GA + WA, GB + WB)
+            p1, p2 = get_bar_end_points(element)
+        else:
+            p1, p2 = xyz[n1], xyz[n2]
+        n1_list.append(p1)
+        n2_list.append(p2)
         mpl_list.append(mpl)
 
     if n1_list:
@@ -2061,9 +2067,9 @@ def _get_cbar_mass(
     for eid in eids2:
         elem = model.elements[eid]
         pid = elem.pid
-        n1, n2 = elem.node_ids
-        centroid = (xyz[n1] + xyz[n2]) / 2.0
-        length: float = np.linalg.norm(xyz[n2] - xyz[n1])
+        p1, p2 = get_bar_end_points(elem)   # GA + WA, GB + WB
+        centroid = (p1 + p2) / 2.0
+        length: float = np.linalg.norm(p2 - p1)
         mpl = elem.pid_ref.MassPerLength()
         length_eids_pids["PBAR"].append((eid, pid))
         lengths["PBAR"].append(length)
@@ -2109,8 +2115,6 @@ def _get_cbeam_mass(
         n1, n2 = elem.node_ids
         xyz1 = xyz[n1]
         xyz2 = xyz[n2]
-        centroid = (xyz1 + xyz2) / 2.0
-        length = np.linalg.norm(xyz2 - xyz1)
 
         is_failed, out = elem.get_axes(model)
         if is_failed:
@@ -2120,6 +2124,8 @@ def _get_cbeam_mass(
         _v, _ihat, jhat, khat, wa, wb = out
         p1 = xyz1 + wa
         p2 = xyz2 + wb
+        centroid = (p1 + p2) / 2.0   # length and mass location between the offset ends
+        length = np.linalg.norm(p2 - p1)
         if prop.type == "PBEAM":
             rho = prop.Rho()
 
@@ -2258,8 +2264,6 @@ def _get_cbeam_mass_no_nsm(
     """helper method for mass_properties"""
     prop = elem.pid_ref
     xyz1, xyz2 = elem.get_node_positions()
-    centroid = (xyz1 + xyz2) / 2.0
-    length = np.linalg.norm(xyz2 - xyz1)
 
     is_failed, out = elem.get_axes(model)
     if is_failed:
@@ -2269,6 +2273,8 @@ def _get_cbeam_mass_no_nsm(
     _v, _ihat, jhat, khat, wa, wb = out
     p1 = xyz1 + wa
     p2 = xyz2 + wb
+    centroid = (p1 + p2) / 2.0   # length and mass location between the offset ends
+    length = np.linalg.norm(p2 - p1)
     if prop.type == "PBEAM":
         rho = prop.Rho()
         # we don't call the MassPerLength method so we can put the NSM centroid

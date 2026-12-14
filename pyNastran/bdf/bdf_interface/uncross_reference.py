@@ -230,6 +230,8 @@ class UnXrefMesh(SafeXrefMesh):
             darea.uncross_reference()
         for unused_key, dphase in self.dphases.items():
             dphase.uncross_reference()
+        for unused_key, delay in self.delays.items():
+            delay.uncross_reference()
         for unused_key, tic in self.tics.items():
             tic.uncross_reference()
         for unused_key, elist in self.elists.items():
@@ -297,3 +299,5 @@ class UnXrefMesh(SafeXrefMesh):
             blseg.uncross_reference()
         for bconp in model.bconp.values():
             bconp.uncross_reference()
+        for bcprop in model.bcprop.values():
+            bcprop.uncross_reference()

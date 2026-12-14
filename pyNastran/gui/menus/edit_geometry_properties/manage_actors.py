@@ -6,7 +6,7 @@ http://www.saltycrane.com/blog/2007/12/pyqt-43-qtableview-qabstracttablemodel/
 http://stackoverflow.com/questions/12152060/how-does-the-keypressevent-method-work-in-this-program
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from pyNastran.gui.limits import MAX_POINT_SIZE, MAX_LINE_WIDTH
 #from pyNastran.gui.qt_version import qt_version #qt_int
 
@@ -540,12 +540,38 @@ class EditGeometryProperties(PyDialog):
         # a multi-actor selection never writes back wholesale
         self.is_group_mode = is_group or len(names) > 1
 
-        name = names[0]
+        # The group is only a suggestion; the children take precedence.
+        # Seed the widgets (color, size, ...) from the first *shown* child,
+        # so a hidden first child doesn't masquerade as the group's state.
+        name = _first_visible_name(names, self.out_data)
         if self.is_group_mode:
             self.name_edit.setText(f'{len(names)} actors: ' + ', '.join(names[:3]) +
                                    ('...' if len(names) > 3 else ''))
         self.update_active_name(name, set_text=not self.is_group_mode)
         self._show_mixed_state(names)
+        self._seed_show_checkbox(names)
+
+    def _seed_show_checkbox(self, names: list[str]) -> None:
+        """
+        Sets the Show checkbox from the visibility of every selected actor.
+
+        all shown -> checked; none shown -> unchecked; mixed -> partially
+        checked.  Clicking a partially checked box shows every actor.
+        """
+        visible = [bool(getattr(self.out_data[name], 'is_visible', True))
+                   for name in names]
+        self._is_seeding = True
+        if all(visible):
+            self.checkbox_show.setTristate(False)
+            self.checkbox_show.setChecked(True)
+        elif not any(visible):
+            self.checkbox_show.setTristate(False)
+            self.checkbox_show.setChecked(False)
+        else:
+            # setCheckState(PartiallyChecked) turns tristate on; on_show turns
+            # it back off, so the user can't cycle into the mixed state
+            self.checkbox_show.setCheckState(QtCore.Qt.PartiallyChecked)
+        self._is_seeding = False
 
     def _show_mixed_state(self, names: list[str]) -> None:
         """
@@ -880,7 +906,10 @@ class EditGeometryProperties(PyDialog):
 
     def on_show(self):
         """shows the actor(s)"""
-        is_checked = self.checkbox_show.isChecked()
+        # a click on a partially checked (mixed) box lands on Checked
+        is_checked = self.checkbox_show.checkState() != QtCore.Qt.Unchecked
+        self.checkbox_show.setTristate(False)
+        self.checkbox_show.setChecked(is_checked)
         self._set_on_targets('is_visible', is_checked)
         self.on_apply(force=self.force)
 
@@ -1042,6 +1071,14 @@ class EditGeometryProperties(PyDialog):
 def rounded_int(value: int | float) -> int:
     """rounds a value that *should* be an integer"""
     return int(round(value, 0))
+
+
+def _first_visible_name(names: list[str], out_data: dict[str, Any]) -> str:
+    """the first shown actor in ``names``; ``names[0]`` if none are shown"""
+    for name in names:
+        if getattr(out_data[name], 'is_visible', False):
+            return name
+    return names[0]
 
 
 def _set_mixed(label: QLabel, is_mixed: bool) -> None:

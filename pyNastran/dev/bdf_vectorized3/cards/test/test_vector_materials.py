@@ -828,6 +828,32 @@ class TestMaterialsV3(unittest.TestCase):
 
         save_load_deck(bdf_model) # , run_remove_unused=False
 
+    def test_mat10_bulk_rho_c(self):
+        """
+        MAT10 two-of-three rule (NX QRG MAT10 remark 3); tolerance 1e-12 relative.
+         - BULK + C (RHO blank): RHO = BULK / C**2 (was C**2/BULK with a 0.0 RHO default)
+         - RHO + C: BULK = RHO * C**2
+         - all three: BULK and RHO win, C = sqrt(BULK/RHO)
+         - writer writes BULK and RHO only (C blank, avoids NX UWM 6539)
+        """
+        import io
+        deck = (
+            'SOL 103\nCEND\nBEGIN BULK\n'
+            'MAT10,1,142355.3,1.21,340.\n'
+            'MAT10,2,,1.21,343.\n'
+            'MAT10,3,142355.3,,343.\n'
+            'ENDDATA\n')
+        model = BDF(debug=None, log=get_logger(level='warning'))
+        model.read_bdf(io.StringIO(deck), punch=False)
+        mat = model.mat10
+        assert np.allclose(mat.rho, [1.21, 1.21, 142355.3 / 343.**2], rtol=1e-12), mat.rho
+        assert np.allclose(mat.bulk, [142355.3, 1.21 * 343.**2, 142355.3], rtol=1e-12), mat.bulk
+        assert np.allclose(mat.c[0], (142355.3 / 1.21) ** 0.5, rtol=1e-12), mat.c
+        bdf_file = io.StringIO()
+        mat.write_file(bdf_file)
+        for line in bdf_file.getvalue().splitlines():
+            assert line[32:40].strip() == '', line  # C (field 5) blank
+
     def test_mat10c(self):
         log = get_logger(level='warning')
         model = BDF(log=log)

@@ -12,7 +12,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk
 
 from pyNastran.bdf.cards.elements.bars import rotate_v_wa_wb
 from pyNastran.bdf.cards.elements.beam_connectivity import (
-    bar_setup, rod_setup, tube_setup,
+    move_section_origins, bar_setup, rod_setup, tube_setup,
     chan_setup, chan1_setup, box_setup, i_setup, i1_setup,
     t_setup, t1_setup, t2_setup,
     h_setup, l_setup, z_setup,
@@ -153,6 +153,10 @@ def create_3d_beams(model: BDF,
             #print('skipping 3d bar_type = %r' % bar_type)
             #return node0
         faces, points1, points2 = func(dim1, dim2)
+        # the CBAR axis is the centroid; the CBEAM axis is the shear center
+        origin = 'shear_center' if isinstance(pid_ref, PBEAML) else 'centroid'
+        points1, points2 = move_section_origins(
+            bar_type, points1, points2, dim1, dim2, origin=origin)
         for eid in eids:
             elem = model.elements[eid]
             (nid1, nid2) = elem.node_ids
@@ -227,7 +231,7 @@ def update_3d_beams(ugrid: vtkUnstructuredGrid,
     for pid, eids in bar_pid_to_eids.items():
         pid_ref = model.properties[pid]
         ptype = pid_ref.type
-        bar_type = pid_ref.bar_type
+        bar_type = pid_ref.beam_type
         #if bar_type == {'BAR', 'TUBE', 'TUBE2', 'ROD'}:
             #continue
 
@@ -249,6 +253,10 @@ def update_3d_beams(ugrid: vtkUnstructuredGrid,
             #return node0
         faces, points1, points2 = func(dim1, dim2)
         del faces
+        # the CBAR axis is the centroid; the CBEAM axis is the shear center
+        origin = 'shear_center' if ptype == 'PBEAML' else 'centroid'
+        points1, points2 = move_section_origins(
+            bar_type, points1, points2, dim1, dim2, origin=origin)
 
         for eid in eids:
             elem = model.elements[eid]

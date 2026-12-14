@@ -788,6 +788,10 @@ class PAABSF(Property):
         prop.k = self.k[i]
         prop.rho_c = self.rho_c[i]
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        """PAABSF has no material; it only references TABLEDi ids (TZREID/TZIMID)"""
+        pass
+
     #def geom_check(self, missing: dict[str, np.ndarray]):
         #mids = hstack_msg([mat.material_id for mat in self.allowed_materials],
                           #msg=f'no shell materials for {self.type}')

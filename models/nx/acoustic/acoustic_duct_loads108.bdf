@@ -1,0 +1,382 @@
+$pyNastran: version=nx
+$pyNastran: punch=False
+$pyNastran: encoding=utf-8
+$EXECUTIVE CONTROL DECK
+SOL 108
+CEND
+$CASE CONTROL DECK
+SET 12 = 2
+SET 13 = 1
+SET 50 = LEFT, RIGHT
+SETMC 99 = PRES/39(T1)
+DISPLACEMENT(PLOT,PHASE) = ALL
+ECHO = NONE
+FREQUENCY = 8
+PRESSURE(PLOT,PHASE) = ALL
+SPC = 1
+SUBCASE 1
+    ACINTENSITY(PLOT) = ALL
+    ACVELOCITY(PLOT) = ALL
+    DLOAD = 7
+    ERP(ELEMOUT=YES) = 50
+    GRDCON(BOTH,TOPG=5) = 99
+    LABEL = force on the plate
+    PANCON(BOTH) = 99
+SUBCASE 2
+    ACVELOCITY(SORT2,PLOT) = ALL
+    ALOAD = 201
+    LABEL = ACPRESS
+SUBCASE 3
+    ACINTENSITY(SORT2,PLOT) = ALL
+    ALOAD = 301
+    LABEL = ACPNVEL
+SUBCASE 4
+    ALOAD = 401
+    GRDCON(SORT2,BOTH,TOPG=5) = 99
+    INPOWER(GROUP=13)
+    LABEL = ACPOLE1 + ACPOLE2
+    PANCON(SORT2,BOTH) = 99
+    TRLOSS
+    TRPOWER(GROUP=12)
+BEGIN BULK
+$PARAMS
+PARAM       POST      -1
+$NODES
+GRID           1              0.      0.      0.      -1                
+GRID           2              .1      0.      0.      -1                
+GRID           3              .2      0.      0.      -1                
+GRID           4              .3      0.      0.      -1                
+GRID           5              .4      0.      0.      -1                
+GRID           6              .5      0.      0.      -1                
+GRID           7              .6      0.      0.      -1                
+GRID           8              0.      .1      0.      -1                
+GRID           9              .1      .1      0.      -1                
+GRID          10              .2      .1      0.      -1                
+GRID          11              .3      .1      0.      -1                
+GRID          12              .4      .1      0.      -1                
+GRID          13              .5      .1      0.      -1                
+GRID          14              .6      .1      0.      -1                
+GRID          15              0.      .2      0.      -1                
+GRID          16              .1      .2      0.      -1                
+GRID          17              .2      .2      0.      -1                
+GRID          18              .3      .2      0.      -1                
+GRID          19              .4      .2      0.      -1                
+GRID          20              .5      .2      0.      -1                
+GRID          21              .6      .2      0.      -1                
+GRID          22              0.      .3      0.      -1                
+GRID          23              .1      .3      0.      -1                
+GRID          24              .2      .3      0.      -1                
+GRID          25              .3      .3      0.      -1                
+GRID          26              .4      .3      0.      -1                
+GRID          27              .5      .3      0.      -1                
+GRID          28              .6      .3      0.      -1                
+GRID          29              0.      0.      .1      -1                
+GRID          30              .1      0.      .1      -1                
+GRID          31              .2      0.      .1      -1                
+GRID          32              .3      0.      .1      -1                
+GRID          33              .4      0.      .1      -1                
+GRID          34              .5      0.      .1      -1                
+GRID          35              .6      0.      .1      -1                
+GRID          36              0.      .1      .1      -1                
+GRID          37              .1      .1      .1      -1                
+GRID          38              .2      .1      .1      -1                
+GRID          39              .3      .1      .1      -1                
+GRID          40              .4      .1      .1      -1                
+GRID          41              .5      .1      .1      -1                
+GRID          42              .6      .1      .1      -1                
+GRID          43              0.      .2      .1      -1                
+GRID          44              .1      .2      .1      -1                
+GRID          45              .2      .2      .1      -1                
+GRID          46              .3      .2      .1      -1                
+GRID          47              .4      .2      .1      -1                
+GRID          48              .5      .2      .1      -1                
+GRID          49              .6      .2      .1      -1                
+GRID          50              0.      .3      .1      -1                
+GRID          51              .1      .3      .1      -1                
+GRID          52              .2      .3      .1      -1                
+GRID          53              .3      .3      .1      -1                
+GRID          54              .4      .3      .1      -1                
+GRID          55              .5      .3      .1      -1                
+GRID          56              .6      .3      .1      -1                
+GRID          57              0.      0.      .2      -1                
+GRID          58              .1      0.      .2      -1                
+GRID          59              .2      0.      .2      -1                
+GRID          60              .3      0.      .2      -1                
+GRID          61              .4      0.      .2      -1                
+GRID          62              .5      0.      .2      -1                
+GRID          63              .6      0.      .2      -1                
+GRID          64              0.      .1      .2      -1                
+GRID          65              .1      .1      .2      -1                
+GRID          66              .2      .1      .2      -1                
+GRID          67              .3      .1      .2      -1                
+GRID          68              .4      .1      .2      -1                
+GRID          69              .5      .1      .2      -1                
+GRID          70              .6      .1      .2      -1                
+GRID          71              0.      .2      .2      -1                
+GRID          72              .1      .2      .2      -1                
+GRID          73              .2      .2      .2      -1                
+GRID          74              .3      .2      .2      -1                
+GRID          75              .4      .2      .2      -1                
+GRID          76              .5      .2      .2      -1                
+GRID          77              .6      .2      .2      -1                
+GRID          78              0.      .3      .2      -1                
+GRID          79              .1      .3      .2      -1                
+GRID          80              .2      .3      .2      -1                
+GRID          81              .3      .3      .2      -1                
+GRID          82              .4      .3      .2      -1                
+GRID          83              .5      .3      .2      -1                
+GRID          84              .6      .3      .2      -1                
+GRID          85              0.      0.      .3      -1                
+GRID          86              .1      0.      .3      -1                
+GRID          87              .2      0.      .3      -1                
+GRID          88              .3      0.      .3      -1                
+GRID          89              .4      0.      .3      -1                
+GRID          90              .5      0.      .3      -1                
+GRID          91              .6      0.      .3      -1                
+GRID          92              0.      .1      .3      -1                
+GRID          93              .1      .1      .3      -1                
+GRID          94              .2      .1      .3      -1                
+GRID          95              .3      .1      .3      -1                
+GRID          96              .4      .1      .3      -1                
+GRID          97              .5      .1      .3      -1                
+GRID          98              .6      .1      .3      -1                
+GRID          99              0.      .2      .3      -1                
+GRID         100              .1      .2      .3      -1                
+GRID         101              .2      .2      .3      -1                
+GRID         102              .3      .2      .3      -1                
+GRID         103              .4      .2      .3      -1                
+GRID         104              .5      .2      .3      -1                
+GRID         105              .6      .2      .3      -1                
+GRID         106              0.      .3      .3      -1                
+GRID         107              .1      .3      .3      -1                
+GRID         108              .2      .3      .3      -1                
+GRID         109              .3      .3      .3      -1                
+GRID         110              .4      .3      .3      -1                
+GRID         111              .5      .3      .3      -1                
+GRID         112              .6      .3      .3      -1                
+GRID       10001              0.      0.      0.
+GRID       10002              0.      .1      0.
+GRID       10003              0.      .2      0.
+GRID       10004              0.      .3      0.
+GRID       10005              0.      0.      .1
+GRID       10006              0.      .1      .1
+GRID       10007              0.      .2      .1
+GRID       10008              0.      .3      .1
+GRID       10009              0.      0.      .2
+GRID       10010              0.      .1      .2
+GRID       10011              0.      .2      .2
+GRID       10012              0.      .3      .2
+GRID       10013              0.      0.      .3
+GRID       10014              0.      .1      .3
+GRID       10015              0.      .2      .3
+GRID       10016              0.      .3      .3
+$ELEMENTS
+CHEXA          1      10       1       2       9       8      29      30
+              37      36
+CHEXA          2      10       2       3      10       9      30      31
+              38      37
+CHEXA          3      10       3       4      11      10      31      32
+              39      38
+CHEXA          4      10       4       5      12      11      32      33
+              40      39
+CHEXA          5      10       5       6      13      12      33      34
+              41      40
+CPENTA         6      10       6       7      35      13      14      42
+CPENTA         7      10       6      35      34      13      42      41
+CHEXA          8      10       8       9      16      15      36      37
+              44      43
+CHEXA          9      10       9      10      17      16      37      38
+              45      44
+CHEXA         10      10      10      11      18      17      38      39
+              46      45
+CHEXA         11      10      11      12      19      18      39      40
+              47      46
+CHEXA         12      10      12      13      20      19      40      41
+              48      47
+CPENTA        13      10      13      14      42      20      21      49
+CPENTA        14      10      13      42      41      20      49      48
+CHEXA         15      10      15      16      23      22      43      44
+              51      50
+CHEXA         16      10      16      17      24      23      44      45
+              52      51
+CHEXA         17      10      17      18      25      24      45      46
+              53      52
+CHEXA         18      10      18      19      26      25      46      47
+              54      53
+CHEXA         19      10      19      20      27      26      47      48
+              55      54
+CPENTA        20      10      20      21      49      27      28      56
+CPENTA        21      10      20      49      48      27      56      55
+CHEXA         22      10      29      30      37      36      57      58
+              65      64
+CHEXA         23      10      30      31      38      37      58      59
+              66      65
+CHEXA         24      10      31      32      39      38      59      60
+              67      66
+CHEXA         25      10      32      33      40      39      60      61
+              68      67
+CHEXA         26      10      33      34      41      40      61      62
+              69      68
+CPENTA        27      10      34      35      63      41      42      70
+CPENTA        28      10      34      63      62      41      70      69
+CHEXA         29      10      36      37      44      43      64      65
+              72      71
+CHEXA         30      10      37      38      45      44      65      66
+              73      72
+CHEXA         31      10      38      39      46      45      66      67
+              74      73
+CHEXA         32      10      39      40      47      46      67      68
+              75      74
+CHEXA         33      10      40      41      48      47      68      69
+              76      75
+CPENTA        34      10      41      42      70      48      49      77
+CPENTA        35      10      41      70      69      48      77      76
+CHEXA         36      10      43      44      51      50      71      72
+              79      78
+CHEXA         37      10      44      45      52      51      72      73
+              80      79
+CHEXA         38      10      45      46      53      52      73      74
+              81      80
+CHEXA         39      10      46      47      54      53      74      75
+              82      81
+CHEXA         40      10      47      48      55      54      75      76
+              83      82
+CPENTA        41      10      48      49      77      55      56      84
+CPENTA        42      10      48      77      76      55      84      83
+CHEXA         43      10      57      58      65      64      85      86
+              93      92
+CHEXA         44      10      58      59      66      65      86      87
+              94      93
+CHEXA         45      10      59      60      67      66      87      88
+              95      94
+CHEXA         46      10      60      61      68      67      88      89
+              96      95
+CHEXA         47      10      61      62      69      68      89      90
+              97      96
+CPENTA        48      10      62      63      91      69      70      98
+CPENTA        49      10      62      91      90      69      98      97
+CHEXA         50      10      64      65      72      71      92      93
+             100      99
+CHEXA         51      10      65      66      73      72      93      94
+             101     100
+CHEXA         52      10      66      67      74      73      94      95
+             102     101
+CHEXA         53      10      67      68      75      74      95      96
+             103     102
+CHEXA         54      10      68      69      76      75      96      97
+             104     103
+CPENTA        55      10      69      70      98      76      77     105
+CPENTA        56      10      69      98      97      76     105     104
+CHEXA         57      10      71      72      79      78      99     100
+             107     106
+CHEXA         58      10      72      73      80      79     100     101
+             108     107
+CHEXA         59      10      73      74      81      80     101     102
+             109     108
+CHEXA         60      10      74      75      82      81     102     103
+             110     109
+CHEXA         61      10      75      76      83      82     103     104
+             111     110
+CPENTA        62      10      76      77     105      83      84     112
+CPENTA        63      10      76     105     104      83     112     111
+CQUAD4     10001      20   10001   10002   10006   10005
+CQUAD4     10002      20   10002   10003   10007   10006
+CQUAD4     10003      20   10003   10004   10008   10007
+CTRIA3     10004      20   10005   10006   10010
+CTRIA3     10005      20   10005   10010   10009
+CQUAD4     10006      20   10006   10007   10011   10010
+CTRIA3     10007      20   10007   10008   10012
+CTRIA3     10008      20   10007   10012   10011
+CQUAD4     10009      20   10009   10010   10014   10013
+CQUAD4     10010      20   10010   10011   10015   10014
+CQUAD4     10011      20   10011   10012   10016   10015
+CAABSF     20001      30       7      14      42      35
+CAABSF     20002      30      14      21      49      42
+CAABSF     20003      30      21      28      56      49
+CAABSF     20004      30      35      42      70      63
+CAABSF     20005      30      42      49      77      70
+CAABSF     20006      30      49      56      84      77
+CAABSF     20007      30      63      70      98      91
+CAABSF     20008      30      70      77     105      98
+CAABSF     20009      30      77      84     112     105
+CAABSF     20010      30       6       7      35
+CTRIA3     30001      40       1       8      36
+CTRIA3     30002      40       1      36      29
+CTRIA3     30003      40       8      15      43
+CTRIA3     30004      40       8      43      36
+CTRIA3     30005      40      15      22      50
+CTRIA3     30006      40      15      50      43
+CTRIA3     30007      40      29      36      64
+CTRIA3     30008      40      29      64      57
+CTRIA3     30009      40      36      43      71
+CTRIA3     30010      40      36      71      64
+CTRIA3     30011      40      43      50      78
+CTRIA3     30012      40      43      78      71
+CTRIA3     30013      40      57      64      92
+CTRIA3     30014      40      57      92      85
+CTRIA3     30015      40      64      71      99
+CTRIA3     30016      40      64      99      92
+CTRIA3     30017      40      71      78     106
+CTRIA3     30018      40      71     106      99
+CQUAD4     31001      40       7      14      42      35
+CQUAD4     31002      40      14      21      49      42
+CQUAD4     31003      40      21      28      56      49
+CQUAD4     31004      40      35      42      70      63
+CQUAD4     31005      40      42      49      77      70
+CQUAD4     31006      40      49      56      84      77
+CQUAD4     31007      40      63      70      98      91
+CQUAD4     31008      40      70      77     105      98
+CQUAD4     31009      40      77      84     112     105
+$PROPERTIES
+PSOLID        10      10                                  PFLUID
+PSHELL        20      20    .003      20              20
+PAABSF1       30     IMP    REAL  415.03      0.
+PMIC          40
+$MATERIALS
+MAT10C        10    REAL    1.21      0.    343.      0.
+MAT1          20   7.+10             .33   2700.
+GROUP          1
+            ELEM   30001   30002   30003   30004   30005   30006   30007
+                   30008   30009   30010   30011   30012   30013   30014
+                   30015   30016   30017   30018
+GROUP          2
+            ELEM   31001   31002   31003   31004   31005   31006   31007
+                   31008   31009
+$DLOADS
+RLOAD1         7       5       0       0       6       0
+$DYNAMIC
+DAREA          5   10006       1      1.
+FREQ1          8    100.    100.       3
+ACMODL                                        .5             60.     REL
+              .2       0                  STRONG
+MATF10C       10                              61
+PANEL       LEFT       1   RIGHT       2
+ALOAD        201                      21
+ALOAD        301                      31
+ALOAD        401                      41      42
+ACPRESS       21    REAL      1.      1.      .5                       7
+            THRU     115      BY       7
+ACPNVEL       31   PHASE      1.    .001     30.                     300
+ACPOLE1       41    VACC    REAL      1.     .01      0.
+               0     .18     .12    .135
+ACPOLE2       42    REAL       0     .42    .165     .15
+               0      1.    .002      0.      1.      0.    .001
+                      1.      0.      0.
+$SPCs
+SPC1           1  123456   10001   10002   10003   10004   10005   10008
+           10009   10012   10013   10014   10015   10016
+$TABLES
+TABLED1        6  LINEAR  LINEAR
+              0.      1.  10000.      1.    ENDT
+TABLED1       61  LINEAR  LINEAR
+              0.    343.   2000.  346.43    ENDT
+$SETS
+SET3           1 ELEMENT   10001   10002   10004   10005   10006   10009
+           10010
+SET3           2 ELEMENT   10003   10007   10008   10011
+$CONTACT
+BSURFS       300                               3       3       4      32
+               4       4       5      33      24      31      32      60
+              25      32      33      61      45      59      60      88
+              46      60      61      89
+ENDDATA

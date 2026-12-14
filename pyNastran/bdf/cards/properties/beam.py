@@ -23,7 +23,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.cards.properties.bars import (
     IntegratedLineProperty, LineProperty, _bar_areaL,
     get_beam_sections, split_arbitrary_thickness_section, write_arbitrary_beam_section,
-    plot_arbitrary_section, A_I1_I2_I12)
+    plot_arbitrary_section, A_I1_I2_I12, section_torsion_constant, section_shear_center)
 
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.bdf_interface.assign_type import (
@@ -2046,14 +2046,38 @@ class PBEAML(IntegratedLineProperty):
         else:
             assert self.mid_ref.type in ['MAT1']
 
-    def J(self):
-        #j = []
-        #for unused_dims in self.dim:
-            # calculate J for the station
-        #Js = self._J()
-        #j = integrate_positive_unit_line(self.xxb, Js)
-        j = None
-        return j
+    def J(self) -> float:
+        """
+        Length-averaged Saint-Venant torsion constant.
+
+        Notes
+        -----
+        J is evaluated at each station (section_torsion_constant) and
+        integrated assuming linear variation between stations, as NX does for
+        PBEAM properties (Element Library: "Linear between points").
+
+        This is the average J, not the torsional stiffness of a tapered
+        element: NX 2412 integrates the flexibility int(dx / J(x)) with
+        3-point Gauss quadrature on the linear J (matches NX to 3e-8 on
+        tapered TUBE/BOX/BAR); the exact integral is 0.3-2.6% stiffer than
+        NX there, and interpolating the dimensions instead of J is 12-29% off.
+        """
+        js = [section_torsion_constant(self.beam_type, dim) for dim in self.dim]
+        return integrate_positive_unit_line(self.xxb, js)
+
+    def shear_center(self, method: str='nx') -> np.ndarray:
+        """
+        (y, z) of the shear center relative to the centroid at each station
+        (see section_shear_center)
+
+        Returns
+        -------
+        yz_shear_center : (nstation, 2) float ndarray
+            NX's PBEAM N1/N2 (centroid relative to the CBEAM axis, which is on
+            the shear center) at each station is the negative of this
+        """
+        return np.array([section_shear_center(self.beam_type, dim, method=method)
+                         for dim in self.dim])
 
     def I11(self):
         i1_list = []

@@ -143,6 +143,8 @@ class TestSuperelements(unittest.TestCase):
         superelement_type = 'MIRROR'
         rseid = 1
         model.add_sebulk(seid, superelement_type, rseid, comment='sebulk')
+        # external superelement from an EXTSEOUT(MATOP4=31) OP4 (NX)
+        model.add_sebulk(3, 'EXTOP4', 0, unitno=31, comment='sebulk extop4')
 
         #----------------------------------------------
         super1, super1_key = create_superelement(1, debug=False)

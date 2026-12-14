@@ -1,5 +1,7 @@
+import re
 from typing import Any
 from pyNastran.utils.numpy_utils import bytes_type
+from pyNastran.bdf.bdf_interface.assign_type import double_from_str
 from .subcase_base import CaseControlCard
 
 from .int_str_cards import (
@@ -923,6 +925,141 @@ class EXTSEOUT(CaseControlCard):
             msg = msg.strip(', ') + ')'
         return msg + '\n'
 
+class FLSTCNT(CaseControlCard):
+    """
+    Control parameters for fluid-structure interaction (NX; global)
+
+    FLSTCNT ACOUT=RMS PREFDB=1.0E-06
+    FLSTCNT ACSYM=YES, ASCOUP=NO, SKINOUT=STOP
+
+    +---------+---------+---------+------------------------------------+
+    | keyword | type    | default | meaning                            |
+    +=========+=========+=========+====================================+
+    | ACSYM   | YES/NO  | YES     | symmetric fluid-structure solution |
+    | ACOUT   | PEAK/RMS| PEAK    | PEAK or RMS acoustic output        |
+    | ASCOUP  | YES/NO  | YES     | coupled solution                   |
+    | PREFDB  | real    | 1.0     | dB reference pressure              |
+    | SKINOUT | str     | NONE    | NONE/PUNCH/FREEFACE/STOP           |
+    | AGGPCH  | YES/NO  | NO      | punch the AGG coupling matrix      |
+    | SFEF70  | YES/NO  | NO      | import an SFE AKUSMOD coupling     |
+    +---------+---------+---------+------------------------------------+
+
+    Notes
+    -----
+    Keywords may be separated by spaces or commas and continued on the
+    next line with a trailing comma.  Only the keywords on the card are
+    stored (``data``); ``get`` fills in the NX defaults.
+    Reference: Simcenter Nastran 2412 QRG, FLSTCNT (p. 4-190).
+    """
+    type = 'FLSTCNT'
+    defaults = {
+        'ACSYM': 'YES', 'ACOUT': 'PEAK', 'ASCOUP': 'YES', 'PREFDB': 1.0,
+        'SKINOUT': 'NONE', 'AGGPCH': 'NO', 'SFEF70': 'NO',
+    }
+    allowed_values = {
+        'ACSYM': {'YES', 'NO'}, 'ACOUT': {'PEAK', 'RMS'}, 'ASCOUP': {'YES', 'NO'},
+        'SKINOUT': {'NONE', 'PUNCH', 'FREEFACE', 'STOP'},
+        'AGGPCH': {'YES', 'NO'}, 'SFEF70': {'YES', 'NO'},
+    }
+
+    def __init__(self, data: dict[str, str | float]):
+        """
+        Creates an FLSTCNT
+
+        Parameters
+        ----------
+        data : dict[str, str | float]
+            keyword -> value (PREFDB is a float; the others are strings)
+        """
+        super().__init__()
+        self.data = data
+
+    def get(self, key: str) -> str | float:
+        """gets a keyword value; the NX default if it's not on the card"""
+        return self.data.get(key, self.defaults[key])
+
+    @classmethod
+    def add_from_case_control(cls, line: str):
+        """
+        Creates an FLSTCNT from the Case Control Deck
+
+        Parameters
+        ----------
+        line : str
+            the card with continuation lines joined
+            (e.g., 'FLSTCNT ACOUT=RMS, PREFDB=2.-5')
+        """
+        line_upper = line.upper().strip()
+        assert line_upper.startswith('FLSTCNT'), line
+        body = line_upper[len('FLSTCNT'):]
+        pairs = re.findall(r'(\w+)\s*=\s*([^\s,]+)', body)
+        leftover = re.sub(r'(\w+)\s*=\s*([^\s,]+)', '', body).replace(',', '').strip()
+        if leftover:
+            raise SyntaxError(f'FLSTCNT: cannot parse {leftover!r}; line={line!r}')
+        data = {}
+        for key, value in pairs:
+            if key not in cls.defaults:
+                msg = f'FLSTCNT: key={key!r} allowed_keys=[{", ".join(cls.defaults)}]; line={line!r}'
+                raise KeyError(msg)
+            if key == 'PREFDB':
+                data[key] = float(value) if value.lstrip('+-').isdigit() else double_from_str(value)
+            else:
+                if value not in cls.allowed_values[key]:
+                    raise ValueError(f'FLSTCNT: {key}={value!r} is not in '
+                                     f'{sorted(cls.allowed_values[key])}; line={line!r}')
+                data[key] = value
+        return FLSTCNT(data)
+
+    def export_to_hdf5(self, hdf5_file, encoding: str) -> None:
+        """exports the keywords as strings"""
+        keys = list(self.data)
+        values = [repr(value) if isinstance(value, float) else value
+                  for value in self.data.values()]
+        if keys:
+            hdf5_file.create_dataset('keys', data=encode_str_list(keys, encoding))
+            hdf5_file.create_dataset('values', data=encode_str_list(values, encoding))
+
+    @classmethod
+    def load_hdf5(cls, subgroup, encoding: str):
+        """loads FLSTCNT from an h5py HDF5 file"""
+        from pyNastran.utils.dict_to_h5py import _cast
+        data = {}
+        if 'keys' in subgroup:
+            keys = decode_bytes_list(_cast(subgroup['keys']), encoding)
+            values = decode_bytes_list(_cast(subgroup['values']), encoding)
+            for key, value in zip(keys, values):
+                data[key] = float(value) if key == 'PREFDB' else value
+        return FLSTCNT(data)
+
+    def write(self, spaces: str) -> str:
+        """writes the card with spaces (continued with commas past 72 characters)"""
+        words = [f'{key}={_write_case_float(value) if isinstance(value, float) else value}'
+                 for key, value in self.data.items()]
+        rows = []
+        row = spaces + 'FLSTCNT'
+        for word in words:
+            if len(row) + len(word) + 2 > 72:
+                rows.append(row + ',')
+                row = spaces + '        ' + word
+            else:
+                row += ' ' + word
+        rows.append(row)
+        return '\n'.join(rows) + '\n'
+
+    def __repr__(self) -> str:
+        """writes a card"""
+        return self.write('')
+
+
+def _write_case_float(value: float) -> str:
+    """1e-06 -> '1.E-06' (a real with a decimal point)"""
+    mantissa, exponent = f'{value:.7E}'.split('E')
+    mantissa = mantissa.rstrip('0')
+    if exponent == '+00':
+        return mantissa
+    return f'{mantissa}E{exponent}'
+
+
 class VOLUME(CaseControlCard):
     """
     VOLUME 21 SET 2
@@ -1268,6 +1405,7 @@ MATRIX_MAP = {
 
 OBJ_MAP = {
     'EXTSEOUT': EXTSEOUT,
+    'FLSTCNT': FLSTCNT,
     'GROUNDCHECK': GROUNDCHECK,
     'MEFFMASS': MEFFMASS,
     'VOLUME': VOLUME,

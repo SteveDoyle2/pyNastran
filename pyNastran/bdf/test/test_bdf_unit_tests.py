@@ -1,4 +1,5 @@
 import os
+import tempfile
 from copy import deepcopy
 from pathlib import Path
 from io import StringIO
@@ -580,13 +581,7 @@ class TestBDFUnit(Tester):
             "CONROD,10,1,2,1000,\n"
             "MAT1,1000,3.0e7,,0.3\n"
         )
-        #_run(model, bdf_filename)
-        bdf_filename.seek(0)
-        with self.assertRaises(KeyError):
-            model.read_bdf(bdf_filename)
-        model.clear_attributes()
-        model.safe_cross_reference()
-        model.clear_attributes()
+        _run(model, bdf_filename)
 
         #-------------------------------------------------
         # missing material on property
@@ -1044,49 +1039,74 @@ class TestBDFUnit(Tester):
         #assert len(diff_cards2) == 0, diff_cards2
 
     def test_write_bdfs(self):
+        """
+        write_bdfs on include_bug (nested INCLUDEs in folders with spaces).
+
+        Tests (exact): an explicit {original: new} map and out_dirname both
+        re-read with all 20 nodes, each node in the same relative file; nothing
+        is written into the source tree (temporary folder).
+        """
         log = SimpleLogger(level=LOG_LEVEL)
-        model = BDF(log=log)
         base_dir = TEST_PATH / 'unit' / 'include_bug'
         bdf_filename = base_dir / 'main_input.bdf'
         assert bdf_filename.exists(), bdf_filename
-        bdf_filename = str(bdf_filename)
-        model.read_bdf(bdf_filename, save_file_structure=True)
+        model = BDF(log=log)
+        model.read_bdf(str(bdf_filename), save_file_structure=True)
         nnodes = 20
         assert len(model.nodes) == nnodes, model.nodes
 
-        out_files_map = {}
-        main_bdf_filename2 = bdf_filename[:-4] + "_NEW" + bdf_filename[-4:]
-        out_files_map[model.active_filenames[0]] = main_bdf_filename2
+        def node_files(modeli: BDF) -> dict[int, str]:
+            main_dir = os.path.dirname(os.path.abspath(modeli.active_filenames[0]))
+            return {nid: os.path.relpath(os.path.abspath(modeli.active_filenames[node.ifile]),
+                                         main_dir)
+                    for nid, node in modeli.nodes.items()}
 
-        # active_files = [
-        #     'include_bug\\main_input.bdf',
-        #     'include_bug\\Dir A\\nodeset1.bdf',
-        #     'include_bug\\dir A\\dir_A2\\nodeset1a.inc',
-        #     'include_bug\\Dir B\\nodeset2.bdf',
-        #     'include_bug\\dir B\\dir_B2\\nodeset2b.inc']
-        # include_filenames = {
-        #     0: ['include_bug\\Dir A\\nodeset1.bdf',
-        #         'include_bug\\Dir B\\nodeset2.bdf'],
-        #     1: ['include_bug\\dir A\\dir_A2\\nodeset1a.inc'],
-        #     3: ['include_bug\\dir B\\dir_B2\\nodeset2b.inc']}
+        expected = node_files(model)
+        with tempfile.TemporaryDirectory() as dirname:
+            # explicit map: same tree, '_NEW' names
+            out_files_map = {}
+            for filename in model.active_filenames:
+                rel_filename = os.path.relpath(filename, base_dir)
+                base, ext = os.path.splitext(rel_filename)
+                out_files_map[filename] = os.path.join(dirname, 'map', base + '_NEW' + ext)
+            model.write_bdfs(out_files_map)
+            model2 = read_bdf(out_files_map[model.active_filenames[0]], log=log)
+            assert len(model2.nodes) == nnodes
+            expected_new = {nid: os.path.splitext(fname)[0] + '_NEW' + os.path.splitext(fname)[1]
+                            for nid, fname in expected.items()}
+            assert node_files(model2) == expected_new, node_files(model2)
 
-        #print('active_files = ', fem.active_filenames)
-        #print('include_filenames = ', fem.include_filenames)
-        for ifile, include_filenames in model.include_filenames.items():
-            for include_filename in include_filenames:
-                base, ext = os.path.splitext(include_filename)
-                new_filename = base + "_NEW" + ext
-                out_files_map[include_filename] = new_filename
-                #print(f' - {include_filename}')
-                #print(f' > {new_filename}')
+            out_files_map3 = model.write_bdfs(out_dirname=os.path.join(dirname, 'tree'))
+            model3 = read_bdf(out_files_map3[os.path.abspath(model.active_filenames[0])], log=log)
+            assert node_files(model3) == expected, node_files(model3)
 
-        model.write_bdfs(out_files_map, relative_dirname=base_dir)
-        mdoel2 = read_bdf(main_bdf_filename2)
+    def test_write_bdfs_dynamic(self):
+        """
+        write_bdfs keeps the dynamic cards (EIGRL, TSTEP, DAMPING).
 
-        model.write_bdfs(out_files_map, relative_dirname='')
-        mdoel3 = read_bdf(main_bdf_filename2)
-        assert len(mdoel2.nodes) == nnodes
-        assert len(mdoel3.nodes) == nnodes
+        Regression: write_dynamic_file returned when the deck *had* dynamic
+        cards, so write_bdfs silently dropped them. Tests the card counts of the
+        re-read deck (exact).
+        """
+        log = SimpleLogger(level=LOG_LEVEL)
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_dynamic.bdf')
+            bdf_filename_out = os.path.join(dirname, 'tmp_dynamic_new.bdf')
+            with open(bdf_filename, 'w') as bdf_file:
+                bdf_file.write(
+                    'SOL 103\nCEND\nBEGIN BULK\n'
+                    'GRID,1,,0.,0.,0.\n'
+                    'EIGRL,20,,,5\n'
+                    'TSTEP,10,5,0.1,1\n'
+                    'DAMPING,30,0.02\n'
+                    'ENDDATA\n')
+            model = BDF(log=log)
+            model.read_bdf(bdf_filename, save_file_structure=True)
+            model.write_bdfs({model.active_filenames[0]: bdf_filename_out})
+            model2 = read_bdf(bdf_filename_out, log=log)
+            assert sorted(model2.methods) == [20], model2.methods
+            assert sorted(model2.tsteps) == [10], model2.tsteps
+            assert sorted(model2.dampings) == [30], model2.dampings
 
 
 def compare_mass_cg_inertia(fem1, reference_point=None, sym_axis=None):

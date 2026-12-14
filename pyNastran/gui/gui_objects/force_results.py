@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
 
 #from pyNastran.femutils.utils import safe_norm
@@ -7,6 +7,7 @@ from pyNastran.gui.gui_objects.vector_results import (
     DispForceVectorResults)  # _to_dense_vector
 
 if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.bdf.cards.coordinate_systems import Coord
     from pyNastran.op2.result_objects.table_object import (
         RealTableArray, ComplexTableArray)
     from pyNastran.converters.nastran.gui.nastran_io import Case2D
@@ -31,7 +32,8 @@ class ForceResults2(DispForceVectorResults):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
-                 uname: str='ForceResults2'):
+                 uname: str='ForceResults2',
+                 coords: Optional[dict[int, Coord]]=None):
         """
         Defines an SPC Force/MPC Force/Applied Load result
 
@@ -61,6 +63,9 @@ class ForceResults2(DispForceVectorResults):
             set default_mins and default_maxs
         uname : str
             some unique name for ...
+        coords : dict[int, Coord]; default=None
+            the coordinate systems for the 'Transform' pulldown;
+            None -> only 'Global'
         """
         self.methods_txyz_rxyz = methods_txyz_rxyz
         DispForceVectorResults.__init__(
@@ -78,7 +83,8 @@ class ForceResults2(DispForceVectorResults):
             nlabels=nlabels, labelsize=labelsize, ncolors=ncolors,
             colormap=colormap,
             set_max_min=set_max_min,
-            uname=uname)
+            uname=uname,
+            coords=coords)
 
         #linked_scale_factor = False
         #location = 'node'

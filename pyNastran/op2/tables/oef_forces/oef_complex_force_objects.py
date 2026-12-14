@@ -1,5 +1,4 @@
 import copy
-import inspect
 from struct import Struct, pack
 from abc import abstractmethod
 
@@ -7,6 +6,7 @@ import numpy as np
 from numpy import zeros, searchsorted, allclose
 
 from pyNastran.utils.numpy_utils import integer_types, empty_array
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import (
     BaseElement, get_complex_times_dtype, get_sort_element_sizes)
 from pyNastran.op2.result_objects.utils_pandas import (
@@ -69,9 +69,7 @@ class ComplexForceObject(ForceObject):
         which is the inverse of apply_mag_phase(floats, ..., [1..n], [n+1..2n]).
         Used by CSHEAR and CVISC; classes with a different layout override this.
         """
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
@@ -401,9 +399,7 @@ class ComplexRodForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
                   is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -1103,9 +1099,7 @@ class ComplexSpringDamperForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -1787,9 +1781,7 @@ class ComplexPlateForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -2347,9 +2339,7 @@ class ComplexPlate2ForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -2789,9 +2779,7 @@ class ComplexCBarWeldForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -3211,9 +3199,7 @@ class ComplexCBeamForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -3864,9 +3850,7 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
                   is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)
@@ -4280,9 +4264,7 @@ class ComplexForceMomentArray(ComplexForceObject):
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
                   is_mag_phase=False, endian: bytes=b'>'):
         """writes an OP2"""
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)

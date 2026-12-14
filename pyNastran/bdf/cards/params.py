@@ -39,21 +39,25 @@ for system in systems:
         unit_systems.append(unit_system)
 del temperatures, systems, system, temperature, force, length
 
-PARAMS = (
+PARAMS = (  # names/defaults checked vs. Simcenter (NX) Nastran 2506 QRG
     # A
+    ('ACOUT', 'PEAK', ['PEAK', 'RMS']),
     ('ACSYM', 'YES', ['YES', 'NO']),
-    ('APDCON', 1.0),
+    ('ADPCON', 1.0),
     ('ADSTAT', 'YES', ['YES', 'NO']),
+    ('ADTOQDLD', 'NO', ['YES', 'NO']),  # SOL 401
     ('AESDISC', 1e-8),
     ('AESMAXIT', 15),
     ('AESMETH', 'SELECT', ['SELECT', 'AUTO', 'DIRECT', 'RITZ', 'ITER']),
     ('AESRNDM', 2),
-    ('AESTOL', 1e-8),
+    ('AESTOL', 1e-10),
     ('AFNORM', 1.0),
     ('AFZERO', 1.0),
-    ('AGGPCH', 'NO', ['YES', 'NO']),
+    # ('AGGPCH', 'NO', ['YES', 'NO']),  # not in NX 2506 or MSC 2024.1 QRG
     ('ALPHA1', (0., 0.)),
+    ('ALPHA1FL', (0., 0.)),
     ('ALPHA2', (0., 0.)),
+    ('ALPHA2FL', (0., 0.)),
     ('ALTRED', 'NO', ['YES', 'NO']),
     ('AMPCZ', 1e-6),
     ('ASCOUP', 'YES', ['YES', 'NO']),
@@ -62,24 +66,29 @@ PARAMS = (
     ('AUTOADJ', 'YES', ['YES', 'NO']),
     ('AUTOMPC', 'NO', ['YES', 'NO']),
     ('AUTOSEEL', 'NO', ['YES', 'NO']),
-    #('AUTOSPC', 'NO', ['YES', 'NO']),  # varies by solution
+    # ('AUTOSPC', 'YES'),  # YES; NO for SOLs 106, 129, 153, 159
     ('AUTOSPCR', 'NO', ['YES', 'NO']),
-    ('AUTOSPRT', 'YES', ['YES', 'NO']),
+    # ('AUTOSPRT', 'YES', ['YES', 'NO']),  # YES for SOLs 103, 110-112; NO for SOLs 107-109
     # B
     ('BAILOUT', 0),
+    # ('BDMNCON', 10),  # min(10, DESMAX-3); never < 2
     ('BETA', (1./3., 0.)),
     ('BIGER', 0.),
     ('BIGER1', 0.),
     ('BIGER2', 0.),
+    ('BLTGLSCL', 1.0),  # SOL 401
+    ('BLTTNSCL', 1.0),  # SOL 401
     ('BOLTFACT', 1.E7),
+    ('BRSYMFAC', 0.0),
     ('BSHDAMP', 'DIFF', ['SAME', 'DIFF']),
+    ('BSHFORCE', 'NO', ['YES', 'NO']),
     ('BUCKLE', -1),
     # C
     ('CA1', (1., 0.)),
     ('CA2', (1., 0.)),
     ('CB1', (1., 0.)),
     ('CB2', (1., 0.)),
-    ('CDIF', 'YES', ['YES', 'NO']),
+    # ('CDIF', 'YES', ['YES', 'NO']),  # YES for shape optimization; NO for property-only optimization
     ('CDITER', 0),
     ('CDPCH', 'NO', ['YES', 'NO']),
     ('CDPRT', 'YES', ['YES', 'NO']),
@@ -92,8 +101,10 @@ PARAMS = (
     ('CLOSE', 1.),
     ('CM1', (1., 0.)),
     ('CM2', (1., 0.)),
-    # CNSTRT
+    # ('CNSTRT', ),  # no longer required
     ('CNTASET', 'NO', ['YES', 'NO']),
+    ('CNTSCL', 100.0),
+    ('COLEMAN', 0, [0, 1]),  # SOL 414
     ('COLPHEXA', 'NO', ['YES', 'NO']),
     #('COMPMATT', 'NO', ['YES', 'NO', 'NONSMEAR']), # MSC only: 'NONSMEAR'
     ('CONFAC', 1E-5),
@@ -104,8 +115,8 @@ PARAMS = (
     ('CURV', -1),
     ('CURVPLOT', -1),
     # D
-    #('DBALL', 'DBAL', ['DBAL']),
-    #('DBCCONV', 'XL', ['XL']),
+    ('DBALL', 'DBALL'),  # DBset name or SCRATCH
+    ('DBCCONV', 'XL'),
     ('DBCDIAG', 0),
     ('DBCOVWRT', 'YES', ['YES', 'NO']),
     ('DBDICT', -1),
@@ -125,6 +136,7 @@ PARAMS = (
     ('DPREONLY', 'NO', ['YES', 'NO']),
     ('DSNOKD', 0.),
     ('DSZERO', 0.),
+    ('DUCTFMAX', 1.2),
     ('DYNSPCF', 'NEW', ['NEW', 'OLD']),
     # E
     ('ELITASPC', 'NO', ['YES', 'NO']),
@@ -146,26 +158,35 @@ PARAMS = (
     ('FCTC1', 1.), ('FCTC2', 1.), ('FCTC3', 1.), ('FCTC4', 1.), ('FCTC5', 1.),
     ('FCTM1', 1.), ('FCTM2', 1.), ('FCTM3', 1.), ('FCTM4', 1.), ('FCTM5', 1.),
     ('FCTZ1', 1.), ('FCTZ2', 1.), ('FCTZ3', 1.), ('FCTZ4', 1.), ('FCTZ5', 1.),
+    ('FDINTOPT', 2, [1, 2]),
+    ('FHPNST', 12),  # SOL 414; >= 12
+    ('FHPOST', 5, [1, 4, 5]),  # SOL 414
+    # ('FIXDIFFK', , ['ZEROSTR', 'MZEROSTR']),  # no default (method not applied); SOL 103
     ('FIXEDB', 0, [-2, -1, 0, 1]),
     ('FKSYMFAC', 1.),
     ('FLEXINCR', 'NO', ['YES', 'NO']),
+    ('FLEXINV', 'DECOMP', ['DECOMP', 'SVD']),
     ('FLUIDMP', 0),
     ('FLUIDSE', 0),
     ('FOLLOWK', 'YES', ['YES', 'NO']),
     ('FRQDEPO', 'NO', ['YES', 'NO']),
     ('FRRU', 'YES', ['YES', 'NO']),
     ('FRUMIN', 500),
-    ('FZERO', 1E-3),
+    ('FULLGPF', 'YES', ['YES', 'NO']),
+    ('FZERO', 0.1),
     # G
     ('G', 0.),
-    ('GFL', 0.),
-    # ('Gi')
     ('GDAMPF', 'YES', ['YES', 'NO']),
     ('GEOMU', 40),
+    ('GFL', 0.),
+    # ('Gi')
+    ('GPACAO', 'YES', ['YES', 'NO']),
     ('GPECT', -1, [-1, 1]),
     ('GRDPNT', -1),
     ('GUSTAERO', 1, [1, -1]),
+    # ('Gx', (0., 0.)),  # x is an integer; NX group ID (not used by Nastran)
     # H
+    ('HARMLIM', 1),  # SOL 414
     ('HEATSTAT', 'NO', ['YES', 'NO']),
     ('HFREQ', 1E30),
     ('HFREQFL', 1E30),
@@ -175,9 +196,11 @@ PARAMS = (
     ('INEMETH', 1, [0, 1]),
     ('INP4FMT', 32, [32, 64]),
     ('INREL', 0, [-2, -1, 0]),
-    ('INRELM', 0, [0, -1]),
+    # ('INRELM', 0, [0, -1]),  # not in NX 2506 or MSC 2024.1 QRG; likely a typo of INRLM
+    ('INRLM', 0, [0, -1]),
     ('IRES', -1, [1, -1]),
     ('ITAPE', -1),
+    ('IUNIT', 11),
     # K
     ('K6ROT', 100.),
     ('KDAMP', 1, [-1, 1]),
@@ -185,24 +208,78 @@ PARAMS = (
     ('KDIAG', -1.0),
     ('KGGCPCH', 0, [0, 1]),
     ('KGGLPCH', 0, [0, 1]),
-
-    #-------------------------------------------------
-    # below have been checked vs. NX 2506
-    # not everything has been considered
     # L
+    ('LAMLIM', 0.001),
+    ('LANGLE', 1),  # 1=gimbal angle; 2=rotation vector
+    ('LFREQ', 0.0),
+    ('LFREQFL', 0.0),
     ('LGDISP', -1, [-1, 0, 1, 2]),
     ('LGSTRN', 0, [0, 1]),
-    # ('AUTOSPC', 'YES'),  # TODO: default changes based on solution; not considered
-    ('GRDPNT', 0),
-
+    ('LMDYN', -1),
+    ('LMFACT', 1.0e6),
+    ('LMODES', 0),
+    ('LMODESFL', 0),
+    ('LMSTAT', 6),
+    ('LOADU', -1),
+    ('LOOPID', 0),
+    # ('LSTRN', ),  # replaced by the STRAIN case control command
+    # M
     ('MACH', 0.0),
-    # ('MAXRATIO', ),
+    # ('MATCTE', ),  # no default; SOLs 401, 402, 414
+    ('MATNL', -1, [-1, 1]),
+    ('MAXLP', 5),
+    # ('MAXRATIO', 1.e7),  # 1e10 with glue/linear contact/Lagrange rigids; 1e8 for SOL 402
+    ('MDLDAMP', 'NO', ['YES', 'NO']),
+    # ('MDOF', ),  # no default; see MGRID
+    ('MDSTYPE', 0, [0, 1, 2]),
+    ('MECHFIL', 1.0e-6),
+    ('MECHFIX', 'AUTO', ['AUTO', 'YES', 'NO']),
+    ('MECHPRT', 'NO', ['YES', 'NO']),
+    ('MEMSTRES', 'NO', ['YES', 'NO']),
+    ('MESH', 'NO', ['YES', 'NO']),
+    ('METHCMRS', 0),
+    # ('MGRID', ),  # no default; first L-set DOF
+    ('MMFIL', 1.0e-10),
     ('MODACC', -1),
+    ('MODEL', 0),
+    ('MODTRK', 2, [1, 2, 3]),
+    ('MPCX', 0),
+    ('MPCZERO', 1.0e-11),
+    ('MPIBUFF', 250000),
+    ('MTREPSI', 0.01),
+    ('MTREPSR', 0.05),
+    ('MTRFCTD', 0.5),
+    ('MTRFCTV', 0.0),
+    ('MTRFMAX', 0.0),
+    ('MTRRMAX', 0.0),
+    ('MTRSKIP', 5),
+    # N
+    ('NASPDV', 0, [0, 1]),
+    ('NASPRT', 0),
+    ('NDAMP', 0.01),
+    # ('NEWSEQ', ),  # renamed OLDSEQ
+    ('NFDINTPL', 0),
+    ('NINTPTS', 10),
+    ('NLAYERS', 5),  # 1 <= NLAYERS <= 12
+    ('NLHTLS', 0),
+    ('NLMAX', 60),
+    ('NLMIN', 10),
+    # ('NLTOL', 2),  # 2 for SOL 106; 0 for SOL 153
+    ('NMLOOP', 0),
     ('NOCOMPS', 1, [-1, 0, 1]),  # controls if stress/strain are computed for the composite elements, the equivalent homogeneous elements, or both
-    ('NOFISR', 1, [0, 1]),  # controls output of the composite failure indices and strength ratios.
-
+    ('NOELOF', -1),
+    ('NOELOP', -1),
+    ('NOFISR', 0, [0, 1]),  # controls output of the composite failure indices and strength ratios.
     ('NOGPF', 1, [-1, 1]),  # suppress GPFORCE printing
+    ('NOMSGSTR', 0, [0, -1]),
+    ('NONCUP', -1),
+    ('NQSET', 0),
+    ('NUMOUT', -2),
+    # ('NUMOUT1', ),  # no explicit default; same function as NUMOUT
+    # ('NUMOUT2', ),  # no explicit default; same function as NUMOUT
+    # O
     ('OCMP', 'YES', ['YES', 'NO']),  # ?
+    ('ODS', 'NO', ['YES', 'NO']),
     ('OEE', 'YES', ['YES', 'NO']),  # strain energy
     ('OEF', 'YES', ['YES', 'NO']),  # force
     ('OEFX', 'YES', ['YES', 'NO']),  # force line elements?
@@ -210,59 +287,188 @@ PARAMS = (
     ('OES', 'YES', ['YES', 'NO']),   # stress (mabye strain?)
     ('OESE', 'YES', ['YES', 'NO']),  # strain energy?
     ('OESX', 'YES', ['YES', 'NO']),  # s-line elements?
+    ('OG', 0),
     ('OGEOM', 'YES', ['YES', 'NO']),
+    ('OGPF', 'YES', ['YES', 'NO']),
+    ('OGPS', 'YES', ['YES', 'NO']),
     ('OIBULK', 'NO', ['YES', 'NO']),
+    # ('OLDSEQ', -1),  # -1 (non-iterative DMP); 5 (iterative parallel); 6 if SUPER=2
+    # ('OMAXR', ),  # 2*BUFFSIZE
+    ('OMID', 'NO', ['YES', 'NO']),
+    ('OMPT', 'YES', ['YES', 'NO']),
     ('OP2FMT', 32, [0, 32, 64]),
     ('OP4FMT', 32, [32, 64]),
     ('OPG', 'YES', ['YES', 'NO']),
+    ('OPGEOM', -1),
     ('OPGTKG', -1, [-1, 0, 1]),   # prints interpolation matrix between the structural and aero DOFs (GTKG)
     ('OPPHIB', -1, [-1, 0, 1]),   # SOL 145/146/200: output real vibration modes in the basic frame (PHIB)
     ('OPPHIPA', -1, [-1, 0, 1]),  # SOL 145/146/200: output real vibration modes at all DOFs including aero DOFs (PHIPA)
     ('OPTEXIT', 0, [0, 1, 2, 3, 4, 5, 6, 7, 8]),
     ('OPTION', 'ABS', ['ABS', 'SRSS', 'NRL', 'NRLO']),
     ('OQG', 'YES', ['YES', 'NO']),
+    ('OSWELM', -1),
+    ('OSWPPT', -1),
     ('OUG', 'YES', ['YES', 'NO']),
-    ('OUGCORD', '', ['', 'GLOBAL', 'BASIC']),  # TODO: docs
+    # ('OUGCORD', , ['GLOBAL', 'BASIC']),  # no default; GLOBAL for POST=-1 (PATVER>=3), BASIC for POST=-2
+    ('OUMU', 'YES', ['YES', 'NO']),
     # ('OUNIT1', 12),  # TODO: default depends on OUNIT2
     ('OUNIT2', 12),
+    ('OUTOPT', 0),
     # P
+    ('PANELMP', 0),
     # ('PATVER', 3.0, [3.0]),  # TODO: defaults are weird...
+    ('PBRPROP', 'NO', ['YES', 'NO']),
+    ('PDRMSG', 1),
+    ('PEWOPT', 1),
+    ('PHIBGN', 0.0),
+    ('PHIDEL', 0.0),
+    ('PHINUM', 1),
+    ('PKRSP', -1),
+    ('PLTMSG', 1),
     ('POST', -1, [1, 0, -1, -2, -5], False),  # 1=per NX 2512; -1 default for pyNastran
-    ('POSTHDF5', 1, [0, 1]),
     ('POSTEXT', 'YES', ['YES', 'NO']),  # write additional datablocks for PARAM,POST,-1/-2
-    ('PRINT', 'NO', ['YES', 'NO']),  # suppress flutter summary printing
+    ('POSTHDF5', 1, [0, 1]),
+    ('POSTOPT', 2, [1, 2]),  # SOL 401
+    ('POSTU', -1),
+    ('PREFDB', 1.0),
     ('PRGPST', 'NO', ['YES', 'NO']),  # print grid point singularities
-    ('RSATT', 'NO', ['YES', 'NO']),
+    ('PRINT', 'YES', ['YES', 'NO']),  # NO suppresses flutter summary printing
+    ('PROUT', -1),
+    ('PRPA', 1.0e37),
+    ('PRPJ', 1.0e37),
+    # ('PRTBGPDT', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTCSTM', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTEQXIN', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTGPDT', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTGPL', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTGPTT', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    ('PRTMAXIM', 'NO', ['YES', 'NO']),
+    # ('PRTMGG', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    # ('PRTPG', , ['YES', 'NO']),  # no default; CHECKOUT print option
+    ('PRTRESLT', 'YES', ['YES', 'NO']),
+    # Q
     ('Q', 0.0),
+    ('QSETREM', 'YES', ['YES', 'NO']),
     # R
+    ('RDCNT', 'YES', ['YES', 'NO']),
+    ('RDFLUID', 'NO', ['YES', 'NO']),
+    ('RDMTRAK', 0.9),
+    ('RDQSOL', 'LANC', ['LANC', 'INCO']),
+    ('RDRESVEC', 'YES', ['YES', 'NO']),
+    ('RDSPARSE', 'YES', ['YES', 'NO']),
+    ('RESLTOPT', 8),
+    # ('RESVEC', ),  # no default; see RESVEC case control
+    # ('RESVINER', ),  # no default; see RESVEC case control
+    ('RESVPGF', 1.0e-6),
+    ('RESVRAT', 1.0e8),
+    ('RESVSE', 'NO', ['YES', 'NO']),
+    ('RESVSLI', 'YES', ['YES', 'NO']),
+    ('RESVSO', 'YES', ['YES', 'NO']),
+    # ('RGBEAMA', ),  # computed; SOL 401
+    # ('RGBEAME', ),  # computed (1e2*EMAX); SOL 401
+    # ('RGLCRIT', ),  # computed (max(1e-3*LMODEL, 1e-3)); SOL 401
+    # ('RGSPRGK', ),  # computed; SOL 401
+    ('RLOOPNEW', 'NO', ['YES', 'NO']),
+    ('RMSINT', 'LINEAR', ['LINEAR', 'LOGLOG']),
+    ('RMSSF', 1.0),
+    ('RMXPANEL', 0),
+    ('RMXTRAN', 'NO', ['YES', 'NO']),
+    ('ROTCMRF', 0.0),
+    # ('ROTCOUP', ),  # no default; grid or SET id
+    # ('ROTCSV', ),  # no default; unit number
+    # ('ROTGPF', ),  # no default; unit number
+    ('ROTSYNC', 'YES', ['YES', 'NO']),
+    ('RPOSTS1', 0, [0, 1]),
+    ('RSATT', 'NO', ['YES', 'NO']),
+    ('RSCON', 'NO', ['YES', 'NO']),
+    ('RSOPT', 0),
+    ('RSPECTRA', -1),
     ('RSPRINT', 0, [-1, 0]),
     ('RVMASS', 'NO', ['YES', 'NO']),
     ('RVMTV', 'NO', ['YES', 'NO']),
     # S
+    ('S1AG', -1),
+    ('S1AM', -1),
+    ('S1G', -1),
+    ('S1M', -1),
+    ('SCRSPEC', -1),
+    ('SDAMPUP', 'NO', ['YES', 'NO']),
     ('SECOMB', 'NO', ['YES', 'NO']),
     ('SEMAP', 'SEMAP', ['SEMAP']),
     ('SEMAPOPT', 42),
     ('SEMAPPRT', 3),
+    ('SEMATPRT', 0, [0, 1, 2]),  # SOL 414
+    ('SENSUOO', 'NO', ['YES', 'NO']),
+    ('SEOP2CV', 0, [0, 1, 2]),
+    ('SEP1XOVR', 0, [0, 16]),
+    ('SEQOUT', 0),
+    ('SERST', 'AUTO', ['AUTO', 'MANUAL', 'SEMI', 'RSMDS', 'SEDR']),
     ('SESDAMP', 'NO', ['YES', 'NO']),
+    ('SESEF', -1, [-1, 0, 1]),
     ('SFEF70', 'NO', ['YES', 'NO']),
+    ('SHIFT1', -1.234),
     ('SHLDAMP', 'SAME', ['SAME', 'DIFF']),
     ('SIGMA', 0.0),
+    ('SKPAMP', 0, [0, -1]),
+    ('SLOOPID', 0),
+    ('SLOSHCMS', 0),
     ('SMALLQ', 1e-10),
     ('SNORM', 20.0),
     ('SNORMPRT', -1, [-1, 0, 1, 2, 3]),
     ('SOFTEXIT', 'NO', ['YES', 'NO']),
+    ('SOLID', 0),
+    ('SOLVSUB', 1, [0, 1]),
     ('SPCGEN', 0),
+    ('SPCSTR', 'NO', ['YES', 'NO']),
     ('SRCOMPS', 'NO', ['YES', 'NO']),  # controls the printing of ply strength ratios
+    ('SRTELTYP', 0),
+    ('SRTOPT', 0),
+    ('STABAO', 'NO', ['YES', 'NO']),
     ('STABFEM', 'NO', ['YES', 'NO']),
+    ('START', 0),
+    ('STIME', 0.0),
+    ('STRUCTMP', 0),
+    ('SUBID', 1),
+    # ('SUPER', 0),  # 0 for non-superelement sequences; -1 for superelement sequences
+    ('SWPANGLE', 1.0),
     # T
+    ('TABID', 2),
+    ('TABS', 0.0),
+    ('TENSOQD', -1, [-1, 1]),  # SOL 401
+    # ('TESTNEG', -2),  # -2 for Newton; 1 for arc-length (SOLs 106, 153)
     ('TINY', 1.0e-3),
+    ('TIREAPP', 'NO', ['YES', 'NO']),
+    ('TOLRSC', 0.05),
+    ('TOQDGAUS', 0),  # SOL 401
     ('TORSIN', 0, [0, 1, 2, 3]),
+    ('TSTATIC', -1),
     # U
-    ('UNITSYS', '', unit_systems),
+    # ('UNITSYS', , unit_systems),  # no default
     ('UNITTIME', 'S', ['MS', 'S', 'H']),
     ('UNSYMF', 'NO', ['YES', 'NO']),  # SOL 106: include damping in complex eigenvalues
-    # ('USETPRT', -1, ),
+    ('UPDTBSH', 'NO', ['YES', 'NO']),
+    ('USETPRT', -1),
+    ('USETSEL', 0),
+    # ('USETSTR1', ),  # default=' ' (blank)
+    # ('USETSTR2', ),  # default=' ' (blank)
+    # ('USETSTR3', ),  # default=' ' (blank)
+    # ('USETSTR4', ),  # default=' ' (blank)
+    # V
+    ('VMFACT', 4.0),
+    ('VMOPT', 0),
+    ('VREF', 1.0),
+    # W
+    ('W3', 0.0),
+    ('W3FL', 0.0),
+    ('W4', 0.0),
+    ('W4FL', 0.0),
+    ('WMODAL', 'NO', ['YES', 'NO']),
+    ('WRTMAT', 1, [1, 2]),
+    ('WTMASALL', 'YES', ['YES', 'NO']),
     ('WTMASS', 1.0),
+    ('WTMASSFL', 1.0),
+    # X
+    ('XFLAG', 2),
 )
 
 def _value_default(value, param,

@@ -2,6 +2,7 @@ from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_inertia_relief_vectorize
 from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_mass_matrix import *
 from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_vector_quality import *
 from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_vector_equivalence import *
+from pyNastran.dev.bdf_vectorized3.mesh_utils.test_aero_panel_geometry import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_convert import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_cutting_plane import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_mass import *

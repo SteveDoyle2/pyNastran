@@ -724,7 +724,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
             ax.set_zlabel("Z")
             ax.set_title("BWB BODY7 3D")
             fig.tight_layout()
-            plt.show()
+            plt.close(fig)
 
         plot_cross_sections(
             [result],
@@ -889,8 +889,7 @@ class TestTwoCylindersXAxis(unittest.TestCase):
 
             profile_path = TEST_PATH / "tmp_sears_haack_profile.png"
             fig.savefig(profile_path, dpi=150)
-            plt.show()
-            # plt.close(fig)
+            plt.close(fig)
             assert profile_path.exists()
             assert profile_path.stat().st_size > 0
             os.remove(profile_path)
@@ -1109,9 +1108,7 @@ def plot_cross_sections(
     fig.suptitle(title, fontsize=11)
     fig.tight_layout()
     fig.savefig(plot_path, dpi=150)
-    if show:
-        fig.show()
-    # plt.close(fig)
+    plt.close(fig)
     assert plot_path.exists()
     assert plot_path.stat().st_size > 0
     os.remove(plot_path)

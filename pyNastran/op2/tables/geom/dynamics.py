@@ -857,7 +857,10 @@ class DYNAMICS(GeomCommon):
                             #f'shfscl={shfscl} flag1={flag1} flag2={flag2} norm={norm} alpha={alpha} nums={nums}')
 
             #print('self._nastran_format =', self._nastran_format)
-            if nums == 0: # and self._nastran_format == 'nx':
+            if nums in (0, 538976288): # and self._nastran_format == 'nx':
+                # NX 2412 pads each entry with 14 words: zeros or blanks
+                # (538976288 = b'    '); there are no NUMS/Fi
+
                 #op2.log.warning(f'sid={sid} v1={v1} v2={v2} nd={nd} msglvl={msglvl} maxset={maxset} '
                                 #f'shfscl={shfscl} flag1={flag1} flag2={flag2} norm={norm} alpha={alpha} nums={nums}')
                 #pass
@@ -893,16 +896,13 @@ class DYNAMICS(GeomCommon):
             assert flag1 in {-1, 0}, (flag1, flag2)
             assert flag2 in {-1, 0,  1}, (flag1, flag2)
             v1 = v1 if flag1 == 0 else None
-            v2 = v2 if flag2 == 0 else None
+            v2 = v2 if flag2 != -1 else None  # flag2=1: V2 specified
 
             op2.add_eigrl(sid, v1=v1, v2=v2, nd=nd, msglvl=msglvl,
                            maxset=maxset, shfscl=shfscl,
                            norm=norm, options=options, values=values)
             #print(eigrl)
-            if nums == 538976288:
-                n = len(data)
-            else:
-                n += nbytes + nums * 4
+            n += nbytes + nums * 4
             nentries += 1
         op2.increase_card_count('EIGRL', nentries)
         if is_none:
@@ -1411,8 +1411,10 @@ class DYNAMICS(GeomCommon):
     def read_randps(self, data: bytes, n: int) -> int:
         """common method for reading NX/MSC RLOAD1"""
         op2: OP2Geom = self.op2
-        n = op2.reader_geom2._read_dual_card(data, n, self._read_randps_nx, self._read_randps_msc,
-                                             'RLOAD1', op2._add_methods.add_dload_entry)
+        # the readers add the RANDPS and count them (not _read_dual_card,
+        # which would overwrite the card count)
+        n, unused_cards = op2.reader_geom2._read_dual_card_load(
+            data, n, self._read_randps_nx, self._read_randps_msc)
         return n
 
     def _read_randps_nx(self, data: bytes, n: int) -> tuple[int, list]:

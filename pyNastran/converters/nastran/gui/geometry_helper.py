@@ -419,11 +419,14 @@ def add_3d_bar_element(bar_type: str,
                        points_list: list[np.ndarray],
                        add_to_ugrid: bool=True) -> int:
     """adds a 3d bar element to the unstructured grid"""
+    # the CBAR axis is the centroid; the CBEAM axis is the shear center
+    origin = 'centroid'
     if ptype == 'PBARL':
         dim1 = dim2 = pid_ref.dim
     elif ptype == 'PBEAML':
         dim1 = pid_ref.dim[0, :]
         dim2 = pid_ref.dim[-1, :]
+        origin = 'shear_center'
     elif ptype == 'PROD':
         # assume a square
         # it's fewer triangles to build a square rod than a circular rod
@@ -435,7 +438,7 @@ def add_3d_bar_element(bar_type: str,
         return node0
 
     if bar_type == 'BAR':
-        pointsi = bar_faces(xyz1, xyz2, xform, dim1, dim2)
+        pointsi = bar_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         elem = vtkHexahedron()
         point_ids = elem.GetPointIds()
         point_ids.SetId(0, node0 + 0)
@@ -453,73 +456,73 @@ def add_3d_bar_element(bar_type: str,
         return node0
 
     if bar_type == 'ROD':
-        faces, pointsi, dnode = rod_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi, dnode = rod_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += dnode
     elif bar_type == 'TUBE':
-        faces, pointsi, dnode = tube_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi, dnode = tube_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += dnode
     elif bar_type == 'BOX':
-        faces, pointsi = box_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = box_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'L':
-        faces, pointsi = l_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = l_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 12, pointsi.shape
         node0 += 12
     elif bar_type == 'CHAN':
-        faces, pointsi = chan_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = chan_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'CHAN1':
-        faces, pointsi = chan1_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = chan1_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'T':
-        faces, pointsi = t_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = t_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'T1':
-        faces, pointsi = t1_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = t1_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'T2':
-        faces, pointsi = t2_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = t2_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         assert pointsi.shape[0] == 16, pointsi.shape
         node0 += 16
     elif bar_type == 'I':
-        faces, pointsi = i_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = i_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         assert pointsi.shape[0] == 24, pointsi.shape
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 24
     elif bar_type == 'I1':
-        faces, pointsi = i1_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = i1_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         assert pointsi.shape[0] == 24, pointsi.shape
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 24
     elif bar_type == 'H':
-        faces, pointsi = h_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = h_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         assert pointsi.shape[0] == 24, pointsi.shape
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 24
     elif bar_type == 'Z':
-        faces, pointsi = z_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = z_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 16
     elif bar_type == 'HEXA':
-        faces, pointsi = hexa_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = hexa_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 12
     elif bar_type == 'HAT':
-        faces, pointsi = hat_faces(xyz1, xyz2, xform, dim1, dim2)
+        faces, pointsi = hat_faces(xyz1, xyz2, xform, dim1, dim2, origin=origin)
         face_idlist = faces_to_element_facelist(faces, node0)
         node0 += 24
     else:

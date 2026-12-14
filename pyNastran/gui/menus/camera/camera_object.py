@@ -4,6 +4,8 @@ defines:
 
 """
 from copy import deepcopy
+from typing import Any
+
 from pyNastran.gui.qt_files.base_gui import BaseGui
 from pyNastran.gui.menus.camera.camera import CameraWindow
 
@@ -47,94 +49,89 @@ class CameraObject(BaseGui):
         #self.cameras = deepcopy(data['cameras'])
         #self.on_set_camera(name)
 
-    def get_camera_data(self):
-        """see ``set_camera_data`` for arguments"""
+    def get_camera_data(self) -> dict[str, Any]:
+        """see ``on_set_camera_data`` for the keys"""
         camera = self.gui.rend.GetActiveCamera()
-        position = camera.GetPosition()
-        focal_point = camera.GetFocalPoint()
-        view_angle = camera.GetViewAngle()
-        view_up = camera.GetViewUp()
-
-        # TODO: do I need clip_range and parallel_scale?
-        clip_range = camera.GetClippingRange()
-        parallel_scale = camera.GetParallelScale()
-        parallel_proj = None
-        if hasattr(camera, 'GetParralelProjection'):
-            parallel_proj = camera.GetParralelProjection()
-        distance = camera.GetDistance()
-
-        # clip_range, view_up, distance
         camera_data = {
-            'position': position,
-            'focal_point': focal_point,
-            'view_angle': view_angle,
-            'view_up': view_up,
-            'clip_range': clip_range,
-            'parallel_scale': parallel_scale,
-            'prallel_proj': parallel_proj,
-            'distance': distance,
+            'position': camera.GetPosition(),
+            'focal_point': camera.GetFocalPoint(),
+            'view_angle': camera.GetViewAngle(),
+            'view_up': camera.GetViewUp(),
+            'clip_range': camera.GetClippingRange(),
+            'parallel_scale': camera.GetParallelScale(),
+            'parallel_proj': bool(camera.GetParallelProjection()),
+            'distance': camera.GetDistance(),
         }
         return camera_data
 
-    def on_set_camera_data(self, camera_data, show_log: bool=True):
+    def on_set_camera_data(self, camera_data: dict[str, Any],
+                           show_log: bool=True) -> None:
         """
         Sets the current camera
 
         Parameters
         ----------
         camera_data : dict[key] : value
-            defines the camera
+            defines the camera; position, focal_point, and view_up are
+            required (the rest are optional, so it can be written by hand)
             position : (float, float, float)
                 where am I is xyz space
             focal_point : (float, float, float)
                 where am I looking
-            view_angle : float
-                field of view (angle); perspective only?
             view_up : (float, float, float)
-                up on the screen vector
-            clip_range : (float, float)
-                start/end distance from camera where clipping starts
+                up on the screen vector; made perpendicular to the view
+                direction
+            view_angle : float
+                field of view (deg) of the perspective projection
+            clip_range : (float, float); default=fit the model
+                near/far distances from the camera that are drawn
             parallel_scale : float
-                ???
-            parallel_projection : bool (0/1)
-                flag?
-                TODO: not used
+                half the window height in model units (parallel projection
+                only; it's the zoom)
+            parallel_proj : bool / None
+                parallel (True) or perspective (False) projection;
+                None keeps the current one.  'prallel_proj' (the old,
+                misspelled key) is also read.
             distance : float
-                distance to the camera
+                distance from the camera to the focal point; it moves the
+                position along the view direction
 
-        i_vector = focal_point - position
-        j'_vector = view_up
-
-        use:
-           i x j' -> k
-           k x i -> j
-           or it's like k'
+        Notes
+        -----
+        The old get_camera_data misspelled GetParallelProjection (as
+        GetParralelProjection), so it always stored prallel_proj=None and
+        a parallel-projection camera came back as perspective.
         """
-        position = camera_data['position']
-        focal_point = camera_data['focal_point']
-        view_angle = camera_data['view_angle']
-        view_up = camera_data['view_up']
-        clip_range = camera_data['clip_range']
-        parallel_scale = camera_data['parallel_scale']
-        unused_parallel_proj = camera_data['prallel_proj']
-        distance = camera_data['distance']
-
+        missing = [key for key in ('position', 'focal_point', 'view_up')
+                   if key not in camera_data]
+        if missing:
+            raise KeyError(f'camera_data is missing {missing}; keys={list(camera_data)}')
         camera = self.gui.rend.GetActiveCamera()
-        camera.SetPosition(position)
-        camera.SetFocalPoint(focal_point)
-        camera.SetViewAngle(view_angle)
-        camera.SetViewUp(view_up)
-        camera.SetClippingRange(clip_range)
+        camera.SetPosition(camera_data['position'])
+        camera.SetFocalPoint(camera_data['focal_point'])
+        camera.SetViewUp(camera_data['view_up'])
+        camera.OrthogonalizeViewUp()
+        if 'view_angle' in camera_data:
+            camera.SetViewAngle(camera_data['view_angle'])
 
-        camera.SetParallelScale(parallel_scale)
-        #parallel_proj
+        parallel_proj = camera_data.get('parallel_proj', camera_data.get('prallel_proj'))
+        if parallel_proj is not None:
+            # keeps the preferences menu in sync
+            self.gui.settings.set_parallel_projection(bool(parallel_proj), render=False)
+        if 'parallel_scale' in camera_data:
+            camera.SetParallelScale(camera_data['parallel_scale'])
+        if 'distance' in camera_data:
+            camera.SetDistance(camera_data['distance'])
 
-        camera.SetDistance(distance)
+        if 'clip_range' in camera_data:
+            camera.SetClippingRange(camera_data['clip_range'])
+        else:
+            self.gui.rend.ResetCameraClippingRange()
 
         camera.Modified()
         self.gui.vtk_interactor.Render()
         if show_log:
-            self.gui.log_command('self.on_set_camera_data(%s)' % str(camera_data))
+            self.gui.log_command(f'self.on_set_camera_data({camera_data})')
 
     def on_set_camera(self, name, show_log=True):
         """see ``set_camera_data`` for arguments"""

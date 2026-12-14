@@ -594,7 +594,7 @@ def _convert_properties(model: BDF,
         'PPLANE', 'PGPLSN',
 
         # acoustic
-        'PACABS', 'PMIC',
+        'PACABS', 'PMIC', 'PAABSF', 'PAABSF1',
     }
     damper_tables = set()
     spring_tables = set()
@@ -1281,7 +1281,7 @@ def _convert_materials(model: BDF,
             #mat.a3 = a3
             mat.tref *= temperature_scale
             #mat.ge = ge
-        elif mat.type in {'MAT10', 'MATPOR'}:
+        elif mat.type in {'MAT10', 'MAT10C', 'MATPOR'}:
             model.log.warning('skipping %s convert' % mat.type)
         else:  # pragma: no cover
             raise NotImplementedError(mat)
@@ -1469,8 +1469,11 @@ def _convert_loads(model: BDF,
                 if isinstance(dload.delay, float):
                     dload.delay *= time_scale
                     scales.add('time')
-                dload.us0 *= xyz_scale
-                dload.vs0 *= velocity_scale
+                # us0/vs0 may be blank (None); blank != 0.0, so leave it blank
+                if dload.us0 is not None:
+                    dload.us0 *= xyz_scale
+                if dload.vs0 is not None:
+                    dload.vs0 *= velocity_scale
                 scales.update(['length', 'velocity'])
                 # {P(t)} = {A} ⋅F(t – τ)
 

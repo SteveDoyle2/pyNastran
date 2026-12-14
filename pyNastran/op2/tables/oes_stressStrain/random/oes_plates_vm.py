@@ -187,22 +187,10 @@ class RandomPlateVMArray(OES_Object):
         #self.data_frame.index.names = ['ElementID', 'Item']
         #return
 
-        names = ['ElementID', 'NodeID']
-        #ipos = np.where(self.element_node[:, 0] > 0)
-        ipos = None
-        element_node = [
-            self.element_node[ipos, 0],
-            self.element_node[ipos, 1],
-        ]
-        print(self.data.shape)
-        print(self.data)
-        print(element_node)
-
+        # index: ElementID, NodeID, Item (as RandomPlateStressArray)
         data_frame = build_pandas_transient_element_node(
             self, column_values, column_names,
-            headers, element_node, self.data[:, ipos, :], from_tuples=False, from_array=True,
-            names=names,
-        )
+            headers, self.element_node, self.data)
         # print(data_frame)
         self.data_frame = data_frame
 

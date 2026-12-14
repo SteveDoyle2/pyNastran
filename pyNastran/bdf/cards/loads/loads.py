@@ -167,11 +167,16 @@ class LoadCombination(BaseCard):
             'ACCEL', 'ACCEL1', 'SLOAD', 'ACSRCE',
             'QBDY3',
         ]
-        for loads in self.load_ids_ref:
+        for load_id, loads in zip(self.load_ids, self.load_ids_ref):
+            if len(loads) == 0:
+                # a load safe_cross_reference couldn't find: keep its id
+                # (and its place, so the scale factors stay aligned)
+                load_ids.append(self.LoadID(load_id))
+                continue
             load_idsi = []
             for load in loads:
                 if isinstance(load, integer_types):
-                    load_ids.append(load)
+                    load_idsi.append(load)
                 #elif load.type == 'LOAD':
                     #load_ids.append(load.sid)
                 elif load.type in supported_loads:
@@ -769,8 +774,9 @@ class DAREA(BaseCard):
                 if debug:
                     msg = 'Couldnt find nid=%d, which is required by DAREA=%s' % (
                         nid, self.sid)
-                    print(msg)
-                continue
+                    model.log.warning(msg)
+                # keep the id so the components/scales stay with their nodes
+                nid2 = nid
             nids2.append(nid2)
         self.nodes_ref = nids2
 
@@ -806,7 +812,10 @@ class DAREA(BaseCard):
 
 class DynamicLoad(BaseCard):
     def __init__(self):
-        pass
+        #: the (node, component) DOFs of the EXCITEID set when it is only
+        #: DAREA cards; set by cross_reference (None otherwise).  Used to
+        #: check that a DELAY/DPHASE card covers every excited DOF.
+        self.excite_dofs_ref = None
 
 
 class SPCD(Load):

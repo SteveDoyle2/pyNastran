@@ -167,7 +167,14 @@ class GuiAttributes:
         self.obj_names = []
         self.case_keys = []
         self.res_widget: ResultsSidebar = res_widget
-        self._show_flag = True
+        # the main model element mask (see GuiCommon.show_ids_mask);
+        # selection is None until a group/region hides something
+        self.selection = None
+        self._mask_key = None
+        self._mask_ids = None
+        # 0-based points used by the shown cells; None -> all
+        self._mask_point_ids = None
+        self._glyph_point_extract = None
         self.observers = {}
 
         # the gui is actually running
@@ -197,6 +204,11 @@ class GuiAttributes:
 
         # window variables
         self._modify_groups_window_shown = False
+        # the actors of the groups with is_visible=True (see group_actors.py)
+        self.group_actors: dict[str, Any] = {}
+        # the grid_mapper ModifiedEvent observer that keeps the use_fringe
+        # group actors on the fringe's lookup table (None: no observer)
+        self.group_fringe_observer: Optional[int] = None
         #self._label_window = None
         #-------------
         # inputs dict
@@ -238,11 +250,17 @@ class GuiAttributes:
         self.checkables = []
         self.actions: dict[str, QAction] = {}
         self.modules = {}
+        # Tools menu: group name (e.g., 'nastran' or a plugin name) -> action names
+        self.tools_menu_groups: dict[str, list[str]] = {}
+        # Tools menu action name -> formats it applies to; () -> all formats
+        self.tools_menu_formats: dict[str, tuple[str, ...]] = {}
 
         # actor_slots
         self.corner_text_actors: dict[int, vtkTextActor] = {}
         self.geometry_actors = {}
         self.alt_grids = {}  # additional grids
+        # name -> vtkLookupTable of an alt grid colored by cell values
+        self.alt_grid_lookup_tables = {}
 
         # coords
         self.transform = {}
@@ -1075,7 +1093,7 @@ class GuiAttributes:
             scalar_range = self.grid_selected.GetScalarRange()
             self.grid_mapper.ScalarVisibilityOn()
             self.grid_mapper.SetScalarRange(scalar_range)
-            self.grid_mapper.SetLookupTable(self.color_function)
+            self.scalar_bar.apply_to_mapper(self.grid_mapper)
 
             self.edge_actor = vtkLODActor()
             self.edge_actor.DragableOff()
@@ -1138,6 +1156,15 @@ class GuiAttributes:
         self.load_actions.on_load_results(out_filename=out_filename)
 
     @start_stop_performance_mode
+    def add_results(self, form: list[tuple[Any, ...]], update: bool=True) -> list[int]:
+        """
+        Adds result cases (with folders) to the Results sidebar; see
+        ``LoadActions.add_results``
+
+        Returns the new case ids (use with ``cycle_results_explicit``).
+        """
+        return self.load_actions.add_results(form, update=update)
+
     def on_load_custom_results(self,
                                out_filename=None, restype=None,
                                stop_on_failure: bool=False) -> None:
@@ -1576,8 +1603,11 @@ class GuiAttributes:
         return self.group_actions.create_groups_by_property_id()
 
     def create_groups_by_model_group(self) -> int:
-        if hasattr(self, 'model') and hasattr(self.model, 'model_groups'):
-            return self.group_actions.create_groups_by_model_group(self.model.model_groups)
+        """Creates a group for each ``$ group:`` comment in the loaded deck."""
+        # self.model is a dict lookup, so hasattr would raise a KeyError
+        model = self.models.get(self.name)
+        if hasattr(model, 'model_groups'):
+            return self.group_actions.create_groups_by_model_group(model.model_groups)
         return 0
 
     #---------------------------------------------------------------------------
@@ -1643,7 +1673,8 @@ class GuiAttributes:
         """sets the main/toggle actors to wirefreme"""
         self.view_actions.on_wireframe()
 
-    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True):
+    def on_take_screenshot(self, fname=None, magnify=None, show_msg=True,
+                           jpeg_quality: Optional[int]=None):
         """
         Take a screenshot of a current view and save as a file
 
@@ -1657,9 +1688,12 @@ class GuiAttributes:
             int : resolution increase factor
         show_msg : bool; default=True
             log the command
+        jpeg_quality : int; default=None -> the writer's default (95)
+            the JPEG quality in [0, 100] (only used for .jpg/.jpeg)
 
         """
-        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg)
+        self.tool_actions.on_take_screenshot(fname=fname, magnify=magnify, show_msg=show_msg,
+                                             jpeg_quality=jpeg_quality)
 
     def get_camera_data(self):
         """see ``set_camera_data`` for arguments"""
@@ -1673,36 +1707,8 @@ class GuiAttributes:
         """
         Sets the current camera
 
-        Parameters
-        ----------
-        camera_data : dict[key] : value
-            defines the camera
-            position : (float, float, float)
-                where am I is xyz space
-            focal_point : (float, float, float)
-                where am I looking
-            view_angle : float
-                field of view (angle); perspective only?
-            view_up : (float, float, float)
-                up on the screen vector
-            clip_range : (float, float)
-                start/end distance from camera where clipping starts
-            parallel_scale : float
-                ???
-            parallel_projection : bool (0/1)
-                flag?
-                TODO: not used
-            distance : float
-                distance to the camera
-
-        i_vector = focal_point - position
-        j'_vector = view_up
-
-        use:
-           i x j' -> k
-           k x i -> j
-           or it's like k'
-
+        see ``CameraObject.on_set_camera_data`` for the keys
+        (position, focal_point, view_up are required)
         """
         self.camera_obj.on_set_camera_data(camera_data, show_log=show_log)
 

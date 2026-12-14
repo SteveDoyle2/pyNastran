@@ -13,7 +13,8 @@ from qtpy import QtGui
 QIcon = QtGui.QIcon
 from qtpy.QtWidgets import (
     QLabel, QLineEdit, QPushButton, QApplication,
-    QListWidget, QGridLayout, QHBoxLayout, QVBoxLayout, QListWidgetItem
+    QListWidget, QGridLayout, QHBoxLayout, QVBoxLayout, QListWidgetItem,
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QSpinBox,
 )
 
 from pyNastran.bdf.utils import parse_patran_syntax  # parse_patran_syntax_dict
@@ -22,8 +23,10 @@ from pyNastran.gui import ICON_PATH
 from pyNastran.gui.utils.qt.pydialog import PyDialog, check_patran_syntax
 from pyNastran.gui.utils.qt.qelement_edit import QElementLineEdit, QElementTextEdit
 from pyNastran.gui.utils.qt.checks.qlineedit import QLINEEDIT_GOOD, QLINEEDIT_ERROR, QLINEEDIT_DISABLED
+from pyNastran.gui.utils.qt.qpush_button_color import QPushButtonColor
 
-from pyNastran.gui.menus.groups_modify.groups import Group, _get_collapsed_text
+from pyNastran.gui.menus.groups_modify.groups import (
+    Group, _get_collapsed_text, GROUP_REPRESENTATIONS)
 #from .groups_modify.color_display import ColorDisplay
 from pyNastran.gui.utils.vtk.gui_utils import add_actors_to_gui, remove_actors_from_gui
 from pyNastran.gui.menus.highlight.highlight import create_highlighted_actors
@@ -37,6 +40,8 @@ if TYPE_CHECKING:  # pragma: no cover
 USE_LINEEDIT = True
 
 MAX_EDIT_SIZE = 100_000
+# groups that can't be edited (or given display properties)
+LOCKED_GROUP_NAMES = ('main', 'anti-main')
 
 
 class GroupsModify(PyDialog):
@@ -50,9 +55,15 @@ class GroupsModify(PyDialog):
     |  Color       xxx Default      |
     |  Add         xxx Add     Show |
     |  Remove      xxx Remove  Show |
+    |  Display  [x] Show color [ ] Fringe |
+    |              opacity  style   |
     |                               |
     |      Set  OK Cancel           |
     +-------------------------------+
+
+    Multiple groups may be selected (Ctrl/Shift+click); the display
+    properties and Delete Group apply to all of them.  The other fields
+    use the current group.
     """
     def __init__(self, data, win_parent=None,
                  model_name: str='main',
@@ -85,8 +96,11 @@ class GroupsModify(PyDialog):
         self.nodes_pound = group_obj.nodes_pound
 
         self.table = QListWidget(parent=None)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.clear()
         self.table.addItems(self.keys)
+        # True while the display widgets are being loaded from a group
+        self._is_loading_display = False
 
         self.setWindowTitle('Groups: Modify')
         self.create_widgets()
@@ -94,6 +108,8 @@ class GroupsModify(PyDialog):
         self.set_connections()
 
         self.on_set_as_main()
+        self.table.setCurrentRow(self.active_key)
+        self._load_display_widgets()
 
     def create_widgets(self) -> None:
         """creates the menu objects"""
@@ -163,6 +179,37 @@ class GroupsModify(PyDialog):
         self.remove_edit.setToolTip("The elements to be removed from the group")
         self.remove_button.setToolTip("Removes the preceeding elements from the 'Element IDs'")
         self.remove_highlight_button.setToolTip("Highlights the preceeding elements")
+
+        # display
+        self.display_label = QLabel('Display:')
+        self.display_checkbox = QCheckBox('Show')
+        self.display_checkbox.setToolTip(
+            'Draws the selected groups with these properties.\n'
+            'Their elements are removed from the main model display.')
+        self.color_label = QLabel('Color:')
+        self.color_button = QPushButtonColor((255, 127, 0))
+        self.color_button.setToolTip('Sets the color of the selected groups')
+        self.fringe_checkbox = QCheckBox('Fringe')
+        self.fringe_checkbox.setToolTip(
+            "Colors the selected groups by the model's fringe.\n"
+            'Color is used when there is no fringe.')
+        self.representation_label = QLabel('Style:')
+        self.representation_combo = QComboBox()
+        self.representation_combo.addItems(GROUP_REPRESENTATIONS)
+        self.representation_combo.setToolTip('Sets the representation of the selected groups')
+
+        self.opacity_label = QLabel('Opacity:')
+        self.opacity_spinner = QDoubleSpinBox()
+        self.opacity_spinner.setRange(0.0, 1.0)
+        self.opacity_spinner.setSingleStep(0.1)
+        self.opacity_spinner.setDecimals(2)
+        self.opacity_spinner.setToolTip('0.0 (transparent) to 1.0 (opaque)')
+        self.line_width_label = QLabel('Line Width:')
+        self.line_width_spinner = QSpinBox()
+        self.line_width_spinner.setRange(1, 20)
+        self.point_size_label = QLabel('Point Size:')
+        self.point_size_spinner = QSpinBox()
+        self.point_size_spinner.setRange(1, 30)
 
         # applies a unique implicitly
         self.eids = parse_patran_syntax(str(self._default_elements), pound=self.elements_pound)
@@ -252,6 +299,31 @@ class GroupsModify(PyDialog):
         grid.addWidget(self.remove_highlight_button, irow, 3)
         irow += 1
 
+        display_box1 = QHBoxLayout()
+        display_box1.addWidget(self.display_checkbox)
+        display_box1.addWidget(self.color_label)
+        display_box1.addWidget(self.color_button)
+        display_box1.addWidget(self.fringe_checkbox)
+        display_box1.addWidget(self.representation_label)
+        display_box1.addWidget(self.representation_combo)
+        display_box1.addStretch()
+        grid.addWidget(self.display_label, irow, 0)
+        grid.addLayout(display_box1, irow, 1, 1, 3)
+        irow += 1
+
+        display_box2 = QHBoxLayout()
+        display_box2.addWidget(self.opacity_label)
+        display_box2.addWidget(self.opacity_spinner)
+        display_box2.addWidget(self.line_width_label)
+        display_box2.addWidget(self.line_width_spinner)
+        display_box2.addWidget(self.point_size_label)
+        display_box2.addWidget(self.point_size_spinner)
+        display_box2.addStretch()
+        grid.addLayout(display_box2, irow, 1, 1, 3)
+        irow += 1
+        # the edit boxes take the extra width
+        grid.setColumnStretch(1, 1)
+
         ok_cancel_box = QHBoxLayout()
         #ok_cancel_box.addWidget(self.apply_button)
         ok_cancel_box.addWidget(self.ok_button)
@@ -263,12 +335,11 @@ class GroupsModify(PyDialog):
         main_create_delete.addWidget(self.delete_group_button)
 
         vbox = QVBoxLayout()
-        vbox.addWidget(self.table)
+        # the group list takes the extra height
+        vbox.addWidget(self.table, stretch=1)
         vbox.addLayout(hbox)
         vbox.addLayout(grid)
         vbox.addLayout(main_create_delete)
-        if USE_LINEEDIT:
-            vbox.addStretch()
         vbox.addLayout(ok_cancel_box)
         self.setLayout(vbox)
 
@@ -310,8 +381,17 @@ class GroupsModify(PyDialog):
         self.remove_button.clicked.connect(self.on_remove)
         self.remove_highlight_button.clicked.connect(self.on_highlight_remove)
 
-        self.table.itemClicked.connect(self.on_update_active_key)
+        self.table.currentItemChanged.connect(self.on_current_item_changed)
+        self.table.itemSelectionChanged.connect(self._update_display_enabled)
         self.ok_button.clicked.connect(self.on_ok)
+
+        self.display_checkbox.toggled.connect(self.on_display_visible)
+        self.color_button.clicked.connect(self.on_display_color)
+        self.fringe_checkbox.toggled.connect(self.on_display_fringe)
+        self.representation_combo.currentTextChanged.connect(self.on_display_representation)
+        self.opacity_spinner.valueChanged.connect(self.on_display_opacity)
+        self.line_width_spinner.valueChanged.connect(self.on_display_line_width)
+        self.point_size_spinner.valueChanged.connect(self.on_display_point_size)
 
         self.set_as_main_button.clicked.connect(self.on_set_as_main)
         self.create_group_button.clicked.connect(self.on_create_group)
@@ -354,9 +434,12 @@ class GroupsModify(PyDialog):
         self.recreate_table()
 
     def recreate_table(self) -> None:
-        # update gui
+        # update gui; clear() would fire currentItemChanged with no item
+        self.table.blockSignals(True)
         self.table.clear()
         self.table.addItems(self.keys)
+        self.table.setCurrentRow(self.active_key)
+        self.table.blockSignals(False)
         item = self.table.item(self.imain)
 
         #font = make_font(value, is_bold=True, is_italic=True)
@@ -371,43 +454,46 @@ class GroupsModify(PyDialog):
         self._update_active_key_by_name(name)
 
     def on_delete_group(self) -> None:
-        """Deletes the active group from out_data.
+        """
+        Deletes the selected groups (not 'main'/'anti-main') from out_data.
 
+        Notes
+        -----
         out_data uses integer keys for groups and string keys for metadata
-        (e.g., 'font_size', 'close'). The isinstance(key, int) filter
-        separates group entries from metadata to support multiple models.
+        (e.g., 'font_size', 'close').  It's edited in place, as the caller
+        (on_set_modify_groups) holds the same dict.
         """
         self.remove_highlight_actor()
-        if self.active_key == 0:
+        rows_to_delete = [irow for irow in self._selected_rows()
+                          if self.keys[irow] not in LOCKED_GROUP_NAMES]
+        if len(rows_to_delete) == 0:
             return
 
-        # TODO: this loop is broken — enumerate(keys) produces tuples,
-        # not ints, so isinstance(i, int) is always False and out_data[i]
-        # will KeyError on the tuple. Needs to be: for i, key in enumerate(keys)
-        items = {}
-        j = 0
-        keys = [key for key in self.out_data.keys() if isinstance(key, int)]
-        for i in enumerate(keys):
-            key = self.out_data[i]
-            if isinstance(i, int):
-                continue
-            if i != self.active_key:
-                items[j] = key
-                j += 1
+        main_name = self.keys[self.imain]
+        active_name = self.keys[self.active_key]
+        int_keys = sorted(key for key in self.out_data if isinstance(key, int))
+        groups = [self.out_data[key] for key in int_keys]
+        for key in int_keys:
+            del self.out_data[key]
+        kept_groups = [group for irow, group in enumerate(groups)
+                       if irow not in rows_to_delete]
+        for irow, group in enumerate(kept_groups):
+            self.out_data[irow] = group
 
         # update internal parameters
-        self.out_data = items
-        if self.imain >= self.active_key:
-            self.imain = max(0, self.imain - 1)
-        self.active_key = max(0, self.active_key - 1)
-        self.nrows -= 1
-        self.keys = [group.name for key, group in sorted(items.items())]
+        self.keys = [group.name for group in kept_groups]
+        self.nrows = len(self.keys)
+        self.imain = self.keys.index(main_name) if main_name in self.keys else 0
+        if active_name in self.keys:
+            self.active_key = self.keys.index(active_name)
+        else:
+            self.active_key = min(min(rows_to_delete), self.nrows) - 1
+            self.active_key = max(0, self.active_key)
 
         self.recreate_table()
-
-        # update key
-        name = self.keys[self.active_key]
-        self._update_active_key_by_name(name)
+        if main_name not in self.keys:
+            self.on_set_as_main()
+        self._update_gui_display()
 
     def on_set_as_main(self) -> None:
         self.remove_highlight_actor()
@@ -460,7 +546,7 @@ class GroupsModify(PyDialog):
             self.remove_highlight_actor()
             ## TODO: super strange; doesn't work...
             mouse_actions = gui.mouse_actions
-            grid = mouse_actions.get_grid_selected(self.model_name)
+            grid = mouse_actions.get_grid(self.model_name)
             #all_nodes = mouse_actions.node_ids
             all_elements = mouse_actions.element_ids
 
@@ -512,11 +598,20 @@ class GroupsModify(PyDialog):
         self.add_edit.clear()
         self.add_edit.setStyleSheet(QLINEEDIT_GOOD)
         self.on_update_main()
+        if self.out_data[self.active_key].is_visible:
+            self._update_gui_display()
 
     def _update_nids_from_eids(self) -> None:
         gui = self.win_parent
         if gui is not None:
             model: BDF = gui.models['main']
+            # typed (or stale) ids may not be in the model; drop them
+            # instead of crashing in get_node_ids_with_elements
+            is_valid = np.array([eid in model.elements for eid in self.eids], dtype='bool')
+            if not is_valid.all():
+                bad_eids = self.eids[~is_valid]
+                gui.log_warning(f'skipping element ids not in the model: {bad_eids.tolist()}')
+                self.eids = self.eids[is_valid]
             self.nids = model.get_node_ids_with_elements(self.eids, return_array=True)
 
     def _apply_cids_eids_nids(self) -> None:
@@ -548,6 +643,8 @@ class GroupsModify(PyDialog):
         self.remove_edit.clear()
         self.remove_edit.setStyleSheet(QLINEEDIT_GOOD)
         self.on_update_main()
+        if self.out_data[self.active_key].is_visible:
+            self._update_gui_display()
 
     def on_default_name(self) -> None:
         self.remove_highlight_actor()
@@ -626,6 +723,117 @@ class GroupsModify(PyDialog):
         self.update_active_key(index)
         #str(index.text())
 
+    def on_current_item_changed(self, current: Optional[QListWidgetItem],
+                                unused_previous: Optional[QListWidgetItem]) -> None:
+        """the current group changed (click or arrow keys)"""
+        if current is None:
+            return
+        self.update_active_key(current)
+        self._load_display_widgets()
+
+    #---------------------------------------------------------------------------
+    # display properties
+    def _selected_rows(self) -> list[int]:
+        """the selected rows (or the current row if nothing is selected)"""
+        rows = sorted({self.table.row(item) for item in self.table.selectedItems()})
+        if len(rows) == 0:
+            rows = [self.active_key]
+        return rows
+
+    def _selected_display_groups(self) -> list[Group]:
+        """the selected groups that can be given display properties"""
+        return [self.out_data[irow] for irow in self._selected_rows()
+                if self.keys[irow] not in LOCKED_GROUP_NAMES]
+
+    def _load_display_widgets(self) -> None:
+        """sets the display widgets to the current group's values"""
+        group: Group = self.out_data[self.active_key]
+        self._is_loading_display = True
+        self.display_checkbox.setChecked(group.is_visible)
+        self.color_button.set_color(group.color)
+        self.fringe_checkbox.setChecked(group.use_fringe)
+        self.representation_combo.setCurrentText(group.representation)
+        self.opacity_spinner.setValue(group.opacity)
+        self.line_width_spinner.setValue(group.line_width)
+        self.point_size_spinner.setValue(group.point_size)
+        self._is_loading_display = False
+        self._update_display_enabled()
+
+    def _update_display_enabled(self) -> None:
+        """the display widgets are disabled if only 'main' is selected"""
+        enabled = len(self._selected_display_groups()) > 0
+        for widget in (self.display_checkbox, self.color_label, self.color_button,
+                       self.fringe_checkbox,
+                       self.representation_label, self.representation_combo,
+                       self.opacity_label, self.opacity_spinner,
+                       self.line_width_label, self.line_width_spinner,
+                       self.point_size_label, self.point_size_spinner):
+            widget.setEnabled(enabled)
+        self.delete_group_button.setEnabled(enabled)
+
+    def set_display(self, **kwargs) -> list[str]:
+        """
+        Sets display properties (see Group.set_display) on the selected
+        groups and updates the gui
+
+        Only the passed properties change, so changing the opacity of
+        several groups keeps their colors.
+
+        Returns
+        -------
+        names : list[str]
+            the names of the changed groups
+        """
+        groups = self._selected_display_groups()
+        for group in groups:
+            group.set_display(**kwargs)
+        if groups:
+            self._update_gui_display()
+        return [group.name for group in groups]
+
+    def _update_gui_display(self) -> None:
+        """pushes the groups to the gui and redraws the group actors"""
+        gui = self.win_parent
+        if gui is None:
+            return
+        gui.on_update_modify_groups(self.out_data)
+        gui.update_group_actors()
+
+    def on_display_visible(self, is_visible: bool) -> None:
+        if not self._is_loading_display:
+            self.set_display(is_visible=is_visible)
+
+    def on_display_color(self) -> None:
+        group: Group = self.out_data[self.active_key]
+        qcolor = QtGui.QColor()
+        qcolor.setRgbF(*group.color)
+        qcolor = QColorDialog.getColor(qcolor, self, 'Choose Group Color')
+        if not qcolor.isValid():
+            return
+        color = (qcolor.redF(), qcolor.greenF(), qcolor.blueF())
+        self.color_button.set_color(color)
+        self.set_display(color=color)
+
+    def on_display_fringe(self, use_fringe: bool) -> None:
+        if not self._is_loading_display:
+            self.set_display(use_fringe=use_fringe)
+
+    def on_display_representation(self, representation: str) -> None:
+        if not self._is_loading_display:
+            self.set_display(representation=representation)
+
+    def on_display_opacity(self, opacity: float) -> None:
+        if not self._is_loading_display:
+            self.set_display(opacity=opacity)
+
+    def on_display_line_width(self, line_width: int) -> None:
+        if not self._is_loading_display:
+            self.set_display(line_width=line_width)
+
+    def on_display_point_size(self, point_size: int) -> None:
+        if not self._is_loading_display:
+            self.set_display(point_size=point_size)
+
     def update_active_key(self, index) -> None:
         #old_obj = self.out_data[self.imain]
         name = str(index.text())
@@ -690,7 +898,7 @@ class GroupsModify(PyDialog):
         self.remove_highlight_button.setEnabled(enabled)
         self.remove_edit.setEnabled(enabled)
 
-        self.delete_group_button.setEnabled(enabled)
+        self._update_display_enabled()
 
         # TODO: call default
         #self.elements_edit # obj.eids

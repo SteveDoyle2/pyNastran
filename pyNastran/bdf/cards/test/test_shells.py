@@ -10,6 +10,7 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.cards.properties.shell import PCOMP, get_Qbar_matrix
 from pyNastran.bdf.cards.materials import get_mat_props_S
 from pyNastran.bdf.cards.test.utils import save_load_deck
+from pyNastran.op2.data_in_material_coord import get_eid_to_theta_rad
 from pyNastran.bdf.mesh_utils.mass_properties import (
     mass_properties, mass_properties_no_xref, mass_properties_nsm,
     mass_properties_breakdown, _breakdown_ipids)
@@ -1816,6 +1817,107 @@ class TestShells(unittest.TestCase):
         assert np.allclose(imat, imat_expected), imat
         assert np.allclose(jmat, jmat_expected), jmat
         assert np.allclose(normal, normal_expected), normal
+
+    def test_quad_element_coord_skewed(self):
+        """
+        Quad element x-axis bisects the diagonals; THETA=0 material x is G1->G2
+
+        Tests (QRG CQUAD4, Figure 12-81), for CQUAD4/CQUADR/CQUAD8/CQUAD on a
+        flat parallelogram and a flat trapezoid, both in the xy plane and in
+        a rotated plane:
+         - element i = unit(unit(G3-G1) - unit(G4-G2)), j = n x i
+         - i is at alpha = (beta + gamma) / 2 from the diagonals
+         - THETA=0 material i = unit(G2-G1) (differs from element i)
+         - THETA=30 rotates the material i by 30 deg from G1->G2
+         - the signed element->material angle matches
+           ``get_eid_to_theta_rad`` (alpha - beta correction) for
+           CQUAD4/CQUADR/CQUAD8
+
+        Tolerances: np.allclose defaults (atol=1e-8)
+        """
+        shapes = {
+            'parallelogram': np.array([[0., 0., 0.], [2., 0., 0.], [3., 1., 0.], [1., 1., 0.]]),
+            'trapezoid': np.array([[0., 0., 0.], [4., 0., 0.], [3., 2., 0.], [0., 2., 0.]]),
+        }
+        # rotate the plane so the frame is not just the xy plane
+        ang = np.radians(35.)
+        rx = np.array([[1., 0., 0.], [0., np.cos(ang), -np.sin(ang)], [0., np.sin(ang), np.cos(ang)]])
+        rz = np.array([[np.cos(ang), -np.sin(ang), 0.], [np.sin(ang), np.cos(ang), 0.], [0., 0., 1.]])
+        rotation = rz @ rx
+
+        def unit(vec: np.ndarray) -> np.ndarray:
+            return vec / np.linalg.norm(vec)
+
+        for shape_name, xyz_flat in shapes.items():
+            for is_rotated in [False, True]:
+                xyz_corner = xyz_flat @ rotation.T if is_rotated else xyz_flat
+                model = BDF(debug=False, log=None, mode='msc')
+                mid = 30
+                model.add_mat1(mid, 3.0e7, None, 0.3)
+                pid = 20
+                model.add_pshell(pid, mid1=mid, t=0.1, mid2=mid)
+                for inid, xyz in enumerate(xyz_corner):
+                    model.add_grid(inid + 1, xyz)
+                # mid-side (5-8) and center (9) nodes for CQUAD8/CQUAD
+                for inid in range(4):
+                    xyz = (xyz_corner[inid] + xyz_corner[(inid + 1) % 4]) / 2.
+                    model.add_grid(inid + 5, xyz)
+                model.add_grid(9, xyz_corner.mean(axis=0))
+                model.add_cquad4(10, pid, [1, 2, 3, 4], theta_mcid=0.)
+                model.add_cquadr(11, pid, [1, 2, 3, 4], theta_mcid=0.)
+                model.add_cquad8(12, pid, [1, 2, 3, 4, 5, 6, 7, 8], theta_mcid=0.)
+                model.add_cquad(13, pid, [1, 2, 3, 4, 5, 6, 7, 8, 9], theta_mcid=0.)
+                model.cross_reference()
+
+                g1, g2, g3, g4 = xyz_corner
+                d1 = unit(g3 - g1)
+                d2 = unit(g4 - g2)
+                i_expected = unit(d1 - d2)
+                j_expected = unit(d1 + d2)
+                n_expected = unit(np.cross(d1, d2))
+                g12 = unit(g2 - g1)
+                assert not np.allclose(i_expected, g12), (shape_name, i_expected, g12)
+
+                # alpha = (beta + gamma) / 2, measured from the diagonals
+                beta = np.arccos(d1 @ g12)
+                gamma = np.arccos(d2 @ unit(g1 - g2))
+                alpha = (beta + gamma) / 2.
+                assert np.isclose(np.arccos(i_expected @ d1), alpha), (shape_name, alpha)
+
+                for eid, elem in sorted(model.elements.items()):
+                    msg = f'{shape_name} rotated={is_rotated} {elem.type}'
+                    elem.theta_mcid = 0.
+                    dxyz, centroid, imat, jmat, normal = elem.element_coordinate_system()
+                    assert np.allclose(normal, n_expected), (msg, normal)
+                    assert np.allclose(imat, i_expected), (msg, imat)
+                    assert np.allclose(jmat, j_expected), (msg, jmat)
+                    assert np.allclose(np.cross(imat, jmat), normal), msg
+
+                    dxyz, centroid, imat0, jmat0, normal = elem.material_coordinate_system()
+                    assert np.allclose(imat0, g12), (msg, imat0)
+                    assert np.allclose(jmat0, np.cross(n_expected, g12)), (msg, jmat0)
+
+                    # THETA rotates from G1->G2, not from the element x-axis
+                    elem.theta_mcid = 30.
+                    dxyz, centroid, imat30, jmat30, normal = elem.material_coordinate_system()
+                    theta = np.radians(30.)
+                    imat30_expected = np.cos(theta) * g12 + np.sin(theta) * jmat0
+                    assert np.allclose(imat30, imat30_expected), (msg, imat30)
+                    # the element frame does not depend on THETA
+                    dxyz, centroid, imat, jmat, normal = elem.element_coordinate_system()
+                    assert np.allclose(imat, i_expected), (msg, imat)
+
+                # cross-check get_eid_to_theta_rad: theta from the element
+                # x-axis to the material x-axis (THETA + alpha - beta)
+                eid_to_theta_rad = get_eid_to_theta_rad(model, debug=False)
+                for eid in [10, 11, 12]:
+                    elem = model.elements[eid]
+                    msg = f'{shape_name} rotated={is_rotated} {elem.type}'
+                    dxyz, centroid, ielem, jelem, normal = elem.element_coordinate_system()
+                    dxyz, centroid, imat, jmat, normal = elem.material_coordinate_system()
+                    theta_signed = np.arctan2(np.cross(ielem, imat) @ normal, ielem @ imat)
+                    assert np.isclose(eid_to_theta_rad[eid], theta_signed), (
+                        msg, eid_to_theta_rad[eid], theta_signed)
 
     def test_mass_breakdown_pcompg(self):
         """PCOMPG used to be skipped by mass_properties_breakdown"""

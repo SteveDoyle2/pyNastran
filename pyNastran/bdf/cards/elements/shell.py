@@ -788,8 +788,8 @@ class CTRIA3(TriShell):
             assert isinstance(nid, integer_types), f'nid{i} is not an integer; nid={nid}'
 
         if xref:
-            assert self.pid_ref.type in ['PSHELL', 'PCOMP', 'PCOMPG', 'PLPLANE'], f'pid={pid:d} self.pid_ref.type={self.pid_ref.type}'
-            if self.pid_ref.type not in ['PLPLANE']:
+            assert self.pid_ref.type in ['PSHELL', 'PCOMP', 'PCOMPG', 'PLPLANE', 'PMIC'], f'pid={pid:d} self.pid_ref.type={self.pid_ref.type}'
+            if self.pid_ref.type not in ['PLPLANE', 'PMIC']:
                 t = self.Thickness()
                 assert isinstance(t, float), 'thickness=%r' % t
                 mass = self.Mass()
@@ -1941,8 +1941,8 @@ class QuadShell(ShellElement):
         ----------
         normal (3, ) float ndarray
             the unit normal vector
-        xyz1234 (4, 3) float ndarray
-            the xyz coordinates
+        xyz1234 (3, 4) float ndarray
+            the xyz coordinates; column i is G(i+1)
 
         Returns
         -------
@@ -1951,13 +1951,18 @@ class QuadShell(ShellElement):
         centroid : (3, ) float ndarray
             the centroid of the element
         imat : (3, ) float ndarray
-            the element unit i vector
+            the material unit i vector
         jmat : (3, ) float ndarray
-            the element unit j vector
+            the material unit j vector
         normal : (3, ) float ndarray
             the unit normal vector
 
-        .. todo:: rotate the coordinate system by the angle theta
+        Notes
+        -----
+        THETA is measured from the G1->G2 edge (QRG CQUAD4, Figure 12-81),
+        not from the element x-axis (which bisects the diagonals), so
+        THETA=0 gives i = unit(G2 - G1).  MCID projects the coord i-axis
+        onto the element plane.
 
         """
         dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
@@ -1977,8 +1982,8 @@ class QuadShell(ShellElement):
         ----------
         normal (3, ) float ndarray
             the unit normal vector
-        xyz1234 (4, 3) float ndarray
-            the xyz coordinates
+        xyz1234 (3, 4) float ndarray
+            the xyz coordinates; column i is G(i+1)
 
         Returns
         -------
@@ -1993,18 +1998,40 @@ class QuadShell(ShellElement):
         normal : (3, ) float ndarray
             the unit normal vector
 
-        .. todo:: rotate the coordinate system by the angle theta
+        Notes
+        -----
+        The element x-axis bisects the diagonals (Simcenter Nastran QRG,
+        CQUAD4, Figure 12-81: x is at alpha = (beta + gamma) / 2):
+          d1 = unit(G3 - G1), d2 = unit(G4 - G2)
+          i = unit(d1 - d2), j = n x i
+        This is not the G1->G2 edge; G1->G2 is the THETA=0 material
+        reference (see ``material_coordinate_system``).  For a rectangle the
+        two coincide, but they differ for skewed/trapezoidal quads.
+        Assumes a flat element.
+
+        TODO: warped quads are not handled (the mean plane is not used)
 
         """
-        dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
+        dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4 = self._dxyz_centroid_normal_xyz1234(
             normal=normal, xyz1234=xyz1234)
-        ielement, jelement = _element_coordinate_system(self, normal, xyz1, xyz2)
+        ielement, jelement = _quad_element_coordinate_system(
+            self, normal, xyz1, xyz2, xyz3, xyz4)
         return dxyz, centroid, ielement, jelement, normal
 
     def _dxyz_centroid_normal_xyz1_xyz2(self,
                                         normal=None,
                                         xyz1234=None) -> tuple[np.ndarray, np.ndarray, np.ndarray,
                                                                np.ndarray, np.ndarray]:
+        dxyz, centroid, normal, xyz1, xyz2, unused_xyz3, unused_xyz4 = self._dxyz_centroid_normal_xyz1234(
+            normal=normal, xyz1234=xyz1234)
+        return dxyz, centroid, normal, xyz1, xyz2
+
+    def _dxyz_centroid_normal_xyz1234(self,
+                                      normal=None,
+                                      xyz1234=None) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                                             np.ndarray, np.ndarray,
+                                                             np.ndarray, np.ndarray]:
+        """gets the mean half edge length, centroid, normal, and corner xyz"""
         if normal is None:
             normal = self.Normal() # k = kmat
 
@@ -2029,7 +2056,7 @@ class QuadShell(ShellElement):
         dxyz43 = np.linalg.norm(xyz4 - xyz3)
         dxyz14 = np.linalg.norm(xyz1 - xyz4)
         dxyz = np.mean([dxyz21, dxyz32, dxyz43, dxyz14]) / 2.
-        return dxyz, centroid, normal, xyz1, xyz2
+        return dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4
 
 
 class CSHEAR(QuadShell):
@@ -5250,11 +5277,53 @@ def _material_coordinate_system(element: CQUAD4 | CTRIA3 | CTRIA6 | CQUAD8 | CQU
     return imat, jmat
 
 
+def _quad_element_coordinate_system(element,
+                                    normal: np.ndarray,
+                                    xyz1: np.ndarray,
+                                    xyz2: np.ndarray,
+                                    xyz3: np.ndarray,
+                                    xyz4: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the in-plane axes of the quad element coordinate system
+
+    The x-axis bisects the diagonals (QRG CQUAD4, Figure 12-81):
+      d1 = unit(G3 - G1), d2 = unit(G4 - G2)
+      i = unit(d1 - d2), j = n x i
+
+    Notes
+    -----
+    (d1 - d2) . (d1 + d2) = |d1|^2 - |d2|^2 = 0, so for a flat quad
+    j = unit(d1 + d2) and (d1 - d2) x (d1 + d2) = 2 d1 x d2 is along the
+    normal.  j is built as n x i so the triad is orthonormal even if the
+    passed normal is slightly off.
+    TODO: warped quads (project onto the mean plane)
+
+    """
+    d1 = xyz3 - xyz1
+    d2 = xyz4 - xyz2
+    d1 = d1 / np.linalg.norm(d1)
+    d2 = d2 / np.linalg.norm(d2)
+    imat = d1 - d2
+    imat /= np.linalg.norm(imat)
+    jmat = np.cross(normal, imat)  # k x i
+    try:
+        jmat /= np.linalg.norm(jmat)
+    except FloatingPointError:
+        raise ValueError(f'Cannot project i-axis onto element normal i={imat} normal={normal}\n{element}')
+    return imat, jmat
+
+
 def _element_coordinate_system(element,
                                normal: np.ndarray,
                                xyz1: np.ndarray,
                                xyz2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """helper function for material_coordinate_system"""
+    """
+    Gets the G1->G2 in-plane axes
+
+    This is the element coordinate system for triangles and the THETA=0
+    material reference for both triangles and quads.  It is not the quad
+    element coordinate system (see ``_quad_element_coordinate_system``).
+    """
     imat = xyz2 - xyz1
     imat /= np.linalg.norm(imat)
     jmat = np.cross(normal, imat)  # k x i

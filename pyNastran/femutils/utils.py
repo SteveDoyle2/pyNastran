@@ -166,12 +166,16 @@ def pivot_table(data, rows, cols, shape: int=0) -> tuple[np.ndarray, np.ndarray]
     default_val = np.nan if data.dtype.name not in {'int32', 'int64'} else -1
     data2 = np.full(shape2, default_val, dtype=data.dtype)
 
+    # np.where returns (row, col) in sorted order, so look up which input
+    # row goes there; the input isn't necessarily sorted (e.g., a CQUAD4
+    # PCOMP with plies written as 1, 2, 4, 3)
+    idata = pivot_tablei[ipivot_row, ipivot_col]
     if nshape == 3:
-        data2[:, ipivot_row, ipivot_col, :] = data[:, icount, :]
+        data2[:, ipivot_row, ipivot_col, :] = data[:, idata, :]
     elif nshape == 2:
-        data2[ipivot_row, ipivot_col, :] = data[icount, :]
+        data2[ipivot_row, ipivot_col, :] = data[idata, :]
     elif nshape == 1:
-        data2[ipivot_row, ipivot_col] = data[icount]
+        data2[ipivot_row, ipivot_col] = data[idata]
     else:  # pragma: no cover
         raise NotImplementedError(nshape)
     return data2, rows_new
@@ -480,3 +484,71 @@ def safe_nanstd(x: np.ndarray, axis: int) -> np.ndarray:
         x2 = x.astype(dtype=dtype)
         out = np.nanstd(x2, axis=axis)
     return out
+
+
+class ElementRowMap:
+    """
+    Maps ids (e.g., element ids) to their rows in an array that may not be
+    sorted by id (e.g., a GUI whose cells are grouped by element type).
+
+    Use ``get_rows`` so a plain sorted id array keeps working.
+
+    Attributes
+    ----------
+    element_id : (n,) int np.ndarray
+        the ids in row order
+    isort : (n,) int np.ndarray | None
+        the argsort of element_id; None if element_id is already sorted
+    """
+    def __init__(self, element_id: np.ndarray):
+        element_id = np.asarray(element_id)
+        self.element_id = element_id
+        is_sorted = len(element_id) < 2 or bool(np.all(element_id[1:] > element_id[:-1]))
+        self.isort = None if is_sorted else np.argsort(element_id, kind='stable')
+
+    def __len__(self) -> int:
+        return len(self.element_id)
+
+    def rows(self, ids: np.ndarray) -> np.ndarray:
+        """
+        Gets the row of each id.
+
+        Returns
+        -------
+        rows : (nid,) int np.ndarray
+            ids past the largest id are len(self), like np.searchsorted
+
+        Notes
+        -----
+        Like np.searchsorted, ids that aren't in element_id (but are in
+        range) aren't detected; check element_id[rows] == ids if needed.
+        """
+        if self.isort is None:
+            return np.searchsorted(self.element_id, ids)
+        n = len(self.element_id)
+        i = np.searchsorted(self.element_id, ids, sorter=self.isort)
+        rows = np.full(len(i), n, dtype=self.isort.dtype)
+        is_valid = i < n
+        rows[is_valid] = self.isort[i[is_valid]]
+        return rows
+
+
+def get_rows(element_id: np.ndarray, ids: np.ndarray,
+             element_rows: Optional[ElementRowMap]=None) -> np.ndarray:
+    """
+    Gets the row of each id in element_id.
+
+    Parameters
+    ----------
+    element_id : (n,) int np.ndarray
+        the ids in row order; must be sorted if element_rows is None
+    ids : (nid,) int np.ndarray
+        the ids to find
+    element_rows : ElementRowMap; default=None
+        the map for an unsorted element_id (built once per model);
+        None -> np.searchsorted(element_id, ids)
+    """
+    if element_rows is None:
+        return np.searchsorted(element_id, ids)
+    assert len(element_rows) == len(element_id), (len(element_rows), len(element_id))
+    return element_rows.rows(ids)

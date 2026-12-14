@@ -44,28 +44,36 @@ class UserFormatsWindow(PyDialog):
     format can be used without restarting.  Comments in the json are
     not preserved by the menu.
 
+    UserToolsWindow reuses this menu; a subclass sets the class
+    attributes and overrides _entry_to_row, get_entries, and save_entries.
+
     """
+    title = 'User Formats'
+    columns = COLUMNS
+    data_key = 'user_formats'
+    browse_title = 'Select a format module'
+    table_tooltip = (
+        'Name: format name (e.g., "pyNastranGUI -f cart3d model.tri")\n'
+        'Path: a *.py file or a dotted module (pyNastran.converters.cart3d.cart3d_io)\n'
+        'Class: the format class (e.g., Cart3dIO)\n'
+        'Extensions: optional; comma separated (e.g., .tri, .triq)\n'
+        'A user format overwrites a built-in format with the same name.')
+
     def __init__(self, data: dict[str, Any], win_parent: MainWindow=None):
         super().__init__(data, win_parent)
-        self.setWindowTitle('User Formats')
+        self.setWindowTitle(self.title)
         self.filename: str = data['filename']
-        user_formats: UserFormats = data['user_formats']
+        entries: dict[str, dict[str, Any]] = data[self.data_key]
 
         self.file_label = QLabel(f'File: {self.filename}')
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table = QTableWidget(0, len(self.columns))
+        self.table.setHorizontalHeaderLabels(self.columns)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(IPATH, QHeaderView.ResizeMode.Stretch)
-        self.table.setToolTip(
-            'Name: format name (e.g., "pyNastranGUI -f cart3d model.tri")\n'
-            'Path: a *.py file or a dotted module (pyNastran.converters.cart3d.cart3d_io)\n'
-            'Class: the format class (e.g., Cart3dIO)\n'
-            'Extensions: optional; comma separated (e.g., .tri, .triq)\n'
-            'A user format overwrites a built-in format with the same name.')
-        for name, value in user_formats.items():
-            self._add_row(name, value['path'], value['class'],
-                          ', '.join(value.get('extensions', [])))
+        self.table.setToolTip(self.table_tooltip)
+        for name, value in entries.items():
+            self._add_row(*self._entry_to_row(name, value))
 
         self.add_button = QPushButton('Add')
         self.browse_button = QPushButton('Browse...')
@@ -107,13 +115,26 @@ class UserFormatsWindow(PyDialog):
         self.ok_button.clicked.connect(self.on_ok)
         self.cancel_button.clicked.connect(self.on_cancel)
 
-    def _add_row(self, name: str='', path: str='', class_name: str='',
-                 extensions: str='') -> int:
+    def _entry_to_row(self, name: str, value: dict[str, Any]) -> list[str]:
+        """the table row text for a json entry"""
+        return [name, value['path'], value['class'],
+                ', '.join(value.get('extensions', []))]
+
+    def _add_row(self, *values: str) -> int:
+        """adds a row; missing columns are blank"""
+        values = list(values) + [''] * (len(self.columns) - len(values))
         irow = self.table.rowCount()
         self.table.insertRow(irow)
-        for icol, value in enumerate([name, path, class_name, extensions]):
+        for icol, value in enumerate(values):
             self.table.setItem(irow, icol, QTableWidgetItem(value))
         return irow
+
+    def _default_name(self, path: str) -> str:
+        """the name for a browsed file (cart3d_io.py -> cart3d)"""
+        name = os.path.splitext(os.path.basename(path))[0]
+        if name.endswith('_io'):
+            name = name[:-3]
+        return name
 
     def on_add(self) -> None:
         """adds an empty row"""
@@ -132,7 +153,7 @@ class UserFormatsWindow(PyDialog):
             if irow >= 0:
                 default_dirname = os.path.dirname(self._text(irow, IPATH))
             path, unused_flt = open_file_dialog(
-                self, 'Select a format module', default_dirname,
+                self, self.browse_title, default_dirname,
                 'Python (*.py);;All files (*)')
             if not path:
                 return
@@ -141,10 +162,7 @@ class UserFormatsWindow(PyDialog):
             irow = self._add_row()
         self.table.item(irow, IPATH).setText(path)
         if not self._text(irow, INAME):
-            name = os.path.splitext(os.path.basename(path))[0]
-            if name.endswith('_io'):
-                name = name[:-3]
-            self.table.item(irow, INAME).setText(name)
+            self.table.item(irow, INAME).setText(self._default_name(path))
 
     def on_remove(self) -> None:
         """removes the selected rows"""
@@ -191,19 +209,27 @@ class UserFormatsWindow(PyDialog):
                                   'extensions': extensions}
         return user_formats, errors
 
-    def on_apply(self) -> bool:
+    def get_entries(self) -> tuple[dict[str, dict[str, Any]], list[str]]:
+        """gets the json entries and the row errors from the table"""
+        return self.get_user_formats()
+
+    def save_entries(self, entries: dict[str, dict[str, Any]]) -> None:
         """saves the json and reloads the formats"""
-        user_formats, errors = self.get_user_formats()
+        write_user_formats(entries, self.filename)
+        if self.win_parent is not None:
+            self.win_parent.load_user_formats(self.filename)
+
+    def on_apply(self) -> bool:
+        """saves the json and reloads the formats/tools"""
+        entries, errors = self.get_entries()
         if errors:
             msg = '\n'.join(errors)
             if self.win_parent is not None and not getattr(self.win_parent, 'is_gui', True):
                 self.win_parent.log_error(msg)
             else:  # pragma: no cover
-                QMessageBox.warning(self, 'User Formats', msg)
+                QMessageBox.warning(self, self.title, msg)
             return False
-        write_user_formats(user_formats, self.filename)
-        if self.win_parent is not None:
-            self.win_parent.load_user_formats(self.filename)
+        self.save_entries(entries)
         return True
 
     def on_ok(self) -> None:

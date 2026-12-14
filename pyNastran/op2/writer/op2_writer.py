@@ -9,7 +9,7 @@ from cpylog import get_logger, SimpleLogger
 
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
-from pyNastran.op2.op2_interface.write_utils import _write_markers
+from pyNastran.op2.op2_interface.write_utils import TrashWriter, _write_markers
 #from pyNastran.op2.errors import FatalError
 from .case_writer import write_casecc
 from .geom1_writer import write_geom1
@@ -22,6 +22,7 @@ from .edt_writer import write_edt
 from .edom_writer import write_edom
 from .dynamic_writer import write_dynamic
 from .dit_writer import write_dit
+from .trim_writer import write_trim_tables
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -29,17 +30,6 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
-
-
-class TrashWriter:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def write(self, data):
-        pass
-
-    def close(self):
-        pass
 
 
 def apply_default_keys(op2_flags: dict[str, dict[str, bool]],
@@ -214,6 +204,9 @@ def _set_skips(model: OP2Writer,
         all_tables = {
             'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'EDT', 'EDOM', 'DIT', 'DYNAMIC',
             'params', 'grid_point_weight',
+            'aero_pressure', 'aero_force', 'trim_variables',
+            'control_surface_position_hinge_moment', 'trim_derivatives',
+            'hinge_moment_derivatives',
             'eigenvalues', 'eigenvalues_fluid',
 
             'displacements', 'mpc_forces', 'spc_forces', 'load_vectors',
@@ -285,8 +278,17 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # nastran puts the tables in order of the Case Control deck,
     # but we're lazy so we just hardcode the order
 
+    # NX writes the SOL 144 aero tables after OGPWG and before OUGV1
+    naero = 0
+    aero_table_names = []
+    if hasattr(obj, 'op2_results'):
+        naero, aero_table_names = write_trim_tables(
+            op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian)
+
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips)
+    case_count += naero
+    table_names = aero_table_names + table_names
     return case_count, table_names
 
 def write_geom(skips: set[str],
@@ -325,27 +327,27 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     date = obj.date
     log = obj.log
     table_order = [
-        'OUGV1', 'BOUGV1',
-        'OUGF1', 'OUG1F', 'BOUGF1',
+        'OUGV1', 'OUGV2', 'BOUGV1',
+        'OUGF1', 'OUGF2', 'OUG1F', 'BOUGF1',
         'TOUGV1', 'OTEMP1', 'OUG1S',
 
         'OAG1', 'OVG1', 'OUG1', 'OUGV1PAT',
 
         # eigenvectors, basic eigenvectors, basic fluid eigenvectors
-        'OPHIG', 'BOPHIG', 'BOPHIGF',
+        'OPHIG', 'BOPHIG', 'BOPHIGF', 'BOPHIGS',
         # eigenvectors in SOL 401 - NX
         'OUXY1', 'OUXY2', 'OPHSA',
 
         # spc/mpc forces
-        'OQG1',
+        'OQG1', 'OQG2',
         'OQGV1',
         'OQP1',
-        'OQMG1',
+        'OQMG1', 'OQMG2',
         # contact/glue forces
         'OQGCF1', 'OQGGF1',
         'OBC1',
         # load vectors
-        'OPG1', 'BOPG1', 'OPGV1', 'OPNL1',
+        'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1',
 
         # ---------------
         # random displacement-style tables
@@ -367,7 +369,13 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1',  # load vector
         'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
 
-        'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', # pressure
+        'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
+
+        # NX acoustic (pyNastran.op2.tables.acoustic)
+        'OACVELO1', 'OACVELO2', 'OACINT1', 'OACINT2',
+        'OACPWR2', 'OACPWRI2', 'OACPWRT2', 'OACTRLS2', 'OAPPSD2',
+        'OERP', 'OERPEL1', 'OERPEL2',
+        'OUGPC1', 'OUGPC2', 'OUGGC1', 'OUGGC2', 'OUGRC1', 'OUGRC2', 'OUGMC1',
 
         'RADCONS', 'RADEATC', 'RADEFFM',
 
@@ -428,7 +436,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     subcases_set = set([])
     res_categories2 = defaultdict(list)
     for table_type in obj.get_table_types():
-        if table_type in skip_results or table_type in skips or table_type.startswith('responses.'):
+        if table_type in skip_results or table_type in skips or table_type.startswith(('responses.', 'trim.')):  # trim: write_trim_tables
             continue
 
         res_dict = obj.get_result(table_type)
@@ -442,10 +450,13 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
             if hasattr(res, 'table_name_str') and res.table_name_str not in {'LAMA'}: # params
                 #print(table_type)
                 subcases_set.add(subcase_id)
+                # a SORT2 table that was stored as SORT1 is written as SORT2
+                # (e.g., OUGV2); see ComplexTableArray.op2_table_name
+                table_name = getattr(res, 'op2_table_name', res.table_name_str)
                 if sort_subcases:
-                    res_categories2[(subcase_id, res.table_name_str)].append(res)
+                    res_categories2[(subcase_id, table_name)].append(res)
                 else:  # pragma: no cover
-                    res_categories2[res.table_name_str].append(res)
+                    res_categories2[table_name].append(res)
             else:
                 # grid_point
                 #print(table_type, unused_key)
@@ -462,7 +473,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
             assert table_name in table_order, table_name
 
     total_case_count = 0
-    pretables = ['LAMA', 'BLAMA', ]  # 'CLAMA'
+    pretables = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', ]  # 'CLAMA'
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
     # The eigenvalue tables (LAMA) have no subcase id when read from an op2
     # (isubcase is unset/None), so they're attached to the first subcase,

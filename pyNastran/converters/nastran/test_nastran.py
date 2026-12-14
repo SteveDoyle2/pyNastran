@@ -188,14 +188,10 @@ class TestNastranGUIObjects(unittest.TestCase):
         model_results = read_op2(op2_filename, debug=None)
         subcase_id = 1
 
-        eid_to_nid_map = {}
-        for eid, elem in model.elements.items():
-            eid_to_nid_map[eid] = elem.nodes
-
         is_stress = False
         obj2 = PlateStrainStressResults2.load_from_code(
             subcase_id, model, model_results, element_id,
-            is_stress, eid_to_nid_map,
+            is_stress,
             #is_variable_data_format=False,
             require_results=True,
         )
@@ -204,7 +200,7 @@ class TestNastranGUIObjects(unittest.TestCase):
         is_stress = True
         obj = PlateStrainStressResults2.load_from_code(
             subcase_id, model, model_results, element_id,
-            is_stress, eid_to_nid_map,
+            is_stress,
             #is_variable_data_format=False,
             require_results=True,
         )

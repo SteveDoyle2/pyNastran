@@ -33,7 +33,7 @@ if TYPE_CHECKING:  # pragma: no cover
         # PLOTTET, PLOTPYR, PLOTPEN, PLOTHEX,
         PLOTELs,
         # dynamic
-        TSTEP, TSTEP1, TSTEPNL,
+        TSTEP, TSTEP1, TSTEPNL, DAMPING,
         NLPCI, NLPARM,
         TABRNDG,
         TABLES1,
@@ -41,7 +41,7 @@ if TYPE_CHECKING:  # pragma: no cover
         TABLEMs,  # TABLEM1, TABLEM2, TABLEM3, TABLEM4,
         TABDMP1,
         TF, DELAY,  # DPHASE,
-        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, MFLUID, ELIST,
+        NOLIN1, NOLIN2, NOLIN3, NOLIN4, RCROSS, RCROSSC, MFLUID, ELIST,
         # axisymmetric
         # RINGAX, AXIF, RINGFL, AXIC,  # removed
         CYJOIN, CYAX,
@@ -85,7 +85,7 @@ if TYPE_CHECKING:  # pragma: no cover
         DMNCON, GROUP,
         # contact
         BCPARA, BCBODY,
-        BSURF, BSURFS, BCONP, BLSEG, BFRIC,
+        BSURF, BSURFS, BCPROP, BCONP, BLSEG, BFRIC,
         BCRPARA,
         BCTPARM, BCTSET, BCTADD, BCTPARA,
         BGPARM, BGSET, BGADD,
@@ -104,6 +104,7 @@ if TYPE_CHECKING:  # pragma: no cover
         NSMs, NSMADD,
 
         PMIC, ACPLNW, AMLREG, ACMODL, MICPNT,  # MATPOR,
+        MATF10C, PANEL, ALOAD, ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, ACMODPE, IPLANE,
         SUPORT, SUPORT1,
         BOLT, BOLTFOR, BOLTSEQ, BOLTFRC, BOLTLD,
         PELAST, PDAMPT, PBUSHT, TIC,
@@ -140,6 +141,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     # 'axic': ['AXIC'],  # removed
     # 'axif': ['AXIF'],  # removed
     'acmodl': ['ACMODL'],
+    'acmodpe': ['ACMODPE'],
     'grdset': ['GRDSET'],
     #'gridb': ['GRIDB'],  # removed
     'seqgp': ['SEQGP'],
@@ -190,7 +192,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     #'properties_acoustic' : ['PACABS'],
     'properties': [
         #  acoustic
-        'PACABS', 'PAABSF', 'PACBAR', 'PMIC',
+        'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
         # 0d
         'PELAS', 'PGAP', 'PFAST', 'PWELD',
@@ -217,7 +219,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'materials': ['MAT1', 'MAT2', 'MAT3', 'MAT8', 'MAT9', 'MAT10', 'MAT11',
                   'MAT3D', 'MATG',
                   # acoustic
-                  'MATPOR'],
+                  'MATPOR', 'MAT10C'],
     'hyperelastic_materials': ['MATHE', 'MATHP'],
     'creep_materials': ['CREEP'],
     'MATT1': ['MATT1'],
@@ -342,14 +344,16 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'nlparms': ['NLPARM'],
     'nlpcis': ['NLPCI'],
     'tsteps': ['TSTEP', 'TSTEP1'],
+    'dampings': ['DAMPING'],
     'tstepnls': ['TSTEPNL'],
     'transfer_functions': ['TF'],
     'nolins': ['NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4'],
-    'rcrosses': ['RCROSS'],
+    'rcrosses': ['RCROSS', 'RCROSSC'],
     'mfluids': ['MFLUID'],
     'elists': ['ELIST'],
     'delays': ['DELAY'],
-    'rotors': ['ROTORG', 'ROTORD'],
+    'rotors': ['ROTORD'],
+    'rotorgs': ['ROTORG'],
 
     'frequencies': ['FREQ', 'FREQ1', 'FREQ2', 'FREQ3', 'FREQ4', 'FREQ5'],
 
@@ -408,6 +412,11 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'acplnw': ['ACPLNW'],
     'amlreg': ['AMLREG'],
     'micpnt': ['MICPNT'],
+    'matf10c': ['MATF10C'],
+    'panels': ['PANEL'],
+    'aloads': ['ALOAD'],
+    'acoustic_loads': ['ACPRESS', 'ACPNVEL', 'ACPOLE1', 'ACPOLE2'],
+    'iplanes': ['IPLANE'],
 
     # parametric
     'pset': ['PSET'],
@@ -450,6 +459,7 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'bgsets': ['BGSET'],
     'bsurf': ['BSURF'],
     'bsurfs': ['BSURFS'],
+    'bcprop': ['BCPROP'],
     'bconp': ['BCONP'],
     'blseg': ['BLSEG'],
     'bfric': ['BFRIC'],
@@ -519,6 +529,11 @@ class BDFAttributes:
         self.is_zaero = False
 
     def set_as_zaero(self):
+        if not getattr(self, 'is_zaero', False):
+            # ZONA's own example decks break ZAERO's rules, so ZAERO starts in
+            # lax mode (checks warn instead of raise; see zaero_lax_call).
+            # Only on entry, so a later is_strict_card_parser=True sticks.
+            self.is_strict_card_parser = False
         self._nastran_format = 'zaero'
         self.is_nx = False
         self.is_msc = False
@@ -1030,12 +1045,14 @@ class BDFAttributes:
         self.tsteps: dict[int, TSTEP | TSTEP1] = {}
         #: stores TSTEPNL
         self.tstepnls: dict[int, TSTEPNL] = {}
+        #: stores DAMPING (selected by DAMPING(STRUCTURE/FLUID)=SID)
+        self.dampings: dict[int, DAMPING] = {}
         #: stores TF
         self.transfer_functions: dict[int, list[TF]] = {}
         #: stores NOLIN1-4 (NONLINEAR=SID)
         self.nolins: dict[int, list[NOLIN1 | NOLIN2 | NOLIN3 | NOLIN4]] = {}
-        #: stores RCROSS (RCROSS=SID)
-        self.rcrosses: dict[int, list[RCROSS]] = {}
+        #: stores RCROSS and RCROSSC (RCROSS=SID)
+        self.rcrosses: dict[int, list[RCROSS | RCROSSC]] = {}
         #: stores MFLUID (MFLUID=SID)
         self.mfluids: dict[int, list[MFLUID]] = {}
         #: stores ELIST (used by MFLUID)
@@ -1043,12 +1060,24 @@ class BDFAttributes:
         #: stores DELAY
         self.delays: dict[int, DELAY] = {}
 
-        #: stores ROTORD, ROTORG
-        self.rotors: dict[int, ROTORD | ROTORG] = {}
+        #: stores ROTORD
+        self.rotors: dict[int, ROTORD] = {}
+        #: stores ROTORG (RSETID is a separate id space from the ROTORD SID)
+        self.rotorgs: dict[int, ROTORG] = {}
 
         self.acplnw: dict[int, ACPLNW] = {}
         self.amlreg: dict[int, AMLREG] = {}
         self.micpnt: dict[int, MICPNT] = {}
+        #: stores MATF10C (same id as its MAT10C)
+        self.matf10c: dict[int, MATF10C] = {}
+        #: stores PANEL by its first name
+        self.panels: dict[str, PANEL] = {}
+        #: stores ALOAD (ALOAD=SID)
+        self.aloads: dict[int, ALOAD] = {}
+        #: stores ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2 (referenced by ALOAD)
+        self.acoustic_loads: dict[int, list[ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2]] = {}
+        #: stores IPLANE (referenced by AMLREG)
+        self.iplanes: dict[int, IPLANE] = {}
 
         # --------------------------- aero defaults --------------------------
         # aero cards
@@ -1096,6 +1125,7 @@ class BDFAttributes:
 
         # acoustic
         self.acmodl: Optional[ACMODL] = None
+        self.acmodpe: Optional[ACMODPE] = None
 
         # ------ SOL 144 ------
         #: stores AEROS
@@ -1161,6 +1191,7 @@ class BDFAttributes:
         self.bctsets: dict[int, BCTSET] = {}
         self.bsurf: dict[int, BSURF] = {}
         self.bsurfs: dict[int, BSURFS] = {}
+        self.bcprop: dict[int, BCPROP] = {}
         self.bconp: dict[int, BCONP] = {}
         self.blseg: dict[int, BLSEG] = {}
         self.bfric: dict[int, BFRIC] = {}

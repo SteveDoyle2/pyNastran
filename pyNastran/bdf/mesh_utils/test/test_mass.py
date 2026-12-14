@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pyNastran
 from pyNastran.bdf.bdf import BDF
-from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdf.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
 
 PKG_PATH = pyNastran.__path__[0]
 mesh_utils_path = os.path.join(PKG_PATH, 'bdf', 'mesh_utils', 'test')
@@ -260,6 +260,95 @@ class TestMass(unittest.TestCase):
         mass_empty, _, _ = mass_properties(
             model, element_ids=[], mass_ids=[], scale=1.0)
         self.assertAlmostEqual(mass_empty, 0.0, places=6)
+
+
+    def test_mass_bar_beam_offsets(self):
+        """CBAR / CBEAM mass, length and cg between the offset ends (GA + WA, GB + WB).
+
+        A ring of n bars on grids at R = 10 (z = 0) with WA = WB radially inward by
+        0.5, so the offset ends are on R = 9.5 (NX 2412 GRDPNT uses this length).
+        Tolerances 1e-12 (relative):
+
+        * OFFT GGG, CD = 0: Length = chord at 9.5, Mass = (rho A + nsm) L, total
+          mass, cg = 0, Izz = sum m r_mid^2 (r_mid = 9.5 cos(pi / n)) from
+          mass_properties and mass_properties_nsm.
+        * OFFT GGG on grids with a rotated CORD2R CD (WA/WB given in that frame):
+          the same numbers.
+        * OFFT GOO, WA = WB = (0, 0.5, 0) in the element frame (y radially inward
+          via the v vector): both ends move by the same vector, so the length is the
+          grid chord and center_of_mass is the chord midpoint - 0.5 r_hat.
+        * CBEAM (PBEAM) with the GGG offsets: the same mass and Izz.
+        * get_axes: y = -r_hat at the element midpoint, also with X given in the
+          rotated CD frame (1e-12).
+        """
+        n, radius, depth = 16, 10.0, 0.5
+        rho, area, nsm = 0.1, 0.2, 0.03
+        theta = 2 * np.pi * np.arange(n) / n
+        mpl = rho * area + nsm
+        r_in = radius - depth
+        chord_in = 2 * r_in * np.sin(np.pi / n)
+        mass_ref = n * mpl * chord_in
+        izz_ref = mass_ref * (r_in * np.cos(np.pi / n)) ** 2   # ring in the x-y plane
+
+        def ring(offt: str, kind: str = 'CBAR', cd: int = 0) -> BDF:
+            model = BDF(debug=None)
+            model.add_mat1(1, 1.0e7, None, 0.3, rho=rho)
+            if kind == 'CBAR':
+                model.add_pbar(1, 1, A=area, i1=1.0, i2=1.0, j=1.0, nsm=nsm)
+            else:
+                model.add_pbeam(1, 1, [0.0], ['NO'], [area], [1.0], [1.0], [0.0], [1.0],
+                                nsm=[nsm])
+            # rotated rectangular CD: x' = -y, y' = x (90 deg about z)
+            model.add_cord2r(5, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0])
+            for i, th in enumerate(theta):
+                xyz = [radius * np.cos(th), radius * np.sin(th), 0.0]
+                model.add_grid(i + 1, xyz, cd=cd)
+            for i in range(n):
+                j = (i + 1) % n
+                mid = (theta[i] + theta[j]) / 2
+                v = [-np.cos(mid), -np.sin(mid), 0.0]     # y radially inward
+                if offt == 'GOO':
+                    wa = wb = [0.0, depth, 0.0]
+                else:
+                    wa = [-depth * np.cos(theta[i]), -depth * np.sin(theta[i]), 0.0]
+                    wb = [-depth * np.cos(theta[j]), -depth * np.sin(theta[j]), 0.0]
+                    if cd == 5:      # the same vectors in the CD frame
+                        wa = [wa[1], -wa[0], 0.0]
+                        wb = [wb[1], -wb[0], 0.0]
+                        v = [v[1], -v[0], 0.0]
+                if kind == 'CBAR':
+                    model.add_cbar(i + 1, 1, [i + 1, j + 1], v, None, offt=offt, wa=wa, wb=wb)
+                else:
+                    model.add_cbeam(i + 1, 1, [i + 1, j + 1], v, None, offt=offt, wa=wa,
+                                    wb=wb)
+            model.cross_reference()
+            return model
+
+        for offt, kind, cd in (('GGG', 'CBAR', 0), ('GGG', 'CBAR', 5), ('GGG', 'CBEAM', 0)):
+            msg = f'{kind} offt={offt} cd={cd}'
+            model = ring(offt, kind, cd)
+            elem = model.elements[1]
+            self.assertAlmostEqual(elem.Length() / chord_in, 1.0, delta=1e-12, msg=msg)
+            self.assertAlmostEqual(elem.Mass() / (mpl * chord_in), 1.0, delta=1e-12, msg=msg)
+            # X in the CD frame is rotated once (it was rotated twice): y radially inward
+            is_failed, (_v, _ihat, yhat, _zhat, _wa, _wb) = elem.get_axes(model)
+            np.testing.assert_allclose(yhat, [-np.cos(np.pi / n), -np.sin(np.pi / n), 0.0],
+                                       atol=1e-12, err_msg=msg)
+            for func in (mass_properties, mass_properties_nsm):
+                mass, cg, inertia = func(model)
+                self.assertAlmostEqual(mass / mass_ref, 1.0, delta=1e-12, msg=msg)
+                self.assertLess(np.abs(cg).max(), 1e-12, msg=msg)
+                self.assertAlmostEqual(inertia[2] / izz_ref, 1.0, delta=1e-12, msg=msg)
+
+        model = ring('GOO')
+        elem = model.elements[1]
+        chord = 2 * radius * np.sin(np.pi / n)
+        self.assertAlmostEqual(elem.Length() / chord, 1.0, delta=1e-12)
+        mid = np.pi / n
+        expected = (radius * np.cos(mid) - depth) * np.array([np.cos(mid), np.sin(mid), 0.0])
+        np.testing.assert_allclose(elem.center_of_mass(), expected, atol=1e-12)
+        mass = mass_properties(model)[0]
+        self.assertAlmostEqual(mass / (n * mpl * chord), 1.0, delta=1e-12)
 
 
 if __name__ == '__main__':  # pragma: no cover

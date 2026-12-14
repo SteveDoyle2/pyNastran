@@ -9,7 +9,9 @@ import warnings
 import numpy as np
 #from numpy import float32
 
+from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header)
 from pyNastran.op2.result_objects.table_object import get_gridtype_str, pandas_extract_rows
@@ -18,9 +20,6 @@ from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 # from pyNastran.op2.writer.utils import fix_table3_types
-
-float_types = (float, np.float32)
-integer_types = (int, np.int32)
 
 table_name_to_table_code = {
     # contact traction and pressure - nx
@@ -450,10 +449,7 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
         #self.itime += 1
 
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -718,7 +714,6 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
     def write_op2(self, op2_file, fascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         allowed_tables = [
             'OUGV1', 'BOUGV1', 'BOPHIG', 'BOPG1',
             'OUPV1', 'OUXY1', # solution set
@@ -735,9 +730,7 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
         ]
         assert self.table_name in allowed_tables, self.table_name
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_op2: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date)
@@ -745,13 +738,13 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
 
         #print('nonlinear_factor =', self.nonlinear_factor)
         if self.is_sort1:
-            op2_format = endian + b'2i6f'
+            # (node_id*10+device, pressure, s1, s2, s3); matches obc.read_4
+            op2_format = endian + b'i4f'
         else:
             raise NotImplementedError('SORT2')
         s = Struct(op2_format)
 
         node = self.node_gridtype[:, 0]
-        gridtype = self.node_gridtype[:, 1]
         max_id = node.max()
         if max_id > 99999999:
             raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
@@ -764,8 +757,8 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
         nnodes = self.data.shape[1]
         nnodes_device = self.node_gridtype[:, 0] * 10 + self.device_code
 
-        #(2+6) => (node_id, gridtypei, t1i, t2i, t3i, r1i, r2i, r3i)
-        ntotal = nnodes * (2 + 6)
+        #(1+4) => (node_id, pressure, s1, s2, s3)
+        ntotal = nnodes * 5
 
         #print('shape = %s' % str(self.data.shape))
         #assert nnodes > 1, nnodes
@@ -791,16 +784,14 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
             fascii.write(f'r4 [4, {itable:d}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
 
-            t1 = self.data[itime, :, 0]
-            t2 = self.data[itime, :, 1]
-            t3 = self.data[itime, :, 2]
-            r1 = self.data[itime, :, 3]
-            r2 = self.data[itime, :, 4]
-            r3 = self.data[itime, :, 5]
+            pressure = self.data[itime, :, 0]
+            s1 = self.data[itime, :, 1]
+            s2 = self.data[itime, :, 2]
+            s3 = self.data[itime, :, 3]
 
-            for node_id, gridtypei, t1i, t2i, t3i, r1i, r2i, r3i in zip(nnodes_device, gridtype, t1, t2, t3, r1, r2, r3):
-                data = [node_id, gridtypei, t1i, t2i, t3i, r1i, r2i, r3i]
-                fascii.write('  nid, grid_type, dx, dy, dz, rx, ry, rz = %s\n' % data)
+            for node_id, pressurei, s1i, s2i, s3i in zip(nnodes_device, pressure, s1, s2, s3):
+                data = [node_id, pressurei, s1i, s2i, s3i]
+                fascii.write('  nid, pressure, s1, s2, s3 = %s\n' % data)
                 op2_file.write(s.pack(*data))
 
             itable -= 1

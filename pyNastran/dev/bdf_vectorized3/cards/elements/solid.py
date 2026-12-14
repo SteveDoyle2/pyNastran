@@ -1137,12 +1137,17 @@ class PSOLID(Property):
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         pid = integer(card, 1, 'pid')
-        mid = integer(card, 2, 'mid')
-        cordm = integer_or_blank(card, 3, 'cordm', default=-1)
+        fctn = string_or_blank(card, 7, 'fctn', default='SMECH')
+        if fctn == 'PFLUIDEX':
+            # NX: fluid properties come from the ACTEMP file; MID is blank (stored as 0)
+            mid = integer_or_blank(card, 2, 'mid', default=0)
+        else:
+            mid = integer(card, 2, 'mid')
+        # NX QRG: blank CORDM = 0 (basic); -1 is the element frame
+        cordm = integer_or_blank(card, 3, 'cordm', default=0)
         integ = integer_string_or_blank(card, 4, 'integ', default='')
         stress = integer_string_or_blank(card, 5, 'stress', default='')
         isop = integer_string_or_blank(card, 6, 'isop', default='')
-        fctn = string_or_blank(card, 7, 'fctn', default='SMECH')
         assert len(card) <= 8, f'len(PSOLID card) = {len(card):d}\ncard={card}'
 
         self.cards.append((pid, mid, cordm, integ, stress, isop, fctn,
@@ -1247,10 +1252,12 @@ class PSOLID(Property):
         ucoord_id = np.unique(self.coord_id)
         ucoord_id = np.setdiff1d(ucoord_id, [-1])
         mids.sort()
+        # FCTN=PFLUIDEX has no MID (stored as 0)
+        material_id = self.material_id[self.material_id > 0]
         geom_check(self,
                    missing,
                    coord=(cid, ucoord_id),
-                   material_id=(mids, self.material_id))
+                   material_id=(mids, material_id))
 
     @property
     def integ_int(self) -> np.ndarray:
@@ -1307,10 +1314,12 @@ class PSOLID(Property):
         property_id = array_str(self.property_id, size=size)
         material_id = array_str(self.material_id, size=size)
         fctns = array_default_str(self.fctn, default='SMECH', size=size)
-        coord_id = array_default_int(self.coord_id, default=-1, size=size)
+        coord_id = array_default_int(self.coord_id, default=0, size=size)
         for pid, mid, cordm, integ, stress, isop, fctn in zip(property_id, material_id, coord_id,
                                                               self.integ, self.stress, self.isop, fctns):
             #fctn = set_blank_if_default(fctn, 'SMECH')
+            if fctn.strip() == 'PFLUIDEX' and mid.strip() == '0':
+                mid = None
             fields = ['PSOLID', pid, mid, cordm, integ, stress, isop, fctn]
             bdf_file.write(print_card(fields))
         return

@@ -63,15 +63,12 @@ def load_h5_constraint(model: BDF, input_group: Group):
                 for sid, temp, domain_id in table:
                     model.add_tempd(sid, temp)
             else:
-                log.info(f'skipping {name}')
-                for h5_elementi in h5_element._f_iter_nodes():
-                    log.debug(f'  {h5_elementi}')
+                log.warning(f'skipping {name} in load_h5_constraint')
+                #for h5_elementi in h5_element._f_iter_nodes():
+                #    log.debug(f'  {h5_elementi}')
         elif isinstance(h5_element, Table):
             name = get_group_name(h5_element)
-            log.info(f'loading {name}')
-            out = h5_element.read()
-            log.info(out)
-            log.info(h5_element)
+            log.warning(f'skipping {name} in load_h5_constraint')
         else:
             raise RuntimeError(h5_element)
         continue

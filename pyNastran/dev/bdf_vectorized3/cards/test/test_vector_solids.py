@@ -1,5 +1,6 @@
 """various solid element tests"""
 import copy
+from pathlib import Path
 import unittest
 
 import numpy as np
@@ -20,6 +21,26 @@ from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
 
 class TestSolids(unittest.TestCase):
     """various solid element tests"""
+    def test_acoustic_capsule_model(self):
+        """
+        models/nx/acoustic capsule decks (NX vibro-acoustic: CTETRA fluid with
+        CD=-1 grids, PSOLID PFLUID, MAT10 with BULK blank, CTRIA3 wall, CAABSF-free)
+        read and round trip; counts are exact. Classic reader + OP2: bdf/cards/test/test_acoustic.py
+        """
+        import pyNastran
+        model_path = Path(pyNastran.__path__[0]) / '..' / 'models' / 'nx' / 'acoustic'
+        # TODO: PMIC is not supported, so the SOL 108 capsule decks (PMIC
+        #       CTRIA3 microphones) aren't tested here
+        for name, ntria in [('acoustic_capsule_modes', 64)]:
+            model = BDF(debug=None)
+            model.read_bdf(model_path / f'{name}.bdf')
+            assert model.ctetra.n == 88, model.ctetra.n
+            assert model.ctria3.n == ntria, model.ctria3.n
+            assert (model.grid.cd == -1).sum() == 37
+            assert np.allclose(model.mat10.c, 343.0, rtol=1e-12), model.mat10.c
+            save_load_deck(model, run_remove_unused=False, run_convert=False,
+                           run_mirror=False, run_renumber=False)
+
     def test_cpenta_01(self):
         """tests a cpenta15"""
         lines = [

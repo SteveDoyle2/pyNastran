@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from typing import Optional, Any, TYPE_CHECKING
 
-from qtpy.QtCore import Qt
+from qtpy.QtCore import Qt, QEvent
 from qtpy.QtWidgets import (
     QApplication, QLabel, QPushButton, QLineEdit, QRadioButton,
     QGridLayout, QHBoxLayout, QVBoxLayout, QSpinBox, QDoubleSpinBox,
@@ -144,6 +144,7 @@ class AnimationWindow(PyDialog):
         self.icase_vector_end_edit.setRange(0, icase_max)
         self.icase_vector_delta_edit.setRange(1, icase_max)
         self.on_update_min_max_defaults()
+        self.update_case_options()
 
     def get_icase_max(self, is_gui: bool) -> int:
         self.is_gui = is_gui
@@ -220,6 +221,18 @@ class AnimationWindow(PyDialog):
         self.icase_vector_edit.setSingleStep(1)
         if self._icase_vector is not None:
             self.icase_vector_edit.setValue(self._icase_vector)
+
+        # read-only; the options are picked on the Results sidebar
+        options_tip = (
+            'Active result options (method/component, derivation, coord, nodal combine).\n'
+            'The animation uses these; change them on the Results sidebar.')
+        self.fringe_options_label = QLabel('')
+        self.disp_options_label = QLabel('')
+        self.vector_options_label = QLabel('')
+        for label in (self.fringe_options_label, self.disp_options_label,
+                      self.vector_options_label):
+            label.setToolTip(options_tip)
+            label.setWordWrap(True)
 
         self.scale_label = QLabel("True Scale:")
         self.scale_edit = QFloatEdit(func_str_or_none(self._scale))
@@ -558,6 +571,9 @@ class AnimationWindow(PyDialog):
         self.gif_button.clicked.connect(self.on_default_title)
 
         self.step_button.clicked.connect(self.on_step)
+        self.icase_fringe_edit.valueChanged.connect(self.update_case_options)
+        self.icase_disp_edit.valueChanged.connect(self.update_case_options)
+        self.icase_vector_edit.valueChanged.connect(self.update_case_options)
         self.wipe_button.clicked.connect(self.on_wipe)
         self.stop_button.clicked.connect(self.on_stop)
         self.run_button.clicked.connect(self.on_run)
@@ -733,6 +749,9 @@ class AnimationWindow(PyDialog):
             self.icase_disp_edit.setVisible(not enabled)
             self.icase_vector_label.setVisible(not enabled)
             self.icase_vector_edit.setVisible(not enabled)
+            self.fringe_options_label.setVisible(not enabled)
+            self.disp_options_label.setVisible(not enabled)
+            self.vector_options_label.setVisible(not enabled)
 
             #self.icase_fringe_delta_edit.setVisible(enabled)
             self.icase_disp_delta_edit.setVisible(enabled)
@@ -922,15 +941,21 @@ class AnimationWindow(PyDialog):
         grid.addWidget(self.icase_fringe_edit, irow, 1)
         grid.addWidget(self.checkbox_fringe, irow, 2)
         irow += 1
+        grid.addWidget(self.fringe_options_label, irow, 1, 1, 2)
+        irow += 1
 
         grid.addWidget(self.icase_disp_label, irow, 0)
         grid.addWidget(self.icase_disp_edit, irow, 1)
         grid.addWidget(self.checkbox_disp, irow, 2)
         irow += 1
+        grid.addWidget(self.disp_options_label, irow, 1, 1, 2)
+        irow += 1
 
         grid.addWidget(self.icase_vector_label, irow, 0)
         grid.addWidget(self.icase_vector_edit, irow, 1)
         grid.addWidget(self.checkbox_vector, irow, 2)
+        irow += 1
+        grid.addWidget(self.vector_options_label, irow, 1, 1, 2)
         irow += 1
 
         grid.addWidget(self.scale_label, irow, 0)
@@ -1134,6 +1159,34 @@ class AnimationWindow(PyDialog):
             self.setLayout(hbox_main)
         else:
             self.setLayout(vbox)
+
+    def get_case_options(self, icase: int) -> str:
+        """
+        Gets the active options of a result case, e.g.,
+        'Displacement T_X (Value, Static)'.
+
+        Notes
+        -----
+        The options are owned by the result object and are set on the
+        Results sidebar; the animation (and gif) uses whatever is active.
+        """
+        if not self.is_gui or icase not in self.gui.result_cases:
+            return ''
+        obj, (i, name) = self.gui.result_cases[icase]
+        return obj.get_annotation(i, name)
+
+    def update_case_options(self) -> None:
+        """shows the active options for the fringe/disp/vector cases"""
+        for edit, label in [(self.icase_fringe_edit, self.fringe_options_label),
+                            (self.icase_disp_edit, self.disp_options_label),
+                            (self.icase_vector_edit, self.vector_options_label)]:
+            label.setText(self.get_case_options(edit.value()))
+
+    def changeEvent(self, event: QEvent) -> None:
+        """refresh the options when coming back from the Results sidebar"""
+        if event.type() == QEvent.ActivationChange and self.isActiveWindow():
+            self.update_case_options()
+        super().changeEvent(event)
 
     def on_fringe(self, icase: int) -> None:
         """sets the icase fringe"""

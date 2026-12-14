@@ -13,7 +13,6 @@ from cpylog.html_utils import str_to_html
 
 from pyNastran.gui.arg_handling import determine_format, determine_input_output_formats
 from pyNastran.gui.qt_version import qt_int, qt_version
-from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
 
 from qtpy import QtCore, QtGui #, API
 from qtpy.QtGui import QTextCursor
@@ -31,7 +30,6 @@ from vtkmodules.vtkIOImage import vtkJPEGReader, vtkPNGReader, vtkTIFFReader, vt
 
 from pyNastran.gui.default_controls import BASE_TOOL_SHORTCUTS
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike
-from pyNastran.gui.vtk_common_core import vtkIdTypeArray
 from pyNastran.gui.vtk_rendering_core import vtkRenderer
 import pyNastran
 #print('qt_version = %r' % qt_version)
@@ -39,6 +37,7 @@ import pyNastran
 # vtk makes poor choices regarding the selection of a backend and has no way
 # to work around it
 from pyNastran.gui.utils.vtk.base_utils import VTK_VERSION_SPLIT
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from .qt_files.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 
 from pyNastran.utils import check_path
@@ -87,6 +86,10 @@ from pyNastran.gui.gui_objects.displacements import (
 # http://pyqt.sourceforge.net/Docs/PyQt5/multiinheritance.html
 class GuiCommon(QMainWindow, GuiVTKCommon):
     """this class adds in interactive/menu capability into the GUI"""
+    # emitted when an element is picked with the mouse (probe, highlight cell, or
+    # ``mouse_actions.on_pick_element``): (element_id, cell_id, (x, y, z))
+    element_picked = QtCore.Signal(int, int, object)
+
     def __init__(self, **kwds):
         """
         fmt_order, html_logging, inputs, parent=None,
@@ -128,6 +131,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         self.html_logging = html_logging
         self.execute_python = True
+
+        # inputs a tool that embeds the GUI can set:
+        #   settings_filename : the settings json (None: ~/pyNastranGUI.json)
+        #   quit_on_close : closing the window quits the QApplication
+        self.settings_filename: Optional[str] = inputs.get('settings_filename')
+        self.quit_on_close: bool = inputs.get('quit_on_close', True)
 
         self.scalar_bar = ScalarBar(self.settings)
 
@@ -285,6 +294,26 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             self.python_dock_widget.setVisible(self.settings.python_dock_visible)
             self.addDockWidget(QtCore.Qt.BottomDockWidgetArea, self.python_dock_widget)
 
+    def reset_window_visibility(self) -> None:
+        """
+        Shows/hides the docked windows and toolbars (Window menu) like a
+        new GUI (Preferences -> Default).
+
+        Shown: Results sidebar, Application Log, toolbar, Nastran toolbar
+        (if a Nastran model is loaded).  Hidden: Python Console.
+        """
+        settings = self.settings
+        self.res_dock.setVisible(True)
+        if hasattr(self, 'toolbar'):
+            self.toolbar.setVisible(True)
+        if hasattr(self, 'nastran_toolbar') and self.actions['nastran'].isVisible():
+            # the action is hidden when another format is loaded
+            self.nastran_toolbar.setVisible(True)
+        if self.html_logging is True:
+            self.log_dock_widget.setVisible(settings.log_dock_visible)
+        if self.execute_python:
+            self.python_dock_widget.setVisible(settings.python_dock_visible)
+
     def _on_execute_python_button(self, clear=False):
         """executes the docked python console"""
         try:
@@ -347,9 +376,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('save_vtk', 'Export VTK...',        '',             'Export a VTK file', self.on_save_vtk, is_visible),
                 ('script',   'Run Python Script...', 'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
             ] + recent_file_tools
-            if hasattr(self, 'on_set_user_formats'):
-                file_tools.append(
-                    ('user_formats', 'User Formats...', '', 'Define user formats (~/pynastrangui_formats.json)', self.on_set_user_formats, is_visible))
+            # User Formats... lives on the Preferences "Formats" tab
 
             tools: list[tuple[str, str, str, str, Callable]] = [
                 # labels
@@ -609,8 +636,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'load_custom_result', 'save_vtk', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
-        if 'user_formats' in actions:
-            menu_file.extend(['user_formats', ''])
         if NFILES_TO_SAVE:
             filei = [f'file{ifile+1:d}' for ifile in range(NFILES_TO_SAVE)]
             #print(f'filei={filei}')
@@ -680,6 +705,107 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.actions['show_command'].setChecked(settings.show_command)
         self.actions['show_warning'].setChecked(settings.show_warning)
         self.actions['show_error'].setChecked(settings.show_error)
+
+    def add_tools_menu_group(self, group: str, tools: list[Tool],
+                             formats: Optional[dict[str, tuple[str, ...]]]=None,
+                             default_formats: tuple[str, ...]=(),
+                             checkables: Optional[dict[str, bool]]=None,
+                             icon_path: str='') -> list[str]:
+        """
+        Creates actions and adds them to the Tools menu as a group
+
+        Parameters
+        ----------
+        group : str
+            the group name (e.g., 'nastran' or a plugin name); groups are
+            separated in the menu
+        tools : list[Tool]
+            (name, txt, icon, shortcut, tip, func[, is_visible])
+        formats : dict[str, tuple[str, ...]]; default=None
+            action name -> formats it applies to; overrides default_formats
+        default_formats : tuple[str, ...]; default=() -> all formats
+            the formats (e.g., ('nastran', 'nastran3')) for the other tools
+        checkables : dict[str, bool]; default=None
+            action name -> is_checked for checkable actions
+        icon_path : str; default=''
+            the directory of the icons ('' -> the icon is a full path)
+
+        Returns
+        -------
+        names : list[str]
+            the actions that were added (a duplicate name is logged and skipped)
+
+        Notes
+        -----
+        A tool tied to formats is only in the Tools menu (and its shortcut
+        only works) while one of those formats is the loaded format.
+        """
+        if formats is None:
+            formats = {}
+        tools = [tuple(tool) if len(tool) == 7 else tuple(tool) + (True,)
+                 for tool in tools]
+        unique_tools = []
+        for tool in tools:
+            if tool[0] in self.actions:
+                self.log_error(f'Tools menu group {group!r}: duplicate action {tool[0]!r}; skipping')
+                continue
+            unique_tools.append(tool)
+        self._prepare_actions_helper(icon_path, unique_tools, self.actions, checkables=checkables)
+        names = [tool[0] for tool in unique_tools]
+        for name in names:
+            fmts = formats.get(name, default_formats)
+            self.tools_menu_formats[name] = tuple(fmt.lower() for fmt in fmts)
+        self.tools_menu_groups.setdefault(group, []).extend(names)
+        if hasattr(self, 'menu_tools'):
+            self.update_tools_menu()
+        return names
+
+    def remove_tools_menu_group(self, group: str) -> None:
+        """removes a Tools menu group and deletes its actions"""
+        for name in self.tools_menu_groups.pop(group, []):
+            self.tools_menu_formats.pop(name, None)
+            action = self.actions.pop(name, None)
+            if action is not None:
+                action.deleteLater()
+        if hasattr(self, 'menu_tools'):
+            self.update_tools_menu()
+
+    def is_tool_available(self, name: str) -> bool:
+        """is the Tools menu action usable for the loaded format (self.format)?"""
+        formats = self.tools_menu_formats.get(name, ())
+        if not formats:
+            return True
+        fmt = '' if self.format is None else self.format.lower()
+        return fmt in formats
+
+    def update_tools_menu(self) -> None:
+        """
+        Rebuilds the Tools menu for the loaded format (self.format).
+
+        Tools tied to other formats are hidden (and their shortcuts
+        disabled); empty groups are dropped.  "Manage" actions
+        (``tools_menu_footer``) are always last.
+        """
+        # QMenu.clear doesn't delete the actions (the main window owns them)
+        self.menu_tools.clear()
+        items: list[str] = []
+        for names in self.tools_menu_groups.values():
+            available = []
+            for name in names:
+                is_available = self.is_tool_available(name)
+                self.actions[name].setVisible(is_available)
+                if is_available:
+                    available.append(name)
+            if available:
+                items.extend(available)
+                items.append('')
+        footer = [name for name in getattr(self, 'tools_menu_footer', [])
+                  if name in self.actions]
+        items.extend(footer)
+        if items and items[-1] == '':
+            items.pop()
+        self.menu_tools.setEnabled(bool(items))
+        self._populate_menu({'tools': (self.menu_tools, items)}, actions=self.actions)
 
     def _populate_menu(self, menu_items: dict[str, tuple[Any, Any]],
                        actions=None) -> None:
@@ -843,8 +969,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             shortcut = ''
 
             # the action is file0 which changes, so we have to disconnect
-            # the function
-            with contextlib.suppress(RuntimeError):
+            # the function; an action that was never connected (e.g., no
+            # recent files yet) raises TypeError (PyQt) or RuntimeError (PySide)
+            with contextlib.suppress(RuntimeError, TypeError):
                 action.triggered.disconnect()
             # if not is_visible:
             #     i don't think removing the shortcut is neccessary
@@ -1129,31 +1256,22 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
     def on_set_edge_visibility(self, is_edges_visible: bool,
                                render: bool=True) -> None:
+        """shows/hides the main model edges (see ``apply_edge_settings``)"""
         self.settings.is_edges_visible = is_edges_visible
-        self.edge_actor.SetVisibility(is_edges_visible)
-        # cart3d edge color isn't black...
-        #self.edge_actor.GetProperty().SetColor(0, 0, 0)
-        self.edge_actor.Modified()
-        #self.widget.Update()
-        #self._update_camera()
+        self.apply_edge_settings()
         if render:
             self.Render()
-        #self.refresh()
         self.log_command(f'self.on_set_edge_visibility(is_edges_visible={is_edges_visible}, render={render})')
 
     def on_set_edge_color(self, is_edges_black: bool,
                           render: bool=True) -> None:
-        self.settings.is_edges_black = is_edges_black
+        """
+        Sets the main model edges to black (fast) or the result color (slow)
 
-        prop = self.edge_actor.GetProperty()
-        if is_edges_black:
-            prop.EdgeVisibilityOn()
-            self.edge_mapper.SetLookupTable(self.color_function_black)
-        else:
-            prop.EdgeVisibilityOff()
-            self.edge_mapper.SetLookupTable(self.color_function)
-        self.edge_actor.Modified()
-        prop.Modified()
+        See ``apply_edge_settings``
+        """
+        self.settings.is_edges_black = is_edges_black
+        self.apply_edge_settings()
         if render:
             self.vtk_interactor.Render()
         self.log_command(f'self.on_set_edge_color(is_edges_black={is_edges_black}, render={render})')
@@ -1172,327 +1290,160 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         #return result
 
     def show_eids(self, eids: np.ndarray) -> None:
-        """shows the specified element IDs"""
+        """
+        shows the specified element IDs
+
+        Notes
+        -----
+        element_ids may be unsorted (e.g., nastran3 orders them by card
+        type), so the cells are found with isin, not searchsorted.  IDs
+        that aren't in the model are ignored.
+        """
         all_eids = self.get_all_eids()
-
-        # remove eids that are out of range
-        eids = np.intersect1d(all_eids, eids)
-
-        # update for indices
-        ishow = np.searchsorted(all_eids, eids)
+        ishow = np.flatnonzero(np.isin(all_eids, eids))
 
         #eids_off = np.setdiff1d(all_eids, eids)
         #j = np.setdiff1d(all_eids, eids_off)
 
         # keep the CFD Regions menu's hidden regions hidden
         ishow = self.cfd_regions_obj.filter_ids_to_show(ishow)
+        # keep the Clipping menu's clipped elements hidden
+        ishow = self.clipping_obj.filter_ids_to_show(ishow)
         self.show_ids_mask(ishow)
 
     def hide_eids(self, eids: np.ndarray) -> None:
         """hides the specified element IDs"""
         all_eids = self.get_all_eids()
-
-        # remove eids that are out of range
-        eids = np.intersect1d(all_eids, eids)
-
-        # A-B
-        eids = np.setdiff1d(all_eids, eids)
-
-        # update for indices
-        ishow = np.searchsorted(all_eids, eids)
+        # A-B; element_ids may be unsorted (see show_eids)
+        ishow = np.flatnonzero(~np.isin(all_eids, eids))
         self.show_ids_mask(ishow)
 
     def _ensure_element_mask(self) -> None:
-        """
-        Builds the element mask pipeline on first use
-
-        Without groups (the default), grid_selected is self.grid and there
-        is no selection, so show_ids_mask would fail.  We build the
-        selection, then point the main mapper and the edges at the
-        masked grid.
-        """
+        """Builds the element mask pipeline on first use"""
         if getattr(self, 'selection', None) is not None:
             return
-        self._setup_element_mask(create_grid_selected=True)
-        self.grid_mapper.SetInputData(self.grid_selected)
-        self.get_edges()
+        self._setup_element_mask()
 
     def show_ids_mask(self, ids_to_show: np.ndarray) -> None:
-        """masks the specific 0-based element ids"""
+        """
+        Shows only the specified cells of the main model
+
+        Parameters
+        ----------
+        ids_to_show : (n, ) int ndarray
+            the 0-based cells to show
+
+        Notes
+        -----
+        The mask is a live pipeline (grid -> vtkExtractSelection ->
+        mapper/edges), so a new fringe, displacement, or vector result
+        flows through it without re-posting the group.  Re-posting the
+        same cells is a no-op, and showing every cell bypasses the
+        extraction, so the 'main' group is as fast as no group.
+        """
         self._ensure_element_mask()
-        #print('ids_to_show = ', ids_to_show)
+        ids_to_show = np.asarray(ids_to_show, dtype='int64')
+        mask_key = (id(self.grid), self.nelements)
+        if (self._mask_key == mask_key and self._mask_ids is not None and
+                np.array_equal(self._mask_ids, ids_to_show)):
+            return
+        self._mask_key = mask_key
+        self._mask_ids = ids_to_show.copy()
+
+        is_all = len(np.unique(ids_to_show)) == self.nelements
         prop: vtkProperty = self.geom_actor.GetProperty()
-        if len(ids_to_show) == self.nelements:
-            #prop.BackfaceCullingOn()
-            pass
-        else:
+        if not is_all:
             prop.BackfaceCullingOff()
 
-        if 0:  # pragma: no cover
-            self._show_ids_mask(ids_to_show)
-        elif 1:
-            # doesn't work for the bwb_saero.bdf
-            flip_flag = True is self._show_flag
-            assert self._show_flag is True, self._show_flag
-            self._update_ids_mask_show(ids_to_show)
-            self._show_flag = True
-        elif 1:  # pragma: no cover
-            # works
-            flip_flag = True is self._show_flag
-            assert self._show_flag is True, self._show_flag
-            self._update_ids_mask_show_true(ids_to_show, flip_flag, render=False)
-            self._update_ids_mask_show_true(ids_to_show, False, render=True)
-            self._show_flag = True
-        else:  # pragma: no cover
-            # old; works; slow
-            flip_flag = True is self._show_flag
-            self._update_ids_mask(ids_to_show, flip_flag, show_flag=True, render=False)
-            self._update_ids_mask(ids_to_show, False, show_flag=True, render=True)
-            self._show_flag = True
-
-    def hide_ids_mask(self, ids_to_hide: np.ndarray):
-        """masks the specific 0-based element ids"""
-        self._ensure_element_mask()
-        #print('hide_ids_mask = ', hide_ids_mask)
-        prop: vtkProperty = self.geom_actor.GetProperty()
-        if len(self.ids_to_hide) == 0:
-            prop.BackfaceCullingOn()
+        if is_all:
+            self.grid_selected = self.grid
+            self.grid_mapper.SetInputData(self.grid)
         else:
-            prop.BackfaceCullingOff()
-
-        #if 0:  # pragma: no cover
-        #self._hide_ids_mask(ids_to_hide)
-        #else:
-        # old; works; slow
-        flip_flag = False is self._show_flag
-        self._update_ids_mask(ids_to_hide, flip_flag, show_flag=False, render=False)
-        self._update_ids_mask(ids_to_hide, False, show_flag=False, render=True)
-        self._show_flag = False
-
-    def _show_ids_mask(self, ids_to_show):
-        """
-        helper method for ``show_ids_mask``
-        .. todo:: doesn't work
-        """
-        all_i = np.arange(self.nelements, dtype='int32')
-        ids_to_hide = np.setdiff1d(all_i, ids_to_show)
-        self._hide_ids_mask(ids_to_hide)
-
-    def _hide_ids_mask(self, ids_to_hide):
-        """
-        helper method for ``hide_ids_mask``
-        .. todo:: doesn't work
-        """
-        #print('_hide_ids_mask = ', ids_to_hide)
-        ids = numpy_to_vtk_idtype(ids_to_hide)
-
-        #self.selection_node.GetProperties().Set(vtk.vtkSelectionNode.INVERSE(), 1)
-
-        if 1:
-            # sane; doesn't work
-            self.selection_node.SetSelectionList(ids)
-            ids.Modified()
+            self.selection_node.SetSelectionList(numpy_to_vtk_idtype(ids_to_show))
             self.selection_node.Modified()
             self.selection.Modified()
-            self.grid_selected.Modified()
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-            self.update_all(render=True)
-        else:  # pragma: no cover
-            # doesn't work
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            #self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-            self.selection_node.SetSelectionList(ids)
-
-            #self.selection.RemoveAllNodes()
-            #self.selection.AddNode(self.selection_node)
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-            self.selection_node.SetSelectionList(ids)
-            self.update_all(render=True)
-
-    def _update_ids_mask_show_false(self, ids_to_show, flip_flag=True, render=True):
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        # dumb; works
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-        self.update_all(render=render)
-
-    def _update_ids_mask_show(self, ids_to_show: np.ndarray) -> None:
-        """helper method for ``show_ids_mask``"""
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        self.selection.RemoveAllNodes()
-        self.selection_node = vtkSelectionNode()
-        self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-        self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-        self.selection_node.SetSelectionList(ids)
-        self.selection_node.Modified()
-        self.selection.Modified()
-
-        self.selection.AddNode(self.selection_node)
-
-        # seems to also work
-        self.extract_selection.Update()
-
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-
-        self.update_all(render=True)
-        #if 0:
-            #self.grid_selected.Modified()
-            #self.vtk_interactor.Render()
-            #render_window = self.vtk_interactor.GetRenderWindow()
-            #render_window.Render()
-
-    def _update_ids_mask_show_true(self, ids_to_show,
-                                   flip_flag=True, render=True):  # pragma: no cover
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        # dumb; works
-        self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-        self.update_all(render=render)
-
-    def _update_ids_mask(self, ids_to_show, flip_flag=True, show_flag=True, render=True):
-        #print('flip_flag=%s show_flag=%s' % (flip_flag, show_flag))
-
-        ids = numpy_to_vtk_idtype(ids_to_show)
-        ids.Modified()
-
-        if flip_flag:
-            self.selection.RemoveAllNodes()
-            self.selection_node = vtkSelectionNode()
-            self.selection_node.SetFieldType(vtkSelectionNode.CELL)
-            self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-            self.selection_node.SetSelectionList(ids)
-
-            if not show_flag:
-                self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-            self.selection.AddNode(self.selection_node)
-        else:
-            self.selection_node.SetSelectionList(ids)
-
-        #self.grid_selected.Update() # not in vtk 6
-
-        #ids.Update()
-        #self.shown_ids.Modified()
-
-        if 0:  # pragma: no cover
-            # doesn't work...
             self.extract_selection.SetInputData(0, self.grid)
-            self.extract_selection.SetInputData(1, self.selection)
+            self.extract_selection.Update()
+            # the output is updated in place when the grid changes
+            self.grid_selected = self.extract_selection.GetOutput()
+            self.grid_mapper.SetInputConnection(self.extract_selection.GetOutputPort())
+        self._connect_edges(is_all)
+        self._mask_point_ids = None if is_all else get_cell_point_ids(self.grid, ids_to_show)
+        self._update_glyph_points(is_all)
+        # the Clipping menu's CPU cut (>6 planes) sits in front of the mappers
+        self.clipping_obj.on_mapper_inputs_changed()
+        self.Render()
+
+    def _connect_edges(self, is_all: bool) -> None:
+        """points the (result colored) edge filter at the shown cells"""
+        # not GetInputAlgorithm(): the Clipping menu's CPU cut may sit in front
+        edge_filter = self.clipping_obj.get_input_algorithm(self.edge_mapper)
+        if edge_filter is None:
+            return
+        if is_all:
+            edge_filter.SetInputData(self.grid)
         else:
-            # dumb; works
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
+            edge_filter.SetInputConnection(self.extract_selection.GetOutputPort())
 
-        #if 0:
-            #self.selection_node.GetProperties().Set(vtk.vtkSelectionNode.INVERSE(), 1)
-            #self.extract_selection.Update()
-        self.update_all(render=render)
-
-    def update_all_2(self, render: bool=True) -> None:  # pragma: no cover
-        self.grid_selected.Modified()
-
-        self.selection_node.Modified()
-        self.selection.Modified()
-        self.extract_selection.Update()
-        self.extract_selection.Modified()
-
-        self.grid_selected.Modified()
-        self.grid_mapper.Update()
-        self.grid_mapper.Modified()
-
-        self.vtk_interactor.Modified()
-        self.rend.Render()
-        self.rend.Modified()
-
-        self.geom_actor.Modified()
-
-        if render:
-            self.vtk_interactor.Render()
-            render_window = self.vtk_interactor.GetRenderWindow()
-            render_window.Render()
-
-    def update_all(self, render: bool=True) -> None:
-        self.grid_selected.Modified()
-
-        #selection_node.Update()
-        self.selection_node.Modified()
-        #selection.Update()
-        self.selection.Modified()
-        self.extract_selection.Update()
-        self.extract_selection.Modified()
-
-        #grid_selected.Update()
-        self.grid_selected.Modified()
-        self.grid_mapper.Update()
-        self.grid_mapper.Modified()
-        #selected_actor.Update()
-        #selected_actor.Modified()
-
-        #right_renderer.Modified()
-        #right_renderer.Update()
-
-        self.vtk_interactor.Modified()
-        #interactor.Update()
-        #-----------------
-        self.rend.Render()
-        #interactor.Start()
-
-        self.rend.Modified()
-
-        self.geom_actor.Modified()
-
-        if render:
-            self.vtk_interactor.Render()
-            render_window = self.vtk_interactor.GetRenderWindow()
-            render_window.Render()
-
-
-    def _setup_element_mask(self, create_grid_selected: bool=True) -> None:
+    def _update_glyph_points(self, is_all: bool) -> None:
         """
-        starts the masking
+        Draws the nodal arrows (e.g., SPC forces) only on the shown elements' nodes
 
-        self.grid feeds in the geometry
+        Parameters
+        ----------
+        is_all : bool
+            every cell is shown; else the points are self._mask_point_ids
+
+        Notes
+        -----
+        The glyphs are built from self.grid, not the masked grid, so without
+        this a group still shows the arrows of the hidden nodes.  The point
+        extraction is a live pipeline on self.grid, so a new vector result
+        or a deflection updates it.  When everything is shown, self.grid is
+        used directly, so nodes without elements (e.g., CONM2 only) keep
+        their arrows.
         """
-        ids = vtkIdTypeArray()
-        ids.SetNumberOfComponents(1)
+        if not hasattr(self, 'glyphs'):
+            return
+        if is_all:
+            self.glyphs.SetInputData(self.grid)
+            self._glyph_point_extract = None
+            return
 
-        # the "selection_node" is really a "selection_element_ids"
-        # furthermore, it's an inverse model, so adding elements
-        # hides more elements
+        ipoints = self._mask_point_ids
+        selection_node = vtkSelectionNode()
+        selection_node.SetFieldType(vtkSelectionNode.POINT)
+        selection_node.SetContentType(vtkSelectionNode.INDICES)
+        selection_node.SetSelectionList(numpy_to_vtk_idtype(ipoints))
+        selection = vtkSelection()
+        selection.AddNode(selection_node)
+
+        extract = vtkExtractSelection()
+        extract.SetInputData(0, self.grid)
+        extract.SetInputData(1, selection)
+        self.glyphs.SetInputConnection(extract.GetOutputPort())
+        # holds a reference
+        self._glyph_point_extract = extract
+
+    def hide_ids_mask(self, ids_to_hide: np.ndarray) -> None:
+        """hides the specified 0-based cells of the main model"""
+        ids_to_show = np.setdiff1d(np.arange(self.nelements), ids_to_hide)
+        self.show_ids_mask(ids_to_show)
+
+    def _setup_element_mask(self) -> None:
+        """
+        Builds the cell selection used to mask the main model (all shown)
+
+        Notes
+        -----
+        grid_selected is self.grid until a subset is shown; then it's the
+        live output of extract_selection (vtkOriginalCellIds maps its cells
+        back to self.grid).
+        """
         self.selection_node = vtkSelectionNode()
         self.selection_node.SetFieldType(vtkSelectionNode.CELL)
         self.selection_node.SetContentType(vtkSelectionNode.INDICES)
-        self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)  # added
-        self.selection_node.SetSelectionList(ids)
+        self.selection_node.SetSelectionList(numpy_to_vtk_idtype(np.zeros(0, dtype='int64')))
 
         self.selection = vtkSelection()
         self.selection.AddNode(self.selection_node)
@@ -1500,16 +1451,10 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.extract_selection = vtkExtractSelection()
         self.extract_selection.SetInputData(0, self.grid)
         self.extract_selection.SetInputData(1, self.selection)
-        self.extract_selection.Update()
-
-        # In selection
-        if create_grid_selected:
-            self.grid_selected = vtkUnstructuredGrid()
-            self.grid_selected.ShallowCopy(self.extract_selection.GetOutput())
-
-        #if 0:
-        self.selection_node.GetProperties().Set(vtkSelectionNode.INVERSE(), 1)
-        self.extract_selection.Update()
+        self.grid_selected = self.grid
+        self._mask_key = None
+        self._mask_ids = None
+        self._mask_point_ids = None
 
     def start_logging(self) -> None:
         if self.log is not None:
@@ -1585,10 +1530,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         4.  create main vtk actors
         5.  shows the Qt window
         """
-        assert self.fmts != [], f'supported_formats={self.supported_formats}'
         self.start_logging()
         #qsettings = QtCore.QSettings()
-        qsettings = QSettingsLike()
+        qsettings = QSettingsLike(self.settings_filename)
         if hasattr(qsettings, 'load_json'):
             qsettings.load_json()
 
@@ -1604,6 +1548,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             #self.settings.reset_settings()
         #else:
         self.settings.load(qsettings)
+        if hasattr(self, 'update_formats'):
+            # MainWindow: build only the enabled formats (Preferences "Formats" tab),
+            # which were just loaded, so disabled formats are never imported
+            self.update_formats()
+        assert self.fmts != [], f'supported_formats={self.supported_formats}'
 
         self.set_tools()
         self.init_ui()
@@ -1660,7 +1609,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self.vtk_interactor.SetPicker(self.cell_picker)
         picker = self.cell_picker
         world_position = picker.GetPickPosition()
-        cell_id = picker.GetCellId()
+        cell_id = self.mouse_actions.get_picked_cell_id(picker)
         select_point = picker.GetSelectionPoint()  # get x,y pixel coordinate
 
         self.log_info('world_position = %s' % str(world_position))
@@ -1991,9 +1940,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             #
             # min/max value is used only for the time plot
             # it's assumed to be a displacement result, so the fringe=displacement
+            #
+            # keep the derivation/transform/etc. the user picked (#810)
             self.cycle_results_explicit(icase_disp, explicit=True,
                                         min_value=min_value, max_value=max_value,
-                                        show_msg=False)
+                                        show_msg=False, reset_sidebar_args=False)
 
         #-----------------------------------------------------------------------
         if icase_disp is not None:
@@ -2016,15 +1967,14 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if icase_fringe is not None and icase_fringe != icase_fringe0:
             is_valid = self.on_fringe(icase_fringe,
                                       update_legend_window=False, show_msg=False)
-            if is_legend_shown:
-                # TODO: sort of a hack for the animation
-                # the fringe always shows the legend, but we may not want that
-                # just use whatever is active
-                self.show_legend()
-
             if not is_valid:
                 self.log_error(f'Invalid Fringe Case {icase_fringe:d}')
                 return False
+
+        # on_fringe (and cycle_results_explicit) always turn the legend on,
+        # so restore a hidden legend; otherwise it reappears in the gif (#598)
+        if not is_legend_shown and self.scalar_bar.is_shown:
+            self.hide_legend()
 
         is_valid = self.animation_update_fringe(
             icase_fringe, animate_fringe, normalized_fringe_scale)
@@ -2051,7 +2001,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 return is_valid
 
             #icase = data.icase
-            result_type = data.result_type
+            legend_title = data.legend_title
             location = data.location
             min_value = data.min_value
             max_value = data.max_value
@@ -2071,7 +2021,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             settings: Settings = self.settings
             is_legend_shown = self.scalar_bar.is_shown
             is_horizontal = settings.is_horizontal_scalar_bar
-            self.update_scalar_bar(result_type, min_value, max_value,
+            self.update_scalar_bar(legend_title, min_value, max_value,
                                    data_format,
                                    nlabels=nlabels, labelsize=labelsize,
                                    ncolors=ncolors, colormap=colormap,
@@ -2191,7 +2141,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             for istep, icase_fringe, icase_disp, icase_vector, scale, phase in zip(
                     isteps, icases_fringe, icases_disp, icases_vector, scales, phases):
 
-                normalized_fringe_scale = scale / scale_max
+                # no deflection (e.g., a fringe-only time animation): full fringe
+                normalized_fringe_scale = scale / scale_max if scale_max > 0. else 1.
                 is_valid = self.animation_update(
                     icase_fringe0, icase_disp0, icase_vector0,
                     icase_fringe, icase_disp, icase_vector,
@@ -2201,11 +2152,18 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                     min_value, max_value)
                 if not is_valid:
                     return is_failed
+                # same as AnimationCallback; don't reload the case every frame
+                icase_fringe0 = icase_fringe
+                icase_disp0 = icase_disp
+                icase_vector0 = icase_vector
                 if gif_filename is not None:
                     png_filename = fmt % istep
                     self.on_take_screenshot(fname=png_filename, magnify=magnify,
                                             show_msg=False)
                     png_filenames.append(png_filename)
+            if gif_filename is None:
+                # every frame was valid and there's no gif to write
+                is_failed = False
         else:
             for istep in isteps:
                 png_filename = fmt % istep
@@ -2506,6 +2464,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         imain = self._modify_groups_window.imain
         name = self._modify_groups_window.keys[imain]
         self.post_group_by_name(name)
+        self.update_group_actors()
 
     def on_update_modify_groups(self, out_data):
         """

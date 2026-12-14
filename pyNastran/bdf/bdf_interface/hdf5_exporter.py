@@ -64,7 +64,7 @@ dict_int_obj_attrs: list[str] = [
 
     # contact
     'bconp', 'bcrparas', 'bctadds',
-    'bctparas', 'bctsets', 'blseg', 'bsurf', 'bsurfs',
+    'bctparas', 'bctsets', 'blseg', 'bsurf', 'bsurfs', 'bcprop',
     'bgadds', 'bgsets', 'bctparms', 'bgparm',
     'bfric', 'bcbodys',
 
@@ -83,7 +83,7 @@ dict_int_obj_attrs: list[str] = [
     'pbusht', 'pdampt', 'pelast', 'phbdys', 'points',
     'properties_mass',
     'radcavs', 'radmtx', 'random_tables',
-    'rotors',
+    'rotors', 'rotorgs',
     'sets',
     'spcoffs',
     'spoints',
@@ -91,7 +91,7 @@ dict_int_obj_attrs: list[str] = [
     'tables_d', 'tables_m', 'tables_sdamping', 'tempds',
     'tics',
     'elists',
-    'tstepnls', 'tsteps',
+    'tstepnls', 'tsteps', 'dampings',
     'view3ds', 'views',
 
     # superelements
@@ -115,7 +115,7 @@ scalar_obj_keys: list[str] = [
     'aero', 'aeros',
     #'axic', 'axif',  # removed
     'cyax', 'baror', 'beamor',
-    'acmodl', 'modtrak',
+    'acmodl', 'acmodpe', 'modtrak',
     'doptprm',
     'dtable', 'grdset', 'radset', 'seqgp',
     'case_control_deck',

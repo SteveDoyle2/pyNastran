@@ -22,9 +22,7 @@ class ViewActions:
         return self.gui.log_command
 
     def on_reset_camera(self) -> None:
-        self.log_command('self.on_reset_camera()')
-        self._simulate_key_press('r')
-        self.vtk_interactor.Render()
+        self.gui.on_reset_camera()
 
     def on_pan_left(self, event) -> None:
         """https://semisortedblog.wordpress.com/2014/09/04/building-vtk-user-interfaces-part-3c-vtk-interaction"""

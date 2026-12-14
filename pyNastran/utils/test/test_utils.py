@@ -18,6 +18,7 @@ from pyNastran.utils.mathematics import (
     list_print, print_annotated_matrix, print_matrix,
 )
 from pyNastran.utils.dev import get_files_of_type
+from pyNastran.utils.numpy_utils import index_of
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
 
 
@@ -341,6 +342,32 @@ class TestGrms(unittest.TestCase):
         psd = dryden_psd(omega, sigma, L, V)
         rms = grms(omega, psd)
         np.testing.assert_allclose(rms**2, sigma**2, rtol=0.01)
+
+
+class TestIndexOf(unittest.TestCase):
+    def test_index_of(self):
+        """
+        index_of on sorted, unsorted, and empty ids
+
+        Tests (exact; integer indices):
+         - ids[index] == values for unsorted ids (where searchsorted is wrong)
+         - empty values -> empty index
+         - a missing value raises KeyError with the id name
+        """
+        ids = np.array([30, 10, 20, 5])
+        values = np.array([20, 5, 30, 20])
+        index = index_of(ids, values, name='element')
+        assert np.array_equal(ids[index], values), index
+        assert np.array_equal(index, [2, 3, 0, 2]), index
+
+        sorted_ids = np.sort(ids)
+        assert np.array_equal(index_of(sorted_ids, values), np.searchsorted(sorted_ids, values))
+        assert len(index_of(ids, np.array([], dtype='int32'))) == 0
+
+        with self.assertRaisesRegex(KeyError, r'element ids=\[7, 99\]'):
+            index_of(ids, np.array([10, 99, 7]), name='element')
+        with self.assertRaises(KeyError):
+            index_of(np.array([], dtype='int32'), np.array([1]))
 
 
 if __name__ == '__main__':  # pragma: no cover

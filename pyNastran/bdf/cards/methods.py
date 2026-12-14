@@ -291,7 +291,7 @@ class EIGC(Method):
 
         self.G = 0
         self.C = 0
-        if self.method == 'POINT':
+        if self.norm == 'POINT':
             #: Grid or scalar point identification number. Required only if
             #: NORM='POINT'. (Integer>0)
             self.G = grid
@@ -324,6 +324,16 @@ class EIGC(Method):
             ksteps = []
         if NJIs is None:
             NJIs = []
+        if method == 'CLAN' and alphaAjs:
+            # one CLAN line per shift; missing MBLKSZ/IBLKSZ/KSTEPS get the
+            # reader defaults (7, 2, 5), so only the shifts and NJi are needed
+            nshift = len(alphaAjs)
+            mblkszs = list(mblkszs) + [7.0] * (nshift - len(mblkszs))
+            iblkszs = list(iblkszs) + [2.0] * (nshift - len(iblkszs))
+            ksteps = list(ksteps) + [5] * (nshift - len(ksteps))
+            if len(NJIs) != nshift:
+                raise ValueError(f'EIGC CLAN needs one NJIs value per shift; '
+                                 f'alphaAjs={alphaAjs} NJIs={NJIs}')
 
         self.mblkszs = mblkszs
         self.iblkszs = iblkszs

@@ -249,6 +249,9 @@ class Writer:
             #model.spcadd.get_reduced_spcs()
 
         self._write_params(bdf_file, size, is_double)
+        # the '$ group:' comments (same spot as the BDF writer)
+        for group in model.model_groups.values():
+            bdf_file.write(group.write())
         self._write_nodes(bdf_file, nodes_size, is_double)
         self._write_elements(bdf_file, elements_size, is_double)
         self._write_properties(bdf_file, size, is_double)

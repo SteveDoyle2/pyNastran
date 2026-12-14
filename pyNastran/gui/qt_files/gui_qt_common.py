@@ -17,7 +17,9 @@ from numpy.linalg import norm  # type: ignore
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonCore import vtkTypeFloat32Array, vtkPoints
 from vtkmodules.vtkRenderingCore import (
-    vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper)
+    vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper,
+    vtkColorTransferFunction)
+from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
@@ -30,6 +32,7 @@ from pyNastran.gui.qt_files.gui_attributes import GuiAttributes
 from pyNastran.gui.qt_files.colors import RED_FLOAT, WHITE_FLOAT, BLUE_FLOAT
 #from pyNastran.gui.vtk_common_core import VTK_VERSION
 from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, VTK_VERSION_SPLIT
+from pyNastran.gui.qt_files.scalar_bar import fill_color_function, color_function_to_lookup_table
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.gui.utils.vtk.gui_utils import numpy_array_to_vtk_array
 from pyNastran.gui.utils.utils import is_blank
@@ -583,9 +586,7 @@ class GuiQtCommon(GuiAttributes):
 
         self.icase_fringe = icase
         self.grid.Modified()
-        self.grid_selected.Modified()
-        if len(self.groups):
-            self.post_group_by_name(self.group_active)
+        # the group mask is a live pipeline, so it isn't re-posted
         self._update_min_max_actors(location, icase_fringe,
                                     imin, min_value,
                                     imax, max_value)
@@ -780,9 +781,6 @@ class GuiQtCommon(GuiAttributes):
             self._update_grid(vector_data)
 
             grid.Modified()
-            self.grid_selected.Modified()
-            if len(self.groups):
-                self.post_group_by_name(self.group_active)
             self.icase_disp = icase
         else:
             self.icase_vector = icase
@@ -833,7 +831,8 @@ class GuiQtCommon(GuiAttributes):
                                min_value: Optional[int | float]=None,
                                max_value: Optional[int | float]=None,
                                show_msg: bool=True,
-                               update: bool=True) -> int:
+                               update: bool=True,
+                               reset_sidebar_args: bool=True) -> int:
         """
         Forces the result to cycle regardless of whether or not the
         icase value is the same.  You'd do this when you've just
@@ -844,6 +843,10 @@ class GuiQtCommon(GuiAttributes):
         update : bool; default=True
             True:  normal operation
             False: dont update legend/render
+        reset_sidebar_args : bool; default=True
+            True:  reset the result's sidebar options (derivation, transform,
+                   nodal combine, layers) to the defaults
+            False: keep the options the user picked (used by animations)
 
         """
         assert case is not False, case
@@ -853,7 +856,8 @@ class GuiQtCommon(GuiAttributes):
         if found_cases:
             icase = self._set_case(case, self.icase, explicit=explicit, cycle=True,
                                    min_value=min_value, max_value=max_value,
-                                   show_msg=show_msg, update=update)
+                                   show_msg=show_msg, update=update,
+                                   reset_sidebar_args=reset_sidebar_args)
             assert icase is not False, case
         else:
             icase = None
@@ -934,7 +938,8 @@ class GuiQtCommon(GuiAttributes):
                   max_value: Optional[int | float]=None,
                   is_legend_shown: Optional[bool]=None,
                   show_msg: bool=True,
-                  update: bool=True) -> Optional[int]:
+                  update: bool=True,
+                  reset_sidebar_args: bool=True) -> Optional[int]:
         """
         Internal method for doing results updating
         Called by the Sidebar and used for cycle_results_explicit
@@ -970,6 +975,10 @@ class GuiQtCommon(GuiAttributes):
         update : bool; default=True
             True:  normal operation
             False: dont update legend/render
+        reset_sidebar_args : bool; default=True
+            True:  call ``obj.set_sidebar_args`` (empty sidebar_kwargs
+                   resets the derivation/transform/nodal combine/layers)
+            False: keep the result object's current options
 
         """
         if sidebar_kwargs is None:
@@ -1037,7 +1046,8 @@ class GuiQtCommon(GuiAttributes):
             sidebar_kwargs,
             ('is_checked_fringe', 'is_checked_disp', 'is_checked_vector'),
         )
-        obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+        if reset_sidebar_args:
+            obj.set_sidebar_args(i, resname, **sidebar_kwargs)
         res_widget = self.res_widget
         res_widget.set_methods_table_visible(is_methods_visible)
         res_widget.set_coord_transform_visible(is_coord_visible, coords)
@@ -1461,6 +1471,8 @@ class GuiQtCommon(GuiAttributes):
         self.result_location = location
         #  apply the vtk_result to the node/centroid
         grid: vtkUnstructuredGrid = self.grid
+        cell_data: vtkCellData = grid.GetCellData()
+        point_data: vtkPointData = grid.GetPointData()
         name_str = self._names_storage.get_name_string(name)
         if not self._names_storage.has_exact_name(name):
             vtk_array.SetName(name_str)
@@ -1473,8 +1485,6 @@ class GuiQtCommon(GuiAttributes):
             if self._is_forces:
                 self.arrow_actor.SetVisibility(False)
 
-            cell_data: vtkCellData = grid.GetCellData()
-            point_data: vtkPointData = grid.GetPointData()
             if location == 'centroid':
                 if self._names_storage.has_close_name(name):
                     cell_data.RemoveArray(name_str)
@@ -1555,13 +1565,16 @@ class GuiQtCommon(GuiAttributes):
         else:  # pragma: no cover
             raise RuntimeError(location)
 
+        # a translucent NaN color makes the whole model translucent, so only
+        # use it when this fringe has a NaN (see ScalarBar.model_lookup_table)
+        active_scalars = point_data.GetScalars()
+        if active_scalars is None:
+            active_scalars = cell_data.GetScalars()
+        self.scalar_bar.apply_to_mapper(self.grid_mapper, active_scalars)
+
         grid.Modified()
         self.grid_selected.Modified()
         #self.contour_filter.Modified()
-        #self.update_all()
-        #self.update_all()
-        if len(self.groups):
-            self.post_group_by_name(self.group_active)
 
         self.vtk_interactor.Render()
 
@@ -1847,6 +1860,83 @@ class GuiQtCommon(GuiAttributes):
             self.follower_nodes[name] = follower_nodes
         if follower_function is not None:
             self.follower_functions[name] = follower_function
+
+    def set_alt_grid_cell_scalars(self, name: str, values: np.ndarray,
+                                  min_value: Optional[float]=None,
+                                  max_value: Optional[float]=None,
+                                  colormap: Optional[str]=None,
+                                  ncolors: int=11) -> vtkLookupTable:
+        """
+        Colors an alternate geometry by a value per cell (e.g., cavities,
+        arrows or panels of another tool) instead of a single color.
+
+        Parameters
+        ----------
+        name : str
+            the alt grid (``create_alternate_vtk_grid`` + ``add_alt_geometry``)
+        values : (ncells, ) float ndarray
+            one value per cell of ``gui.alt_grids[name]``; NaN takes the
+            settings' NaN color / opacity
+        min_value / max_value : float; default=None -> nanmin / nanmax
+            the color range
+        colormap : str; default=None -> settings.colormap
+            a pyNastran colormap name
+        ncolors : int; default=11
+            colormap points
+
+        Returns
+        -------
+        lookup_table : vtkLookupTable
+            the colors (e.g., for your own legend)
+
+        Notes
+        -----
+        The alt grid has no legend of its own; the main legend shows the main
+        fringe.  ``clear_alt_grid_cell_scalars`` goes back to the single color.
+        """
+        grid = self.alt_grids[name]
+        actor = self.geometry_actors[name]
+        values = np.asarray(values, dtype='float64')
+        ncells = grid.GetNumberOfCells()
+        if values.shape != (ncells,):
+            raise ValueError(f'values.shape={values.shape}; expected ({ncells},) for the '
+                             f'cells of {name!r}')
+        finite = values[np.isfinite(values)]
+        if min_value is None:
+            min_value = float(finite.min()) if finite.size else 0.0
+        if max_value is None:
+            max_value = float(finite.max()) if finite.size else 1.0
+        if max_value <= min_value:
+            max_value = min_value + 1.0
+        colormap = self.settings.colormap if colormap is None else colormap
+
+        array = numpy_to_vtk(values, deep=1)
+        array.SetName('alt_grid_scalars')
+        grid.GetCellData().SetScalars(array)
+        grid.Modified()
+
+        color_function = fill_color_function(
+            vtkColorTransferFunction(), min_value, max_value, ncolors, colormap=colormap)
+        lookup_table = self.alt_grid_lookup_tables.get(name)
+        if lookup_table is None:
+            lookup_table = vtkLookupTable()
+            self.alt_grid_lookup_tables[name] = lookup_table
+        color_function_to_lookup_table(
+            color_function, min_value, max_value, lookup_table,
+            nan_color=self.settings.nan_color, nan_opacity=self.settings.nan_opacity)
+
+        mapper = actor.GetMapper()
+        mapper.SetLookupTable(lookup_table)
+        mapper.SetScalarModeToUseCellData()
+        mapper.SetScalarRange(min_value, max_value)
+        mapper.ScalarVisibilityOn()
+        return lookup_table
+
+    def clear_alt_grid_cell_scalars(self, name: str) -> None:
+        """goes back to the single color of an alt grid"""
+        actor = self.geometry_actors[name]
+        actor.GetMapper().ScalarVisibilityOff()
+        self.alt_grid_lookup_tables.pop(name, None)
 
     def duplicate_alternate_vtk_grid(self, name: str, name_duplicate_from: str,
                                      color: Optional[ColorInt]=None,

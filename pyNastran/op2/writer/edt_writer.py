@@ -98,6 +98,19 @@ def write_edt(op2_file: BinaryIO, op2_ascii, model: BDF | OP2Geom,
     if model.aero:
         out[model.aero.type].append(model.aero)
 
+    # acoustics
+    if model.acmodl is not None:
+        out[model.acmodl.type].append(model.acmodl)
+    for group_id, group in sorted(model.group.items()):
+        out[group.type].append(group_id)
+    if size != 4 or nastran_format != 'nx':
+        # only the 32-bit NX layouts are written
+        for card_type in ['ACMODL', 'GROUP']:
+            if card_type in out:
+                del out[card_type]
+                model.log.warning(f'removing {card_type} in OP2 writer for '
+                                  f'nastran_format={nastran_format!r} size={size}')
+
     remove_unsupported_cards(out, card_types, model.log)
     # other
     if len(out) == 0:
@@ -2012,6 +2025,97 @@ def write_aelist(model: BDF | OP2Geom, name: str,
 
     return nbytes
 
+def write_acmodl(model: BDF | OP2Geom, name: str,
+                 acmodls: list, ncards: int,
+                 op2_file: BinaryIO, op2_ascii, endian: bytes,
+                 size: int=4, nastran_format: str='nx') -> int:
+    """
+    ACMODL - NX 2019.2 (72 bytes)
+
+    1 INTER(2)      CHAR4 IDENT or DIFF method specification
+    3 INFO(2)       CHAR4 ALL, ELEMENTS, PID, SET3, and NONE
+    5 FSET              I Fluid set ID
+    6 SSET              I Structure set ID
+    7 NORML            RS Outward normal search distance
+    8 METHOD(2)     CHAR4 Interface calculation method (AS)
+    10 OVPLANG         RS Angular tolerance [deg]
+    11 SRCHUNIT(2)  CHAR4 Search unit (ABS/REL)
+    13 INTOL           RS Inward normal search distance
+    14 AREAOPT          I Area option
+    15 SKNEPS          RS SKNEPS option. Only used when AREAOPT = 0
+    16 INTORD           I Integration order
+    17 CTYPE(2)     CHAR4 Coupling type (STRONG, WEAK, WEAKINT, or WEAKEXT)
+
+    Notes
+    -----
+    METHOD is written as AS and INTORD as 0 (NX 2412 writes these for a
+    blank ACMODL; ACMODL doesn't store them for NX).
+    """
+    key = (5201, 52, 373)
+    structi = Struct(endian + b'8s 8s 2i f 8s f 8s f ifi 8s')
+    nbytes = write_header(name, 18, ncards, key, op2_file, op2_ascii)
+    for acmodl in acmodls:
+        def char8(value: str | None, default: str) -> bytes:
+            return b'%-8s' % (value or default).encode('latin1')
+        data = [char8(acmodl.inter, 'DIFF'), char8(acmodl.infor, 'NONE'),
+                acmodl.fset or 0, acmodl.sset or 0, acmodl.normal,
+                b'AS      ', acmodl.olvpang, char8(acmodl.search_unit, 'REL'),
+                acmodl.intol, acmodl.area_op, acmodl.sk_neps, 0,
+                char8(acmodl.ctype, 'STRONG')]
+        op2_ascii.write(f'  ACMODL data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
+GROUP_ID_FLAGS = {'THRU': 0, 'BY': -6, 'ALL': -7}
+
+def write_group(model: BDF | OP2Geom, name: str,
+                group_ids: list[int], ncards: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                size: int=4, nastran_format: str='nx') -> int:
+    """
+    GROUP(17400,174,616) - NX specific
+
+    1 GID          I Group identification number
+    2 NDESC(C)     I Length of group description
+    3 GDESC(2) CHAR4 Group description; repeats NDESC times
+    GTYPE          I Group type: -2 = meta, -3 = property, -4 = grid,
+                     -5 = element; -1 ends the group
+    GTYPE=-2: NMETA (includes the -1 terminator), MDESC CHAR4 * (NMETA-1), -1
+    GTYPE=-3/-4/-5: ID (> 0 for ID; 0 = THRU; -6 = BY; -7 = ALL)
+                    repeats until -1
+
+    Notes
+    -----
+    Each GRID/ELEM/PROP row of the GROUP is its own GTYPE block (that's
+    how NX 2412 writes them).
+    """
+    key = (17400, 174, 616)
+    all_data = []
+    for group_id in group_ids:
+        group = model.group[group_id]
+        desc = group.description.encode('latin1')
+        desc += b' ' * (-len(desc) % 4)
+        data = [int(group.group_id), len(desc) // 4]
+        data += np.frombuffer(desc, dtype='int32').tolist()
+        meta = ''.join(group.meta).encode('latin1')
+        if meta:
+            meta += b' ' * (-len(meta) % 4)
+            nmeta = len(meta) // 4
+            data += [-2, nmeta + 1] + np.frombuffer(meta, dtype='int32').tolist() + [-1]
+        for gtype, rows in [(-3, group.properties), (-4, group.nodes), (-5, group.elements)]:
+            for row in rows:
+                ids = [GROUP_ID_FLAGS[value] if isinstance(value, str) else int(value)
+                       for value in row]
+                data += [gtype] + ids + [-1]
+        data.append(-1)
+        op2_ascii.write(f'  GROUP data={data}\n')
+        all_data.extend(data)
+
+    nbytes = write_header_nvalues(name, len(all_data), key, op2_file, op2_ascii)
+    op2_file.write(np.array(all_data, dtype='int32').astype(
+        np.dtype('int32').newbyteorder(endian.decode('latin1'))).tobytes())
+    return nbytes
+
 EDT_MAP = {
     'AEFACT': write_aefact,
     'AELIST': write_aelist,
@@ -2054,4 +2158,6 @@ EDT_MAP = {
     'AESTAT': write_aestat,
     'AELINK': write_aelink,
     #'GUST': write_gust,  # part of DIT
+    'ACMODL': write_acmodl,
+    'GROUP': write_group,
 }

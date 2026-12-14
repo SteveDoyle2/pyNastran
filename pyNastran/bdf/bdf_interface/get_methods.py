@@ -7,6 +7,9 @@ import numpy as np
 
 from pyNastran.bdf.bdf_interface.attributes import BDFAttributes
 from pyNastran.utils.numpy_utils import integer_types
+
+# dload_entries that belong to the RANDOM case control, not DLOAD
+RANDOM_DLOAD_TYPES = ('RANDPS', 'RANDT1')
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import (
         BDF, Element, Property, Material, ThermalMaterial, RigidElement,
@@ -446,10 +449,15 @@ class GetMethods(BDFAttributes):
         """
         assert isinstance(sid, integer_types), 'sid=%s is not an integer\n' % sid
 
+        # RANDPS/RANDT1 are stored in dload_entries too, but they are
+        # selected by RANDOM, not DLOAD, so an RLOADi and a RANDPS may
+        # share an id; skip them
+        dload_entries = [dload for dload in self.dload_entries.get(sid, [])
+                         if dload.type not in RANDOM_DLOAD_TYPES]
         if consider_dload_combinations and sid in self.dloads:
             dload = self.dloads[sid]
-        elif sid in self.dload_entries:
-            dload = self.dload_entries[sid]
+        elif dload_entries:
+            dload = dload_entries
         else:
             dloads_ids = list(self.dload_entries.keys())
             dload_combination_ids = list(self.dloads.keys())
@@ -1060,6 +1068,8 @@ def _get_tag_no_model() -> str:  # pragma: no cover
     # print(frame.f_locals)
     # sys.exit(0)
 
+    # getouterframes reads source files: ~30 ms per call[3]
+    caller_name = frame.f_back.f_code.co_name
     # call_frame = inspect.getouterframes(frame, 2)[3]
     # from pyNastran.utils import object_stats
     # print(object_stats(call_frame))

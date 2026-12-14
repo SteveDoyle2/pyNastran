@@ -1,9 +1,13 @@
 from copy import deepcopy
-from typing import Any
+from typing import Any, Optional
 import numpy as np
 
 from pyNastran.femutils.utils import safe_norm
 from pyNastran.gui.gui_objects.table import Table
+from pyNastran.op2.tools.result_transforms import (
+    MATERIAL, ResultGeometry, get_transform_names, transform_name_to_cid,
+    get_coord_axes, get_plate_element_axes_from_geometry, get_plate_rotation,
+    transform_plate_force_data)
 CaseTuple = tuple[int, int, str]
 
 
@@ -173,3 +177,88 @@ class SimpleTableResults(Table):
         msg += f'    data_format={self.data_formats!r}\n'
         msg += f'    uname={self.uname!r}\n'
         return msg
+
+
+class PlateForceTableResults(SimpleTableResults):
+    """
+    Plate forces (mx, my, mxy, bmx, bmy, bmxy, tx, ty) with a 'Transform'
+    pulldown.  'Material' is the element frame (the OP2 output frame).
+    """
+    def __init__(self, subcase_id: int, headers: list[str],
+                 ieids: np.ndarray, eid_max: int, scalars: np.ndarray,
+                 methods: list[str],
+                 element_id: np.ndarray,
+                 element_ncorner: np.ndarray,
+                 geometry: Optional[ResultGeometry]=None,
+                 data_format=None,
+                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 location='centroid',
+                 set_max_min=False, uname='Geometry'):
+        """
+        Parameters
+        ----------
+        ieids : (n,) int np.ndarray
+            the index of each row into the GUI element ids
+        scalars : (ntime, n, 8) float np.ndarray
+            [mx, my, mxy, bmx, bmy, bmxy, tx, ty] in the element frame
+        element_id : (n,) int np.ndarray
+            the element id of each row
+        element_ncorner : (n,) int np.ndarray
+            3 (tri) or 4 (quad) for each row
+        geometry : ResultGeometry; default=None
+            None -> 'Material' only
+        """
+        # set before the base class calls has_coord_transform
+        self.geometry = geometry
+        self.transform = MATERIAL
+        self.element_id = element_id
+        self.element_ncorner = element_ncorner
+        SimpleTableResults.__init__(
+            self, subcase_id, headers, ieids, eid_max, scalars, methods,
+            data_format=data_format, nlabels=nlabels, labelsize=labelsize,
+            ncolors=ncolors, colormap=colormap, location=location,
+            set_max_min=set_max_min, uname=uname)
+        assert scalars.shape[2] == 8, scalars.shape
+        assert len(element_id) == scalars.shape[1], (len(element_id), scalars.shape)
+        # transform name -> (ntime, n, 8) scalars
+        self.transformed_scalars: dict[str, np.ndarray] = {MATERIAL: scalars}
+
+    def has_coord_transform(self, i: int, name: str) -> tuple[bool, list[str]]:
+        coord_ids = [] if self.geometry is None else self.geometry.coord_ids
+        if not coord_ids or not self.is_real:
+            return True, [MATERIAL]
+        return True, get_transform_names(coord_ids, include_material=True)
+
+    def set_sidebar_args(self, i: int, name: CaseTuple,
+                         transform: str='', **kwargs) -> None:
+        """only the transform is used"""
+        transforms = self.has_coord_transform(i, name)[1]
+        # a nodal result's 'Global'/'Coord N' may not exist (e.g., no geometry)
+        self.transform = transform if transform in transforms else transforms[0]
+
+    def _get_scalars(self) -> np.ndarray:
+        """gets the forces in the self.transform frame"""
+        if self.transform not in self.transformed_scalars:
+            cid = transform_name_to_cid(self.transform)
+            element_axes, centroid = get_plate_element_axes_from_geometry(
+                self.geometry, self.element_id, self.element_ncorner)
+            cos, sin = get_plate_rotation(
+                element_axes, get_coord_axes(self.geometry.coords[cid], centroid))
+            self.transformed_scalars[self.transform] = transform_plate_force_data(
+                self.transformed_scalars[MATERIAL], cos, sin)
+        return self.transformed_scalars[self.transform]
+
+    def get_annotation(self, i, name):
+        """a header shows up in the text"""
+        (itime, imethod, header) = name
+        transform = '' if self.transform == MATERIAL else f' ({self.transform})'
+        return f'{self.methods[imethod]}{transform}: {header}'
+
+    def get_fringe_result(self, i: int, name: CaseTuple) -> np.ndarray:
+        (itime, imethod, unused_header) = name
+        scalars = self._get_scalars()[itime, :, imethod]
+        if len(scalars) == self.eid_max:
+            return scalars
+        fringe = np.full(self.eid_max, np.nan, dtype=scalars.dtype)
+        fringe[self.eids] = scalars
+        return fringe

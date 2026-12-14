@@ -11,6 +11,9 @@ from pyNastran.op2.data_in_material_coord import (
     data_in_material_coord,
     get_eids_from_op2_vector, force_vectors, stress_vectors,
     strain_vectors)
+
+# quiet on CI; show warnings when running locally
+LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'op2' / 'test' / 'examples' / 'coord_transform'
 
@@ -33,7 +36,7 @@ def calc_phasedeg(vec):
 
 class TestMaterialCoordComplex(unittest.TestCase):
     def test_force(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, freqs in CASES:
             bdf = BDF(debug=False, log=log)
             basepath = os.path.join(TEST_PATH, folder)
@@ -71,7 +74,7 @@ class TestMaterialCoordComplex(unittest.TestCase):
                     assert np.allclose(calc_phasedeg(data), phase, rtol=RTOL)
 
     def test_stress(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, freqs in CASES:
             bdf = BDF(debug=False, log=log)
             basepath = os.path.join(TEST_PATH, folder)
@@ -113,7 +116,7 @@ class TestMaterialCoordComplex(unittest.TestCase):
                         assert np.allclose(calc_phasedeg(data[check]), phase, rtol=RTOL)
 
     def test_strain(self):
-        log = get_logger(level='warning')
+        log = get_logger(level=LOG_LEVEL)
         for folder, prefix, freqs in CASES:
             bdf = BDF(debug=False, log=log)
             basepath = os.path.join(TEST_PATH, folder)

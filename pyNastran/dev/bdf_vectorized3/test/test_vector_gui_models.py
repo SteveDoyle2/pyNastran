@@ -22,6 +22,8 @@ import vtkmodules
 #from cpylog import SimpleLogger
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.dev.bdf_vectorized3.nastran_io3 import Nastran3
+from pyNastran.converters.nastran.test_nastran_gui import (
+    WINGBOX_BDF_FILENAME, check_wingbox_groups)
 
 class NastranGUI(Nastran3, FakeGUIMethods):
     def __init__(self, debug: Optional[bool], inputs=None):
@@ -61,6 +63,16 @@ def run_nastran_gui_results(input_filename: PathLike,
 
 
 class TestGuiModels(unittest.TestCase):
+    def test_auto_groups_wingbox(self):
+        """
+        Tests the property/material/'$ group:' groups made by the vectorized
+        loader match the BDF loader's (``check_wingbox_groups``; exact ids)
+        """
+        test = NastranGUI(debug=False)
+        test.stop_on_failure = True
+        test.load_nastran3_geometry(str(WINGBOX_BDF_FILENAME))
+        check_wingbox_groups(test.groups)
+
     def test_h5_freq(self):
         h5_filename = MODEL_PATH / 'elements' / 'freq_elements.h5'
         run_nastran_gui(h5_filename, debug=False)
@@ -401,3 +413,128 @@ class TestGuiModels(unittest.TestCase):
         # missing properties - PCOMPS
         bdf_filename = MODEL_PATH / 'nx' / 'composite_solids' / 'test.bdf'
         run_nastran_gui(bdf_filename, debug=False)
+
+    def test_reload_bdf_object(self):
+        """
+        Tests (exact unless noted):
+         - the real (offscreen) GUI loads a BDFv3 object with 'nastran3'
+           (add_* cards + setup, no file); headless.load_model picks 'nastran3'
+           for it
+         - gui.element_ids is in vtk cell order (CBARs first: card order, not
+           id order); the main Group used to sort it in place
+         - per-element results are on the right rows with the CBARs first:
+           Total Thickness, MID1, 12/t^3, ts/t, E (MAT1), ElementDim,
+           NormalZ, Area (shell area, bar A), Min Edge Length (bar length),
+           Offset/OffsetZ (midsurface offset * normal: PSHELL ZOFFS,
+           PCOMP ZOFFS + Z0 + t/2), MaterialTheta, is_bar/is_BOX
+           (rtol=1e-6 for the float32 geometry results)
+         - loading it again replaces the first model's cases (same case
+           count/ids, element ids); before the fix, the 2nd load numbered its
+           cases after the old ones and cycle_results_explicit raised IndexError
+        """
+        # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
+        # before the QApplication exists
+        from pyNastran.dev.bdf_vectorized3.bdf import BDF
+        from pyNastran.gui.headless import create_headless_gui, load_model
+
+        model = BDF(debug=None)
+        for nid, xyz in enumerate([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.],
+                                   [0., 1., 0.], [2., 0., 0.], [2., 2., 0.],
+                                   [0., 2., 0.]], start=1):
+            model.add_grid(nid, xyz)
+        model.add_mat1(1, 3.0e7, None, 0.3, rho=0.1)
+        model.add_pshell(1, mid1=1, t=0.1, mid2=1, twelveIt3=1.5, mid3=1, tst=0.8)
+        model.add_pbar(2, 1, 0.5, i1=0.1, i2=0.1, j=0.2)
+        model.add_pbarl(3, 1, 'BOX', [1., 1., 0.1, 0.1])
+        model.add_pcomp(4, [1, 1], [0.1, 0.1], thetas=[0., 90.], z0=0.)
+        model.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=30., zoffset=0.25)
+        model.add_cquad4(2, 1, [2, 5, 6, 3])
+        model.add_cquad4(3, 4, [4, 3, 6, 7], zoffset=-0.05)  # offset=-0.05+0+0.1
+        model.add_cbar(10, 2, [2, 5], [0., 0., 1.], None)
+        model.add_cbar(11, 3, [3, 6], [0., 0., 1.], None)
+        model.setup()
+
+        gui = create_headless_gui(default_settings=True)
+        gui.stop_on_failure = True
+        # Area/quality results follow the (saved) user setting
+        gui.settings.nastran_settings.is_element_quality = True
+        # headless.load_model picks 'nastran3' for a BDFv3 object
+        self.assertEqual(load_model(gui, model), 'nastran3')
+        eids = [10, 11, 1, 2, 3]
+        np.testing.assert_array_equal(gui.element_ids, eids)
+        self.assertEqual([gui.grid.GetCellType(i) for i in range(5)], [3, 3, 9, 9, 9])
+
+        values = {}
+        for res, (i, name) in gui.result_cases.values():
+            if getattr(res, 'location', '') == 'centroid':
+                values[name] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
+        nan = np.nan
+        expected = {
+            'Total Thickness': [nan, nan, 0.1, 0.1, nan],
+            'MID1 - Membrane': [nan, nan, 1, 1, nan],  # -1 is masked
+            '12/t^3': [nan, nan, 1.5, 1.5, nan],
+            'ts/t': [nan, nan, 0.8, 0.8, nan],
+            'E: MID1 - Membrane': [nan, nan, 3.0e7, 3.0e7, nan],
+            'ElementDim': [1, 1, 2, 2, 2],
+            'NormalZ': [nan, nan, 1., 1., 1.],
+            'Area': [0.5, model.pbarl.area()[0], 1., 1.5, 1.5],
+            'Min Edge Length': [1., np.sqrt(2.), 1., 1., 1.],
+            'Offset': [nan, nan, 0.25, 0., 0.05],
+            'OffsetZ': [nan, nan, 0.25, 0., 0.05],
+            'MaterialTheta': [nan, nan, 30., 0., 0.],
+            'is_bar': [1, 0, nan, nan, nan],
+            'is_BOX': [0, 1, nan, nan, nan],
+        }
+        for name, expect in expected.items():
+            np.testing.assert_allclose(values[name], expect, rtol=1e-6, err_msg=name)
+
+        ncases = gui.ncases
+        keys = sorted(gui.result_cases)
+        self.assertFalse(gui.on_load_geometry(model, geometry_format='nastran3',
+                                              stop_on_failure=True))
+        self.assertEqual(gui.ncases, ncases)
+        self.assertEqual(sorted(gui.result_cases), keys)
+        np.testing.assert_array_equal(gui.element_ids, eids)
+
+    def test_stress_beam_plate(self):
+        """
+        Tests (rtol=1e-6, float32 op2 data):
+         - loading static_solid_shell_bar.op2 with 'nastran3' creates the
+           stress cases (it used to crash on CBEAM: no ``result.element``)
+         - CBEAM: σmax/σmin = max smax / min smin over the element's stations
+         - CQUAD4 (corner output): σxx/σyy/𝜏xy = max of the z1/z2 centroid rows
+           (data columns 1-3; column 0 is the fiber distance)
+         - σmin is the min (it used to show σmax)
+        """
+        # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
+        # before the QApplication exists
+        from pyNastran.op2.op2 import read_op2
+        from pyNastran.gui.headless import create_headless_gui, load_model
+
+        base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
+        gui = create_headless_gui(default_settings=True)
+        load_model(gui, f'{base}.bdf', f'{base}.op2', input_format='nastran3')
+        eids = np.asarray(gui.element_ids)
+        stress = {}
+        for res, (i, name) in gui.result_cases.values():
+            if name in {'σmax', 'σmin', 'σxx', 'σyy', '𝜏xy'} and name not in stress:
+                stress[name] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
+        self.assertEqual(sorted(stress), sorted(['σmax', 'σmin', 'σxx', 'σyy', '𝜏xy']))
+
+        op2 = read_op2(f'{base}.op2', debug=None)
+        beam = op2.op2_results.stress.cbeam_stress[1]
+        station_eids = beam.element_node[:, 0]
+        for eid in np.unique(station_eids):
+            irow = eids == eid
+            rows = station_eids == eid
+            np.testing.assert_allclose(stress['σmax'][irow], beam.data[0, rows, 4].max(), rtol=1e-6)
+            np.testing.assert_allclose(stress['σmin'][irow], beam.data[0, rows, 5].min(), rtol=1e-6)
+
+        quad = op2.op2_results.stress.cquad4_stress[1]
+        nrows = 2 * quad.nnodes
+        for k, eid in enumerate(quad.element_node[::nrows, 0]):
+            irow = eids == eid
+            upper, lower = quad.data[0, nrows*k, :], quad.data[0, nrows*k + 1, :]
+            for name, icol in (('σxx', 1), ('σyy', 2), ('𝜏xy', 3)):
+                np.testing.assert_allclose(stress[name][irow], max(upper[icol], lower[icol]),
+                                           rtol=1e-6, err_msg=f'{name} eid={eid}')

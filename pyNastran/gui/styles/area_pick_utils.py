@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
 
 #from pyNastran.gui.vtk_interface import
@@ -87,11 +87,10 @@ def get_depth_ids(gui: MainWindow,
 
     #Number Of Points: 2675
     #Number Of Cells: 2657
-    grid = gui.get_grid_selected(model_name)
-
-    #Number Of Points: 2675
-    #Number Of Cells: 2657
-    #grid = gui.get_grid_selected(model_name)
+    grid = gui.get_grid(model_name)
+    # the frustum is on all the cells, so the hidden ones (e.g., outside
+    # the shown group) are removed by id below
+    shown_eids, shown_nids = gui.get_shown_ids(model_name)
 
     #extract_ids = vtkExtractSelectedIds()
     #extract_ids.AddInputData(grid)
@@ -100,8 +99,6 @@ def get_depth_ids(gui: MainWindow,
         grid, idsname='Ids',
         is_nids=is_nids, is_eids=is_eids)
 
-    # TODO: this ugrid includes all elements in the box, including the ones
-    #       not visible...it's an issue.  The eids/nids  are right tho
     ugrid, ugrid_flipped = grid_ids_frustum_to_ugrid_ugrid_flipped(
         grid, ids, frustum)
 
@@ -116,13 +113,14 @@ def get_depth_ids(gui: MainWindow,
                 cell_ids = vtk_to_numpy(ids)
                 assert len(cell_ids) == len(np.unique(cell_ids))
                 eids = gui.get_element_ids(model_name, cell_ids)
+                if shown_eids is not None:
+                    eids = np.intersect1d(eids, shown_eids)
 
     nids = None
     if is_nids:
-        # TODO: the highlighted node ugrid is a problem for groups
         ugrid_points, nids = get_inside_point_ids(
             gui, ugrid, ugrid_flipped, model_name,
-            representation=representation)
+            representation=representation, shown_nids=shown_nids)
         ugrid = ugrid_points
 
     if is_eids and eids is not None and len(eids):
@@ -140,7 +138,8 @@ def get_depth_ids(gui: MainWindow,
 def get_inside_point_ids(gui, ugrid: vtkUnstructuredGrid,
                          ugrid_flipped: vtkUnstructuredGrid,
                          model_name: str,
-                         representation: str='points') -> tuple[vtkUnstructuredGrid, list[int]]:
+                         representation: str='points',
+                         shown_nids: Optional[np.ndarray]=None) -> tuple[vtkUnstructuredGrid, list[int]]:
     """
     The points that are returned from the frustum, despite being
     defined as inside are not all inside.  The cells are correct
@@ -158,6 +157,8 @@ def get_inside_point_ids(gui, ugrid: vtkUnstructuredGrid,
         the "inside" grid
     ugrid_flipped : vtkUnstructuredGrid()
         the outside grid
+    shown_nids : (n, ) int ndarray; default=None -> all
+        the nodes of the shown elements (e.g., a group)
 
     Returns
     =======
@@ -190,6 +191,8 @@ def get_inside_point_ids(gui, ugrid: vtkUnstructuredGrid,
 
     # convert form point_id to node_id
     nids2 = gui.get_node_ids(model_name, point_ids2)
+    if shown_nids is not None:
+        nids2 = np.intersect1d(nids2, shown_nids)
 
     #------------------
     if representation == 'points':

@@ -1,6 +1,8 @@
 import unittest
 
 from pyNastran.converters.nastran.test_nastran import *
+from pyNastran.converters.nastran.gui.test_element_groups import *
+#from pyNastran.converters.nastran.gui.test_gui_utils import *
 
 from pyNastran.converters.cart3d.test_cart3d import *
 from pyNastran.converters.fast.test_fast import *

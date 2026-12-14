@@ -13,7 +13,7 @@ from pyNastran.dev.bdf_vectorized3.cards.deqatn import DEQATN
 
 from pyNastran.bdf.cards.dmig import DMIG, DMIG_UACCEL, DMI, DMIJ, DMIJI, DMIK, DMIAX, DTI, DTI_UNITS
 from pyNastran.bdf.cards.materials import NXSTRAT
-from pyNastran.bdf.cards.methods import EIGRL
+from pyNastran.bdf.cards.methods import EIGB, EIGC, EIGP, EIGR, EIGRL
 from pyNastran.bdf.cards.dynamic import (
     FREQ, FREQ1, FREQ2, FREQ3, FREQ4, FREQ5,
     TSTEP, TSTEP1, TSTEPNL, NLPARM, NLPCI, ROTORG, ROTORD)
@@ -7277,7 +7277,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
 
         """
         method = EIGR(sid, method=method, f1=f1, f2=f2, ne=ne, nd=nd,
-                      norm=norm, grid=grid, comp=comp, comment=comment)
+                      norm=norm, G=grid, C=comp, comment=comment)
         self._add_methods.add_method_object(method)
         return method
 

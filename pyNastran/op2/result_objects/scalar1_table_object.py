@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 #from pyNastran.op2.result_objects.table_object import append_sort1_sort2
 from pyNastran.f06.f06_formatting import write_float_13e
@@ -315,10 +316,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         return 'float32'
 
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
-        import inspect
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_table_3: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
             header = [
@@ -414,12 +412,9 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
     def write_op2(self, op2_file, fascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         assert self.table_name in {'OSPDS1', 'OSPDSI1'}, self.table_name
 
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        fascii.write('%s.write_op2: %s\n' % (self.__class__.__name__, call_frame[1][3]))
+        write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date)

@@ -32,6 +32,7 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 #from pyNastran.utils import object_attributes
 from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8, print_float_8
 from pyNastran.bdf.cards.base_card import BaseCard, expand_thru
+from pyNastran.bdf.bdf_interface.bdf_card import BDFCard  # runtime: MONDSP1.add_card builds one
 from pyNastran.bdf.bdf_interface.assign_type import (
     fields, integer, integer_or_blank, double, double_or_blank, string,
     string_or_blank, integer_or_string, integer_string_or_blank,
@@ -47,7 +48,6 @@ from pyNastran.bdf.cards.aero.utils import (
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import BDF
-    from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     from pyNastran.bdf.cards.nodes import GRID
     from pyNastran.bdf.cards.bdf_sets import SET1
     from pyNastran.bdf.cards.optimization_nx import GROUP
@@ -3085,97 +3085,183 @@ class CAERO2(BaseCard):
         return npoints, nx
 
     def get_station(self) -> np.ndarray:
-        if self.nsb == 0:
-            station = self.lsb_ref.fractions
-            nx = len(station) - 1
-            # print('xstation = ', xstation)
-        else:
-            nx = self.nsb
-            station = np.linspace(0., nx, num=nx+1)  # *dx?
-        assert nx > 0, 'nx=%s' % nx
-        return station
-
-    def get_points_elements_3d(self):
         """
-        Gets the points/elements in 3d space as CQUAD4s
-        The idea is that this is used by the GUI to display CAERO panels.
+        Gets the slender body element division points.
 
-        TODO: doesn't support the aero coordinate system
+        Returns
+        -------
+        station : (nsb+1, ) float ndarray
+            fractions of X12 measured from point 1 (0=nose, 1=X12)
 
+        Notes
+        -----
+        LSB/LINT AEFACT values are fractions of X12 measured from point 1
+        (NASTRAN-95 apd2.f: x = X1 + D*X12); they are not normalized.
+        """
+        return _body_station_fractions(self.nsb, self.lsb_ref, f'CAERO2 eid={self.eid} nsb/lsb')
+
+    def get_interference_station(self) -> np.ndarray:
+        """
+        Gets the interference element division points.
+
+        Returns
+        -------
+        station : (nint+1, ) float ndarray
+            fractions of X12 measured from point 1 (see ``get_station``)
+        """
+        return _body_station_fractions(self.nint, self.lint_ref, f'CAERO2 eid={self.eid} nint/lint')
+
+    def _body_frame(self) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets point 1 (basic) and the aero frame (ACSID) axes.
+
+        Returns
+        -------
+        p1 : (3, ) float ndarray
+            the nose in the basic frame
+        beta : (3, 3) float ndarray
+            rows are the aero x/y/z axes in the basic frame, so
+            ``xyz_basic = p1 + xyz_aero @ beta``
+        """
+        p1 = self.cp_ref.transform_node_to_global(self.p1)
+        beta = self.ascid_ref.beta()
+        return p1, beta
+
+    def get_points_elements_3d(self, thetas: Optional[np.ndarray]=None
+                               ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets the slender body skin in 3d space as quads, so the GUI can
+        display it.
+
+        Parameters
+        ----------
+        thetas : (ntheta, ) float ndarray; default=None
+            circumferential angles in radians (None: 17 points over 360 deg)
+
+        Returns
+        -------
+        xyz : (nstation*ntheta, 3) float ndarray
+            points in the basic frame
+        elements : (nsb*(ntheta-1), 4) int ndarray
+            quads
+
+        Notes
+        -----
+        - The body axis is the aero frame (ACSID) x axis and the
+          cross-section is in the aero y-z plane; half-widths come from
+          LRSB (else WIDTH), the height is AR * half-width.
+        - ORIENT only sets the allowed motion; it does not change the shape.
         """
         paero2 = self.pid_ref
-        station_new = self.get_station()
-        nx_new = len(station_new) - 1
+        station = self.get_station()
+        nx = len(station) - 1
 
-        if self.nsb == 0:
-            xstation = self.lsb_ref.fractions
-            nx = len(xstation) - 1
-            #print('xstation = ', xstation)
-        else:
-            nx = self.nsb
-            station = np.linspace(0., nx, num=nx+1)  # *dx?
-        assert nx > 0, 'nx=%s' % nx
-        assert nx == nx_new, (nx, nx_new)
-
-        #print('paero2 - pid=%s lrsb=%s lrib=%s' % (paero2.pid, paero2.lrsb, paero2.lrib))
         if paero2.lrsb in [0, None]:
-            radii_slender = np.ones(nx + 1) * paero2.width
+            radii = np.ones(nx + 1) * paero2.width
         else:
-            radii_slender = paero2.lrsb_ref.fractions
+            radii = np.asarray(paero2.lrsb_ref.fractions, dtype='float64')
+        if len(radii) != nx + 1:
+            raise RuntimeError(f'CAERO2 eid={self.eid}: len(LRSB)={len(radii)}; '
+                               f'expected nsb+1={nx + 1}\n{self}{paero2}')
 
-        # TODO: not supported
-        if paero2.lrib in [0, None]:
-            unused_radii_interference = np.ones(nx + 1) * paero2.width
-        else:
-            #print('lrib = ', paero2.lrib)
-            unused_radii_interference = paero2.lrib_ref.fractions
-        radii = radii_slender
+        xstation = station * self.x12
+        zero = np.zeros(nx + 1)
+        xyz_aero, elems = create_axisymmetric_body(
+            xstation, zero, zero, radii, paero2.AR, np.zeros(3), thetas=thetas)
+        p1, beta = self._body_frame()
+        xyz = p1 + xyz_aero @ beta
+        return xyz, elems
 
-        # TODO: not supported
-        #theta_interference1 = paero2.theta1
-        #theta_interference2 = paero2.theta2
+    def get_interference_points_elements_3d(self, max_arc: float=22.5,
+                                            ) -> tuple[np.ndarray, np.ndarray,
+                                                       np.ndarray, np.ndarray]:
+        """
+        Gets the interference tube as a shell of quads, one cell per
+        interference element and theta point (PAERO2 theta arrays).
 
-        if self.nsb != 0:
-            p1, p2 = self.get_points()
-            L = p2 - p1
-            #print('L=%s nx=%s' % (L, nx))
-            dxyz = L / nx
-            #print('dxyz\n%s' % (dxyz))
-            dx, dy, dz = dxyz
-            xstation = station * dx
-            ystation = station * dy
-            zstation = station * dz
-        else:
-            p1, p2 = self.get_points()
-            L = p2 - p1
-            dxi = xstation.max() - xstation.min()
+        Parameters
+        ----------
+        max_arc : float; default=22.5
+            maximum arc (degrees) of a single quad; a theta cell wider
+            than this is split into several quads (same cell id)
 
-            #print('L=%s nx=%s dxi=%s' % (L, nx, dxi))
-            xratio = xstation / dxi
-            #print('xstation/dxi=%s' % xratio)
-            dxyz = np.zeros((nx+1, 3))
-            for i, xr in enumerate(xratio):
-                dxyz[i, :] = xr * L
-            ystation = dxyz[:, 1]
-            zstation = dxyz[:, 2]
-        #get_xyz_station_2d(self):
+        Returns
+        -------
+        xyz : (npoints, 3) float ndarray
+            points in the basic frame
+        elements : (nquad, 4) int ndarray
+            quads (outward normals)
+        ielement : (nquad, ) int ndarray
+            1-based interference element number on this body
+        theta : (nquad, ) float ndarray
+            the theta point (degrees) of the cell the quad belongs to
 
-        # I think this just lets you know what directions it can pivot in
-        # and therefore doesn't affect visualization
-        #assert paero2.orient == 'ZY', paero2.orient
+        Notes
+        -----
+        - The tube has a constant cross-section: half-width WIDTH and
+          height AR * WIDTH (LRIB is the slender body half-width at the
+          interference stations, not the tube).
+        - Interference elements THIi..THNi use the theta-1 array (LTH1);
+          the others use theta-2 (LTH2, else theta-1).  A tube point is
+          y = WIDTH*cos(theta), z = AR*WIDTH*sin(theta) in the aero frame
+          (NASTRAN-95 dpzy.f), so theta=0 is +y and theta=90 is +z.
+        - A theta cell spans the midpoints to its neighbors, so each cell
+          is centered on the point where the interference boundary
+          condition is applied.
+        - Without theta arrays (not cross-referenced), 8 points at
+          22.5 + 45*i degrees are used.
+        """
+        paero2 = self.pid_ref
+        station = self.get_interference_station()
+        nint = len(station) - 1
+        xstation = station * self.x12
+        width = paero2.width
         aspect_ratio = paero2.AR
 
-        assert len(radii) == (nx + 1), 'len(radii)=%s nx=%s' % (len(radii), nx)
-        if len(xstation) != (nx + 1):
-            msg = 'len(xstation)=%s nx=%s\nxstation=%s\n%s' % (
-                len(xstation), nx, xstation, str(self))
-            raise RuntimeError(msg)
+        theta1 = _paero2_thetas(paero2, 0)
+        theta2 = _paero2_thetas(paero2, 1)
+        if theta1 is None:
+            theta1 = np.arange(22.5, 360., 45.)
+        if theta2 is None:
+            theta2 = theta1
+        theta1_cells = _theta_cells(theta1, max_arc)
+        theta2_cells = _theta_cells(theta2, max_arc)
+        ranges = [(thi, thn) for thi, thn in zip(paero2.thi, paero2.thn)
+                  if thi is not None and thn is not None]
 
-        xyz, elems = create_axisymmetric_body(
-            xstation, ystation, zstation, radii, aspect_ratio,
-            p1)
-        assert xyz is not None, str(self)
-        return xyz, elems
+        xyz_list = []
+        elements_list = []
+        ielement_list = []
+        theta_list = []
+        npoints = 0
+        for ielement in range(1, nint + 1):
+            use_theta1 = any(thi <= ielement <= thn for thi, thn in ranges)
+            cells = theta1_cells if use_theta1 else theta2_cells
+            xa = xstation[ielement - 1]
+            xb = xstation[ielement]
+            for theta_center, edges in cells:
+                edges_rad = np.radians(edges)
+                y = width * np.cos(edges_rad)
+                z = aspect_ratio * width * np.sin(edges_rad)
+                nedge = len(edges)
+                # row 0: x=xa, row 1: x=xb
+                xyz_list.append(np.column_stack([np.full(nedge, xa), y, z]))
+                xyz_list.append(np.column_stack([np.full(nedge, xb), y, z]))
+                ia = npoints + np.arange(nedge - 1)
+                ib = ia + nedge
+                # (xa, t0) -> (xa, t1) -> (xb, t1) -> (xb, t0); outward normal
+                elements_list.append(np.column_stack([ia, ia + 1, ib + 1, ib]))
+                ielement_list.append(np.full(nedge - 1, ielement))
+                theta_list.append(np.full(nedge - 1, theta_center))
+                npoints += 2 * nedge
+
+        xyz_aero = np.vstack(xyz_list)
+        p1, beta = self._body_frame()
+        xyz = p1 + xyz_aero @ beta
+        elements = np.vstack(elements_list).astype('int32')
+        ielement = np.hstack(ielement_list).astype('int32')
+        theta = np.hstack(theta_list)
+        return xyz, elements, ielement, theta
 
     def set_points(self, points: tuple[np.ndarray, np.ndarray]):
         self.p1 = np.asarray(points[0])
@@ -3224,6 +3310,78 @@ class CAERO2(BaseCard):
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         card = self.repr_fields()
         return self.comment + print_card_8(card)
+
+
+def _body_station_fractions(n: int, aefact_ref: Optional[AEFACT], name: str) -> np.ndarray:
+    """
+    Gets CAERO2 division points as fractions of X12.
+
+    Parameters
+    ----------
+    n : int
+        NSB/NINT; > 0: n equal divisions
+    aefact_ref : AEFACT / None
+        the LSB/LINT AEFACT (used when n == 0)
+    name : str
+        used in the error message
+
+    Returns
+    -------
+    station : (n+1, ) float ndarray
+        fractions of X12 from point 1
+    """
+    if n:
+        station = np.linspace(0., 1., num=n + 1)
+    else:
+        if aefact_ref is None:
+            raise RuntimeError(f'{name}: NSB/NINT=0 and the LSB/LINT AEFACT is not cross-referenced')
+        station = np.asarray(aefact_ref.fractions, dtype='float64')
+    if len(station) < 2:
+        raise RuntimeError(f'{name}: at least one element is required; station={station}')
+    return station
+
+
+def _paero2_thetas(paero2: PAERO2, i: int) -> Optional[np.ndarray]:
+    """Gets the PAERO2 theta-1 (i=0) / theta-2 (i=1) array in degrees (None if missing)."""
+    aefact_ref = paero2.lth_ref[i]
+    if aefact_ref is None:
+        return None
+    return np.asarray(aefact_ref.fractions, dtype='float64')
+
+
+def _theta_cells(thetas: np.ndarray, max_arc: float) -> list[tuple[float, np.ndarray]]:
+    """
+    Splits the circle into cells centered on the interference theta points.
+
+    Parameters
+    ----------
+    thetas : (ntheta, ) float ndarray
+        theta points in degrees
+    max_arc : float
+        maximum arc (degrees) between edge points
+
+    Returns
+    -------
+    cells : list[(theta, edges)]
+        theta : the cell's theta point (degrees, as input)
+        edges : (nedge, ) float ndarray; increasing angles (degrees) from
+                the midpoint to the previous theta to the midpoint to the next
+    """
+    theta_sorted = np.sort(np.mod(np.asarray(thetas, dtype='float64'), 360.))
+    ntheta = len(theta_sorted)
+    cells = []
+    for i, theta in enumerate(theta_sorted):
+        if ntheta == 1:
+            lower = theta - 180.
+            upper = theta + 180.
+        else:
+            previous = theta_sorted[i - 1] - (360. if i == 0 else 0.)
+            following = theta_sorted[(i + 1) % ntheta] + (360. if i == ntheta - 1 else 0.)
+            lower = 0.5 * (previous + theta)
+            upper = 0.5 * (theta + following)
+        nsub = max(1, int(np.ceil((upper - lower) / max_arc)))
+        cells.append((float(theta), np.linspace(lower, upper, num=nsub + 1)))
+    return cells
 
 
 class CAERO3(BaseCard):
@@ -5320,6 +5478,8 @@ class PAERO2(BaseCard):
             self.lrib = None
         self.lrsb_ref = None
         self.lrib_ref = None
+        #: AEFACT references for LTH1/LTH2 (theta arrays, degrees)
+        self.lth_ref = [None, None]
 
     @property
     def lth1(self) -> int:
@@ -5383,6 +5543,7 @@ class PAERO2(BaseCard):
             self.lrsb_ref = model.AEFact(self.lrsb, msg=msg)
         if self.lrib is not None and isinstance(self.lrib, integer_types):
             self.lrib_ref = model.AEFact(self.lrib, msg=msg)
+        self.lth_ref = [model.AEFact(lth, msg=msg) if lth else None for lth in self.lth]
 
     def safe_cross_reference(self, model: BDF, xref_errors):
         msg = ', which is required by PAERO2 eid=%s' % self.pid
@@ -5390,6 +5551,8 @@ class PAERO2(BaseCard):
             self.lrsb_ref = model.safe_aefact(self.lrsb, self.pid, xref_errors, msg=msg)
         if self.lrib is not None and isinstance(self.lrib, integer_types):
             self.lrib_ref = model.safe_aefact(self.lrib, self.pid, xref_errors, msg=msg)
+        self.lth_ref = [model.safe_aefact(lth, self.pid, xref_errors, msg=msg) if lth else None
+                        for lth in self.lth]
 
     def uncross_reference(self) -> None:
         """Removes cross-reference links"""
@@ -5397,6 +5560,7 @@ class PAERO2(BaseCard):
         self.lrib = self.Lrib()
         self.lrsb_ref = None
         self.lrib_ref = None
+        self.lth_ref = [None, None]
 
     def Lrsb(self):
         """AEFACT id"""
@@ -5973,6 +6137,48 @@ class PAERO5(BaseCard):
     #            J1, J2, J3, J4, J5)
 
 
+def spline_box_ids(spline: SPLINE1 | SPLINE2) -> np.ndarray:
+    """
+    Gets the aero boxes interpolated by a SPLINE1/SPLINE2.
+
+    BOX1 and BOX2 are opposite corners of a chordwise x spanwise rectangle
+    of the CAERO1 box array, not an id range (QRG SPLINE1 remark 3: on a
+    3-box chord, BOX1=115 and BOX2=122 skip boxes 117 and 120). NX 2412
+    leaves the boxes outside the rectangle unsplined (verified on the BWB
+    with the SOL 144 GPGK matrix).
+
+    Parameters
+    ----------
+    spline : SPLINE1 | SPLINE2
+        the spline card
+
+    Returns
+    -------
+    box_ids : (nbox,) int ndarray
+        the sorted box ids
+
+    Notes
+    -----
+    Falls back to the id range ``box1..box2`` when the spline is not
+    cross-referenced, the CAERO is not a CAERO1 (e.g., a CAERO2 body, where
+    the boxes are a single strip), or BOX1/BOX2 are not boxes of the CAERO1.
+    """
+    box_range = np.arange(spline.box1, spline.box2 + 1)
+    caero = spline.caero_ref
+    if caero is None or caero.type != 'CAERO1':
+        return box_range
+    nchord, nspan = caero.shape
+    grid = caero.eid + np.arange(nchord * nspan).reshape(nspan, nchord)
+    ibox1 = np.argwhere(grid == spline.box1)
+    ibox2 = np.argwhere(grid == spline.box2)
+    if len(ibox1) == 0 or len(ibox2) == 0:
+        return box_range
+    (ispan1, ichord1), (ispan2, ichord2) = ibox1[0], ibox2[0]
+    ispan1, ispan2 = sorted([ispan1, ispan2])
+    ichord1, ichord2 = sorted([ichord1, ichord2])
+    return np.sort(grid[ispan1:ispan2 + 1, ichord1:ichord2 + 1].ravel())
+
+
 class Spline(BaseCard):
     def __init__(self):
         BaseCard.__init__(self)
@@ -6137,7 +6343,8 @@ class SPLINE1(Spline):
 
     @property
     def aero_element_ids(self) -> np.ndarray:
-        return np.arange(self.box1, self.box2 + 1)
+        """the interpolated boxes (see ``spline_box_ids``)"""
+        return spline_box_ids(self)
 
     def CAero(self) -> int:
         return caero_id(self.caero_ref, self.caero)
@@ -6548,7 +6755,8 @@ class SPLINE2(Spline):
 
     @property
     def aero_element_ids(self) -> np.ndarray:
-        return np.arange(self.box1, self.box2 + 1)
+        """the interpolated boxes (see ``spline_box_ids``)"""
+        return spline_box_ids(self)
 
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)

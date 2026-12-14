@@ -6,13 +6,16 @@ from unittest import mock
 
 from qtpy import QtGui
 
+import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.menus.preferences import preferences as preferences_module
 from pyNastran.gui.menus.preferences.preferences import (
     PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
-    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS)
+    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY)
+
+MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
 
 def _make_gui(tmp_dir: str) -> MainWindow:
@@ -96,6 +99,7 @@ class TestPreferences(UsesQApplication):
          - spin boxes: font, annotation, corner text, coord scales, magnify,
            highlight opacity/point size, picker size
          - checkboxes: parallel projection, trackball, gradient background
+         - the NaN opacity spin box and its Default button
          - colors (QColorDialog is mocked to return red)
          - coordinate tooltips are on the coordinate widgets (not the picker)
         """
@@ -125,6 +129,14 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.highlight_point_size, 7.)
         self.assertAlmostEqual(gui.element_picker_size, 0.02)
 
+        window.nan_opacity_edit.setValue(0.4)
+        self.assertEqual(settings.nan_opacity, 0.4)
+        # no NaN in the fringe -> the color function (stays opaque)
+        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.color_function)
+        window.nan_opacity_button.click()
+        self.assertEqual(settings.nan_opacity, NAN_OPACITY)
+        self.assertIs(gui.grid_mapper.GetLookupTable(), gui.color_function)
+
         for checkbox, attr in [(window.parallel_projection_checkbox, 'use_parallel_projection'),
                                (window.trackball_camera_checkbox, 'is_trackball_camera'),
                                (window.gradient_scale_checkbox, 'use_gradient_background')]:
@@ -152,8 +164,9 @@ class TestPreferences(UsesQApplication):
     def test_other_tab_validation(self) -> None:
         """
         Tests the Other tab (exact checks):
-         - sref/cref/bref/xyz_ref apply
-         - sref <= 0 or a blank xref fails validation without raising
+         - sref/cref/bref/xyz_ref/acoustic_reference_pressure apply
+         - sref <= 0, a blank xref or an acoustic reference pressure <= 0
+           fails validation without raising
          - the length units pulldown updates the labels and settings
         """
         gui = self.gui
@@ -174,6 +187,15 @@ class TestPreferences(UsesQApplication):
         window.xref_edit.setText('0.')
         self.assertTrue(window.on_apply())
 
+        self.assertEqual(other_settings.acoustic_reference_pressure, 2e-5)
+        window.acoustic_reference_pressure_edit.setText('1e-6')
+        self.assertTrue(window.on_apply())
+        self.assertEqual(other_settings.acoustic_reference_pressure, 1e-6)
+        window.acoustic_reference_pressure_edit.setText('0.0')
+        self.assertFalse(window.on_apply())
+        window.acoustic_reference_pressure_edit.setText('2e-5')
+        self.assertTrue(window.on_apply())
+
         window.length_pulldown.setCurrentIndex(window.length_pulldown.findText('mm'))
         self.assertEqual(other_settings.units_length, 'mm')
         self.assertIn('(mm)', window.cref_label.text())
@@ -181,8 +203,10 @@ class TestPreferences(UsesQApplication):
     def test_reset_defaults(self) -> None:
         """
         Tests Reset Defaults (exact checks):
-         - font, magnify, highlight opacity, nastran flags/version/modes/colors reset
+         - font, magnify, highlight opacity, NaN color/opacity, nastran flags/version/modes/colors reset
          - edge visibility/color and min/max visibility (not on the menu) are kept
+         - the windows return to their default shown state: Results sidebar,
+           Application Log, toolbar, Nastran toolbar shown; Python Console hidden
         """
         gui = self.gui
         settings = gui.settings
@@ -195,6 +219,7 @@ class TestPreferences(UsesQApplication):
         window.nastran_version_pulldown.setCurrentIndex(2)
         window.nastran_real_modes_to_include_edit.setText('1:4')
         settings.nastran_settings.caero_color = (1., 0., 0.)
+        settings.set_nan_color((1., 0., 1.), 0.2, render=False)
         self.assertTrue(window.on_apply())
 
         gui.on_set_edge_visibility(False, render=False)
@@ -202,7 +227,19 @@ class TestPreferences(UsesQApplication):
         settings.is_min_visible = False
         settings.is_max_visible = False
 
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        gui.on_load_geometry(infile_name=bdf_filename, geometry_format='nastran',
+                             stop_on_failure=True)
+        windows = [gui.res_dock, gui.log_dock_widget, gui.toolbar, gui.nastran_toolbar]
+        for widget in windows:
+            widget.setVisible(False)
+        gui.python_dock_widget.setVisible(True)
+
         window.on_reset_defaults()
+        # the main window is never shown, so check the widget's own state
+        for widget in windows:
+            self.assertTrue(widget.isVisibleTo(gui), widget.windowTitle())
+        self.assertFalse(gui.python_dock_widget.isVisibleTo(gui))
         settings = gui.settings
         nastran_settings = settings.nastran_settings
         self.assertEqual(settings.font_size, FONT_SIZE)
@@ -214,6 +251,9 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(window.nastran_version_pulldown.currentText(), 'Guess')
         self.assertIsNone(nastran_settings.real_modes_to_include)
         self.assertEqual(tuple(nastran_settings.caero_color), tuple(CAERO_COLOR))
+        self.assertEqual(tuple(settings.nan_color), tuple(NAN_COLOR))
+        self.assertEqual(settings.nan_opacity, NAN_OPACITY)
+        self.assertEqual(window.nan_opacity_edit.value(), NAN_OPACITY)
 
         self.assertFalse(settings.is_edges_visible)
         self.assertFalse(settings.is_edges_black)

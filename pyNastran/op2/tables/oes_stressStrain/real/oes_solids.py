@@ -9,6 +9,7 @@ import numpy as np
 from numpy.linalg import eigh  # type: ignore
 
 from pyNastran.utils.numpy_utils import float_types, integer_float_types, type_integer_float
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.utils.mathematics import get_abs_max
 
 from pyNastran.f06.f06_formatting import (
@@ -1061,11 +1062,8 @@ class RealSolidArray(OES_Object):
                   date, is_mag_phase=False, endian='>'):
         """writes an OP2"""
         self.check_update()
-        import inspect
         calculate_directional_vectors = True
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             #print('***************', itable)

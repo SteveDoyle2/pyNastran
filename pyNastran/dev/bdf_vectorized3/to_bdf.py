@@ -106,12 +106,12 @@ SKIP_FINAL = [
     # ?
     'app',
     # TODO: not supported in bdf_vectorized3 (RVDOF/1, NOLIN1-4, RCROSS,
-    #       MFLUID, ELIST)
-    'rvdofs', 'nolins', 'rcrosses', 'mfluids', 'elists',
+    #       MFLUID, ELIST, DAMPING)
+    'rvdofs', 'nolins', 'rcrosses', 'mfluids', 'elists', 'dampings',
 ]
 SKIP = [
     'MATDMG', 'acmodl', 'acplnw', 'amlreg', 'ao_element_flags',
-    'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bsurf', 'bsurfs', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'micpnt', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
+    'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bsurf', 'bsurfs', 'bcprop', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'micpnt', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'rotorgs', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
 
 def bdf_to_bdf_vectorized(model: BDF,
                           clean_parent: bool=True) -> BDFv:

@@ -225,6 +225,55 @@ Some of the results include:
      * Node ID
      * Cp, Mach, T, U, V, W, p, rhoU
 
+
+User Tools
+==========
+Tools (plugins) can be added to the **Tools** menu without editing pyNastran.
+A tool is a ``pyNastran.gui.plugins.module.Module`` subclass; ``self.gui`` is
+the main window.  Set ``formats`` to tie the tool to one or more formats; the
+tool is hidden (and its shortcut disabled) unless one of those formats is
+loaded.  Leave ``formats`` empty to always show the tool.
+
+.. code-block:: python
+
+    from pyNastran.gui.plugins.module import Module
+
+    class MyTool(Module):
+        formats = ('nastran', 'nastran3')  # () -> always shown
+
+        def get_tools_checkables(self):
+            # (name, menu text, icon path, shortcut, tip, func)
+            tools = [('my_tool', 'My Tool...', '', None, 'does a thing', self.on_my_tool)]
+            return tools, {}
+
+        def get_tool_formats(self):
+            # optional per-tool override of formats
+            return {}
+
+        def on_my_tool(self) -> None:
+            self.gui.log_info(f'nelements = {self.gui.nelements}')
+
+Register the tool in either of these ways:
+
+ * **Tools > User Tools...**, which writes ``~/pynastrangui_tools.json``.
+   Use **Tools > Reload Tools** to reload edited ``*.py`` tools without a restart.
+
+   .. code-block:: python
+
+       {
+           "my_tool": {"path": "C:/work/my_tool.py", "class": "MyTool"}
+       }
+
+ * an entry point in an installed package's ``pyproject.toml``:
+
+   .. code-block:: toml
+
+       [project.entry-points."pynastran.gui.plugins"]
+       my_tool = "my_package.my_tool:MyTool"
+
+The built-in **Shear, Moment, Torque...** tool works the same way; it is only
+shown for ``nastran``/``nastran3`` models.
+
 =======
 Results
 =======
@@ -779,17 +828,17 @@ To view the options:
                    [-s SHOT] [-m MAGNIFY]
                    [-g GSCRIPT] [-p PSCRIPT]
                    [-u POINTS_FNAME...] [--user_geom GEOM_FNAME...]
-                   [-q] [--groups]
+                   [-q]
       pyNastranGUI [-f FORMAT] INPUT OUTPUT [-o OUTPUT]
                    [-s SHOT] [-m MAGNIFY]
                    [-g GSCRIPT] [-p PSCRIPT]
                    [-u POINTS_FNAME...] [--user_geom GEOM_FNAME...]
-                   [-q] [--groups]
+                   [-q]
       pyNastranGUI [-f FORMAT] [-i INPUT] [-o OUTPUT...]
                    [-s SHOT] [-m MAGNIFY]
                    [-g GSCRIPT] [-p PSCRIPT]
                    [-u POINTS_FNAME...] [--user_geom GEOM_FNAME...]
-                   [-q] [--groups]
+                   [-q]
       pyNastranGUI -h | --help
       pyNastranGUI -v | --version
 
@@ -804,7 +853,6 @@ To view the options:
       -p PSCRIPT, --postscript        path to post script file (runs after load geometry)
       -s SHOT, --shots SHOT           path to screenshot (only 1 for now)
       -m MAGNIFY, --magnify           how much should the resolution on a picture be magnified [default: 5]
-      --groups                        enables groups
       --user_geom GEOM_FNAME          add user specified points to an alternate grid (repeatable)
       -u POINTS_FNAME, --user_points  add user specified points to an alternate grid (repeatable)
 

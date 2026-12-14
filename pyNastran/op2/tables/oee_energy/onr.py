@@ -132,10 +132,14 @@ class ONR:
         op2 = self.op2
         #prefix = ''
         postfix = ''
-        if op2.table_name in [b'ONRGY1', b'ONRGY2', b'ONRGY']:
+        if op2.table_name in [b'ONRGY1', b'ONRGY']:
             prefix = 'strain_energy.'
         elif op2.table_name in [b'OEKE1']:
             prefix = 'kinetic_energy.'
+        elif op2.table_name == b'ONRGY2':
+            # PARAM,OUMU (SOL 103/200): element kinetic energy 1/2*phi^T*M*phi,
+            # i.e. OEKE1 / omega^2 (same percent column); table_code=18 like ESE
+            prefix = 'unit_kinetic_energy.'
         elif op2.table_name in [b'RANEATC']:  #, b'OSTRMS1C']:
             op2.format_code = 1
             op2.sort_bits[0] = 0 # real
@@ -158,10 +162,10 @@ class ONR:
         op2._analysis_code_fmt = b'i'
         op2.words = [
             'aCode',       'tCode',    'etotal',       'isubcase',
-            '???',         '???',      'element_name', 'load_set',
-            'format_code', 'num_wide', 'cvalres',      'set_id',
-            'eign',        'eigr',     'eigi',         'rmssf',
-            'etotpos',     'etotneg',  'thresh',       '???',
+            'mode/time',   'element_name', 'element_name', 'load_set',
+            'format_code', 'num_wide', 'cvalres',      '???',
+            'set_id',      'eigr',     'eigi',         'freq',
+            'rmssf',       'etotpos',  'etotneg',      '???',
             '???',         '???',      '???',      '???',
             '???', 'Title', 'subtitle', 'label']
 
@@ -220,8 +224,11 @@ class ONR:
             op2.setNullNonlinearFactor()
         elif op2.analysis_code == 2:  # real eigenvalues
             op2.mode = op2.add_data_parameter(data, 'mode', b'i', 5)  ## mode number
-            op2.eign = op2.add_data_parameter(data, 'eign', b'f', 6, False)
-            op2.mode_cycle = op2.add_data_parameter(data, 'mode_cycle', b'f', 7, False) # radians
+            # words 6-7 are the element name, so the eigenvalue is word 14
+            # (like EIGR for complex modes) and the frequency (Hz) is word 16;
+            # reading words 6/7 gave the same garbage value for every mode
+            op2.eign = op2.add_data_parameter(data, 'eign', b'f', 14, False)
+            op2.mode_cycle = op2.add_data_parameter(data, 'mode_cycle', b'f', 16, False)  # Hz
             #self.show_data(data)
             #print(f'mode={op2.mode} eign={op2.eign} mode_cycle={op2.mode_cycle}')
             op2._op2_readers.reader_oug.update_mode_cycle('mode_cycle')
@@ -300,162 +307,6 @@ class ONR:
             op2.data_code['element_name'] = 'UnicodeDecodeError???'
             op2.log.warning('data[20:28]=%r instead of data[24:32]' % data[20:28])
 
-    def _read_onr2_3(self, data: bytes, ndata: int):
-        """reads the SORT2 version of table 4 (the data table)"""
-        op2 = self.op2
-        op2.nonlinear_factor = np.nan
-        op2.is_table_1 = False
-        op2.is_table_2 = True
-        op2.parse_approach_code(data)
-        op2.words = [
-            'aCode',       'tCode',    'etotal',       'isubcase',
-            '???',         '???',      'element_name', 'load_set',
-            'format_code', 'num_wide', 'cvalres',      'set_id',
-            'eign',        'eigr',     'eigi',         'rmssf',
-            'etotpos',     'etotneg',  'thresh',       '???',
-            '???',         '???',      '???',      '???',
-            '???', 'Title', 'subtitle', 'label']
-
-        self._onr_element_name(data)
-
-        #: Load set or zero
-        op2.load_set = op2.add_data_parameter(data, 'load_set', b'i', 8, False)
-
-        #: format code
-        op2.format_code = op2.add_data_parameter(data, 'format_code', b'i', 9, False)
-
-        #: number of words per entry in record
-        #: .. note:: is this needed for this table ???
-        op2.num_wide = op2.add_data_parameter(data, 'num_wide', b'i', 10, False)
-        ## C
-        op2.cvalres = op2.add_data_parameter(data, 'cvalres', b'i', 11, False)
-
-        #: Set identification number Number
-        op2.set_id = op2.add_data_parameter(data, 'set_id', b'i', 13, False)
-
-        #: Natural eigenvalue - real part
-        #op2.eigen_real = op2.add_data_parameter(data, 'eigen_real', b'f', 14, False)
-
-        #: Natural eigenvalue - imaginary part
-        #op2.eigen_imag = op2.add_data_parameter(data, 'eigen_imag', b'f', 15, False)
-
-        #: Natural frequency
-        op2.freq = op2.add_data_parameter(data, 'freq', b'f', 16, False)
-
-        #: RMS and CRMS scale factor - NX
-        op2.rmssf = op2.add_data_parameter(data, 'rmssf', b'f', 17)
-
-        #: Total positive energy
-        op2.etotpos = op2.add_data_parameter(data, 'etotpos', b'f', 18)
-
-        #: Total negative energy
-        op2.etotneg = op2.add_data_parameter(data, 'etotneg', b'f', 19, False)
-
-        #: Energy Threshold - NX
-        op2.thresh = op2.add_data_parameter(data, 'thresh', b'f', 17)
-
-        op2.element_id = op2.add_data_parameter(data, 'node_id', b'i', 5, fix_device_code=True)
-        #if op2.analysis_code == 1:  # statics / displacement / heat flux
-            ## load set number
-            #op2.lsdvmn = op2.add_data_parameter(data, 'lsdvmn', b'i', 5, False)
-            #op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            #op2.setNullNonlinearFactor()
-
-        if op2.analysis_code == 1:  # static...because reasons.
-            op2._analysis_code_fmt = b'i'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'N/A')
-        elif op2.analysis_code == 2:  # real eigenvalues
-            ## mode number
-            op2.mode = op2.add_data_parameter(data, 'mode', b'i', 5)
-            op2._analysis_code_fmt = b'i'
-            ## real eigenvalue
-            op2.eigr = op2.add_data_parameter(data, 'eign', b'f', 6, False)
-            op2.mode_cycle = op2.add_data_parameter(data, 'mode_cycle', b'f', 7, False)
-            op2.data_names = op2.apply_data_code_value('data_names',
-                                                       ['node_id', 'eign', 'mode_cycle'])
-            op2.apply_data_code_value('analysis_method', 'mode')
-        #elif op2.analysis_code == 3: # differential stiffness
-            #op2.lsdvmn = self.get_values(data, b'i', 5) ## load set number
-            #op2.data_names = op2.data_code['lsdvmn'] = op2.lsdvmn
-        #elif op2.analysis_code == 4: # differential stiffness
-            #op2.lsdvmn = self.get_values(data, b'i', 5) ## load set number
-        elif op2.analysis_code == 5:   # frequency
-            ## frequency
-            #op2.freq = op2.add_data_parameter(data, 'freq', b'f', 5)
-            op2._analysis_code_fmt = b'f'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'freq')
-        elif op2.analysis_code == 6:  # transient
-            ## time step
-            #op2.dt = op2.add_data_parameter(data, 'dt', b'f', 5)
-            op2._analysis_code_fmt = b'f'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'dt')
-        elif op2.analysis_code == 7:  # pre-buckling
-            ## load set number
-            #op2.lsdvmn = op2.add_data_parameter(data, 'lsdvmn', b'i', 5)
-            op2._analysis_code_fmt = b'i'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'lsdvmn')
-        elif op2.analysis_code == 8:  # post-buckling
-            ## load set number
-            #op2.lsdvmn = op2.add_data_parameter(data, 'lsdvmn', b'i', 5)
-            op2._analysis_code_fmt = b'i'
-            ## real eigenvalue
-            op2.eigr = op2.add_data_parameter(data, 'eigr', b'f', 6, False)
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id', 'eigr'])
-            op2.apply_data_code_value('analysis_method', 'eigr')
-        elif op2.analysis_code == 9:  # complex eigenvalues
-            ## mode number
-            op2.mode = op2.add_data_parameter(data, 'mode', b'i', 5)
-            op2._analysis_code_fmt = b'i'
-            ## real eigenvalue
-            #op2.eigr = op2.add_data_parameter(data, 'eigr', b'f', 6, False)
-            ## imaginary eigenvalue
-            op2.eigi = op2.add_data_parameter(data, 'eigi', b'f', 7, False)
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id', 'eigr', 'eigi'])
-            op2.apply_data_code_value('analysis_method', 'mode')
-        elif op2.analysis_code == 10:  # nonlinear statics
-            ## load step
-            #self.lftsfq = op2.add_data_parameter(data, 'lftsfq', b'f', 5)
-            op2._analysis_code_fmt = b'f'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'lftsfq')
-        elif op2.analysis_code == 11:  # old geometric nonlinear statics
-            ## load set number
-            #op2.lsdvmn = op2.add_data_parameter(data, 'lsdvmn', b'i', 5)
-            op2._analysis_code_fmt = b'f'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-        elif op2.analysis_code == 12:
-            # contran ? (may appear as aCode=6)  --> straight from DMAP...grrr...
-            ## load set number
-            #op2.lsdvmn = op2.add_data_parameter(data, 'lsdvmn', b'i', 5)
-            op2._analysis_code_fmt = b'i'
-            op2.data_names = op2.apply_data_code_value('data_names', ['node_id'])
-            op2.apply_data_code_value('analysis_method', 'lsdvmn')
-        else:  # pragma: no cover
-            msg = 'invalid analysis_code...analysis_code=%s' % op2.analysis_code
-            raise RuntimeError(msg)
-
-        op2.fix_format_code()
-        if op2.num_wide == 8:
-            op2.format_code = 1
-            op2.data_code['format_code'] = 1
-        else:
-            #op2.fix_format_code()
-            if op2.format_code == 1:
-                op2.format_code = 2
-                op2.data_code['format_code'] = 2
-            assert op2.format_code in [2, 3], op2.code_information()
-
-        if op2.is_debug_file:
-            op2.binary_debug.write('  approach_code  = %r\n' % op2.approach_code)
-            op2.binary_debug.write('  tCode          = %r\n' % op2.tCode)
-            op2.binary_debug.write('  isubcase       = %r\n' % op2.isubcase)
-        op2._read_title(data)
-        op2._write_debug_bits()
-
     def _read_onr1_4(self, data: bytes, ndata: int) -> int:
         """
         reads ONRGY1 subtable 4
@@ -464,7 +315,11 @@ class ONR:
         if op2.table_code == 18:  # element strain energy
             # RANCONS/RANEATC: constraint/attachment mode strain energy (NX
             # PARAM,RSOPT,1); same layout, prefixed by get_onr_prefix_postfix
-            if op2.table_name not in [b'ONRGY', b'ONRGY1', b'ONRGY2', b'RANCONS', b'RANEATC']:
+            if op2.table_name == b'ONRGY2':
+                # NX/MSC write the OUMU kinetic energy with the ESE table_code
+                n = self._read_element_strain_energy(data, ndata, result_name_suffix='_kinetic_energy')
+                return n
+            if op2.table_name not in [b'ONRGY', b'ONRGY1', b'RANCONS', b'RANEATC']:
                 msg = f'table_name={op2.table_name} table_code={op2.table_code}'
                 raise NotImplementedError(msg)
             n = self._read_element_strain_energy(data, ndata, result_name_suffix='_strain_energy')

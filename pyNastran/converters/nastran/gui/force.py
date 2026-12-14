@@ -1,7 +1,10 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 import numpy as np
-from pyNastran.converters.nastran.gui.result_objects.simple_table_results import SimpleTableResults # , LayeredTableResults
+from pyNastran.femutils.utils import get_rows, ElementRowMap
+from pyNastran.converters.nastran.gui.result_objects.simple_table_results import (
+    SimpleTableResults, PlateForceTableResults)  # , LayeredTableResults
+from pyNastran.op2.tools.result_transforms import PLATE_NCORNER_BY_ELEMENT_TYPE
 from .stress import add_simple_methods_to_form, concatenate_scalars
 #from pyNastran.gui.gui_objects.types import Form, FormDict, HeaderDict # , Case, Cases
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap
@@ -9,6 +12,7 @@ from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap
 if TYPE_CHECKING: # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.op2.op2 import OP2
+    from pyNastran.op2.tools.result_transforms import ResultGeometry
 
 
 def get_spring_force(eids: np.ndarray,
@@ -17,7 +21,8 @@ def get_spring_force(eids: np.ndarray,
                      times: np.ndarray, key, icase: int,
                      form_dict, header_dict,
                      keys_map: KeysMap,
-                     log: SimpleLogger) -> int:
+                     log: SimpleLogger,
+                     element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
@@ -38,7 +43,7 @@ def get_spring_force(eids: np.ndarray,
 
         eidsi = case.element
 
-        i = np.searchsorted(eids, eidsi)
+        i = get_rows(eids, eidsi, element_rows)
         if len(i) != len(np.unique(i)):
             #print(case.element_node)
             #print('element_name=%s nnodes_per_element=%s' % (case.element_name, nnodes_per_element))
@@ -102,7 +107,8 @@ def get_bar_force(eids: np.ndarray, cases,
                   times: np.ndarray, key, icase: int,
                   form_dict, header_dict,
                   keys_map: KeysMap,
-                  log: SimpleLogger) -> int:
+                  log: SimpleLogger,
+                  element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
     """
@@ -121,7 +127,7 @@ def get_bar_force(eids: np.ndarray, cases,
     common_eids = np.intersect1d(eids, eidsi)
     if len(common_eids) == 0:
         return icase
-    i = np.searchsorted(eids, common_eids)
+    i = get_rows(eids, common_eids, element_rows)
     j = np.searchsorted(eidsi, common_eids)
     if 0:  # pragma: no cover
         if len(i) != len(np.unique(i)):
@@ -227,9 +233,14 @@ def get_plate_force(eids: np.ndarray, cases,
                     icase: int,
                     form_dict, header_dict,
                     keys_map: KeysMap,
-                    log: SimpleLogger) -> int:
+                    log: SimpleLogger,
+                    geometry: Optional[ResultGeometry]=None,
+                    element_rows: Optional[ElementRowMap]=None) -> int:
     """
     helper method for _fill_op2_time_centroidal_stress.
+
+    geometry : ResultGeometry; default=None
+        the coords/nodes for the 'Transform' pulldown
     """
     #print("***stress eids=", eids)
     subcase_id = key[0]
@@ -268,7 +279,7 @@ def get_plate_force(eids: np.ndarray, cases,
         common_eids = np.intersect1d(eids, eidsi)
         if len(common_eids) == 0:
             continue
-        i = np.searchsorted(eids, common_eids)
+        i = get_rows(eids, common_eids, element_rows)
         j = np.searchsorted(eidsi, common_eids)
         if 0:  # pragma: no cover
             if len(i) != len(np.unique(i)):
@@ -328,7 +339,10 @@ def get_plate_force(eids: np.ndarray, cases,
     methods = [method_map[headeri] for headeri in case_headers]
 
     scalars_array = []
+    ncorner_list = []
     for case, j in plate_cases:
+        ncorner_list.append(np.full(len(j), PLATE_NCORNER_BY_ELEMENT_TYPE[case.element_type],
+                                    dtype='int32'))
         keys_map[key] = KeyMap(case.subtitle, case.label,
                                case.superelement_adaptivity_index,
                                case.pval_step)
@@ -346,10 +360,19 @@ def get_plate_force(eids: np.ndarray, cases,
     scalars_array = concatenate_scalars(scalars_array)
 
     headers = [] # sidebar word
-    res = SimpleTableResults(
-        subcase_id, headers, plate_ieids, ieid_max, scalars_array, methods,
-        data_format=data_format,
-        colormap='jet', uname='Plate ' + word)
+    if scalars_array.shape[2] == 8:
+        # [mx, my, mxy, bmx, bmy, bmxy, tx, ty]
+        res = PlateForceTableResults(
+            subcase_id, headers, plate_ieids, ieid_max, scalars_array, methods,
+            eids[plate_ieids], np.hstack(ncorner_list),
+            geometry=geometry,
+            data_format=data_format,
+            colormap='jet', uname='Plate ' + word)
+    else:  # pragma: no cover
+        res = SimpleTableResults(
+            subcase_id, headers, plate_ieids, ieid_max, scalars_array, methods,
+            data_format=data_format,
+            colormap='jet', uname='Plate ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,

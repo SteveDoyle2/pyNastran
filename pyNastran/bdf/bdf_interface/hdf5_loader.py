@@ -254,6 +254,11 @@ def _load_minor_attributes(unused_key: str, group, model: BDF,
     str_attrs = {'nastran_format', 'include_dir'}
     #skip_attrs = []
     for keyi in keys_attrs:
+        if keyi == 'encoding':
+            # already loaded as model._encoding in load_bdf_from_hdf5_file;
+            # setting model.encoding adds an unknown attribute that fails
+            # get_bdf_stats (and so the GUI)
+            continue
         sub_group = group[keyi]
         #model.log.debug('  %s' % keyi)
 
@@ -1465,9 +1470,9 @@ def hdf5_load_properties(model: BDF, properties_group, encoding: str):
                  (c1, c2), (d1, d2), (e1, e2), (f1, f2), (k1, k2), nsmi) in zip(
                      pid, mid, A, J, I,
                      c, d, e, f, k, nsm):
-                if k1 == np.nan:
+                if np.isnan(k1):
                     k1 = None
-                if k2 == np.nan:
+                if np.isnan(k2):
                     k2 = None
                 model.add_pbar(pidi, midi, A=Ai, i1=i1, i2=i2, i12=i12, j=Ji, nsm=nsmi,
                                c1=c1, c2=c2, d1=d1, d2=d2, e1=e1, e2=e2,
@@ -1867,8 +1872,10 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                     eids, pids, nodes, x, g0, offt, pa, pb, wa, wb):
                 if g0i == -1:
                     g0i = None
-                if xi[0] == np.nan:
-                    xi = [None, None, None]
+                if np.isnan(xi[0]):
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
                 model.add_cbar(eid, pid, nids, xi, g0i, offt=offti.decode(encoding),
                                pa=pai, pb=pbi, wa=wai, wb=wbi, comment='')
 
@@ -1890,10 +1897,14 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                     eids, pids, nodes, x, g0, offt, bit, pa, pb, wa, wb, sa, sb):
                 if g0i == -1:
                     g0i = None
-                if xi[0] == np.nan:
-                    xi = [None, None, None]
-                if biti == np.nan:
+                if np.isnan(xi[0]):
+                    # g0 is used; x is stored as NaN in the HDF5 file.
+                    # x=[None, None, None] fails CBAR/CBEAM.validate (norm of None)
+                    xi = None
+                # x == np.nan is always False, so use np.isnan
+                if np.isnan(biti):
                     offti = offti.decode(encoding)
+                    biti = None
                 else:
                     offti = None
                 model.add_cbeam(eid, pid, nids, xi, g0i, offt=offti, bit=biti,
@@ -1978,7 +1989,7 @@ def hdf5_load_elements(model: BDF, elements_group, encoding: str):
                 if cidi == -1:
                     cidi = None
 
-                if si2[0] == np.nan:
+                if np.isnan(si2[0]):
                     si2 = [None, None, None]
                 elem = model.add_cbush(eid, pid, nids, xi, g0i, cid=cidi, s=s2, ocid=ocidi, si=si2,
                                        comment='')

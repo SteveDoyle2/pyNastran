@@ -186,6 +186,40 @@ def _vectorized_shell_normals(model: BDF, eid_map: dict[int, int],
         normals[quad_ieids] = (v / norms).astype('float32')
 
 
+def shell_midsurface_offset(element: Any) -> float:
+    """
+    Gets the distance from the grid points to the shell midsurface along
+    the element normal (the 'Offset' result)
+
+    PSHELL: ZOFFS
+    PCOMP/PCOMPG: ZOFFS + Z0 + t/2 (Z0 moves the laminate's bottom surface;
+                  the default Z0=-t/2 doesn't offset it)
+    PLPLANE: 0
+    no offset (nan): no property, axisymmetric/plane/shear elements, PSHEAR, ...
+
+    Notes
+    -----
+    PSHELL Z1/Z2 are the stress recovery fiber distances (-t/2 and t/2 by
+    default), not offsets; this used to show Z1 (PCOMP: Z0) as the offset.
+    """
+    prop = element.pid_ref
+    zoffset = getattr(element, 'zoffset', None)
+    if prop is None:
+        # F:\work\pyNastran\examples\Dropbox\move_tpl\ehbus69.op2
+        # CTRIAX
+        return np.nan
+    ptype = prop.type
+    if ptype == 'PLPLANE':
+        return 0.
+    if ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'} or zoffset is None:
+        return np.nan
+    if ptype == 'PSHELL':
+        return zoffset
+    if ptype in {'PCOMP', 'PCOMPG'}:
+        return zoffset + prop.z0 + 0.5 * prop.Thickness()
+    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
+
+
 def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
                                      normals: np.ndarray,
                                      element_dim: np.ndarray,
@@ -217,7 +251,7 @@ def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
         'CPLSTN3': 3, 'CPLSTN4': 4, 'CPLSTN6': 6, 'CPLSTN8': 8,
         'CPLSTS3': 3, 'CPLSTS4': 4, 'CPLSTS6': 6, 'CPLSTS8': 8,
     }
-    skip_types = {'CHBDYP', 'CAABSF'}
+    skip_types = {'CHBDYP'}
     plane_strain_types = {'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8'}
 
     # collect non-shell elements for bulk assignment
@@ -254,38 +288,7 @@ def _vectorized_element_dims_offsets(model: BDF, eid_map: dict[int, int],
                 handled_eids.add(eid)
                 continue
 
-            # extract z0
-            prop = element.pid_ref
-            if prop is None:
-                z0 = np.nan
-            else:
-                ptype = prop.type
-                if ptype == 'PSHELL':
-                    z0 = prop.z1
-                elif ptype in {'PCOMP', 'PCOMPG'}:
-                    z0 = prop.z0
-                elif ptype == 'PLPLANE':
-                    z0 = 0.
-                elif ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'}:
-                    z0 = np.nan
-                else:
-                    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
-
-            if z0 is None:
-                if etype in {'CTRIA3', 'CTRIAR'}:
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                elif etype == 'CTRIA6':
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                elif etype in {'CQUAD4', 'CQUADR'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                elif etype in {'CQUAD8', 'CQUAD'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                elif etype in {'CTRAX3', 'CTRAX6', 'CTRIAX', 'CTRIAX6',
-                               'CQUADX', 'CQUADX4', 'CQUADX8', 'CSHEAR'}:
-                    z0 = np.nan
-                else:  # pragma: no cover
-                    raise NotImplementedError(element)
-
+            z0 = shell_midsurface_offset(element)
             shell_ieids.append(ieid)
             shell_z0s.append(z0)
             handled_eids.add(eid)
@@ -369,7 +372,14 @@ def build_offset_normals_dims(model: BDF, eid_map: dict[int, int],
                 element_dimi = -1
                 nnodesi = -1
                 print(f'element.type={element.type} doesnt have a dimension')
-        elif etype in {'CHBDYP', 'CAABSF', 'CBEND'}:
+        elif etype == 'CAABSF':
+            # point/line/tri/quad absorber -> dim 0/1/2/2
+            ieid = eid_map[eid]
+            nnodesi = len([nid for nid in element.node_ids if nid not in (None, 0)])
+            element_dim[ieid] = min(nnodesi - 1, 2)
+            nnodes_array[ieid] = nnodesi
+            continue
+        elif etype in {'CHBDYP', 'CBEND'}:
             continue
         elif isinstance(element, ShellElement):
             if etype not in etype_to_nnodes_map:
@@ -400,49 +410,8 @@ def build_offset_normals_dims(model: BDF, eid_map: dict[int, int],
                     log.error(msg)
                     normali = np.ones(3) * np.nan
 
-            prop = element.pid_ref
-            if prop is None:
-                # F:\work\pyNastran\examples\Dropbox\move_tpl\ehbus69.op2
-                # CTRIAX
-                z0 = np.nan
-            else:
-                ptype = prop.type
-                if ptype == 'PSHELL':
-                    z0 = prop.z1
-                elif ptype in {'PCOMP', 'PCOMPG'}:
-                    z0 = prop.z0
-                elif ptype in {'PLPLANE'}:  #, 'PTRSHL', 'PQUAD1'}:  # ? PTRSHL, PQUAD1
-                    z0 = 0.
-                elif ptype in {'PSHEAR', 'PSOLID', 'PLSOLID', 'PPLANE', 'PMIC'}:
-                    z0 = np.nan
-                else:
-                    # PCOMPG
-                    raise NotImplementedError(f'prop={prop}\n ptype={ptype!r}')
-
-            if z0 is None:
-                if etype in {'CTRIA3', 'CTRIAR'}:
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                    nnodesi = 3
-                elif etype == 'CTRIA6':
-                    z0 = (element.T1 + element.T2 + element.T3) / 3.
-                    nnodesi = 6
-                elif etype in {'CQUAD4', 'CQUADR'}:
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 4
-                elif etype == 'CQUAD8':
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 8
-                elif etype == 'CQUAD':
-                    z0 = (element.T1 + element.T2 + element.T3 + element.T4) / 4.
-                    nnodesi = 9
-                elif etype in {'CTRAX3', 'CTRAX6', 'CTRIAX', 'CTRIAX6',
-                               'CQUADX', 'CQUADX4', 'CQUADX8'}:
-                    z0 = np.nan
-                    nnodesi = etype_to_nnodes_map[etype]
-                else:  # pragma: no cover
-                    raise NotImplementedError(element)
-            else:
-                nnodesi = etype_to_nnodes_map[etype]
+            z0 = shell_midsurface_offset(element)
+            nnodesi = etype_to_nnodes_map[etype]
 
             normals[ieid, :] = normali
             if element.type in {'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8'}:
@@ -538,7 +507,7 @@ def _build_map_centroidal_result(model: BDF, nid_map: dict[int, int]) -> None:
         # 'CHEXA1': (8, 8),
         # 'CHEXA20': (20, 20),
     }
-    skip_cards = ['CAABSF', 'GENEL']
+    skip_cards = ['GENEL']
     #['CTRIA6', 'CQUAD8', 'CHEXA', 'CTETRA', 'CPENTA', 'CPYRAM', 'CQUADX', 'CTRIAX']
     etypes_mixed_nodes = set(list(nnodes_map.keys()))
 
@@ -565,7 +534,7 @@ def _build_map_centroidal_result(model: BDF, nid_map: dict[int, int]) -> None:
         elif elem_type in springs_dampers:
             node_ids = [nid_map[nid] for nid in elem.nodes
                         if nid is not None]
-        elif elem_type in {'CHBDYP', 'CHBDYG'}:
+        elif elem_type in {'CHBDYP', 'CHBDYG', 'CAABSF'}:
             node_ids = [nid_map[nid] for nid in elem.nodes
                         if nid not in [0, None]]
         elif elem_type in skip_cards:

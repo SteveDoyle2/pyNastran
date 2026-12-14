@@ -3,6 +3,7 @@ from typing import TextIO, Optional
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_float_types
+from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.utils.mathematics import get_abs_max
 
 from pyNastran.op2.result_objects.op2_objects import (
@@ -531,11 +532,8 @@ class RealRodArray(OES_Object):
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
                   is_mag_phase=False, endian='>'):
         """writes an OP2"""
-        import inspect
         from struct import pack # Struct,
-        frame = inspect.currentframe()
-        call_frame = inspect.getouterframes(frame, 2)
-        op2_ascii.write(f'{self.__class__.__name__}.write_op2: {call_frame[1][3]}\n')
+        write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             self._write_table_header(op2_file, op2_ascii, date)

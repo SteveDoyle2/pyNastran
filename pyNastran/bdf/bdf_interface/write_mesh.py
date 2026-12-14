@@ -7,8 +7,7 @@ from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.write_mesh_utils import (
     find_aero_location,
     write_dict, write_list,
-    write_bdfs_dict, write_bdfs_list, write_bdfs_dict_list, write_xpoints_file,
-    get_properties_by_element_type, _ifile,
+    get_properties_by_element_type,
 )
 from pyNastran.bdf.cards.nodes import write_xpoints
 from pyNastran.bdf.bdf_interface.utils import sorteddict
@@ -263,12 +262,9 @@ class Writer:
 
     def write_model_groups(self, bdf_file: TextFile,
                            sort_cards: bool=True) -> None:
-        if self.model.model_groups:
-            #bdf_file.write('$ MODELGROUPS\n')
-            for group in self.model.model_groups.values():
-                #bdf_file.write(f'$ {group}\n')
-                print(group)
-            #x = 1
+        """Writes the '$ group:' comments (``model.model_groups``) at the top of the bulk data"""
+        for group in self.model.model_groups.values():
+            bdf_file.write(group.write())
 
     def write_nodes(self, bdf_file: TextFile,
                     size: int=8, is_double: bool=False,
@@ -596,7 +592,7 @@ class Writer:
         is_materials = (model.materials or model.hyperelastic_materials or model.creep_materials or
                         model.MATS1 or model.MATS3 or model.MATS8 or model.MATT1 or
                         model.MATT2 or model.MATT3 or model.MATT4 or model.MATT5 or
-                        model.MATT8 or model.MATT9 or model.nxstrats or is_big_materials)
+                        model.MATT8 or model.MATT9 or model.MATT11 or model.nxstrats or is_big_materials)
         if not is_materials:
             return
         bdf_file.write('$MATERIALS\n')
@@ -627,6 +623,8 @@ class Writer:
         for (unused_mid, material) in sorteddict(model.MATT8, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
         for (unused_mid, material) in sorteddict(model.MATT9, sort_cards):
+            bdf_file.write(material.write_card(size, is_double))
+        for (unused_mid, material) in sorteddict(model.MATT11, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
         for (unused_mid, material) in sorteddict(model.MATDMG, sort_cards):
             bdf_file.write(material.write_card(size, is_double))
@@ -786,10 +784,13 @@ class Writer:
         model = self.model
         is_dynamic = (model.dareas or model.dphases or model.nlparms or model.frequencies or
                       model.methods or model.cMethods or model.tsteps or model.tstepnls or
-                      model.transfer_functions or model.delays or model.rotors or model.tics or
+                      model.dampings or
+                      model.transfer_functions or model.delays or model.rotors or model.rotorgs or model.tics or
                       model.nlpcis or model.acmodl is not None or
                       model.nolins or model.rcrosses or model.mfluids or model.elists or
-                      model.acplnw or model.amlreg or model.micpnt)
+                      model.acplnw or model.amlreg or model.micpnt or
+                      model.acmodpe is not None or model.matf10c or model.panels or
+                      model.aloads or model.acoustic_loads or model.iplanes)
 
         if not is_dynamic:
             return
@@ -810,11 +811,15 @@ class Writer:
             bdf_file.write(tstep.write_card(size, is_double))
         for (unused_id, tstepnl) in sorteddict(model.tstepnls, sort_cards):
             bdf_file.write(tstepnl.write_card(size, is_double))
+        for (unused_id, damping) in sorteddict(model.dampings, sort_cards):
+            bdf_file.write(damping.write_card(size, is_double))
         for (unused_id, freqs) in sorteddict(model.frequencies, sort_cards):
             for freq in freqs:
                 bdf_file.write(freq.write_card(size, is_double))
         for (unused_id, delay) in sorteddict(model.delays, sort_cards):
             bdf_file.write(delay.write_card(size, is_double))
+        for (unused_id, rotor) in sorteddict(model.rotorgs, sort_cards):
+            bdf_file.write(rotor.write_card(size, is_double))
         for (unused_id, rotor) in sorteddict(model.rotors, sort_cards):
             bdf_file.write(rotor.write_card(size, is_double))
         for (unused_id, tic) in sorteddict(model.tics, sort_cards):
@@ -837,6 +842,19 @@ class Writer:
             bdf_file.write(amlreg.write_card(size, is_double))
         for key, micpnt in model.micpnt.items():
             bdf_file.write(micpnt.write_card(size, is_double))
+        if model.acmodpe:
+            bdf_file.write(model.acmodpe.write_card(size, is_double))
+        for (unused_id, matf10c) in sorteddict(model.matf10c, sort_cards):
+            bdf_file.write(matf10c.write_card(size, is_double))
+        for (unused_name, panel) in sorteddict(model.panels, sort_cards):
+            bdf_file.write(panel.write_card(size, is_double))
+        for (unused_id, iplane) in sorteddict(model.iplanes, sort_cards):
+            bdf_file.write(iplane.write_card(size, is_double))
+        for (unused_id, aload) in sorteddict(model.aloads, sort_cards):
+            bdf_file.write(aload.write_card(size, is_double))
+        for (unused_id, loads) in sorteddict(model.acoustic_loads, sort_cards):
+            for load in loads:
+                bdf_file.write(load.write_card(size, is_double))
 
     def write_aero(self, bdf_file: TextFile,
                    size: int=8, is_double: bool=False,
@@ -1013,7 +1031,7 @@ class Writer:
         model = self.model
         contact_dicts = [
             model.bcrparas, model.bctadds, model.bctparas,
-            model.bctsets, model.bsurf, model.bsurfs,
+            model.bctsets, model.bsurf, model.bsurfs, model.bcprop,
             model.bconp, model.blseg, model.bfric,
             model.bgadds, model.bgsets, model.bctparms,
             model.bcbodys, model.bcparas, model.bgparm,]
@@ -1384,563 +1402,6 @@ class Writer:
     #                 bdf_file.write(node.write_card(size, is_double))
     #             else:
     #                 bdf_file.write('$ Missing NodeID=%s' % key)
-
-    def write_elements_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                            is_long_ids: Optional[bool]=None) -> None:
-        """
-        Writes the elements in a sorted order
-        """
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-
-        model = self.model
-        if model.elements:
-            write_bdfs_dict(bdf_files, model.elements, size, is_double, is_long_ids)
-
-        if model.ao_element_flags:
-            write_bdfs_dict(bdf_files, model.ao_element_flags, size, is_double, is_long_ids)
-        if model.normals:
-            write_bdfs_dict(bdf_files, model.normals, size, is_double, is_long_ids)
-        self.write_nsm_file(bdf_files, size, is_double)
-
-    def write_nsm_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                       is_long_ids: Optional[bool]=None) -> None:
-        """Writes the nsm in a sorted order"""
-        model = self.model
-        if model.nsms or model.nsmadds:
-            write_bdfs_dict_list(bdf_files, model.nsmadds, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.nsms, size, is_double, is_long_ids)
-
-    def write_aero_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                        is_long_ids: Optional[bool]=None) -> None:
-        """Writes the aero cards"""
-        model = self.model
-        if model.caeros or model.paeros or model.monitor_points or model.splines:
-            write_bdfs_dict(bdf_files, model.caeros, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.paeros, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.splines, size, is_double, is_long_ids)
-            for monitor_point in model.monitor_points:
-                bdf_files[monitor_point.ifile].write(monitor_point.write_card(size, is_double))
-        model.zaero.write_bdf(bdf_files[0], size=8, is_double=False)
-
-    def write_aero_control_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                                is_long_ids: Optional[bool]=None) -> None:
-        """Writes the aero control surface cards"""
-        model = self.model
-        is_aero = (
-            model.aecomps or model.aefacts or model.aeparams or model.aelinks or
-            model.aelists or model.aestats or model.aesurf or model.aesurfs)
-        if is_aero:
-            return
-        write_bdfs_dict_list(bdf_files, model.aecomps, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.aecomps, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aeparams, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aestats, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aelists, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aesurf, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aesurfs, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.aefacts, size, is_double, is_long_ids)
-
-    def write_static_aero_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                               is_long_ids: Optional[bool]=None) -> None:
-        """Writes the static aero cards"""
-        model = self.model
-        if model.aeros or model.trims or model.divergs:
-            # static aero
-            if model.aeros:
-                bdf_files[model.aeros.ifile].write(model.aeros.write_card(size, is_double))
-
-            write_bdfs_dict(bdf_files, model.trims, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.divergs, size, is_double, is_long_ids)
-
-    def write_flutter_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                           write_aero_in_flutter: bool=True,
-                           is_long_ids: Optional[bool]=None) -> None:
-        """Writes the flutter cards"""
-        model = self.model
-        if (write_aero_in_flutter and model.aero) or model.flfacts or model.flutters or model.mkaeros:
-            if write_aero_in_flutter and model.aero is not None:
-                file_obj = bdf_files[_ifile(model.aero)]
-                file_obj.write(model.aero.write_card(size, is_double))
-            write_bdfs_dict(bdf_files, model.flutters, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.flfacts, size, is_double, is_long_ids)
-            write_bdfs_list(bdf_files, model.mkaeros, size, is_double, is_long_ids)
-
-    def write_gust_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                        write_aero_in_gust: bool=True, is_long_ids: Optional[bool]=None) -> None:
-        """Writes the gust cards"""
-        model = self.model
-        if (write_aero_in_gust and model.aero) or model.gusts:
-            if write_aero_in_gust:
-                for (unused_id, aero) in sorted(model.aero.items()):
-                    bdf_files[_ifile(aero)].write(aero.write_card(size, is_double))
-            write_bdfs_dict(bdf_files, model.gusts, size, is_double, is_long_ids)
-
-    def write_common_file(self, bdf_files: TextFile,
-                          size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """
-        Write the common outputs so none get missed...
-
-        Parameters
-        ----------
-        bdf_file : file
-            the file object
-        size : int (default=8)
-            the field width
-        is_double : bool (default=False)
-            is this double precision
-
-        """
-        self.write_dmigs_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_loads_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_dynamic_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_aero_control_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_static_aero_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-
-        write_aero_in_flutter, write_aero_in_gust = find_aero_location(self.model)
-        self.write_flutter_file(bdf_files, size, is_double, write_aero_in_flutter,
-                                 is_long_ids=is_long_ids)
-        self.write_gust_file(bdf_files, size, is_double, write_aero_in_gust,
-                             is_long_ids=is_long_ids)
-
-        self.write_thermal_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_thermal_materials_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_constraints_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_optimization_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_tables_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_sets_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_superelements_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_contact_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_rejects_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-        self.write_coords_file(bdf_files, size, is_double, is_long_ids=is_long_ids)
-
-    def write_constraints_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                               is_long_ids: Optional[bool]=None) -> None:
-        """Writes the constraint cards sorted by ID"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.suport or model.suport1:
-            for suport in model.suport:
-                bdf_files[suport.ifile].write(suport.write_card(size, is_double))
-            for unused_suport_id, suport in sorted(model.suport1.items()):
-                bdf_files[suport.ifile].write(suport.write_card(size, is_double))
-
-        if model.spcs or model.spcadds or model.spcoffs:
-            # bdf_file.write('$SPCs\n')
-            # str_spc = str(model.spcObject) # old
-            # if str_spc:
-            #     bdf_file.write(str_spc)
-            # else:
-            write_bdfs_dict_list(bdf_files, model.spcadds, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.spcs, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.spcoffs, size, is_double, is_long_ids)
-
-        if model.mpcs or model.mpcadds:
-            write_bdfs_dict_list(bdf_files, model.mpcadds, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.mpcs, size, is_double, is_long_ids)
-
-    def write_contact_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                           is_long_ids: Optional[bool]=None) -> None:
-        """Writes the contact cards sorted by ID"""
-        model = self.model
-        contact_dicts = [
-            model.bcrparas, model.bctadds, model.bctparas,
-            model.bctsets, model.bsurf, model.bsurfs,
-            model.bconp, model.blseg, model.bfric,
-            model.bgadds, model.bgsets, model.bctparms,
-            model.bcbodys, model.bcparas, model.bgparm,]
-
-        is_contact = any(len(dicti) for dicti in contact_dicts)
-        if not is_contact:
-            return
-        # bdf_file.write('$CONTACT\n')
-
-        sort_cards = False
-        for contact_dict in contact_dicts:
-            write_bdfs_dict(bdf_files, contact_dict, size, is_double, is_long_ids)
-
-        # write_bdfs_dict(bdf_files, model.bcrparas, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bctadds, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bctparas, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bctparms, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bctsets, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bsurf, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bsurfs, size, is_double, is_long_ids)
-        #
-        # write_bdfs_dict(bdf_files, model.bconp, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.blseg, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bfric, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bgadds, size, is_double, is_long_ids)
-        # write_bdfs_dict(bdf_files, model.bgsets, size, is_double, is_long_ids)
-
-    def write_coords_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """Writes the coordinate cards in a sorted order"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-
-        model = self.model
-        for (unused_id, coord) in sorted(model.coords.items()):
-            if unused_id != 0:
-                bdf_file = bdf_files[coord.ifile]
-                try:
-                    bdf_file.write(coord.write_card(size, is_double))
-                except RuntimeError:
-                    bdf_file.write(coord.write_card(16, is_double))
-
-    def write_dmigs_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                         is_long_ids: Optional[bool]=None) -> None:
-        """
-        Writes the DMIG cards
-
-        Parameters
-        ----------
-        size : int
-            large field (16) or small field (8)
-
-        """
-        model = self.model
-        write_bdfs_dict(bdf_files, model.dmig, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dmi, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dmij, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dmiji, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dmik, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dmiax, size, is_double, is_long_ids)
-
-    def write_dynamic_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                           is_long_ids: Optional[bool]=None) -> None:
-        """Writes the dynamic cards sorted by ID"""
-        model = self.model
-        is_dynamic = (model.dareas or model.dphases or model.nlparms or model.frequencies or
-                      model.methods or model.cMethods or model.tsteps or model.tstepnls or
-                      model.transfer_functions or model.delays or model.rotors or model.tics or
-                      model.nlpcis or model.nolins or model.rcrosses or model.mfluids or
-                      model.elists)
-        if is_dynamic:
-            return
-        write_bdfs_dict(bdf_files, model.methods, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.cMethods, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dareas, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dphases, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.nlparms, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.nlpcis, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.tsteps, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.tstepnls, size, is_double, is_long_ids)
-
-        write_bdfs_dict_list(bdf_files, model.frequencies, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.delays, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.rotors, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.tics, size, is_double, is_long_ids)
-
-        write_bdfs_dict_list(bdf_files, model.transfer_functions, size, is_double, is_long_ids)
-        write_bdfs_dict_list(bdf_files, model.nolins, size, is_double, is_long_ids)
-        write_bdfs_dict_list(bdf_files, model.rcrosses, size, is_double, is_long_ids)
-        write_bdfs_dict_list(bdf_files, model.mfluids, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.elists, size, is_double, is_long_ids)
-
-    def write_loads_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                         is_long_ids: Optional[bool]=None) -> None:
-        """Writes the load cards sorted by ID"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.load_combinations or model.loads or model.tempds:
-            write_bdfs_dict_list(bdf_files, model.load_combinations, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.loads, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.tempds, size, is_double, is_long_ids)
-        self.write_dloads_file(bdf_files, size=size, is_double=is_double, is_long_ids=is_long_ids)
-
-    def write_dloads_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """Writes the dload cards sorted by ID"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.dloads or model.dload_entries:
-            write_bdfs_dict_list(bdf_files, model.dloads, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.dload_entries, size, is_double, is_long_ids)
-
-    def write_masses_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """Writes the mass cards sorted by ID"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.properties_mass:
-            write_bdfs_dict(bdf_files, model.properties_mass, size, is_double, is_long_ids)
-        if model.masses:
-            write_bdfs_dict(bdf_files, model.masses, size, is_double, is_long_ids)
-
-    def write_materials_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                             is_long_ids: Optional[bool]=None) -> None:
-        """Writes the materials in a sorted order"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        is_materials = (model.materials or model.hyperelastic_materials or model.creep_materials or
-                        model.MATS1 or model.MATS3 or model.MATS8 or model.MATT1 or
-                        model.MATT2 or model.MATT3 or model.MATT4 or model.MATT5 or
-                        model.MATT8 or model.MATT9 or model.nxstrats)
-        if not is_materials:
-            return
-        write_bdfs_dict(bdf_files, model.materials, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.hyperelastic_materials, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.creep_materials, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATS1, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATS3, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATS8, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT1, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT2, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT3, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT4, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT5, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT8, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.MATT9, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.nxstrats, size, is_double, is_long_ids)
-
-    def write_nodes_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                         is_long_ids: Optional[bool]=None) -> None:
-        """Writes the NODE-type cards"""
-        model = self.model
-        if model.spoints:
-            write_xpoints_file(bdf_files, 'SPOINT', model.spoints)
-        if model.epoints:
-            write_xpoints_file(bdf_files, 'EPOINT', model.epoints)
-        if model.points:
-            write_bdfs_dict(bdf_files, model.points, size, is_double, is_long_ids)
-
-        # if model._is_axis_symmetric:
-        #     if model.axic:
-        #         bdf_files[model.axic.ifile].write(model.axic.write_card(size, is_double))
-        #     if model.axif:
-        #         bdf_files[model.axif.ifile].write(model.axif.write_card(size, is_double))
-        #     write_bdfs_dict(bdf_files, model.ringaxs, size, is_double, is_long_ids)
-        #     write_bdfs_dict(bdf_files, model.ringfl, size, is_double, is_long_ids)
-        #     write_bdfs_dict(bdf_files, model.gridb, size, is_double, is_long_ids)
-
-        self.write_grids_file(bdf_files, size=size, is_double=is_double)
-        if model.seqgp:
-            bdf_files[model.seqgp.ifile].write(model.seqgp.write_card(size, is_double))
-
-        #if 0:  # not finished
-            #self.write_nodes_associated(bdf_file, size, is_double)
-
-    def write_grids_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                         is_long_ids: Optional[bool]=None) -> None:
-        """Writes the GRID-type cards"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.nodes:
-            if model.grdset:
-                bdf_files[model.grdset.ifile].write(model.grdset.write_card(size))
-            write_bdfs_dict(bdf_files, model.nodes, size, is_double, is_long_ids)
-
-    def write_optimization_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                                is_long_ids: Optional[bool]=None) -> None:
-        """Writes the optimization cards sorted by ID"""
-        model = self.model
-        is_optimization = (model.dconadds or model.dconstrs or model.desvars or model.ddvals or
-                           model.dresps or
-                           model.dvprels or model.dvmrels or model.dvcrels or model.doptprm or
-                           model.dlinks or model.dequations or model.dtable is not None or
-                           model.dvgrids or model.dscreen or model.topvar)
-        if is_optimization:
-            return
-        write_bdfs_dict(bdf_files, model.dconadds, size, is_double, is_long_ids)
-        write_bdfs_dict_list(bdf_files, model.dconadds, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.desvars, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.topvar, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.ddvals, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dlinks, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dresps, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dvcrels, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dvmrels, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.dvprels, size, is_double, is_long_ids)
-
-        write_bdfs_dict_list(bdf_files, model.dvgrids, size, is_double, is_long_ids)
-
-        for (unused_id, dscreen) in sorted(model.dscreen.items()):
-            bdf_files[dscreen.ifile].write(str(dscreen))
-
-        for (unused_id, equation) in sorted(model.dequations.items()):
-            bdf_files[equation.ifile].write(str(equation))
-
-        if model.dtable is not None:
-            bdf_files[model.dtable.ifile].write(model.dtable.write_card(size, is_double))
-        if model.doptprm is not None:
-            bdf_files[model.doptprm.ifile].write(model.doptprm.write_card(size, is_double))
-        if model.modtrak is not None:
-            bdf_files[model.modtrak.ifile].write(model.modtrak.write_card(size, is_double))
-
-    def write_params_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """
-        Writes the PARAM cards
-        """
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.params or model.dti:
-            write_bdfs_dict(bdf_files, model.params, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.dti, size, is_double, is_long_ids)
-
-    def write_properties_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                              is_long_ids: Optional[bool]=None) -> None:
-        """Writes the properties in a sorted order"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        is_properties = model.properties or model.pelast or model.pdampt or model.pbusht
-        if is_properties:
-            write_bdfs_dict(bdf_files, model.properties, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.pelast, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.pdampt, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.pbusht, size, is_double, is_long_ids)
-
-    def write_rejects_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                           is_long_ids: Optional[bool]=None) -> None:
-        """
-        Writes the rejected (processed) cards and the rejected unprocessed
-        cardlines
-        """
-        model = self.model
-        if size == 8:
-            print_func = print_card_8
-        else:
-            print_func = print_card_16
-
-        if model.reject_cards:
-            for reject_card in model.reject_cards:
-                try:
-                    bdf_files[0].write(print_func(reject_card))
-                except RuntimeError:
-                    for field in reject_card:
-                        if field is not None and '=' in field:
-                            raise SyntaxError('cannot reject equal signed '
-                                              'cards\ncard=%s\n' % reject_card)
-                    raise
-
-        if model.reject_lines:
-            #print(model.reject_lines)
-            for reject_lines in model.reject_lines:
-                if isinstance(reject_lines, (list, tuple)):
-                    for reject in reject_lines:
-                        reject2 = reject.rstrip()
-                        if reject2:
-                            bdf_files[0].write('%s\n' % reject2)
-                elif isinstance(reject_lines, str):
-                    reject2 = reject_lines.rstrip()
-                    if reject2:
-                        bdf_files[0].write('%s\n' % reject2)
-                else:
-                    raise TypeError(reject_lines)
-
-    def write_rigid_elements_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                                  is_long_ids: Optional[bool]=None) -> None:
-        """Writes the rigid elements in a sorted order"""
-        size, is_long_ids = self.write_mesh_long_ids_size(size, is_long_ids)
-        model = self.model
-        if model.rigid_elements:
-            write_bdfs_dict(bdf_files, model.rigid_elements, size, is_double, is_long_ids)
-
-        if model.plotels:
-            write_bdfs_dict(bdf_files, model.plotels, size, is_double, is_long_ids)
-
-    def write_sets_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                        is_long_ids: Optional[bool]=None) -> None:
-        """Writes the SETx cards sorted by ID"""
-        model = self.model
-        is_sets = (model.sets or model.asets or model.omits or model.bsets or model.csets or
-                   model.qsets or model.usets or model.rvdofs)
-        if is_sets:
-            return
-        write_bdfs_dict(bdf_files, model.sets, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.asets, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.omits, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.rvdofs, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.bsets, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.csets, size, is_double, is_long_ids)
-        write_bdfs_list(bdf_files, model.qsets, size, is_double, is_long_ids)
-
-        write_bdfs_dict_list(bdf_files, model.usets, size, is_double, is_long_ids)
-
-    def write_superelements_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                                 is_long_ids: Optional[bool]=None) -> None:
-        """
-        Writes the Superelement cards
-
-        Parameters
-        ----------
-        size : int
-            large field (16) or small field (8)
-
-        """
-        model = self.model
-        is_sets = (model.se_sets or model.se_bsets or model.se_csets or
-                   model.se_qsets or model.se_usets)
-        if is_sets:
-            write_bdfs_list(bdf_files, model.se_bsets, size, is_double, is_long_ids)
-            write_bdfs_list(bdf_files, model.se_csets, size, is_double, is_long_ids)
-            write_bdfs_list(bdf_files, model.se_qsets, size, is_double, is_long_ids)
-
-            write_bdfs_dict(bdf_files, model.se_sets, size, is_double, is_long_ids)
-            write_bdfs_dict_list(bdf_files, model.se_usets, size, is_double, is_long_ids)
-            write_bdfs_list(bdf_files, model.se_suport, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.csuper, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.csupext, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.sebndry, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.sebulk, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.seconct, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.seelt, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.seexcld, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.seloc, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.seload, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.sempln, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.senqset, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.setree, size, is_double, is_long_ids)
-
-
-    def write_tables_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                          is_long_ids: Optional[bool]=None) -> None:
-        """Writes the TABLEx cards sorted by ID"""
-        model = self.model
-        if model.tables or model.tables_d or model.tables_m or model.tables_sdamping:
-            write_bdfs_dict(bdf_files, model.tables, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.tables_d, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.tables_m, size, is_double, is_long_ids)
-            write_bdfs_dict(bdf_files, model.tables_sdamping, size, is_double, is_long_ids)
-
-        if model.random_tables:
-            write_bdfs_dict(bdf_files, self.random_tables, size, is_double, is_long_ids)
-
-    def write_thermal_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                           is_long_ids: Optional[bool]=None) -> None:
-        """Writes the thermal cards"""
-        # PHBDY
-        model = self.model
-        is_thermal = (model.phbdys or model.convection_properties or model.bcs or
-                      model.views or model.view3ds or model.radset or model.radcavs)
-        if not is_thermal:
-            return
-        write_bdfs_dict(bdf_files, model.phbdys, size, is_double, is_long_ids)
-
-        #for unused_key, prop in sorted(model.thermal_properties.items()):
-        #    bdf_file.write(str(prop))
-        write_bdfs_dict(bdf_files, model.convection_properties, size, is_double, is_long_ids)
-
-        # BCs
-        write_bdfs_dict_list(bdf_files, model.bcs, size, is_double, is_long_ids)
-
-        write_bdfs_dict(bdf_files, model.views, size, is_double, is_long_ids)
-        write_bdfs_dict(bdf_files, model.view3ds, size, is_double, is_long_ids)
-        if model.radset:
-            bdf_files[model.radset.ifile].write(model.radset.write_card(size, is_double))
-        write_bdfs_dict(bdf_files, model.radcavs, size, is_double, is_long_ids)
-
-    def write_thermal_materials_file(self, bdf_files: Any, size: int=8, is_double: bool=False,
-                                     is_long_ids: Optional[bool]=None) -> None:
-        """Writes the thermal materials in a sorted order"""
-        model = self.model
-        if model.thermal_materials:
-            write_bdfs_dict(bdf_files, model.thermal_materials, size, is_double, is_long_ids)
 
 
 def _fix_sizes(size: int,
