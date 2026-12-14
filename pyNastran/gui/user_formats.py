@@ -297,6 +297,13 @@ def load_plugin_class(module_name: str, plugin_file: str, class_name: str,
     """Dynamically loads a Python file and returns a specific class from it.
 
     Compatible with Python 3.5-3.15+ (avoids deprecated load_module).
+
+    Notes
+    -----
+    The source is compiled directly instead of ``spec.loader.exec_module``.
+    The loader validates ``__pycache__`` by mtime (whole seconds) and file
+    size, so a same-size edit within the same second (e.g., Reload Tools
+    after a quick edit) would silently re-run the stale bytecode.
     """
     # 1. Generate the module metadata (spec)
     spec = importlib.util.spec_from_file_location(module_name, plugin_file)
@@ -312,7 +319,11 @@ def load_plugin_class(module_name: str, plugin_file: str, class_name: str,
 
     try:
         # 4. Execute the file contents to populate the module
-        spec.loader.exec_module(module)
+        #    (bypasses __pycache__; see Notes)
+        with open(plugin_file, 'rb') as py_file:
+            source = py_file.read()
+        code = compile(source, plugin_file, 'exec')
+        exec(code, module.__dict__)
     except Exception as error:
         # Clean up sys.modules if the plugin has a syntax/runtime error on load
         sys.modules.pop(module_name, None)
