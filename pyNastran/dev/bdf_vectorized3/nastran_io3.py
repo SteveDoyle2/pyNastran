@@ -343,7 +343,8 @@ class Nastran3:
             constrained_node_ids, node_links = get_model_check_data(model)
             gui.model_check_obj.set_model(self.node_id, self.xyz_cid0,
                                           constrained_node_ids, node_links)
-            gui.contact_display_obj.set_contact(*get_contact_data(model))
+            if gui.contact_display_obj is not None:
+                gui.contact_display_obj.set_contact(*get_contact_data(model))
         except Exception as error:
             # the Model Check data is a convenience; it must not stop the model from loading
             gui.log.error(f'cannot create the Model Check/contact data: {error}')
@@ -1658,7 +1659,9 @@ def _load_oug(model: OP2,
             continue
         case = results[subcase]
         #print('key =', res_name, deflects_str)
-        subcase_id = key # [0]
+        # combine=True keys are tuples when a subcase has 2 analysis codes
+        # (e.g., the real and complex modes of a flutter subcase)
+        subcase_id = key[0] if isinstance(key, tuple) else key
 
         uname = f'{res_name}Results'
         ntimes = case.data.shape[0]

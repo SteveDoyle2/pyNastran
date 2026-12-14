@@ -45,6 +45,21 @@ The class is created with ``MyTool(gui)``; the tools from
         def on_my_tool(self) -> None:
             self.gui.log_info(f'nelements = {self.gui.nelements}')
 
+``self.preferences`` holds every GUI preference (e.g., 'font_size').
+``get_on_update()`` must return the callback the GUI calls with the
+preferences when they change (default: ``Module.on_update``).  Make
+windows with ``self.window = self.add_window(MyWindow(self.gui))`` so they
+use (and follow) the GUI font size::
+
+        def on_my_window(self) -> None:
+            if self.window is None:
+                self.window = self.add_window(MyWindow(self.gui))
+            self.window.show()
+
+        def on_update(self, preferences: dict) -> None:
+            super().on_update(preferences)  # stores them; sets the window fonts
+            self.colormap = preferences['colormap']
+
 Installed packages can register the same class with an entry point
 instead (see ``MainWindow._load_entry_point_plugins``).
 

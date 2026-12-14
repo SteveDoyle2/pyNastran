@@ -53,6 +53,11 @@ class LegendObject(BaseGui):
         if self._animation_window_shown:
             self._animation_window.set_font_size(font_size)
 
+    def set_legend_text_size(self, legend_text_size: int) -> None:
+        """shows the global legend text size in the legend window"""
+        if self._legend_window_shown:
+            self._legend_window.set_legend_text_size(legend_text_size)
+
     def set_legend_menu(self):
         """
         Opens a dialog box to set:
@@ -93,6 +98,7 @@ class LegendObject(BaseGui):
 
         data = {
             'font_size': self.settings.font_size,
+            'legend_text_size': self.settings.legend_text_size,
             #'icase' : self.icase,
             'icase_fringe': gui.icase_fringe,  # int for normals
             'icase_disp': gui.icase_disp,

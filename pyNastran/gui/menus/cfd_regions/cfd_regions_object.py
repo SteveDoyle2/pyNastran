@@ -12,7 +12,7 @@ import numpy as np
 from pyNastran.utils.convert import convert_pressure, convert_force, convert_length
 from pyNastran.converters.aero_common import (
     get_visible_region_index, sum_region_forces_moments, rotate_forces_moments)
-from pyNastran.gui.qt_files.base_gui import BaseGui
+from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.menus.cfd_regions.cfd_regions import (
     CfdRegionsWindow, PRESSURE_KINDS, get_default_pressure_kind)
 if TYPE_CHECKING:  # pragma: no cover
@@ -62,13 +62,18 @@ def get_pressure_scale(scale: float, scale_units: str,
     return q_psf * convert_force(1.0, 'lbf', units_force) / length_per_ft ** 2
 
 
-class CfdRegionsObject(BaseGui):
+class CfdRegionsObject(Module):
     """
     Stores the per-element CFD data for the loaded Fluent/Cart3D model
-    and drives the CFD Regions menu.
+    and drives the CFD Regions menu (Tools > CFD Regions...).
+
+    It's a GUI plugin (``pyNastran/gui/plugins/__init__.py``); the GUI
+    gets it with ``gui.cfd_regions_obj`` (None if it isn't loaded).
 
     All arrays are in vtk cell order and in the GUI's (scaled) length units.
     """
+    formats = ('cart3d', 'fluent')
+
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
         self._window_shown = False
@@ -100,6 +105,24 @@ class CfdRegionsObject(BaseGui):
         self.moment_rotated = np.full(3, np.nan, dtype='float64')
 
     @property
+    def log(self):
+        """the GUI's log"""
+        return self.gui.log
+
+    @property
+    def settings(self):
+        """the GUI settings"""
+        return self.gui.settings
+
+    def get_tools_checkables(self):
+        """the Tools menu entry"""
+        tools = [
+            ('cfd_regions', 'CFD Regions...', '', None,
+             'Show/Hide Fluent/Cart3D regions and sum their loads', self.set_menu),
+        ]
+        return tools, {}
+
+    @property
     def is_active(self) -> bool:
         """is there a CFD model loaded"""
         return len(self.region) > 0
@@ -108,11 +131,6 @@ class CfdRegionsObject(BaseGui):
     def region_ids(self) -> np.ndarray:
         """the unique region ids"""
         return np.unique(self.region)
-
-    def set_font_size(self, font_size: int) -> None:
-        """sets the font size for the CFD Regions window"""
-        if self._window_shown:
-            self._window.set_font_size(font_size)
 
     def clear(self) -> None:
         """removes the model data (e.g., a non-CFD model was loaded)"""
@@ -456,7 +474,7 @@ class CfdRegionsObject(BaseGui):
             return
         if not self._window_shown:
             data = self.get_window_data()
-            self._window = CfdRegionsWindow(data, win_parent=self.gui)
+            self._window = self.add_window(CfdRegionsWindow(data, win_parent=self.gui))
             self._window.show()
             self._window_shown = True
         else:
@@ -464,6 +482,8 @@ class CfdRegionsObject(BaseGui):
 
     def on_window_closed(self) -> None:
         """called by the window when it closes"""
+        if self._window in self.windows:
+            self.windows.remove(self._window)
         self._window = None
         self._window_shown = False
 

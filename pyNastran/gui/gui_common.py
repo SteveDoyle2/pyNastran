@@ -410,7 +410,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('model_browser',     'Model Browser...',  '', 'Show/Hide elements by property, material, element type, or include file', self.model_browser_obj.show_menu, is_visible),
                 ('goto_id',           'Go To ID...',       '', 'Find, label, and center on node/element ids', self.goto_id_obj.set_menu, is_visible),
                 ('model_check',       'Model Check...',    '', 'Find disconnected/unconstrained parts and coincident nodes of the shown elements', self.model_check_obj.show_menu, is_visible),
-                ('contact_display',   'Contact / Glue...', '', 'Show the source/target surfaces of the contact (BCTSET) and glue (BGSET) pairs', self.contact_display_obj.show_menu, is_visible),
                 ('show_all_elements', 'Show All Elements', '', 'Show every element (undoes Hide/Show Only)', self.visibility_actions.show_all_elements, is_visible),
 
                 ('modify_groups',                     'Modify Groups...',                '', 'Create/Edit/Delete Groups', self.on_set_modify_groups, is_visible),
@@ -496,7 +495,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('mark_nodes_elements',      'Mark',      'tmark.png',      'Mark a list of nodes/elements', self.mark_obj.set_menu, is_visible),
             ]
 
-        tools.append(('cfd_regions', 'CFD Regions...', '', 'Show/Hide Fluent/Cart3D regions and sum their loads', self.cfd_regions_obj.set_menu, is_visible))
         if hasattr(self, 'cutting_plane_obj'):
             tools.append(('cutting_plane', 'Cutting Plane...', 'cutting_plane.png', 'Create Cutting Plane', self.cutting_plane_obj.set_cutting_plane_menu, is_visible))
 
@@ -617,7 +615,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
             'legend', 'animation', 'calculator', 'geo_properties',
-            '', 'model_browser', 'goto_id', 'show_all_elements', 'model_check', 'contact_display', '',
+            '', 'model_browser', 'goto_id', 'show_all_elements', 'model_check', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
         ]
@@ -626,8 +624,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                           'create_groups_by_visible_result',
                           'create_groups_by_model_group',]
 
-        if 'fluent' in self.fmt_order or 'cart3d' in self.fmt_order:
-            menu_view += ['', 'cfd_regions']
         menu_view += [
             '', 'clipping', 'view', #'axis',
         ]

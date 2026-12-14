@@ -122,6 +122,13 @@ def get_bar_force(eids: np.ndarray, cases,
     if key not in result:
         return icase
     case = result[key]
+    if case.get_headers()[0] == 'station':
+        # RealCBar100ForceArray (NX CBAR station output) has a row per station, not
+        # per element; it crashed the OP2 load here (KeyError 'station')
+        # TODO: centroidal fringes of the station table (e.g., the max over the stations)
+        log.warning(f'skipping the CBAR station forces of subcase {subcase_id}; '
+                    'see Tools -> Bar/Beam Force Diagrams')
+        return icase
 
     eidsi = case.element
     common_eids = np.intersect1d(eids, eidsi)

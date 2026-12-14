@@ -233,7 +233,10 @@ def make_flutter_response(f06_filename: PathLike,
                 isubcase = sline.index('SUBCASE')
                 new_subcase = int(sline[isubcase + 1])
                 #log.debug(f'subcasei={new_subcase} iline={iline:d}')
-                if new_subcase > subcase:
+                if new_subcase > subcase and len(results) == 0:
+                    # the first subcase isn't 1 (e.g., SUBCASE 3); nothing to save
+                    subcase = new_subcase
+                elif new_subcase > subcase:
                     log.debug('subcase=%s -> new_subcase=%s' % (subcase, new_subcase))
                     log.debug('modes1 = %s' % modes)
                     response = FlutterResponse(
@@ -251,6 +254,9 @@ def make_flutter_response(f06_filename: PathLike,
                     flutters[subcase] = response
                     modes = []
                     results = []
+                    # don't give the next subcase this subcase's eigenvectors
+                    eigenvectors_array = None
+                    eigr_eigi_velocity = None
                     subcase = new_subcase
                     #break
                 continue

@@ -221,7 +221,9 @@ class TestGroupDisplay(unittest.TestCase):
         menu.resize(600, 900)
         menu.layout().activate()
         height2 = menu.table.height()
-        self.assertGreaterEqual(height2 - height1, 450)
+        # the table gets most of the 500 px (an empty-space layout gives ~0); 80%,
+        # since after other GUI tests in one process the other widgets take ~58 px
+        self.assertGreaterEqual(height2 - height1, 0.8 * 500)
         menu.close()
 
 

@@ -70,6 +70,10 @@ class LoadActions(BaseGui):
 
         """
         assert isinstance(name, str), f'name={name!r} type={type(name)}; infile_name={infile_name} geometry_format={geometry_format!r}; plot={plot}; stop_on_failure={stop_on_failure}'
+        if isinstance(infile_name, bool):
+            # the menu/toolbar action passes QAction.triggered's checked
+            # flag; it's not a model object -> popup
+            infile_name = None
         is_model = infile_name is not None and not isinstance(infile_name, (str, os.PathLike))
         if is_model and not geometry_format:
             self.gui.log_error('a model object needs a geometry_format (e.g., nastran)')
@@ -114,7 +118,8 @@ class LoadActions(BaseGui):
             # overwrites name)
             if name == 'main':
                 # the Fluent/Cart3D loaders refill this
-                gui.cfd_regions_obj.clear()
+                if gui.cfd_regions_obj is not None:
+                    gui.cfd_regions_obj.clear()
                 # the section planes are for the old model
                 gui.clipping_obj.clear()
                 # the groups have the old model's ids; the loader makes a
@@ -149,7 +154,8 @@ class LoadActions(BaseGui):
                 # the loader sets the categories of the new model (if it has any)
                 gui.model_browser_obj.clear()
                 gui.model_check_obj.clear()
-                gui.contact_display_obj.clear()
+                if gui.contact_display_obj is not None:
+                    gui.contact_display_obj.clear()
 
             try:
                 time0 = time_module.time()

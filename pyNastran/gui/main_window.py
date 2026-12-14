@@ -11,7 +11,7 @@ import importlib.metadata
 import webbrowser
 #webbrowser.open("http://xkcd.com/353/")
 import urllib
-from typing import Optional
+from typing import Optional, Any
 
 from pyNastran import DEV
 from pyNastran.gui.qt_version import qt_version
@@ -195,6 +195,8 @@ class MainWindow(GuiCommon, NastranIO):
         self._add_plugin_menus()
         self.setup_controls()
         self.setup_post(inputs)
+        # the plugins are made before setup_gui loads the saved settings
+        self.update_plugin_preferences()
 
         if 0:  # pragma: no cover
             print(f'is_pynastrangui_exe = {is_pynastrangui_exe}')
@@ -473,7 +475,72 @@ class MainWindow(GuiCommon, NastranIO):
             self.update_tools_menu()
         if names:
             self.log_info(f'loaded user tools {names} from {self.user_tools_filename}')
+        self.update_plugin_preferences(names)
         return names
+
+    def get_plugin_preferences(self) -> dict[str, Any]:
+        """
+        Gets every GUI preference for the plugins (``Module.preferences``)
+
+        Returns
+        -------
+        preferences : dict[str, Any]
+            the Preferences menu values (``Settings.add_settings_to_dict``;
+            e.g., 'font_size', 'colormap', 'legend_text_size') and
+            'formats' (``get_format_preferences``)
+
+        Notes
+        -----
+        Plugins are made before the saved settings are loaded, so this is
+        the defaults then; ``update_plugin_preferences`` sends the loaded
+        values after startup.
+        """
+        preferences: dict[str, Any] = {}
+        settings = getattr(self, 'settings', None)
+        if settings is not None:
+            settings.add_settings_to_dict(preferences)
+        if 'formats' not in preferences and hasattr(self, 'all_fmt_order'):
+            preferences['formats'] = self.get_format_preferences()
+        return preferences
+
+    def update_plugin_preferences(self, names: Optional[list[str]]=None) -> None:
+        """
+        Sends every preference to the plugins' ``get_on_update()`` callbacks
+
+        Parameters
+        ----------
+        names : list[str]; default=None -> all plugins
+            the plugins to update
+
+        Notes
+        -----
+        Called on startup, after a font size change, after the Preferences
+        menu is applied, and after Reload Tools.  A plugin that doesn't
+        return a callable or whose callback raises is logged and skipped.
+        """
+        if names is None:
+            names = list(self.modules)
+        if not names:
+            return
+        preferences = self.get_plugin_preferences()
+        for name in names:
+            module = self.modules.get(name)
+            get_on_update = getattr(module, 'get_on_update', None)
+            if get_on_update is None:
+                self.log_error(f'plugin {name!r} is missing get_on_update(); '
+                               'subclass pyNastran.gui.plugins.module.Module')
+                continue
+            try:
+                on_update = get_on_update()
+                if not callable(on_update):
+                    self.log_error(f'plugin {name!r}: get_on_update() must return a '
+                                   f'callable; got {on_update!r}')
+                    continue
+                # each plugin gets its own copy, so it can't change the others'
+                on_update(dict(preferences))
+            except Exception as error:
+                # a broken plugin shouldn't take down the gui
+                self.log_error(f'plugin {name!r}: on_update failed; {error}')
 
     def reload_tools(self) -> list[str]:
         """reloads the user tools (Tools > Reload Tools)"""

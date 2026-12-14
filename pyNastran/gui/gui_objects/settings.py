@@ -1597,6 +1597,8 @@ class Settings:
         self.legend_text_size = text_size
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_text_size(text_size)
+        if hasattr(self.parent, 'legend_obj'):
+            self.parent.legend_obj.set_legend_text_size(text_size)
         self._refresh_fringe()
         self.parent.log_command(f'self.settings.set_legend_text_size({text_size})')
         if render:

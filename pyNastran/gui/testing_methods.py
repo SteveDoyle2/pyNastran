@@ -35,6 +35,7 @@ from pyNastran.gui.gui_common import GuiVTKCommon
 from pyNastran.gui.qt_files.scalar_bar import ScalarBar
 #from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.formats import CLASS_MAP
+from pyNastran.gui.menus.cfd_regions.cfd_regions_object import CfdRegionsObject
 
 #from pyNastran.bdf.cards.base_card import deprecated
 
@@ -123,6 +124,9 @@ class FakeGUIMethods(GuiVTKCommon):
         self.rend = vtkRenderer()
         GuiVTKCommon.__init__(self, inputs=inputs)
         self.fake_init()
+        # the plugins the converter tests use (MainWindow loads them from
+        # pyNastran/gui/plugins/__init__.py)
+        self.modules['cfd_regions'] = CfdRegionsObject(self)
 
         # the gui is not actually running
         self.is_gui = False

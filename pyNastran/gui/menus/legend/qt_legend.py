@@ -140,6 +140,7 @@ class LegendPropertiesWindow(PyDialog):
         self.create_layout()
         self.set_connections()
         self.set_font_size(data['font_size'])
+        self.set_legend_text_size(data.get('legend_text_size', 0))
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -731,6 +732,23 @@ class LegendPropertiesWindow(PyDialog):
         self.apply_button.clicked.connect(self.on_apply)
         self.ok_button.clicked.connect(self.on_ok)
         self.cancel_button.clicked.connect(self.on_cancel)
+
+    def set_legend_text_size(self, legend_text_size: int) -> None:
+        """
+        Shows the global (Preferences) legend text size in a blank Label Size
+
+        Parameters
+        ----------
+        legend_text_size : int
+            the Preferences legend text size; 0 = auto (fit to the bar)
+
+        Notes
+        -----
+        A blank Label Size uses the global value, so it's the placeholder
+        text, not the field's value (typing a value overrides it).
+        """
+        text = 'Auto' if not legend_text_size else str(int(legend_text_size))
+        self.labelsize_edit.setPlaceholderText(f'{text} (Preferences)')
 
     def set_font_size(self, font_size: int) -> None:
         """

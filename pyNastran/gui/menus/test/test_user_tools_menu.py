@@ -183,6 +183,82 @@ class TestUserToolsMenu(UsesQApplication):
                     if name.startswith('pynastrangui_user_tool_'):
                         sys.modules.pop(name)
 
+    def test_user_tool_preferences(self) -> None:
+        """
+        Tests (exact checks, no tolerances):
+         - a plugin gets every preference (font_size, colormap,
+           legend_text_size, formats) in self.preferences
+         - an add_window window gets the GUI font size, and follows a
+           font size change (gui.on_set_font_size)
+         - get_on_update() returns the callback; a custom on_update gets the
+           new preferences
+         - a plugin whose get_on_update() isn't callable is logged and the
+           others are still updated
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            formats_json = os.path.join(tmp_dir, 'pynastrangui_formats.json')
+            tool_py = os.path.join(tmp_dir, 'tmp_pref_tool.py')
+            with open(tool_py, 'w') as py_file:
+                py_file.write(
+                    'from qtpy.QtWidgets import QDialog\n'
+                    'from pyNastran.gui.plugins.module import Module\n'
+                    'class PrefTool(Module):\n'
+                    '    def __init__(self, gui):\n'
+                    '        super().__init__(gui)\n'
+                    '        self.window = None\n'
+                    '        self.nupdates = 0\n'
+                    '    def get_tools_checkables(self):\n'
+                    "        return [('tmp_pref', 'Pref', '', None, 'tip', self.on_tool)], {}\n"
+                    '    def on_tool(self):\n'
+                    '        if self.window is None:\n'
+                    '            self.window = self.add_window(QDialog())\n'
+                    '        return self.window\n'
+                    '    def on_update(self, preferences):\n'
+                    '        super().on_update(preferences)\n'
+                    '        self.nupdates += 1\n'
+                    'class BadUpdate(Module):\n'
+                    '    def get_on_update(self):\n'
+                    '        return None\n')
+            write_user_tools({
+                'tmp_pref': {'path': tool_py, 'class': 'PrefTool'},
+                'tmp_bad': {'path': tool_py, 'class': 'BadUpdate'},
+            }, tools_json)
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': formats_json,
+                'user_tools_filename': tools_json,
+            }
+            try:
+                gui = MainWindow(inputs)
+                gui.is_gui = False
+                tool = gui.modules['tmp_pref']
+                self.assertIn('tmp_bad', gui.modules)
+                preferences = tool.preferences
+                for key in ('font_size', 'colormap', 'legend_text_size', 'formats'):
+                    self.assertIn(key, preferences)
+                self.assertEqual(preferences['font_size'], gui.settings.font_size)
+                self.assertGreaterEqual(tool.nupdates, 1)  # startup
+                self.assertEqual(tool.get_on_update(), tool.on_update)
+
+                window = tool.on_tool()
+                self.assertEqual(window.font().pointSize(), gui.settings.font_size)
+                font_size = gui.settings.font_size + 2
+                nupdates = tool.nupdates
+                gui.on_set_font_size(font_size)
+                self.assertEqual(tool.nupdates, nupdates + 1)
+                self.assertEqual(tool.preferences['font_size'], font_size)
+                self.assertEqual(window.font().pointSize(), font_size)
+                # each plugin gets a copy
+                tool.preferences['colormap'] = 'tmp'
+                self.assertNotEqual(gui.get_plugin_preferences()['colormap'], 'tmp')
+            finally:
+                for name in list(sys.modules):
+                    if name.startswith('pynastrangui_user_tool_'):
+                        sys.modules.pop(name)
+
     def test_tool_formats(self) -> None:
         """
         Tests the format-dependent Tools menu (exact checks, no tolerances):
@@ -229,7 +305,8 @@ class TestUserToolsMenu(UsesQApplication):
                 gui.on_load_geometry(infile_name=TRI_FILENAME, geometry_format='cart3d',
                                      stop_on_failure=True)
                 self.assertEqual(_menu_texts(gui),
-                                 ['Cart3d Tool', 'Any Tool', '', 'User Tools...', 'Reload Tools'])
+                                 ['CFD Regions...', '', 'Cart3d Tool', 'Any Tool', '',
+                                  'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['tmp_cart3d'].isVisible())
 
                 gui.on_load_geometry(infile_name=BDF_FILENAME, geometry_format='nastran',
@@ -239,6 +316,8 @@ class TestUserToolsMenu(UsesQApplication):
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
                                   '', 'Run Nastran...', '', 'Load Case Combination...',
                                   '', 'Modal Tables...', '', 'Dynamic Results...',
+                                  '', 'Bar/Beam Force Diagrams...',
+                                  '', 'Contact / Glue...',
                                   '', 'Any Tool', '', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
                 # create_coord is nastran only (not nastran3)

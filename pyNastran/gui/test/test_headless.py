@@ -41,6 +41,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import COORD_TEXT_FONT_SIZE, COORD_TEXT_F
 from pyNastran.gui.utils.vtk.point_scaling import (
     set_point_scaling, is_point_scaled, point_scaling_options, sphere_diameters,
     validate_scale, ID_ARRAY, VALUE_ARRAY)
+from pyNastran.gui.utils.colormaps import colormap_dict
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS)
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
@@ -540,6 +541,25 @@ class TestHeadless(unittest.TestCase):
         gui.legend_obj.apply_legend(window.out_data)
         assert not settings.is_discrete_colors
         assert label_prop.GetFontSize() == settings.legend_text_size
+        # a blank Label Size shows the global (Preferences) size
+        window.set_legend_text_size(16)
+        assert window.labelsize_edit.placeholderText() == '16 (Preferences)'
+        window.set_legend_text_size(0)
+        assert window.labelsize_edit.placeholderText() == 'Auto (Preferences)'
+
+        # Color Map (this result): the legend window -> the color function the
+        # model's mapper uses (jet's 75% point is yellow; viridis isn't)
+        mapper_lut = gui.grid_mapper.GetLookupTable
+        cmin, cmax = color_function.GetRange()
+        value75 = cmin + 0.75 * (cmax - cmin)
+        for colormap in ('viridis', 'jet'):
+            window.colormap_edit.setCurrentIndex(window.colormap_edit.findText(colormap))
+            assert window.on_validate()
+            gui.legend_obj.apply_legend(window.out_data)
+            assert gui.scalar_bar.colormap == colormap, gui.scalar_bar.colormap
+            assert mapper_lut() is color_function
+            is_yellow = np.allclose(color_function.GetColor(value75), (1., 1., 0.), atol=1e-3)
+            assert is_yellow == (colormap == 'jet'), (colormap, color_function.GetColor(value75))
 
         # a new fringe keeps them
         gui.cycle_results_explicit(icases[1], explicit=True, show_msg=False)
@@ -1027,7 +1047,22 @@ class TestHeadless(unittest.TestCase):
          - discrete float results default to nlabels-1 bands (labels on the
            band edges); '%i' results keep one band per label; an explicit
            ncolors wins; the count is capped at 100
+         - patran_jet/patran_pink: red at the max, their last color at the
+           min, and no black anywhere (black is the above-range color, not a
+           colormap color); smooth and discrete, 1e-6
         """
+        for colormap in ('patran_jet', 'patran_pink'):
+            colors = colormap_dict[colormap]
+            self.assertFalse((colors.sum(axis=1) == 0.).any(), colormap)
+            ncolors = len(colors)
+            for is_discrete in (False, True):
+                func = fill_color_function(vtkColorTransferFunction(), 0., 1., ncolors, colormap,
+                                           is_discrete=is_discrete)
+                np.testing.assert_allclose(func.GetColor(1.), (1., 0., 0.), atol=1e-6)
+                np.testing.assert_allclose(func.GetColor(0.), colors[-1], atol=1e-6)
+                sampled = np.array([func.GetColor(x) for x in np.linspace(0., 1., 201)])
+                self.assertTrue((sampled.sum(axis=1) > 0.1).all(), (colormap, is_discrete))
+
         for colormap in ('jet', 'viridis'):
             smooth = fill_color_function(vtkColorTransferFunction(), 0., 1., 4, colormap)
             colors = [smooth.GetColor(k / 3.) for k in range(4)]

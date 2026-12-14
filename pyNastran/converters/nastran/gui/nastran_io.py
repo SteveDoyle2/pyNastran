@@ -923,7 +923,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 constrained_node_ids, node_links = get_model_check_data(model)
                 gui.model_check_obj.set_model(np.asarray(gui.node_ids), self.xyz_cid0,
                                               constrained_node_ids, node_links)
-                gui.contact_display_obj.set_contact(*get_contact_data(model))
+                if gui.contact_display_obj is not None:
+                    gui.contact_display_obj.set_contact(*get_contact_data(model))
             except Exception as error:
                 # the groups are a convenience; a bad group must not stop the model from loading
                 gui.log_error(f'cannot create the property/material/model groups, '

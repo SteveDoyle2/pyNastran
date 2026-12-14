@@ -42,11 +42,9 @@ from pyNastran.gui.utils.qt.pydialog import make_font
 from pyNastran.gui.menus.legend.legend_object import LegendObject
 from pyNastran.gui.menus.highlight.highlight_object import HighlightObject, MarkObject
 from pyNastran.gui.menus.preferences.preferences_object import PreferencesObject
-from pyNastran.gui.menus.cfd_regions.cfd_regions_object import CfdRegionsObject
 from pyNastran.gui.menus.model_browser.model_browser_object import ModelBrowserObject
 from pyNastran.gui.menus.goto_id import GoToIdObject
 from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
-from pyNastran.gui.menus.contact_display.contact_display import ContactDisplayObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
 if IS_MATPLOTLIB:
@@ -153,11 +151,9 @@ class GuiAttributes:
         self.highlight_obj = HighlightObject(self)
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
-        self.cfd_regions_obj = CfdRegionsObject(self)
         self.model_browser_obj = ModelBrowserObject(self)
         self.goto_id_obj = GoToIdObject(self)
         self.model_check_obj = ModelCheckObject(self)
-        self.contact_display_obj = ContactDisplayObject(self)
         if IS_CUTTING_PLANE:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
@@ -333,6 +329,26 @@ class GuiAttributes:
         self.color_function_black = vtkColorTransferFunction()
         self.color_function_black.AddRGBPoint(0.0, 0.0, 0.0, 0.0)
         self.color_function_black.AddRGBPoint(1.0, 0.0, 0.0, 0.0)
+
+    @property
+    def cfd_regions_obj(self):
+        """
+        the CFD Regions plugin (``CfdRegionsObject``); None if it isn't loaded
+
+        Notes
+        -----
+        It's a plugin (``pyNastran/gui/plugins/__init__.py``), so the core
+        GUI must handle None (e.g., the cart3d/fluent loaders skip it).
+        """
+        return self.modules.get('cfd_regions')
+
+    @property
+    def contact_display_obj(self):
+        """
+        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastran3);
+        None if it isn't loaded
+        """
+        return self.modules.get('contact_display')
 
     @property
     def geometry_properties(self):
@@ -1324,7 +1340,6 @@ class GuiAttributes:
         self.highlight_obj.set_font_size(font_size)
         self.mark_obj.set_font_size(font_size)
         self.clipping_obj.set_font_size(font_size)
-        self.cfd_regions_obj.set_font_size(font_size)
         if self._modify_groups_window_shown:
             self._modify_groups_window.set_font_size(font_size)
         self.preferences_obj.set_font_size(font_size)
@@ -1333,6 +1348,8 @@ class GuiAttributes:
         if hasattr(self, 'shear_moment_torque_obj'):
             self.shear_moment_torque_obj.set_font_size(font_size)
         self.edit_geometry_properties_obj.set_font_size(font_size)
+        if hasattr(self, 'update_plugin_preferences'):
+            self.update_plugin_preferences()
 
         #self.menu_scripts.setFont(font)
         self.log_command(f'self.settings.on_set_font_size({font_size})')

@@ -178,7 +178,7 @@ class Cart3dIO:
         gui.element_ids = element_ids
         build_map_centroidal_result(model)
         gui._finish_results_io2(model_name, form, cases)
-        if model_name == 'main':
+        if model_name == 'main' and gui.cfd_regions_obj is not None:
             gui.cfd_regions_obj.apply_settings()
 
     def _create_box(self, cart3d_filename, ID, form, cases,
@@ -581,6 +581,9 @@ def _set_cfd_regions(gui, nodes: np.ndarray, elements: np.ndarray,
     # Cart3D Pressure is p/(rho_inf*a_inf^2), so it's scaled by a
     # reference pressure (rho_inf*a_inf^2 = gamma*p_inf)
     pressure_kinds = {'Cp': 'cp', 'Pressure': 'nondimensional'}
+    if gui.cfd_regions_obj is None:
+        # the CFD Regions plugin isn't loaded
+        return
     gui.cfd_regions_obj.set_model(
         regions, area, centroid, normal, pressures, model_name='main',
         pressure_kinds={name: pressure_kinds[name] for name in pressures})

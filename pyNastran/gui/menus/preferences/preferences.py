@@ -1730,9 +1730,12 @@ class PreferencesWindow(PyDialog):
         if passed and self.win_parent is not None:
             self.win_parent.clipping_obj.apply_clipping(self.out_data)
             # live; Regions (Include)/(Remove) don't need a reload
-            self.win_parent.cfd_regions_obj.apply_settings()
+            if self.win_parent.cfd_regions_obj is not None:
+                self.win_parent.cfd_regions_obj.apply_settings()
             if self.format_checkboxes and hasattr(self.win_parent, 'update_formats'):
                 self.win_parent.update_formats()
+            if hasattr(self.win_parent, 'update_plugin_preferences'):
+                self.win_parent.update_plugin_preferences()
             self.win_parent._save_settings()
         return passed
 
