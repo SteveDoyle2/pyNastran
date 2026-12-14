@@ -35,8 +35,60 @@ class Module:
     Pass each window the plugin makes through ``add_window`` (e.g.,
     ``self.window = self.add_window(MyWindow(self.gui))``), so it uses the
     GUI font size and follows later font size changes.
+
+    Scripting
+    ---------
+    List the plugin methods a script (e.g., the headless GUI,
+    ``pyNastran.gui.headless``) can call in ``script_methods``.  A script
+    method takes keyword arguments with type hints and defaults (file
+    names, numbers, lists; no Qt objects), never opens a modal dialog
+    (``QFileDialog``, ``QMessageBox``), and returns JSON-friendly values
+    (dict/list/str/float/int/bool or numpy arrays).  Its docstring
+    (NumPy style) documents the arguments.  ``get_script_methods`` checks
+    and returns them without making the plugin, so a caller can list what
+    a plugin can do before a model is loaded.
+
+    Persistence
+    -----------
+    A plugin loaded at runtime (e.g., by a script from a .py file) is gone
+    when that GUI closes.  Set ``persistent = True`` to opt in to being
+    registered as a user tool (``~/pynastrangui_tools.json``; see
+    ``pyNastran.gui.user_tools.add_user_tool``), so every later GUI loads
+    it.  The loader decides when to register; the GUI never writes the
+    file on its own.
     """
     formats: tuple[str, ...] = ()
+    #: the public methods a script can call (see Scripting); () -> none
+    script_methods: tuple[str, ...] = ()
+    #: opt in to being registered as a user tool when loaded at runtime
+    #: (see Persistence); False -> the plugin lives only in that GUI
+    persistent: bool = False
+
+    @classmethod
+    def get_script_methods(cls) -> dict[str, Callable[..., Any]]:
+        """
+        Gets the methods listed in ``script_methods``
+
+        Returns
+        -------
+        methods : dict[str, Callable]
+            name -> the function (unbound; ``inspect.signature`` gives the
+            arguments, including ``self``)
+
+        Raises
+        ------
+        AttributeError
+            a listed name is private, missing, or not callable
+        """
+        methods = {}
+        for name in cls.script_methods:
+            if name.startswith('_'):
+                raise AttributeError(f'{cls.__name__}.script_methods: {name!r} is private')
+            method = getattr(cls, name, None)
+            if not callable(method):
+                raise AttributeError(f'{cls.__name__}.script_methods: {name!r} is not a method')
+            methods[name] = method
+        return methods
 
     def __init__(self, gui):
         self.gui = gui
@@ -112,6 +164,21 @@ class Module:
         if font_size is not None:
             _set_window_font_size(window, font_size)
         return window
+
+    def on_close(self) -> None:
+        """
+        Called when the GUI's main window closes; closes the ``add_window``
+        windows
+
+        Notes
+        -----
+        Override (and call ``super().on_close()``) to close windows that
+        weren't passed through ``add_window``.  A top-level window (no Qt
+        parent) that's left open outlives the main window, so the
+        application keeps running after the GUI is closed.
+        """
+        for window in self.windows:
+            window.close()
 
     def get_tools_checkables(self):
         """

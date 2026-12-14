@@ -7,7 +7,8 @@ import unittest
 from cpylog import SimpleLogger
 from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.user_tools import (
-    read_user_tools, write_user_tools, load_user_tool_classes)
+    read_user_tools, write_user_tools, load_user_tool_classes, add_user_tool,
+    remove_user_tool)
 
 TOOL_SOURCE = (
     'from pyNastran.gui.plugins.module import Module\n'
@@ -183,6 +184,72 @@ class TestUserTools(unittest.TestCase):
             sys.path[:] = [path for path in sys.path
                            if os.path.normcase(os.path.abspath(path or '.')) !=
                            os.path.normcase(os.path.abspath(tools_dir))]
+
+    def test_script_methods(self) -> None:
+        """
+        Tests Module.get_script_methods (exact):
+         - the base class has none
+         - listed methods are returned in order, unbound, without making the plugin
+         - a private, missing, or non-callable name raises AttributeError
+        """
+        self.assertEqual(Module.get_script_methods(), {})
+
+        class ScriptTool(Module):
+            script_methods = ('load', 'solve')
+            value = 1.0
+
+            def load(self, filename: str = '') -> dict[str, str]:
+                return {'filename': filename}
+
+            def solve(self, nmodes: int = 10) -> int:
+                return nmodes
+
+        methods = ScriptTool.get_script_methods()
+        self.assertEqual(list(methods), ['load', 'solve'])
+        self.assertIs(methods['solve'], ScriptTool.solve)
+
+        for names in [('_load',), ('missing',), ('value',)]:
+            ScriptTool.script_methods = names
+            with self.assertRaises(AttributeError):
+                ScriptTool.get_script_methods()
+
+    def test_add_remove_user_tool(self) -> None:
+        """
+        Tests add_user_tool / remove_user_tool (exact):
+         - Module.persistent defaults to False
+         - add makes the file; the path is stored absolute; re-adding is a no-op (False)
+         - a disabled entry with the same path is enabled (True); other entries are kept
+         - a name taken by another path raises and the file is unchanged
+         - remove with another path keeps the tool (False); with its path removes it
+        """
+        self.assertFalse(Module.persistent)
+        self.assertTrue(add_user_tool('mine', self.tool_filename, 'MyTool',
+                                      filename=self.json_filename))
+        self.assertEqual(read_user_tools(self.json_filename),
+                         {'mine': {'path': os.path.abspath(self.tool_filename),
+                                   'class': 'MyTool', 'enabled': True}})
+        self.assertFalse(add_user_tool('mine', self.tool_filename, 'MyTool',
+                                       filename=self.json_filename))
+
+        user_tools = read_user_tools(self.json_filename)
+        user_tools['mine']['enabled'] = False
+        user_tools['other'] = {'path': 'my_package.other', 'class': 'Other'}
+        write_user_tools(user_tools, self.json_filename)
+        self.assertTrue(add_user_tool('mine', self.tool_filename, 'MyTool',
+                                      filename=self.json_filename))
+        user_tools = read_user_tools(self.json_filename)
+        self.assertTrue(user_tools['mine']['enabled'])
+        self.assertEqual(user_tools['other']['path'], 'my_package.other')
+
+        with self.assertRaises(ValueError):
+            add_user_tool('other', self.tool_filename, 'MyTool', filename=self.json_filename)
+        self.assertEqual(read_user_tools(self.json_filename), user_tools)
+
+        self.assertFalse(remove_user_tool('other', self.tool_filename,
+                                          filename=self.json_filename))
+        self.assertTrue(remove_user_tool('mine', self.tool_filename,
+                                         filename=self.json_filename))
+        self.assertEqual(list(read_user_tools(self.json_filename)), ['other'])
 
 
 if __name__ == '__main__':  # pragma: no cover

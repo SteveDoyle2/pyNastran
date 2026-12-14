@@ -767,11 +767,28 @@ class MainWindow(GuiCommon, NastranIO):
         if hasattr(qsettings, 'save_json'):
             qsettings.save_json()
 
+    def _close_plugins(self) -> None:
+        """
+        Calls every plugin's ``on_close``, so plugin windows close with the
+        main window (a parentless plugin window otherwise keeps the
+        application running)
+        """
+        for name, module in self.modules.items():
+            on_close = getattr(module, 'on_close', None)  # not every plugin is a Module
+            if on_close is None:
+                continue
+            try:
+                on_close()
+            except Exception as error:
+                # a broken plugin must not stop the GUI from closing
+                self.log_error(f'plugin {name!r} failed to close: {error}')
+
     def closeEvent(self, *args):
         """
         Handling saving state before application when application is
         being closed.
         """
+        self._close_plugins()
         self._save_settings()
         if not self.quit_on_close:
             # embedded in another tool's QApplication; just close this window

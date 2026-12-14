@@ -67,6 +67,8 @@ defines:
  - USER_TOOLS_FILENAME
  - read_user_tools(filename=None, log=None)
  - write_user_tools(user_tools, filename=None)
+ - add_user_tool(name, path, class_name, filename=None, log=None)
+ - remove_user_tool(name, path, filename=None, log=None)
  - load_user_tool_classes(user_tools, log)
  - load_directory_tool_classes(name, dirname, class_name, log)
 
@@ -203,6 +205,96 @@ def write_user_tools(user_tools: UserTools,
         json_file.write(header)
         json.dump(data, json_file, indent=4)
         json_file.write('\n')
+
+
+def _same_path(path1: str, path2: str) -> bool:
+    """file paths compare normalized; dotted module names exactly"""
+    if is_file_path(path1) and is_file_path(path2):
+        return (os.path.normcase(os.path.abspath(path1)) ==
+                os.path.normcase(os.path.abspath(path2)))
+    return path1 == path2
+
+
+def add_user_tool(name: str, path: str, class_name: str,
+                  filename: Optional[str]=None,
+                  log: Optional[SimpleLogger]=None) -> bool:
+    """
+    Adds (or enables/updates) one tool in the user-defined tools file
+
+    Parameters
+    ----------
+    name : str
+        the tool name
+    path : str
+        a *.py file or directory (stored as an absolute path), or a dotted
+        module name
+    class_name : str
+        the :class:`pyNastran.gui.plugins.module.Module` subclass
+    filename : str; default=None -> USER_TOOLS_FILENAME
+        the json file (made if it doesn't exist)
+    log : SimpleLogger; default=None
+        logs invalid entries of the existing file
+
+    Returns
+    -------
+    is_written : bool
+        False if the same enabled entry is already there
+
+    Raises
+    ------
+    ValueError
+        ``name`` is already a tool with a different path (it's not
+        overwritten)
+
+    Notes
+    -----
+    The file is rewritten, so its comments are lost (see
+    ``write_user_tools``).
+    """
+    if is_file_path(path):
+        path = os.path.abspath(path)
+    user_tools = read_user_tools(filename, log=log)
+    old = user_tools.get(name)
+    if old is not None:
+        if not _same_path(old['path'], path):
+            raise ValueError(f'user tool {name!r} is already {old["path"]!r}; '
+                             f'not replacing it with {path!r}')
+        if old['class'] == class_name and old.get('enabled', True):
+            return False
+    user_tools[name] = {'path': path, 'class': class_name, 'enabled': True}
+    write_user_tools(user_tools, filename)
+    return True
+
+
+def remove_user_tool(name: str, path: str,
+                     filename: Optional[str]=None,
+                     log: Optional[SimpleLogger]=None) -> bool:
+    """
+    Removes one tool from the user-defined tools file if it points at ``path``
+
+    Parameters
+    ----------
+    name : str
+        the tool name
+    path : str
+        the tool's *.py file/directory/module; a tool with the same name
+        and another path is kept
+    filename : str; default=None -> USER_TOOLS_FILENAME
+        the json file
+    log : SimpleLogger; default=None
+        logs invalid entries of the existing file
+
+    Returns
+    -------
+    is_removed : bool
+    """
+    user_tools = read_user_tools(filename, log=log)
+    old = user_tools.get(name)
+    if old is None or not _same_path(old['path'], path):
+        return False
+    del user_tools[name]
+    write_user_tools(user_tools, filename)
+    return True
 
 
 def load_user_tool_classes(user_tools: UserTools,

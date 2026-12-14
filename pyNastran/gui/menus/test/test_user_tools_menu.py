@@ -315,7 +315,8 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(_menu_texts(gui),
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
                                   '', 'Run Nastran...', '', 'Load Case Combination...',
-                                  '', 'Modal Tables...', '', 'Dynamic Results...',
+                                  '', 'Modal Tables...', '', 'V-g / V-f Flutter...',
+                                  '', 'Dynamic Results...',
                                   '', 'Bar/Beam Force Diagrams...',
                                   '', 'Contact / Glue...',
                                   '', 'Any Tool', '', 'User Tools...', 'Reload Tools'])

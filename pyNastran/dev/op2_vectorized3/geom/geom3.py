@@ -1096,7 +1096,8 @@ class GEOM3:
         node_id = ints[:, 1]
         temperature = floats[:, 2]
         load = op2.temp
-        nnode = np.arange(nloads, dtype='int32')
+        # each OP2 TEMP record is a single (sid, nid, T), so 1 node per load
+        nnode = np.ones(nloads, dtype='int32')
         load._save(load_id, node_id, temperature, nnode)
         load.write()
 

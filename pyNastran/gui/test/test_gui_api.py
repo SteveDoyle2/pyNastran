@@ -15,6 +15,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+from qtpy.QtWidgets import QWidget
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.arg_handling import get_inputs
@@ -365,6 +366,8 @@ class TestGuiInputs(unittest.TestCase):
          - entry-point plugins: the good plugin loads and its tool is in the
            Tools menu; broken / missing plugins are logged and skipped; a
            second load skips the already loaded plugin
+         - closing the window closes a parentless add_window plugin window
+           (Module.on_close), so it can't outlive the GUI
         """
         gui0 = create_headless_gui(200, 200, default_settings=True)  # makes the QApplication
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -396,7 +399,11 @@ class TestGuiInputs(unittest.TestCase):
                 self.assertTrue(gui.modules['good'].ran)
 
                 gui.settings.set_nan_color((0.1, 0.2, 0.3), 0.75, render=False, quiet=True)
+                plugin_window = gui.modules['good'].add_window(QWidget())  # no parent
+                plugin_window.show()
+                self.assertTrue(plugin_window.isVisible())
                 gui.close()
+                self.assertFalse(plugin_window.isVisible())
                 with open(settings_filename, 'r') as file_obj:
                     saved = json.load(file_obj)
                 self.assertEqual(saved['nan_color'], [0.1, 0.2, 0.3])
