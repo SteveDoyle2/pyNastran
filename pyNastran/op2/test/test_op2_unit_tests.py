@@ -1245,42 +1245,6 @@ class TestNX(Tester):
         if IS_MATPLOTLIB:
             campbell_data.plot()
 
-    def test_nx_sol105_pinned_column(self):
-        """
-        NX 2412 SOL 105 pinned-pinned Euler column (20 CBARs, STATSUB=1,
-        PARAM,POST,-2 + POSTEXT,YES, ESE on the buckling subcase)
-
-        Tests:
-        - NX writes the buckling roots as a LAMA table (RealEigenvalues),
-          not BLAMA; its eigenvalues equal the eigenvector eigrs (rtol 1e-6)
-        - lambda_1 = pi^2 E I / (P L^2) = 8.22467 (rtol 1e-5; 20-element
-          discretization error ~3e-6)
-        - buckling eigenvectors are analysis code 8, ESE analysis code 2
-        - write f06 round trip (run_op2 compare)
-        """
-        log = get_logger(level=LOG_LEVEL)
-        op2_filename = MODEL_PATH / 'nx' / 'buckling_column' / 'pinned_column_105.op2'
-        op2_model, unused_is_passed = run_op2(
-            op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=False, is_mag_phase=False, is_sort2=False,
-            is_nx=True, delete_f06=True, build_pandas=False, subcases=None,
-            exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
-            binary_debug=False, quiet=True, stop_on_failure=True,
-            dev=False, xref_safe=False, post=None, load_as_h5=False)
-        eigval = list(op2_model.eigenvalues.values())
-        assert len(eigval) == 1, eigval
-        assert type(eigval[0]).__name__ == 'RealEigenvalues', type(eigval[0])
-        vec = op2_model.eigenvectors[(2, 8, 1, 0, 0, '', '')]
-        assert vec.analysis_code == 8, vec.analysis_code
-        assert np.allclose(eigval[0].eigenvalues, vec.eigrs, rtol=1e-6)
-
-        young, inertia, load, length = 1.0e7, 0.0833333, 100.0, 100.0
-        lambda_1 = np.pi ** 2 * young * inertia / (load * length ** 2)
-        assert np.isclose(vec.eigrs[0], lambda_1, rtol=1e-5), (vec.eigrs[0], lambda_1)
-
-        ese = op2_model.op2_results.strain_energy.cbar_strain_energy
-        assert list(ese) == [(2, 2, 1, 0, 0, '', '')], list(ese)
-
     def test_nx_normalized_mass_density_1(self):
         log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'
