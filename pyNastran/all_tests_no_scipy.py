@@ -18,6 +18,7 @@ from pyNastran.bdf.test.all_tests import *
 
 #op2
 from pyNastran.op2.test.test_op2_no_scipy import *
+from pyNastran.op2.test.test_fast_op2 import *
 
 #f06
 #from pyNastran.f06.test.all_tests import *
