@@ -1362,7 +1362,7 @@ class TestNastranGUI(unittest.TestCase):
     def test_bwb_gui(self):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
-        if op2_filename.exists():
+        if os.path.exists(op2_filename):
             return
         test = NastranGUI()
 
