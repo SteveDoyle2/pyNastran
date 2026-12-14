@@ -1440,6 +1440,19 @@ class RFORCE(Load):
     def Nid(self) -> int:
         return self.node_id
 
+    @property
+    def node_ids(self) -> list[int]:
+        """
+        Gets the center node; NID=0 is the basic origin, so it returns []
+
+        Notes
+        -----
+        Overrides Load.node_ids, which reads a nonexistent ``nodes``
+        attribute and raises.
+        """
+        nid = self.node_id
+        return [nid] if nid > 0 else []
+
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)
 
@@ -1620,6 +1633,19 @@ class RFORCE1(Load):
 
     def Nid(self) -> int:
         return self.node_id
+
+    @property
+    def node_ids(self) -> list[int]:
+        """
+        Gets the center node; NID=0 is the basic origin, so it returns []
+
+        Notes
+        -----
+        Overrides Load.node_ids, which reads a nonexistent ``nodes``
+        attribute and raises.
+        """
+        nid = self.node_id
+        return [nid] if nid > 0 else []
 
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)

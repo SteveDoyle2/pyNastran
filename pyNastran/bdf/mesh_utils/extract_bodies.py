@@ -1,10 +1,13 @@
 """
 defines:
-  - extract_bodies(bdf_filename, mpc_id=0)
+  - extract_bodies(bdf_filename, mpc_id=0, element_ids=None)
+  - extract_bodies_from_connectivity(element_node_ids, rigid_element_node_ids=None,
+                                     mpc_node_ids=None)
   - get_free_node_ids(bdf_filename, mpc_id=0)
 
 """
 from __future__ import annotations
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -15,7 +18,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 def extract_bodies(bdf_filename: str | BDF,
-                   mpc_id: int | None=0) -> dict[int, list[np.ndarray]]:
+                   mpc_id: int | None=0,
+                   element_ids: np.ndarray | list[int] | None=None,
+                   ) -> dict[int, list[np.ndarray]]:
     """
     Finds the isolated bodies (connected components) of a model.
 
@@ -32,6 +37,11 @@ def extract_bodies(bdf_filename: str | BDF,
         None : ignore MPCs
         0 : consider all MPC sets
         >0 : use this MPC/MPCADD set
+    element_ids : (n, ) int ndarray | list[int] | None; default=None
+        None : every element and rigid element
+        else : only these element/rigid element ids connect nodes
+        (e.g., the elements shown in a GUI view); MPCs are still
+        considered per ``mpc_id``
 
     Returns
     -------
@@ -75,10 +85,70 @@ def extract_bodies(bdf_filename: str | BDF,
     """
     model = _get_model(bdf_filename)
     unused_nid_to_inode, labels, elem_inodes, rigid_inodes, unused_mpc_inodes = (
-        _get_components(model, mpc_id))
+        _get_components(model, mpc_id, element_ids))
     if labels is None:
         return {}
 
+    body_eids = _bodies_from_labels(labels, elem_inodes, rigid_inodes)
+    nbodies = len(body_eids)
+    if nbodies > 1:
+        model.log.warning(f'nbodies = {nbodies}')
+    return body_eids
+
+
+def extract_bodies_from_connectivity(
+        element_node_ids: dict[int, Sequence[int]],
+        rigid_element_node_ids: dict[int, Sequence[int]] | None=None,
+        mpc_node_ids: Sequence[Sequence[int]] | None=None,
+        ) -> dict[int, list[np.ndarray]]:
+    """
+    Finds the isolated bodies from element connectivity alone (no BDF),
+    e.g., connectivity read from a pre-processor.
+
+    Parameters
+    ----------
+    element_node_ids : dict[int, Sequence[int]]
+        element id -> node ids (None/0 are skipped)
+    rigid_element_node_ids : dict[int, Sequence[int]] | None
+        rigid element id -> all of its node ids (independent + dependent)
+    mpc_node_ids : Sequence[Sequence[int]] | None
+        node ids of each MPC equation (they connect, but aren't returned)
+
+    Returns
+    -------
+    body_eids : dict[int, list[np.ndarray, np.ndarray]]
+        same as ``extract_bodies``: ibody -> [element_ids,
+        rigid_element_ids], largest body (most nodes) first
+
+    """
+    nid_to_inode: dict[int, int] = {}
+    unused_missing: set[int] = set()  # every node id is "missing" here
+    elem_inodes = {}
+    for eid, node_ids in element_node_ids.items():
+        inodes = _nids_to_inodes(node_ids, nid_to_inode, unused_missing)
+        if len(inodes):
+            elem_inodes[eid] = inodes
+    rigid_inodes = {}
+    for eid, node_ids in (rigid_element_node_ids or {}).items():
+        inodes = _nids_to_inodes(node_ids, nid_to_inode, unused_missing)
+        if len(inodes):
+            rigid_inodes[eid] = inodes
+    mpc_inodes = []
+    for node_ids in mpc_node_ids or []:
+        inodes = _nids_to_inodes(node_ids, nid_to_inode, unused_missing)
+        if len(inodes):
+            mpc_inodes.append(inodes)
+    if not nid_to_inode:
+        return {}
+    labels = _label_nodes(len(nid_to_inode), elem_inodes, rigid_inodes, mpc_inodes)
+    return _bodies_from_labels(labels, elem_inodes, rigid_inodes)
+
+
+def _bodies_from_labels(labels: np.ndarray,
+                        elem_inodes: dict[int, np.ndarray],
+                        rigid_inodes: dict[int, np.ndarray],
+                        ) -> dict[int, list[np.ndarray]]:
+    """groups the element ids by component label, largest body first"""
     # MPCs merge bodies, but nodes only connected by MPCs (no elements)
     # aren't a body
     body_elems: dict[int, list[int]] = {}
@@ -100,10 +170,6 @@ def extract_bodies(bdf_filename: str | BDF,
             np.array(sorted(body_elems.get(label, [])), dtype='int64'),
             np.array(sorted(body_rigids.get(label, [])), dtype='int64'),
         ]
-
-    nbodies = len(body_eids)
-    if nbodies > 1:
-        model.log.warning(f'nbodies = {nbodies}')
     return body_eids
 
 
@@ -160,11 +226,17 @@ def _get_model(bdf_filename: str | BDF) -> BDF:
 
 def _get_components(model: BDF,
                     mpc_id: int | None,
+                    element_ids: np.ndarray | list[int] | None=None,
                     ) -> tuple[dict[int, int], np.ndarray | None,
                                dict[int, np.ndarray], dict[int, np.ndarray],
                                list[np.ndarray]]:
     """
     Builds the node graph and finds the connected components
+
+    Parameters
+    ----------
+    element_ids : (n, ) int ndarray | list[int] | None
+        only these element/rigid element ids are edges (None: all)
 
     Returns
     -------
@@ -188,8 +260,17 @@ def _get_components(model: BDF,
     nid_to_inode = {nid: inode for inode, nid in enumerate(nids)}
 
     missing_nids: set[int] = set()
+    if element_ids is None:
+        elements = model.elements
+        rigid_elements = model.rigid_elements
+    else:
+        eids = {int(eid) for eid in element_ids}
+        elements = {eid: elem for eid, elem in model.elements.items() if eid in eids}
+        rigid_elements = {eid: elem for eid, elem in model.rigid_elements.items()
+                          if eid in eids}
+
     elem_inodes = {}
-    for eid, elem in model.elements.items():
+    for eid, elem in elements.items():
         try:
             node_ids = elem.node_ids
         except (RuntimeError, AttributeError, NotImplementedError) as error:
@@ -203,7 +284,7 @@ def _get_components(model: BDF,
             elem_inodes[eid] = inodes
 
     rigid_inodes = {}
-    for eid, elem in model.rigid_elements.items():
+    for eid, elem in rigid_elements.items():
         if elem.type == 'RSSCON':
             node_ids = _rsscon_node_ids(model, elem)
         else:
@@ -223,6 +304,15 @@ def _get_components(model: BDF,
     if nnodes == 0:
         return nid_to_inode, None, elem_inodes, rigid_inodes, mpc_inodes
 
+    labels = _label_nodes(nnodes, elem_inodes, rigid_inodes, mpc_inodes)
+    return nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes
+
+
+def _label_nodes(nnodes: int,
+                 elem_inodes: dict[int, np.ndarray],
+                 rigid_inodes: dict[int, np.ndarray],
+                 mpc_inodes: list[np.ndarray]) -> np.ndarray:
+    """connected-component label of each graph node"""
     # star graph: connect every node of an element to its first node
     rows = []
     cols = []
@@ -237,8 +327,7 @@ def _get_components(model: BDF,
         icol = np.hstack(cols)
     else:
         irow = icol = np.zeros(0, dtype='int64')
-    labels = _connected_components(nnodes, irow, icol)
-    return nid_to_inode, labels, elem_inodes, rigid_inodes, mpc_inodes
+    return _connected_components(nnodes, irow, icol)
 
 
 def _connected_components(nnodes: int, irow: np.ndarray,

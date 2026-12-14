@@ -7,7 +7,8 @@ import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 import pyNastran
-from pyNastran.gui.headless import create_headless_gui, load_model, find_case
+from pyNastran.gui.headless import create_headless_gui, load_model
+from pyNastran.gui.headless_cases import find_case
 
 PKG_PATH = pyNastran.__path__[0]
 BWB_PATH = os.path.join(PKG_PATH, '..', 'models', 'bwb')
@@ -106,7 +107,7 @@ class TestGroupArrows(unittest.TestCase):
          - 'main' bypasses the extraction (the mapper reads self.grid)
         """
         op2_filename = os.path.join(BWB_PATH, 'bwb_saero.op2')
-        if op2_filename.exists():
+        if not os.path.exists(op2_filename):  # the op2 isn't checked in
             return
         gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),

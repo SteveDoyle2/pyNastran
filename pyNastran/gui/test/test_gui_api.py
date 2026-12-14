@@ -19,8 +19,8 @@ from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.arg_handling import get_inputs
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.gui.headless import (
-    create_headless_gui, save_views, get_current_fringe_case, CURRENT_CASE)
+from pyNastran.gui.headless import create_headless_gui, save_views, CURRENT_CASE
+from pyNastran.gui.headless_cases import get_current_fringe_case
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, color_function_to_lookup_table)
 from pyNastran.gui.utils.vtk.vtk_utils import (
@@ -191,7 +191,7 @@ class TestGuiApi(unittest.TestCase):
            match at the start ('sea*' -> 'sea', 'sea_walls'; not 'probe')
            and returns the cleared names; no match clears nothing
         """
-        from pyNastran.gui.headless import highlight_ids
+        from pyNastran.gui.headless_draw import highlight_ids
         gui = self.gui
         marks = gui.mark_actions
         actors = gui.rend.GetActors()

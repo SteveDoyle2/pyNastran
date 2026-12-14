@@ -48,7 +48,7 @@ else:  # pragma: no cover
 from qtpy import QtCore
 from qtpy.QtWidgets import QDockWidget, QAction
 
-from pyNastran.gui.vtk_common_core import vtkPoints, vtkFloatArray
+from pyNastran.gui.vtk_common_core import vtkPoints, vtkFloatArray, vtkIdTypeArray
 from pyNastran.gui.vtk_interface import (
     vtkVertex, vtkLine, vtkQuad,
     vtkUnstructuredGrid,
@@ -99,7 +99,7 @@ from pyNastran.op2.tools.result_transforms import (
 
 
 from pyNastran.gui.utils.vtk.point_scaling import (
-    SCALES, VALUE_ARRAY, is_point_scaled, set_point_scaling)
+    ID_ARRAY, SCALE_NAMES, VALUE_ARRAY, is_point_scaled, set_point_scaling, validate_scale)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     numpy_to_vtk_points,
     create_vtk_cells_of_constant_element_type,
@@ -437,14 +437,20 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
     def toggle_mass_scaling(self) -> None:
         """
         Toggles the masses (the 'conm2' actor) between fixed-size points and
-        spheres with a radius proportional to the mass (``set_point_scaling``,
-        scale='linear')
+        spheres sized by the mass (``set_point_scaling``; the saved
+        ``nastran_settings.mass_scale``, else 'linear')
         """
         name = 'conm2'
         gui: MainWindow = self.gui
         if name not in gui.alt_grids:
             return
-        scale = None if is_point_scaled(gui, name) else 'linear'
+        # the saved scale (e.g. 'cbrt', 'power:0.5') if there is one
+        saved = gui.settings.nastran_settings.mass_scale or 'linear'
+        try:
+            validate_scale(saved)
+        except ValueError:
+            saved = 'linear'
+        scale = None if is_point_scaled(gui, name) else saved
         set_point_scaling(gui, name, scale=scale)
         # saved, so the next model (and session) opens the same way
         gui.settings.nastran_settings.mass_scale = scale or ''
@@ -455,8 +461,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         scale = gui.settings.nastran_settings.mass_scale
         if not scale or 'conm2' not in gui.geometry_actors:
             return
-        if scale not in SCALES:
-            gui.log_warning(f'mass_scale={scale!r} not in {list(SCALES)}; drawing points')
+        try:
+            validate_scale(scale)
+        except ValueError:
+            gui.log_warning(f'mass_scale={scale!r} not in {SCALE_NAMES}; drawing points')
             gui.settings.nastran_settings.mass_scale = ''
             return
         set_point_scaling(gui, 'conm2', scale=scale, render=False)
@@ -4081,6 +4089,7 @@ def _set_conm_grid(gui: MainWindow,
     j = 0
     xyzs = []
     masses = []
+    mass_ids = []
 
     #sphere_size = self._get_sphere_size(dim_max)
     alt_grid = gui.alt_grids['conm2']
@@ -4089,6 +4098,7 @@ def _set_conm_grid(gui: MainWindow,
             xyz_nid = element.nid_ref.get_position()
             centroid = element.offset(xyz_nid)
             masses.append(element.Mass())
+            mass_ids.append(element.eid)
             #centroid_old = element.Centroid()
             #assert np.all(np.allclose(centroid_old, centroid)), 'centroid_old=%s new=%s' % (centroid_old, centroid)
             #d = norm(xyz - c)
@@ -4108,6 +4118,7 @@ def _set_conm_grid(gui: MainWindow,
         elif element.type in ('CMASS1', 'CMASS2'):
             centroid = element.Centroid()
             masses.append(element.Mass())
+            mass_ids.append(element.eid)
             #n1 = element.G1()
             #n2 = element.G2()
             #print('n1=%s n2=%s centroid=%s' % (n1, n2, centroid))
@@ -4134,6 +4145,14 @@ def _set_conm_grid(gui: MainWindow,
     for imass, mass in enumerate(masses):
         value_array.SetValue(imass, mass)
     alt_grid.GetPointData().AddArray(value_array)
+
+    # the element ids, so values can be given per mass id ({eid: value})
+    id_array = vtkIdTypeArray()
+    id_array.SetName(ID_ARRAY)
+    id_array.SetNumberOfValues(len(mass_ids))
+    for imass, mass_id in enumerate(mass_ids):
+        id_array.SetValue(imass, mass_id)
+    alt_grid.GetPointData().AddArray(id_array)
 
 
 def _create_caero_actors(gui: MainWindow, ncaeros: int,

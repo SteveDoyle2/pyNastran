@@ -1,7 +1,9 @@
 """tests pyNastran.gui.headless (offscreen screenshots)"""
 from __future__ import annotations
+import io
 import os
-import getpass
+import json
+import contextlib
 import tempfile
 import unittest
 from typing import TYPE_CHECKING
@@ -14,17 +16,29 @@ from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
-from pyNastran.bdf.bdf import BDF
+from pyNastran.bdf.bdf import BDF, CaseControlDeck
 from pyNastran.gui.headless import (
-    create_headless_gui, take_screenshots, load_model, save_views, get_case_titles,
-    get_case_info, find_case, highlight_ids, mark_min_max, cmd_line, draw_load_arrows,
-    save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS,
-    RENDER_QUALITIES, set_render_quality, probe_case, case_stats, draw_patches,
-    get_element_centroids, draw_spheres, add_fringe_case, get_neighbor_cells,
-    get_point_cells)
+    create_headless_gui, take_screenshots, load_model, load_results, save_views, cmd_line,
+    save_tiles)
+from pyNastran.gui.headless_cases import (
+    get_case_titles, get_case_info, find_case, probe_case, case_stats,
+    get_element_centroids, add_fringe_case, get_neighbor_cells, get_point_cells,
+    envelope_values, envelope_case, get_id_groups, match_case, difference_case,
+    calculator_case, get_group_cells, shell_normal_check)
+from pyNastran.gui.headless_view import (
+    load_camera, get_camera, read_camera, parse_view, VIEWS,
+    RENDER_QUALITIES, set_render_quality, set_view)
+from pyNastran.gui.headless_draw import (
+    highlight_ids, mark_min_max, draw_load_arrows, draw_patches, draw_spheres,
+    draw_free_edges, show_coords, draw_exploded, draw_boundary_conditions, label_region)
+from pyNastran.gui import headless as headless_module
+from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO
+if IS_IMAGEIO:
+    import imageio.v3 as imageio3
 from pyNastran.gui.menus.clipping.clip_utils import parse_clip
 from pyNastran.gui.utils.vtk.point_scaling import (
-    set_point_scaling, is_point_scaled, sphere_diameters, VALUE_ARRAY)
+    set_point_scaling, is_point_scaled, point_scaling_options, sphere_diameters,
+    validate_scale, ID_ARRAY, VALUE_ARRAY)
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS)
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
@@ -84,6 +98,31 @@ def _lit_halves(png_filename: str) -> tuple[int, int]:
     return int(lit[:, :width // 2].sum()), int(lit[:, width // 2:].sum())
 
 
+def _shell_bar_aero(dirname: str) -> tuple[str, str]:
+    """
+    Writes the small static_solid_shell_bar model (25 nodes; solids,
+    shells, composites, bars, rods) with a CAERO1 panel added, so the
+    tests get a 'caero' actor and every static result type (displacement,
+    stress/strain incl. composites, forces, SPC forces, grid point forces).
+
+    The element/node ids are unchanged, so the original op2 still matches.
+
+    Returns
+    -------
+    bdf_filename, op2_filename : str
+    """
+    bdf_filename0 = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+    op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+    model = read_bdf(bdf_filename0, debug=None)
+    model.add_aero(velocity=1.0, cref=1.0, rho_ref=1.0)
+    model.add_paero1(10000)
+    model.add_caero1(10000, 10000, 1, p1=[0., -1., 3.5], x12=1.0,
+                     p4=[0., 2., 3.5], x43=1.0, nspan=2, nchord=2)
+    bdf_filename = os.path.join(dirname, 'shell_bar_aero.bdf')
+    model.write_bdf(bdf_filename)
+    return bdf_filename, op2_filename
+
+
 def _create_gui(width: int, height: int) -> MainWindow:
     """
     Creates a headless GUI in a consistent state: the default settings
@@ -101,10 +140,9 @@ def _create_gui(width: int, height: int) -> MainWindow:
 
 
 class TestHeadless(unittest.TestCase):
-    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
-    def test_headless_bwb(self):
+    def test_headless_geometry_results(self):
         """
-        Loads the BWB geometry/results into one offscreen GUI and checks:
+        Loads the shell/bar + CAERO1 geometry/results into one offscreen GUI and checks:
          - geometry-only images are written for multiple views
          - the image size is width*magnify x height*magnify (exact)
          - the op2 adds result cases, and a displacement case can be plotted
@@ -115,21 +153,20 @@ class TestHeadless(unittest.TestCase):
          - the command line writes the -o image at --size
         Tolerances: none (file existence and exact pixel sizes).
         """
-        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
-        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename, op2_filename = _shell_bar_aero(dirname)
             gui = create_headless_gui(default_settings=True)
-            png_filename = os.path.join(dirname, 'bwb.png')
+            png_filename = os.path.join(dirname, 'model.png')
             png_filenames = take_screenshots(
                 bdf_filename, png_filename, views=['iso', '+z', '-y'],
                 width=400, height=300, magnify=2, gui=gui)
             assert len(png_filenames) == 3, png_filenames
-            assert png_filenames[0].endswith('bwb_iso.png'), png_filenames
+            assert png_filenames[0].endswith('model_iso.png'), png_filenames
             for fname in png_filenames:
                 assert os.path.exists(fname), fname
                 assert _png_size(fname) == (800, 600), (fname, _png_size(fname))
 
-            png_filename = os.path.join(dirname, 'bwb_disp.png')
+            png_filename = os.path.join(dirname, 'model_disp.png')
             take_screenshots(bdf_filename, png_filename, output_filename=op2_filename,
                              width=400, height=300, gui=gui, icase=0)
             titles = get_case_titles(gui)
@@ -155,7 +192,7 @@ class TestHeadless(unittest.TestCase):
             # transparency, hidden actors, property groups, min/max in a group
             pids = gui.find_result_by_name('PropertyID', restype='fringe')
             upids = np.unique(pids)
-            png_filename = os.path.join(dirname, 'bwb_grp.png')
+            png_filename = os.path.join(dirname, 'model_grp.png')
             n_annotations0 = _count_billboards(gui)
             png_filenames = take_screenshots(
                 bdf_filename, png_filename, output_filename=op2_filename,
@@ -165,16 +202,16 @@ class TestHeadless(unittest.TestCase):
                 group_property_ids={'two_pids': upids[:2]},
                 width=400, height=300, gui=gui)
             assert [os.path.basename(fname) for fname in png_filenames] == [
-                'bwb_grp_eids.png', 'bwb_grp_two_pids.png'], png_filenames
+                'model_grp_eids.png', 'model_grp_two_pids.png'], png_filenames
             # the opacity/visibility are restored, so the GUI is reusable
             assert gui.geometry_actors['main'].GetProperty().GetOpacity() == 1.0
             assert gui.geometry_actors['caero'].GetVisibility()
             # the group markers are cleaned up
-            # (the GUI has its own labels, e.g., TFLAP)
+            # (the GUI may have its own labels)
             n_annotations = _count_billboards(gui)
             assert n_annotations == n_annotations0, (n_annotations, n_annotations0)
 
-            png_filename = os.path.join(dirname, 'bwb_pid.png')
+            png_filename = os.path.join(dirname, 'model_pid.png')
             png_filenames = take_screenshots(
                 bdf_filename, png_filename, groups_by_property=True,
                 width=200, height=100, gui=gui)
@@ -188,8 +225,8 @@ class TestHeadless(unittest.TestCase):
                 take_screenshots(bdf_filename, png_filename, show_min_max=True, gui=gui)
 
             # command line; a leading '-' view needs '--view=-x'
-            png_filename = os.path.join(dirname, 'bwb_cmd.png')
-            png_filename_g1 = os.path.join(dirname, 'bwb_cmd_g1.png')
+            png_filename = os.path.join(dirname, 'model_cmd.png')
+            png_filename_g1 = os.path.join(dirname, 'model_cmd_g1.png')
             png_filenames = cmd_line(
                 ['pyNastranGUI_headless', bdf_filename, '-o', png_filename,
                  '--view=-x', '--size', '200', '100', '--opacity', '0.5',
@@ -198,10 +235,9 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames == [png_filename_g1], png_filenames
             assert _png_size(png_filenames[0]) == (200, 100)
 
-    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_headless_reuse(self):
         """
-        Loads the BWB once and makes many pictures with save_views
+        Loads the shell/bar model once and makes many pictures with save_views
         (no reload, no new GUI):
          - geometry -> fringe -> geometry toggles the legend (exact)
          - width/height change the image size per call (exact)
@@ -210,9 +246,8 @@ class TestHeadless(unittest.TestCase):
          - errors (bad view/case, min/max without a case) leave the GUI usable
         Tolerances: none (exact sizes, opacity, and counts).
         """
-        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
-        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename, op2_filename = _shell_bar_aero(dirname)
             gui = _create_gui(300, 200)
             assert load_model(gui, bdf_filename, op2_filename) == 'nastran'
             titles = get_case_titles(gui)
@@ -254,10 +289,9 @@ class TestHeadless(unittest.TestCase):
             assert not gui.scalar_bar_actor.GetVisibility()
             assert _png_size(fname) == (200, 100)
 
-    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_headless_result_settings(self):
         """
-        Loads the BWB once and checks the result controls of save_views:
+        Loads the shell/bar model once and checks the result controls of save_views:
          - find_case: int, exact title, ';' pieces + 'Subcase N' (exact
            subcase), and ValueError for ambiguous/missing text
          - get_case_info flags the displacement case (is_displacement)
@@ -280,9 +314,8 @@ class TestHeadless(unittest.TestCase):
            --colormap, --above_color, and --highlight_*
         Tolerances: rtol=1e-5 on the deflection; everything else exact.
         """
-        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
-        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
         with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename, op2_filename = _shell_bar_aero(dirname)
             gui = _create_gui(300, 200)
             load_model(gui, bdf_filename, op2_filename)
             info = get_case_info(gui)
@@ -301,11 +334,11 @@ class TestHeadless(unittest.TestCase):
             # stress/strain/force) and the composite results are loaded once
             # (the SOL 144 TFLAP hinge moment key used to add them again)
             paths = [infoi['path'] for infoi in info.values()]
-            for path in ('Subcase 1 / Static / Stress / Composite Plate Stress / Max Principal',
-                         'Subcase 1 / Static / Strain / Composite Plate Strain / Max Principal',
-                         'Subcase 1 / Static / Force / Plate Force / Fx',
-                         'Subcase 1 / Static / SPC Forces T_XYZ',
-                         'Subcase 1 / Static / Grid Point Forces'):
+            for path in ('Subcase 1; DEFAULT / Static / Stress / Composite Plate Stress / Max Principal',
+                         'Subcase 1; DEFAULT / Static / Strain / Composite Plate Strain / Max Principal',
+                         'Subcase 1; DEFAULT / Static / Force / Plate Force / Fx',
+                         'Subcase 1; DEFAULT / Static / SPC Forces T_XYZ',
+                         'Subcase 1; DEFAULT / Static / Grid Point Forces'):
                 assert paths.count(path) == 1, (path, paths.count(path))
             # the path tells stress from strain (the titles are the same)
             icase_stress = find_case(gui, 'Stress / Composite Plate Stress / Max Principal')
@@ -405,7 +438,7 @@ class TestHeadless(unittest.TestCase):
                     save_views(gui, fname, **kwargs)
             assert save_views(gui, fname, icase=icase_disp) == [fname]
 
-            png_filename = os.path.join(dirname, 'bwb_cmd.png')
+            png_filename = os.path.join(dirname, 'model_cmd.png')
             png_filenames = cmd_line(
                 ['pyNastranGUI_headless', bdf_filename, op2_filename, '-o', png_filename,
                  '--case', 'Displacement T_XYZ; Subcase 1', '--scale', '1.0',
@@ -416,7 +449,6 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames == [png_filename], png_filenames
             assert _png_size(png_filename) == (200, 100)
 
-    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_gui_out_of_range_colors(self):
         """
         The GUI legend's above-max/below-min colors (Settings, shared with
@@ -431,8 +463,8 @@ class TestHeadless(unittest.TestCase):
         """
         from qtpy.QtCore import QSettings
         from pyNastran.gui.menus.legend.qt_legend import LegendPropertiesWindow
-        bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
-        op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        dirname0 = self.enterContext(tempfile.TemporaryDirectory())
+        bdf_filename, op2_filename = _shell_bar_aero(dirname0)
         gui = _create_gui(300, 200)
         load_model(gui, bdf_filename, op2_filename)
         settings = gui.settings
@@ -1228,6 +1260,15 @@ class TestPointScaling(unittest.TestCase):
          - toggle_mass_scaling flips it; save_views(point_scales=) scales
            only for that call
          - a bad scale name / value length raises ValueError
+         - the actor stores the element ids (10, 11, 12)
+         - square, rank, constant, range (min_size 0.1), power:0.5 = sqrt,
+           expr:, min_size, value_range (rtol 1e-12)
+         - unsafe/invalid expr: and power: scales raise
+         - value={eid: v}: ids without a value aren't drawn; color='value'
+           puts the values on the spheres (exact) with a point legend that
+           goes away with scale=None; unknown ids raise
+         - point_scaling_options converts JSON (string keys, lists)
+         - CLI: --point_values CSV (id,value,color) + --point_colormap
         """
         model = _two_plates()
         for eid, (nid, mass) in enumerate([(1, 1.), (3, 8.), (6, 64.)], start=10):
@@ -1280,6 +1321,55 @@ class TestPointScaling(unittest.TestCase):
             save_views(gui, fname, icase=None, views=['+z'], point_scales={'conm2': 'cbrt'})
             assert os.path.exists(fname)
         assert not is_point_scaled(gui, 'conm2')
+
+        ids = vtk_to_numpy(grid.GetPointData().GetArray(ID_ARRAY))
+        assert ids.tolist() == [10, 11, 12], ids
+        assert np.allclose(sphere_diameters(values, 1.0, 'square'), 2 * values**2 / 64**2, rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'rank'), [2 / 3, 4 / 3, 2.], rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'constant'), [2., 2., 2.], rtol=1e-12)
+        range_size = 0.1 + 0.9 * (values - 1.) / 63.
+        assert np.allclose(sphere_diameters(values, 1.0, 'range'), 2 * range_size, rtol=1e-12)
+        sqrt_diameters = sphere_diameters(values, 1.0, 'sqrt')
+        assert np.allclose(sphere_diameters(values, 1.0, 'power:0.5'), sqrt_diameters, rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'expr:sqrt(abs(v))'), sqrt_diameters, rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'expr:where(v > vmin, 1, 0)'), [0., 2., 2.], rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'linear', min_size=0.5),
+                           2 * (0.5 + 0.5 * values / 64.), rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'linear', value_range=(0., 8.)),
+                           [0.25, 2., 2.], rtol=1e-12)
+        for bad_scale in ('power:-1', 'power:x', 'expr:__import__("os")', 'expr:v.real',
+                          'expr:open(1)', 'expr:sqrt(v, out=v)', 'expr:(', 'range:1'):
+            with self.assertRaises(ValueError, msg=bad_scale):
+                validate_scale(bad_scale)
+
+        diameters = set_point_scaling(gui, 'conm2', value={12: 0.5, 10: 2.0}, scale='constant',
+                                      color='value', colormap='viridis', render=False)
+        assert diameters[1] == 0. and diameters[0] == diameters[2] > 0., diameters
+        mapper = gui.geometry_actors['conm2'].GetMapper()
+        mapper.Update()
+        sphere_colors = vtk_to_numpy(mapper.GetInput().GetPointData().GetScalars())
+        assert set(sphere_colors[np.isfinite(sphere_colors)].tolist()) == {0.5, 2.0}
+        assert list(gui.point_legends) == ['conm2']
+        set_point_scaling(gui, 'conm2', scale=None, render=False)
+        assert gui.point_legends == {}
+        with self.assertRaises(ValueError):
+            set_point_scaling(gui, 'conm2', value={99: 1.0}, render=False)
+        options = point_scaling_options({'scale': 'cbrt', 'value': {'10': 1}, 'color': [1, 2, 3],
+                                         'color_range': [0, 5]})
+        assert options['value'] == {10: 1.0} and options['color_range'] == (0., 5.), options
+        with self.assertRaises(ValueError):
+            point_scaling_options({'scale': 'cbrt', 'bad': 1})
+
+        csv_filename = os.path.join(dirname0, 'values.csv')
+        with open(csv_filename, 'w') as csv_file:
+            csv_file.write('id,value,color\n10,1.0,5.0\n12,3.0,7.0\n')
+        png_filename = os.path.join(dirname0, 'values.png')
+        out = cmd_line(['headless', bdf_filename, '--point_scale', 'expr:sqrt(v)',
+                        '--point_values', csv_filename, '--point_colormap', 'jet',
+                        '-o', png_filename], quiet=True)
+        assert out == [png_filename], out
+        os.remove(png_filename)
+        os.remove(csv_filename)
         os.remove(bdf_filename)
         os.rmdir(dirname0)
 
@@ -1312,10 +1402,6 @@ class TestPointScaling(unittest.TestCase):
         assert np.allclose(xyz, expected, atol=1e-6), xyz
         os.remove(bdf_filename)
         os.rmdir(dirname0)
-
-
-if __name__ == '__main__':  # pragma: no cover
-    unittest.main()
 
 
 class TestHeadlessLoadArrows(unittest.TestCase):
@@ -1445,3 +1531,610 @@ class TestHeadlessProbe(unittest.TestCase):
             assert red.sum() > 100, red.sum()
             assert blue.sum() > 50, blue.sum()
             assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+
+
+class TestHeadlessTilesDisplay(unittest.TestCase):
+    def test_tiles_display_options(self) -> None:
+        """
+        save_views display options and save_tiles on mode_solid_shell_bar.
+
+        Tests (exact):
+         - undeformed/title/legend_title/legend_horizontal/legend_reverse/
+           edges/line_width/roll/parallel_projection write an image and the
+           GUI is put back (projection, line width, edges, legend orientation
+           and flip, legend title, main_copy hidden, no caption actor)
+         - roll turns the view up by the angle (atol=1e-9)
+         - 3 tiles in 2 columns -> a 2 x 2 grid image of
+           (2*(w+pad)) x (2*(h+pad)) pixels
+         - bad inputs raise
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.op2')
+        gui = _create_gui(200, 150)
+        load_model(gui, bdf_filename, op2_filename)
+        info = get_case_info(gui)
+        idisp = [icase for icase, value in info.items() if value['is_displacement']]
+        obj, (i, resname) = gui.result_cases[idisp[0]]
+        title0 = obj.get_legend_title(i, resname)
+        camera = gui.rend.GetActiveCamera()
+        state0 = (camera.GetParallelProjection(), gui.geom_actor.GetProperty().GetLineWidth(),
+                  gui.settings.is_edges_visible, gui.settings.is_horizontal_scalar_bar,
+                  gui.legend_obj.is_low_to_high)
+
+        set_view(gui, '+z')
+        up0 = np.array(camera.GetViewUp())
+        set_view(gui, '+z', roll=90.)
+        up90 = np.array(camera.GetViewUp())
+        assert np.allclose(np.cross(up0, up90), [0., 0., 1.], atol=1e-9) or \
+            np.allclose(np.cross(up0, up90), [0., 0., -1.], atol=1e-9), (up0, up90)
+
+        with tempfile.TemporaryDirectory() as dirname:
+            png_filename = os.path.join(dirname, 'one.png')
+            save_views(gui, png_filename, icase=idisp[0], undeformed={'color': (0., 0., 1.)},
+                       title='mode 1', legend_title='|u|', legend_horizontal=True,
+                       legend_reverse=True, edges=True, line_width=3., roll=30.,
+                       parallel_projection=True)
+            assert os.path.exists(png_filename)
+            state = (camera.GetParallelProjection(), gui.geom_actor.GetProperty().GetLineWidth(),
+                     gui.settings.is_edges_visible, gui.settings.is_horizontal_scalar_bar,
+                     gui.legend_obj.is_low_to_high)
+            assert state == state0, (state, state0)
+            assert obj.get_legend_title(i, resname) == title0
+            assert not gui.geometry_actors['main_copy'].GetVisibility()
+            assert id(gui) not in headless_module._TITLE_ACTORS
+
+            width, height, padding = 120, 90, 4
+            tiled = save_tiles(gui, os.path.join(dirname, 'tiles.png'),
+                               [{'icase': icase, 'title': f'mode {imode + 1}'}
+                                for imode, icase in enumerate(idisp[:3])],
+                               ncols=2, width=width, height=height, padding=padding,
+                               undeformed=True)
+            reader = vtkPNGReader()
+            reader.SetFileName(tiled)
+            reader.Update()
+            dims = reader.GetOutput().GetDimensions()
+            assert dims[:2] == (2 * (width + padding), 2 * (height + padding)), dims
+            # the tile images are cleaned up
+            assert sorted(os.listdir(dirname)) == ['one.png', 'tiles.png'], os.listdir(dirname)
+
+            for kwargs in (dict(undeformed={'bad': 1}), dict(legend_title='x', icase=None),
+                           dict(line_width=0.), dict(roll=np.nan)):
+                kwargs = {'icase': idisp[0], **kwargs}
+                with self.assertRaises(ValueError):
+                    save_views(gui, png_filename, **kwargs)
+            with self.assertRaises(ValueError):
+                save_tiles(gui, os.path.join(dirname, 'bad.png'), [{'views': ['iso', '+z']}])
+            with self.assertRaises(ValueError):
+                save_tiles(gui, os.path.join(dirname, 'bad.gif'), [{}])
+            with self.assertRaises(ValueError):
+                save_tiles(gui, os.path.join(dirname, 'bad.png'), [])
+
+
+class TestHeadlessAnimationEnvelope(unittest.TestCase):
+    def test_animation_envelope(self) -> None:
+        """
+        save_views(animation=) gifs and envelope_values/envelope_case on the
+        6 modes of mode_solid_shell_bar.
+
+        Tests:
+         - a mode-shape gif and a time-step gif (modes 1-3, auto delta) are
+           written; the time-step gif has 3 frames (exact)
+         - the corner 'Label:' text stays off while animating
+         - bad animation options raise before the GUI changes
+         - max/min/absmax envelopes match numpy (rtol=1e-12) and the
+           controlling case is one of the inputs
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.op2')
+        gui = _create_gui(200, 150)
+        load_model(gui, bdf_filename, op2_filename)
+        info = get_case_info(gui)
+        idisp = [icase for icase, value in info.items() if value['is_displacement']]
+        assert len(idisp) == 6, idisp
+
+        # envelopes
+        stack = np.column_stack([gui.result_cases[icase][0].get_fringe_vector_result(
+            *gui.result_cases[icase][1])[0] for icase in idisp]).astype('float64')
+        expected = {
+            'max': stack.max(axis=1),
+            'min': stack.min(axis=1),
+            'absmax': stack[np.arange(len(stack)), np.abs(stack).argmax(axis=1)],
+        }
+        for mode, values_expected in expected.items():
+            location, values, controlling = envelope_values(gui, idisp, mode=mode)
+            assert location == 'node', location
+            assert np.allclose(values, values_expected, rtol=1e-12), mode
+            assert set(controlling.tolist()) <= set(idisp), controlling
+        icase_envelope, icase_controlling = envelope_case(gui, idisp, mode='max', title='env')
+        titles = get_case_titles(gui)
+        assert titles[icase_envelope] == 'env', titles[icase_envelope]
+        assert titles[icase_controlling] == 'env: controlling icase'
+        with self.assertRaises(ValueError):
+            envelope_values(gui, idisp, mode='bad')
+
+        if not IS_IMAGEIO:  # pragma: no cover
+            self.skipTest('the animations need imageio')
+        with tempfile.TemporaryDirectory() as dirname:
+            png_filename = os.path.join(dirname, 'mode1.png')
+            for animation in ({'profile': 'bad'}, {'bad_key': 1}, {'time': 0.},
+                              {'phase': True, 'icase_disp_end': idisp[2]}):
+                with self.assertRaises(ValueError):
+                    save_views(gui, png_filename, icase=idisp[0], animation=animation)
+            with self.assertRaises(ValueError):
+                # not a displacement
+                save_views(gui, png_filename, icase=icase_envelope, animation={})
+
+            gif_filenames = save_views(gui, png_filename, icase=idisp[0],
+                                       animation={'time': 0.5, 'fps': 6})
+            assert gif_filenames == [os.path.join(dirname, 'mode1.gif')], gif_filenames
+            assert os.path.getsize(gif_filenames[0]) > 0
+            assert not gui.corner_text_actors[3].GetVisibility()
+            # no leftover frames
+            assert sorted(os.listdir(dirname)) == ['mode1.gif'], os.listdir(dirname)
+
+            gif_filenames = save_views(gui, os.path.join(dirname, 'steps.png'), icase=idisp[0],
+                                       animation={'icase_disp_end': idisp[2], 'time': 1.})
+            frames = imageio3.imread(gif_filenames[0], index=None)
+            assert len(frames) == 3, frames.shape
+
+    def test_difference_calculator(self) -> None:
+        """
+        load_results, find_case(icases=), match_case, difference_case,
+        calculator_case and the --results_b/--diff/--calc flags on
+        static_solid_shell_bar, with a B op2 whose displacements are 2x A's.
+
+        Tests:
+         - load_results appends B's cases (the same count as A's results)
+           and the paths name the file ('<file>-Results / ...')
+         - match_case finds B's displacement from A's (same title/path)
+         - B - A of the displacement magnitude = A (atol=1e-6, float32 results)
+         - relative: max = 100% of max |A| (rtol=1e-6)
+         - calculator_case with named variables = numpy (rtol=1e-12); bad
+           expressions and nodal/elemental mixes raise ValueError
+         - --diff prints the B - A stats; --calc writes a png
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        with tempfile.TemporaryDirectory() as tmp:
+            op2_b = os.path.join(tmp, 'rev_b.op2')
+            model = read_op2(op2_filename, debug=None)
+            for disp in model.displacements.values():
+                disp.data *= 2.
+            model.write_op2(op2_b)
+
+            gui = _create_gui(200, 150)
+            load_model(gui, bdf_filename, op2_filename)
+            ncases_a = len(gui.result_cases)
+            icases_b = load_results(gui, op2_b)
+            assert icases_b[0] == ncases_a, (icases_b[0], ncases_a)
+            info = get_case_info(gui)
+            icases_a = [icase for icase in info if icase < icases_b[0]]
+            idisp_a = find_case(gui, 'Displacement T_XYZ', icases=icases_a)
+            assert info[idisp_a]['is_displacement'], info[idisp_a]
+            assert info[idisp_a]['path'].startswith('static_solid_shell_bar.op2-Results'), info[idisp_a]
+            with self.assertRaises(ValueError):  # in both files
+                find_case(gui, 'Displacement T_XYZ')
+            idisp_b = match_case(gui, idisp_a, icases_b)
+            assert info[idisp_b]['path'].startswith('rev_b.op2-Results'), info[idisp_b]
+
+            fringe_a = gui.result_cases[idisp_a][0].get_fringe_result(*gui.result_cases[idisp_a][1])
+            icase = difference_case(gui, idisp_a, idisp_b)
+            fringe = gui.result_cases[icase][0].get_fringe_result(*gui.result_cases[icase][1])
+            assert np.allclose(fringe, fringe_a, atol=1e-6), np.abs(fringe - fringe_a).max()
+            assert get_case_titles(gui)[icase].startswith('B - A: Displacement'), get_case_titles(gui)[icase]
+            icase = difference_case(gui, idisp_a, idisp_b, relative=True)
+            fringe = gui.result_cases[icase][0].get_fringe_result(*gui.result_cases[icase][1])
+            assert np.isclose(np.nanmax(fringe), 100., rtol=1e-6), np.nanmax(fringe)
+
+            icase = calculator_case(gui, 'sqrt(a**2 + b**2) + x', 'mix',
+                                    variables={'a': idisp_a, 'b': idisp_b})
+            fringe = gui.result_cases[icase][0].get_fringe_result(*gui.result_cases[icase][1])
+            fringe_b = gui.result_cases[idisp_b][0].get_fringe_result(*gui.result_cases[idisp_b][1])
+            expected = np.sqrt(fringe_a.astype('float64')**2 + fringe_b**2) + gui.xyz_cid0[:, 0]
+            assert np.allclose(fringe, expected, rtol=1e-12), np.abs(fringe - expected).max()
+            with self.assertRaises(ValueError):
+                calculator_case(gui, 'a.real', 'bad', variables={'a': idisp_a})
+            with self.assertRaises(ValueError):
+                calculator_case(gui, 'a + eid', 'bad', variables={'a': idisp_a})
+
+            base = ['headless', bdf_filename, op2_filename, '--size', '200', '150', '--quality', 'draft']
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                assert cmd_line(base + ['--results_b', op2_b, '--diff', '--case',
+                                        'Displacement T_XYZ', '--stats'], quiet=True) == []
+            stats = json.loads(stdout.getvalue())['stats']
+            assert np.isclose(stats['max']['value'], np.nanmax(fringe_a), rtol=1e-6), stats['max']
+            png = os.path.join(tmp, 'calc.png')
+            out = cmd_line(base + ['--calc', 'x * 2', '--calc_name', 'x2', '-o', png], quiet=True)
+            assert out == [png] and os.path.getsize(png) > 0, out
+            with self.assertRaises(ValueError):
+                cmd_line(base + ['--diff', '--case', '1'], quiet=True)
+
+    def test_free_edges_coords_mass_setting(self) -> None:
+        """
+        draw_free_edges, show_coords, save_views(free_edges=, coords=), and
+        the saved Scale Masses setting on two plates (+ a CORD2R, a CONM2).
+
+        Tests (exact):
+         - two side-by-side plates have 6 free edges (no non-manifold edges,
+           so non_manifold=True is still 6)
+         - 'all' coords is [5]; save_views(coords=) puts the triad back to hidden
+         - nastran_settings.mass_scale='cbrt' draws the masses as spheres
+           when the model loads; the toolbar toggle clears it
+        """
+        model = _two_plates()
+        model.add_cord2r(5, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_conm2(10, 1, 2.)
+        gui = _create_gui(200, 150)
+        gui.settings.nastran_settings.mass_scale = 'cbrt'
+        dirname0 = tempfile.mkdtemp()
+        bdf_filename = os.path.join(dirname0, 'plates.bdf')
+        model.write_bdf(bdf_filename)
+        assert load_model(gui, bdf_filename) == 'nastran'
+        assert is_point_scaled(gui, 'conm2')
+        gui.toggle_mass_scaling()
+        assert not is_point_scaled(gui, 'conm2')
+        assert gui.settings.nastran_settings.mass_scale == ''
+
+        assert draw_free_edges(gui, name='edges') == 6
+        assert draw_free_edges(gui, name='edges', non_manifold=True) == 6
+        gui.mark_actions.clear_highlight('edges$', render=False)
+
+        assert not gui.axes[5].GetVisibility()
+        assert show_coords(gui, 'all') == [5]
+        assert gui.axes[5].GetVisibility()
+        gui.axes[5].VisibilityOff()
+        with self.assertRaises(ValueError):
+            show_coords(gui, [99])
+        with self.assertRaises(ValueError):
+            save_views(gui, os.path.join(dirname0, 'bad.png'), icase=None, coords=[99])
+
+        png_filename = os.path.join(dirname0, 'edges.png')
+        save_views(gui, png_filename, icase=None, free_edges=True, coords=[5])
+        assert os.path.exists(png_filename)
+        assert not gui.axes[5].GetVisibility()
+        os.remove(png_filename)
+        os.remove(bdf_filename)
+        os.rmdir(dirname0)
+
+
+class TestHeadlessExplode(unittest.TestCase):
+    def test_explode(self) -> None:
+        """
+        get_id_groups, draw_exploded, and save_views(explode=) on two plates
+        with different properties (x=0-1 PID 1, x=1-2 PID 2).
+
+        Tests (atol=1e-6, float32 points):
+         - radial factor=0.5 moves the plates by -/+0.25 in x (half of the
+           group center - model center); the pieces span x=-0.25..2.25
+         - axis=z stacks them -/+ factor/2 * model diagonal in z
+         - save_views(explode=) hides 'main' and the masses during the call
+           and puts them back; the pieces are removed
+         - bad options raise
+        """
+        model = _two_plates()
+        model.elements[2].pid = 2
+        model.add_pshell(2, mid1=1, t=0.2)
+        model.add_conm2(10, 1, 2.)
+        gui = _create_gui(200, 150)
+        dirname0 = tempfile.mkdtemp()
+        bdf_filename = os.path.join(dirname0, 'plates.bdf')
+        model.write_bdf(bdf_filename)
+        assert load_model(gui, bdf_filename) == 'nastran'
+
+        groups = get_id_groups(gui, 'property')
+        assert list(groups) == ['property 1', 'property 2'], groups
+        assert groups['property 1'].tolist() == [1] and groups['property 2'].tolist() == [2]
+        with self.assertRaises(ValueError):
+            get_id_groups(gui, 'bad')
+
+        info = draw_exploded(gui, groups, factor=0.5, name='explode')
+        assert np.allclose(info['offsets']['property 1'], [-0.25, 0., 0.], atol=1e-6)
+        assert np.allclose(info['offsets']['property 2'], [0.25, 0., 0.], atol=1e-6)
+        assert np.allclose(info['bounds'][:2], [-0.25, 2.25], atol=1e-6), info['bounds']
+        gui.mark_actions.clear_highlight('explode$', render=False)
+
+        info = draw_exploded(gui, groups, factor=0.5, axis=[0., 0., 2.], labels=False,
+                             name='explode')
+        dz = 0.5 * np.sqrt(5.) / 2.
+        offsets = sorted(offset[2] for offset in info['offsets'].values())
+        assert np.allclose(offsets, [-dz, dz], atol=1e-6), offsets
+        gui.mark_actions.clear_highlight('explode$', render=False)
+        with self.assertRaises(ValueError):
+            draw_exploded(gui, groups, axis=[0., 0., 0.])
+        with self.assertRaises(ValueError):
+            draw_exploded(gui, groups, max_groups=1)
+
+        nprops0 = gui.rend.GetViewProps().GetNumberOfItems()
+        png_filename = os.path.join(dirname0, 'explode.png')
+        save_views(gui, png_filename, icase=None, explode={'factor': 1.})
+        assert os.path.exists(png_filename)
+        assert gui.geometry_actors['main'].GetVisibility()
+        assert gui.geometry_actors['conm2'].GetVisibility()
+        assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+        for kwargs in (dict(explode={'bad': 1}), dict(explode={}, clip=['x>1']),
+                       dict(explode={}, groups_by_property=True),
+                       dict(explode={'by': 'bad'}), dict(explode={'factor': -1.})):
+            with self.assertRaises(ValueError):
+                save_views(gui, png_filename, icase=None, **kwargs)
+        os.remove(png_filename)
+        os.remove(bdf_filename)
+        os.rmdir(dirname0)
+
+
+class TestHeadlessShrink(unittest.TestCase):
+    def test_shrink(self) -> None:
+        """
+        save_views(shrink=) and _shrink_mapper on two plates (x=0-1, x=1-2).
+
+        Tests (atol=1e-6, float32 points):
+         - shrink=0.5 puts element 1 (0-1 x 0-1) at 0.25-0.75 in x and y
+           (half size about its centroid); the shrunk grid has its own 4
+           points per cell (8, not 6)
+         - unshrink reconnects the original input (6 points)
+         - shrink with a fringe, groups, highlighted elements, and an
+           exploded view renders, and the main mapper is put back
+         - shrink outside (0, 1] raises
+        """
+        model = _two_plates()
+        model.elements[2].pid = 2
+        model.add_pshell(2, mid1=1, t=0.2)
+        gui = _create_gui(200, 150)
+        dirname0 = tempfile.mkdtemp()
+        bdf_filename = os.path.join(dirname0, 'plates.bdf')
+        model.write_bdf(bdf_filename)
+        assert load_model(gui, bdf_filename) == 'nastran'
+
+        mapper = gui.grid_mapper
+        unshrink = headless_module._shrink_mapper(mapper, 0.5)
+        mapper.Update()
+        shrunk = mapper.GetInput()
+        assert shrunk.GetNumberOfPoints() == 8, shrunk.GetNumberOfPoints()
+        bounds = shrunk.GetCell(0).GetBounds()
+        assert np.allclose(bounds[:4], [0.25, 0.75, 0.25, 0.75], atol=1e-6), bounds
+        unshrink()
+        mapper.Update()
+        assert mapper.GetInput().GetNumberOfPoints() == 6
+
+        png_filename = os.path.join(dirname0, 'shrink.png')
+        icase = find_case(gui, 'ElementID')
+        for kwargs in (dict(icase=icase, highlight_element_ids=[2]),
+                       dict(icase=icase, groups={'one': np.array([1])}),
+                       dict(icase=icase, explode={'factor': 0.5})):
+            filenames = save_views(gui, png_filename, shrink=0.8, **kwargs)
+            assert all(os.path.exists(filename) for filename in filenames)
+            for filename in filenames:
+                os.remove(filename)
+            mapper.Update()
+            assert mapper.GetInput().GetNumberOfPoints() == 6, kwargs
+        for shrink in (0., 1.5):
+            with self.assertRaises(ValueError):
+                save_views(gui, png_filename, icase=None, shrink=shrink)
+        os.remove(bdf_filename)
+        os.rmdir(dirname0)
+
+    def test_cmd_line_options(self) -> None:
+        """
+        The command line flags for the save_views display options, gifs,
+        exploded views, envelopes, tiles, and the probe/stats queries
+        (mode_solid_shell_bar, 6 modes).
+
+        Tests:
+         - display flags (title, legend, edges, projection, free edges,
+           coords, undeformed, ...) write one png
+         - --gif and an --anim_* option alone write a .gif (needs imageio)
+         - --explode material writes one png
+         - --envelope max fringes the envelope; --stats of it matches
+           envelope_values (max, rtol=1e-12)
+         - --probe_nodes/--probe_xyz print the probe_case rows (exact)
+         - --tile_cases/--tile_views write one image of ncols tiles
+           (width >= ncols * tile width)
+         - bad flag combinations raise ValueError before loading the model
+        """
+        bdf = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.bdf')
+        op2 = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.op2')
+        # built like cmd_line builds it, so the icase numbers match
+        gui = create_headless_gui(200, 150)
+        load_model(gui, bdf, op2)
+        info = get_case_info(gui)
+        idisp = [icase for icase, value in info.items() if value['is_displacement']]
+        assert len(idisp) == 6, idisp
+        base = ['headless', bdf, op2, '--size', '200', '150', '--quality', 'draft']
+
+        def run_json(argv: list[str]) -> dict:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                assert cmd_line(argv, quiet=True) == []
+            return json.loads(stdout.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            png = os.path.join(tmp, 'disp.png')
+            out = cmd_line(base + [
+                '-o', png, '--case', str(idisp[0]), '--disp_case', str(idisp[0]),
+                '--title', 'mode 1', '--legend_title', 'disp', '--legend_horizontal',
+                '--legend_reverse', '--labelsize', '10', '--legend_text_size', '12',
+                '--smooth_colors', '--no_edges', '--line_width', '2', '--roll', '30',
+                '--parallel', '--free_edges', '--coords', 'all', '--undeformed'], quiet=True)
+            assert out == [png] and os.path.exists(png), out
+
+            out = cmd_line(base + ['-o', os.path.join(tmp, 'exp.png'), '--case', 'NodeID',
+                                   '--explode', 'material', '--explode_factor', '0.3',
+                                   '--no_explode_labels'], quiet=True)
+            assert len(out) == 1 and os.path.exists(out[0]), out
+
+            out = cmd_line(base + ['-o', os.path.join(tmp, 'env.png'), '--envelope', 'max',
+                                   '--envelope_cases', f'{idisp[0]}:{idisp[2]}'], quiet=True)
+            assert len(out) == 1 and os.path.exists(out[0]), out
+
+            unused_location, env_values, unused_controlling = envelope_values(
+                gui, idisp[:3], mode='max')
+            stats = run_json(base + ['--envelope', 'max', '--stats',
+                                     '--envelope_cases', f'{idisp[0]}:{idisp[2]}'])['stats']
+            assert np.isclose(stats['max']['value'], np.nanmax(env_values), rtol=1e-12), stats
+
+            probe = run_json(base + ['--case', str(idisp[1]), '--probe_nodes', '1:3',
+                                     '--probe_xyz', '0,0,0'])
+            expected = probe_case(gui, idisp[1], node_ids=np.array([1, 2, 3]),
+                                  xyz=np.array([[0., 0., 0.]]))
+            assert probe['icase'] == idisp[1], probe['icase']
+            assert probe['probe'] == json.loads(json.dumps(expected)), probe['probe']
+
+            tiles_png = os.path.join(tmp, 'tiles.png')
+            for tile_args in (['--tile_cases', f'{idisp[0]}:{idisp[1]}'],
+                              ['--case', str(idisp[0]), '--tile_views=iso,+z']):
+                out = cmd_line(base + ['-o', tiles_png, '--tile_size', '200', '150',
+                                       '--ncols', '2'] + tile_args, quiet=True)
+                assert out == [tiles_png], out
+                width, height = _png_size(tiles_png)
+                assert width >= 400 and height >= 150, (width, height)
+
+            if IS_IMAGEIO:
+                for gif_args in (['--gif'], ['--anim_fps', '4']):
+                    out = cmd_line(base + ['-o', os.path.join(tmp, 'mode.png'),
+                                           '--case', str(idisp[0]), '--anim_time', '0.5']
+                                   + gif_args, quiet=True)
+                    assert out == [os.path.join(tmp, 'mode.gif')], out
+
+            bad = os.path.join(tmp, 'does_not_exist.bdf')  # raises before loading
+            for bad_args in (['--envelope_cases', '1:2'],
+                             ['--envelope', 'max'],
+                             ['--envelope', 'max', '--envelope_cases', '1:2', '--case', '1'],
+                             ['--stats'],
+                             ['--probe_nodes', '1'],
+                             ['--min_max'],
+                             ['--tile_cases', '1', '--tile_views', 'iso'],
+                             ['--tile_cases', '1', '--gif'],
+                             ['--explode_factor', '0.5'],
+                             ['--point_scale', 'conm2=bad']):
+                with self.assertRaises(ValueError, msg=str(bad_args)):
+                    cmd_line(['headless', bad] + bad_args, quiet=True)
+
+
+def _bc_plate_web() -> BDF:
+    """
+    A 3x3 CQUAD4 plate (z=0, eids 1-9, eid 5 reversed) with a 3 element web
+    (eids 20-22, eid 20 reversed) standing on its y=1 line (a T-joint), an
+    SPC1 on the x=0 edge (SPC=1 in subcase 1), GRID 16 PS=3, a SUPORT on
+    grid 4, an RBE2 from grid 100 to grids 13-16, and a CONM2 on grid 100.
+    """
+    model = BDF(debug=None)
+    n = 4
+
+    def nid(i: int, j: int) -> int:
+        return 1 + i + n * j
+    for j in range(n):
+        for i in range(n):
+            model.add_grid(nid(i, j), [float(i), float(j), 0.], ps='3' if nid(i, j) == 16 else '')
+    eid = 1
+    for j in range(n - 1):
+        for i in range(n - 1):
+            nodes = [nid(i, j), nid(i + 1, j), nid(i + 1, j + 1), nid(i, j + 1)]
+            model.add_cquad4(eid, 1, nodes[::-1] if eid == 5 else nodes)
+            eid += 1
+    for i in range(n):
+        model.add_grid(200 + i, [float(i), 1., 1.])
+    for i in range(n - 1):
+        nodes = [nid(i, 1), nid(i + 1, 1), 200 + i + 1, 200 + i]
+        model.add_cquad4(20 + i, 1, nodes[::-1] if i == 0 else nodes)
+    model.add_pshell(1, mid1=1, t=0.1)
+    model.add_mat1(1, 1e7, None, 0.3)
+    model.add_spc1(1, '123456', [nid(0, j) for j in range(n)])
+    model.add_suport([4], ['12'])
+    model.add_grid(100, [1.5, 4., 0.])
+    model.add_rbe2(50, 100, '123456', [13, 14, 15, 16])
+    model.add_conm2(60, 100, 2.0)
+    model.sol = 101
+    model.case_control_deck = CaseControlDeck(['SUBCASE 1', '  SPC = 1'], log=model.log)
+    return model
+
+
+class TestHeadlessLabelsBcsNormals(unittest.TestCase):
+    def test_labels_bcs_shell_normals(self) -> None:
+        """
+        shell_normal_check, draw_boundary_conditions, label_region, and the
+        save_views / command line options on ``_bc_plate_web``.
+
+        Tests (exact; ids and counts):
+         - shell normals: 3 patches (the T-joint splits the plate) and
+           flipped eids 5 and 20, no conflicts; is_flipped is 1 on them, 0 on
+           the other shells; element_ids limits the check
+         - boundary conditions: 5 SPC grids (4 SPC1 + PS) with spc_ids [1],
+           1 SUPORT grid, 1 RBE with 4 lines, 1 CONM2 grid; draw=True adds
+           actors to the highlight set; a bad kind/subcase raises
+         - label_region: element 1 'both' = 4 nodes + 1 element labels; the
+           whole model with max_labels=5 is not labeled; a clip keeps the
+           x < 0.5 nodes only
+         - save_views(label_ids=, boundary_conditions=) writes an image and
+           leaves no extra actors; bad label_ids raises
+         - the --bcs/--label_ids/--group and --shell_normals flags write images
+        """
+        model = _bc_plate_web()
+        gui = _create_gui(200, 150)
+        load_model(gui, model)
+
+        check = shell_normal_check(gui)
+        assert check['npatches'] == 3, check['patches']
+        assert check['flipped_element_ids'].tolist() == [5, 20], check['flipped_element_ids']
+        assert check['nconflicts'] == 0, check['nconflicts']
+        eids = np.asarray(gui.element_ids)
+        is_flipped = check['is_flipped']
+        shells = np.isin(eids, list(range(1, 10)) + [20, 21, 22])
+        assert np.array_equal(is_flipped[shells], np.isin(eids[shells], [5, 20])), is_flipped
+        sub = shell_normal_check(gui, element_ids=np.array([4, 5, 6]))
+        assert sub['nshells'] == 3 and sub['flipped_element_ids'].tolist() == [5], sub
+
+        summary = draw_boundary_conditions(gui, gui.model, draw=False)
+        assert summary['spc']['nnodes'] == 5 and summary['spc']['spc_ids'] == [1], summary['spc']
+        assert summary['suport']['nnodes'] == 1, summary['suport']
+        assert summary['rbe'] == {'nelements': 1, 'nlines': 4, 'ndependent_nodes': 4}, summary['rbe']
+        assert summary['conm2']['nnodes'] == 1, summary['conm2']
+        nactors0 = gui.rend.GetViewProps().GetNumberOfItems()
+        draw_boundary_conditions(gui, gui.model, name='bc_test')
+        assert gui.rend.GetViewProps().GetNumberOfItems() > nactors0
+        gui.mark_actions.clear_highlight('bc_test$', render=False)
+        assert gui.rend.GetViewProps().GetNumberOfItems() == nactors0
+        with self.assertRaises(ValueError):
+            draw_boundary_conditions(gui, gui.model, show=['bad'])
+        with self.assertRaises(ValueError):
+            draw_boundary_conditions(gui, gui.model, subcase_id=99)
+
+        icell1 = get_group_cells(gui, np.array([1]))
+        actors, info = label_region(gui, 'both', icells=icell1)
+        assert info == {'nnodes': 4, 'nelements': 1, 'labeled': True}, info
+        assert len(actors) == 5, len(actors)
+        for actor in actors:
+            gui.rend.RemoveActor(actor)
+        actors, info = label_region(gui, 'nodes', max_labels=5)
+        assert actors == [] and not info['labeled'], info
+        actors, info = label_region(gui, 'nodes', icells=icell1, clips=['x<0.5'])
+        assert info['nnodes'] == 2, info
+        for actor in actors:
+            gui.rend.RemoveActor(actor)
+
+        nactors0 = gui.rend.GetViewProps().GetNumberOfItems()
+        with tempfile.TemporaryDirectory() as tmp:
+            png = os.path.join(tmp, 'bcs.png')
+            out = save_views(gui, png, icase=None, label_ids='elements',
+                             boundary_conditions=['spc', 'suport', 'rbe', 'conm2'],
+                             bc_subcase_id=1, quality='draft')
+            assert out == [png] and os.path.getsize(png) > 0, out
+            assert gui.rend.GetViewProps().GetNumberOfItems() == nactors0
+            with self.assertRaises(ValueError):
+                save_views(gui, png, icase=None, label_ids='bad')
+            with self.assertRaises(ValueError):
+                save_views(gui, png, icase=None, boundary_conditions=['bad'])
+
+            bdf_filename = os.path.join(tmp, 'plate_web.bdf')
+            model.write_bdf(bdf_filename)
+            base = ['headless', bdf_filename, '--size', '200', '150', '--quality', 'draft']
+            png = os.path.join(tmp, 'cli_bcs.png')
+            out = cmd_line(base + ['-o', png, '--bcs', 'all', '--label_ids', 'both',
+                                   '--group', 'g=1:3'], quiet=True)
+            assert out == [png.replace('.png', '_g.png')], out
+            png = os.path.join(tmp, 'cli_normals.png')
+            out = cmd_line(base + ['-o', png, '--shell_normals'], quiet=True)
+            assert out == [png] and os.path.getsize(png) > 0, out
+
+
+if __name__ == '__main__':  # pragma: no cover
+    unittest.main()

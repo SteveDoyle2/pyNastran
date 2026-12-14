@@ -52,6 +52,7 @@ if IS_MATPLOTLIB and DEV:
     IS_CUTTING_PLANE = True
 
 from pyNastran.gui.menus.clipping.clipping_object import ClippingObject
+from pyNastran.gui.menus.calculator.calculator_object import CalculatorObject
 from pyNastran.gui.menus.camera.camera_object import CameraObject
 from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
     EditGeometryPropertiesObject)
@@ -142,6 +143,7 @@ class GuiAttributes:
         self.legend_obj = LegendObject(self)
         self.camera_obj = CameraObject(self)
         self.clipping_obj = ClippingObject(self)
+        self.calculator_obj = CalculatorObject(self)
         self.highlight_obj = HighlightObject(self)
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
@@ -240,6 +242,8 @@ class GuiAttributes:
         self.icase_disp = None
         self.icase_vector = None
         self.icase_fringe = None
+        # the last sidebar settings applied to a result (see _set_case)
+        self.active_sidebar_kwargs: dict[str, Any] = {}
 
         self.nnodes = 0
         self.nelements = 0
@@ -288,6 +292,8 @@ class GuiAttributes:
         # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
         # spheres (see pyNastran.gui.utils.vtk.point_scaling)
         self.point_glyphs: dict[str, tuple] = {}
+        # {point actor name: its point-color legend (vtkScalarBarActor)}
+        self.point_legends: dict[str, Any] = {}
 
         #if not isinstance(res_widget, MockResWidget):
             #if qt_version == 5:

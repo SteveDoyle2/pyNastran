@@ -1048,6 +1048,9 @@ class GuiQtCommon(GuiAttributes):
         )
         if reset_sidebar_args:
             obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+            # the active sidebar settings (derivation, transform, nodal
+            # combine, layers); e.g., the Calculator captures them
+            self.active_sidebar_kwargs = dict(sidebar_kwargs)
         res_widget = self.res_widget
         res_widget.set_methods_table_visible(is_methods_visible)
         res_widget.set_coord_transform_visible(is_coord_visible, coords)
@@ -1752,7 +1755,8 @@ class GuiQtCommon(GuiAttributes):
                     show_msg: bool=True) -> None:
         if case_keys is None:
             names = 'None)  # None -> all'
-            case_keys = sorted(self.label_actors.keys())
+            # -1 is the (unused) no-result slot
+            case_keys = sorted(icase for icase in self.label_actors if icase >= 0)
         else:
             mid = '%s,' * len(case_keys)
             names = mid[:-1] % case_keys + ')'

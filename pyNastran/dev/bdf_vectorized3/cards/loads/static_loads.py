@@ -2252,12 +2252,18 @@ class TEMP(Load):
         self.nnodes = nnodes
         self.n = nloads
 
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnodes)
+
     def __apply_slice__(self, load: TEMP, i: np.ndarray) -> None:
+        # node_id/temperature are flat (nnodes per card), so slice by inode
+        inode = self.inode
         load.n = len(i)
         load.load_id = self.load_id[i]
-        load.nnodes = self.load_id[i]
-        load.node_id = self.node_id[i]
-        load.temperature = self.temperature[i]
+        load.nnodes = self.nnodes[i]
+        load.node_id = hslice_by_idim(i, inode, self.node_id)
+        load.temperature = hslice_by_idim(i, inode, self.temperature)
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
@@ -2847,8 +2853,8 @@ class SLOAD(Load):
     def __apply_slice__(self, load: SLOAD, i: np.ndarray) -> None:
         load.n = len(i)
         load.load_id = self.load_id[i]
-        load.nodes = self.nodes
-        load.mags = self.mags
+        load.nodes = self.nodes[i]
+        load.mags = self.mags[i]
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['spoint_id'].append(self.nodes)

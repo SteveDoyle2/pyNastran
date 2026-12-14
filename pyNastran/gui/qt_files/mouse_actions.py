@@ -792,8 +792,7 @@ class MouseActions:
             text = '(%.3g, %.3g, %.3g); %s' % (x, y, z, result_value)
             text = str(result_value)
             assert icase in gui.label_actors, icase
-            annotation = mark_actions.create_annotation(text, x, y, z)
-            gui.label_actors[icase].append(annotation)
+            mark_actions.add_labels(gui.label_actors[icase], [text], np.array([[x, y, z]]))
             self.vtk_interactor.Render()
         if self.revert:
             self.setup_mouse_buttons(mode='default')
@@ -861,8 +860,7 @@ class MouseActions:
                 text = str(result_value)
                 assert icase in gui.label_actors, icase
                 #print(f'icase={icase}/{ncases}: text={text!r}')
-                annotation = mark_actions.create_annotation(text, x, y, z)
-                gui.label_actors[icase].append(annotation)
+                mark_actions.add_labels(gui.label_actors[icase], [text], np.array([[x, y, z]]))
             gui.cycle_results(icase_temp, show_msg=False)
             self.vtk_interactor.Render()
         if self.revert:

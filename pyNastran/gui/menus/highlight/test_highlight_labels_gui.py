@@ -10,7 +10,8 @@ from vtkmodules.vtkRenderingLabel import vtkLabelPlacementMapper, vtkPointSetToL
 
 import pyNastran
 from pyNastran.bdf.bdf import BDF
-from pyNastran.gui.headless import create_headless_gui, load_model, find_case
+from pyNastran.gui.headless import create_headless_gui, load_model
+from pyNastran.gui.headless_cases import find_case
 from pyNastran.gui.menus.highlight.highlight import create_mark_actors
 from pyNastran.gui.menus.highlight.vtk_utils import (
     create_highlighted_actors, create_label_hierarchy_actor,

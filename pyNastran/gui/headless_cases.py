@@ -1,0 +1,1003 @@
+"""
+Result-case and model queries for the headless GUI (see ``headless.py``):
+finding cases, probing values, region statistics, envelopes, calculator
+expressions and differences (two results files), shell normal
+consistency, and node/element/cell lookups.
+"""
+from __future__ import annotations
+from typing import Any, Iterable, Optional, TYPE_CHECKING
+
+import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import breadth_first_order, connected_components
+from vtkmodules.util.numpy_support import vtk_to_numpy
+
+from pyNastran.gui.gui_objects.gui_result import GuiResult
+from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
+from pyNastran.gui.menus.clipping.clip_utils import keep_mask
+
+if TYPE_CHECKING:  # pragma: no cover
+    from pyNastran.gui.main_window import MainWindow
+
+
+# envelope_values(mode=...)
+ENVELOPE_MODES = ('max', 'min', 'absmax')
+
+
+def get_case_titles(gui: MainWindow) -> dict[int, str]:
+    """gets {icase: 'legend title (annotation)'} for the loaded results"""
+    titles = {}
+    for icase, (obj, (i, resname)) in sorted(gui.result_cases.items()):
+        title = obj.get_legend_title(i, resname)
+        try:
+            annotation = obj.get_annotation(i, resname)
+        except (AttributeError, NotImplementedError, KeyError, IndexError):
+            # some result types don't support annotations
+            annotation = ''
+        titles[icase] = f'{title}; {annotation}' if annotation and annotation != title else str(title)
+    return titles
+
+
+def get_case_info(gui: MainWindow) -> dict[int, dict[str, Any]]:
+    """
+    Gets metadata for each result case.
+
+    Returns
+    -------
+    info : dict[int, dict]
+        {icase: {title, path, subcase_id, subtitle, label, location, vector_size,
+        is_displacement, is_vector}}
+        - path : the results-sidebar path, e.g.
+          'Subcase 1 / Static / Stress / Composite Plate Stress / Max Principal';
+          it tells stress from strain when the titles are the same
+        - location : 'node', 'centroid', or None (e.g., normals)
+        - is_displacement : a nodal vector that deflects the model
+          (usable as ``icase_disp``)
+        - is_vector : a 3-component result that can be drawn as arrows
+          (usable as ``icase_vector``)
+    """
+    info = {}
+    paths = _get_case_paths(gui)
+    for icase, title in get_case_titles(gui).items():
+        obj, (i, resname) = gui.result_cases[icase]
+        vector_size = int(obj.get_vector_size(i, resname))
+        location = obj.get_location(i, resname)
+        is_vector = vector_size == 3 and location in {'node', 'centroid'}
+        is_displacement = is_vector and location == 'node' and bool(obj.deflects(i, resname))
+        subtitle, label = gui.get_subtitle_label(obj.subcase_id)
+        info[icase] = {
+            'title': title,
+            'path': paths.get(icase, ''),
+            'subcase_id': int(obj.subcase_id),
+            'subtitle': subtitle,
+            'label': label,
+            'location': location,
+            'vector_size': vector_size,
+            'is_displacement': is_displacement,
+            'is_vector': is_vector,
+        }
+    return info
+
+
+def _get_case_paths(gui: MainWindow) -> dict[int, str]:
+    """
+    {icase: 'Subcase 1 / Static / Stress / ...'} from the results sidebar tree
+
+    Notes
+    -----
+    The '<file>-Results' root is dropped when there's one results file;
+    with several (``headless.load_results``) it's kept, so the paths say
+    which file a case is from.  Geometry cases start with 'Geometry'.
+    """
+    paths: dict[int, str] = {}
+    form = gui.get_form()
+    nresults_roots = sum(1 for item in form if str(item[0]).endswith('-Results'))
+    drop_root = nresults_roots < 2
+
+    def walk(items: list, prefix: list[str]) -> None:
+        for name, icase, children in items:
+            is_root = drop_root and str(name).endswith('-Results')
+            names = prefix if is_root else prefix + [str(name)]
+            if icase is not None:
+                paths[icase] = ' / '.join(names)
+            if children:
+                walk(children, names)
+    walk(form, [])
+    return paths
+
+
+def find_case(gui: MainWindow, case: int | str,
+              icases: Optional[Iterable[int]]=None) -> int:
+    """
+    Gets the icase of a result case from its number or text.
+
+    Parameters
+    ----------
+    case : int or str
+        int : the icase (checked)
+        str : ';' separated, case-insensitive pieces that must all appear in
+              '<title>; <path>; <subtitle>; <label>' (e.g., 'von Mises; Subcase 2',
+              'Strain / Composite; Max Principal'); an exact title match wins;
+              'Subcase N' matches subcase N exactly
+    icases : list[int]; default=None -> every case
+        only search these cases (e.g., the cases of one results file from
+        ``headless.load_results``)
+
+    Returns
+    -------
+    icase : int
+        the result case
+
+    Notes
+    -----
+    Raises ValueError (listing the candidates) when nothing or more than one
+    case matches, so a picture never silently shows the wrong result.
+    """
+    allowed = None if icases is None else {int(icase) for icase in icases}
+    if isinstance(case, (int, np.integer)):
+        icase = int(case)
+        if icase not in gui.result_cases:
+            raise ValueError(f'icase={icase} not in {sorted(gui.result_cases)}')
+        if allowed is not None and icase not in allowed:
+            raise ValueError(f'icase={icase} is not one of the searched cases')
+        return icase
+    if not isinstance(case, str):
+        raise TypeError(f'case={case!r} must be an int or str')
+
+    info = get_case_info(gui)
+    if allowed is not None:
+        info = {icase: infoi for icase, infoi in info.items() if icase in allowed}
+    text = case.strip().lower()
+    exact = [icase for icase, infoi in info.items() if infoi['title'].lower() == text]
+    if len(exact) == 1:
+        return exact[0]
+
+    subcase_id = None
+    parts = []
+    for part in text.split(';'):
+        part = part.strip()
+        words = part.split()
+        if len(words) == 2 and words[0] == 'subcase' and words[1].isdigit():
+            subcase_id = int(words[1])
+        elif part:
+            parts.append(part)
+
+    matches = []
+    for icase, infoi in info.items():
+        if subcase_id is not None and infoi['subcase_id'] != subcase_id:
+            continue
+        searchable = (f"{infoi['title']}; {infoi['path']}; "
+                      f"{infoi['subtitle']}; {infoi['label']}").lower()
+        if all(part in searchable for part in parts):
+            matches.append(icase)
+    if len(matches) == 1:
+        return matches[0]
+
+    candidates = matches if matches else list(info)
+    listing = '\n'.join(f"  {icase}: {info[icase]['path'] or info[icase]['title']}"
+                        for icase in candidates[:30])
+    more = f'\n  ... ({len(candidates)} total)' if len(candidates) > 30 else ''
+    if matches:
+        raise ValueError(f'case={case!r} matches {len(matches)} result cases; '
+                         f'add text or use the icase:\n{listing}{more}')
+    raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
+
+
+def get_group_cells(gui: MainWindow, element_ids: np.ndarray) -> np.ndarray:
+    """gets the cell indices of the main grid for a set of element ids"""
+    icells = np.where(np.isin(gui.element_ids, element_ids))[0]
+    return icells
+
+
+def get_property_element_ids(gui: MainWindow, property_ids: np.ndarray) -> np.ndarray:
+    """gets the element ids with the given property ids (Nastran only)"""
+    pids = gui.find_result_by_name('PropertyID', restype='fringe')
+    return gui.element_ids[np.isin(pids, property_ids)]
+
+
+def get_node_xyz(gui: MainWindow) -> np.ndarray:
+    """
+    Gets the undeformed (nnodes, 3) node locations in grid point order.
+
+    Notes
+    -----
+    ``gui.xyz_cid0`` (Nastran: basic) is used when it matches the grid, so
+    a deflected picture from an earlier ``save_views`` doesn't move the
+    points; otherwise the (possibly displaced) grid points.
+    """
+    npoints = gui.grid.GetNumberOfPoints()
+    xyz = getattr(gui, 'xyz_cid0', None)
+    if xyz is None or len(xyz) != npoints:
+        xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())
+    return np.asarray(xyz, dtype='float64')
+
+
+def get_element_centroids(gui: MainWindow,
+                          xyz: Optional[np.ndarray]=None) -> np.ndarray:
+    """
+    Gets the (ncells, 3) centroids (mean of the cell points) of the main grid.
+
+    Parameters
+    ----------
+    xyz : (nnodes, 3) float ndarray; default=None -> ``get_node_xyz``
+        the point locations
+
+    Notes
+    -----
+    The centroid is the average of the corner points (not the area
+    centroid), so a mid-side node shifts it; NaN for a cell without points.
+    """
+    if xyz is None:
+        xyz = get_node_xyz(gui)
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    counts = np.diff(offsets)
+    centroids = np.full((len(counts), 3), np.nan)
+    nonempty = counts > 0
+    if nonempty.any():
+        # empty cells share the next cell's offset, so skipping them keeps
+        # each reduceat segment equal to one cell
+        sums = np.add.reduceat(xyz[connectivity], offsets[:-1][nonempty], axis=0)
+        centroids[nonempty] = sums / counts[nonempty, np.newaxis]
+    return centroids
+
+
+def _case_arrays(gui: MainWindow, icase: int
+                 ) -> tuple[str, np.ndarray, Optional[np.ndarray]]:
+    """(location, (n, ) fringe, (n, 3) vector or None) of a node/centroid case"""
+    obj, (i, resname) = gui.result_cases[icase]
+    location = obj.get_location(i, resname)
+    if location not in {'node', 'centroid'}:
+        raise ValueError(f'icase={icase} is at location={location!r}; '
+                         "only 'node' and 'centroid' results have values")
+    fringe, vector = obj.get_fringe_vector_result(i, resname)
+    if fringe is None:
+        raise ValueError(f'icase={icase} does not have a fringe result')
+    fringe = np.asarray(fringe, dtype='float64')
+    if vector is not None:
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape != (len(fringe), 3):
+            vector = None
+    return location, fringe, vector
+
+
+def _float_or_none(value: float) -> Optional[float]:
+    """NaN -> None (json-friendly)"""
+    value = float(value)
+    return None if np.isnan(value) else value
+
+
+def probe_case(gui: MainWindow, icase: int | str,
+               node_ids: Optional[np.ndarray]=None,
+               element_ids: Optional[np.ndarray]=None,
+               xyz: Optional[np.ndarray]=None,
+               nnearest: int=1) -> list[dict[str, Any]]:
+    """
+    Gets the values of a result case at ids or near points.
+
+    Parameters
+    ----------
+    icase : int or str
+        the result case (see ``find_case``)
+    node_ids : (n, ) int ndarray; default=None
+        nodes to probe (nodal results only)
+    element_ids : (n, ) int ndarray; default=None
+        elements to probe; a nodal result gives the nodes of these elements
+    xyz : (npoints, 3) float ndarray; default=None
+        points (basic); the ``nnearest`` nodes (nodal result) or element
+        centroids (centroidal result) closest to each point
+    nnearest : int; default=1
+        results per xyz point
+
+    Returns
+    -------
+    rows : list[dict]
+        {'node_id' or 'element_id', 'value', 'vector' (3 components, only
+        for vector results), 'xyz' (undeformed node or centroid), and for xyz
+        queries 'point' (the query index) and 'distance'}; NaN -> None
+
+    Notes
+    -----
+    The values are the GUI's fringe values (e.g., the magnitude of a
+    displacement, the von Mises of a stress case), at the GUI's current
+    phase/time step for that case.  Ids that aren't in the model are
+    skipped with a warning.
+    """
+    icase = find_case(gui, icase)
+    location, fringe, vector = _case_arrays(gui, icase)
+    node_xyz = get_node_xyz(gui)
+    if location == 'node':
+        ids, points, id_name = gui.node_ids, node_xyz, 'node_id'
+    else:
+        ids, points, id_name = gui.element_ids, get_element_centroids(gui, node_xyz), 'element_id'
+
+    def row(index: int) -> dict[str, Any]:
+        out: dict[str, Any] = {id_name: int(ids[index]),
+                               'value': _float_or_none(fringe[index])}
+        if vector is not None:
+            out['vector'] = [_float_or_none(v) for v in vector[index]]
+        out['xyz'] = [_float_or_none(v) for v in points[index]]
+        return out
+
+    rows: list[dict[str, Any]] = []
+    id_indices = []
+    if node_ids is not None and len(node_ids):
+        if location != 'node':
+            raise ValueError(f'icase={icase} is a centroidal (element) result; '
+                             'use element_ids or xyz')
+        node_ids = np.unique(np.asarray(node_ids, dtype='int64'))
+        inodes = np.where(np.isin(gui.node_ids, node_ids))[0]
+        _warn_missing(gui, 'node', node_ids, gui.node_ids[inodes])
+        id_indices.append(inodes)
+    if element_ids is not None and len(element_ids):
+        element_ids = np.unique(np.asarray(element_ids, dtype='int64'))
+        icells = get_group_cells(gui, element_ids)
+        _warn_missing(gui, 'element', element_ids, gui.element_ids[icells])
+        id_indices.append(icells if location == 'centroid'
+                          else get_cell_point_ids(gui.grid, icells))
+    if id_indices:
+        # a node asked for directly and through an element is listed once
+        rows.extend(row(index) for index in np.unique(np.concatenate(id_indices)))
+    if xyz is not None:
+        query = np.atleast_2d(np.asarray(xyz, dtype='float64'))
+        if query.shape[1] != 3:
+            raise ValueError(f'xyz must be (npoints, 3); shape={query.shape}')
+        if nnearest < 1:
+            raise ValueError(f'nnearest={nnearest} must be >= 1')
+        valid = np.where(np.all(np.isfinite(points), axis=1))[0]
+        nnear = min(nnearest, len(valid))
+        for ipoint, point in enumerate(query):
+            distance = np.linalg.norm(points[valid] - point, axis=1)
+            near = np.argsort(distance, kind='stable')[:nnear]
+            for inear in near:
+                rowi = row(valid[inear])
+                rowi['point'] = ipoint
+                rowi['distance'] = float(distance[inear])
+                rows.append(rowi)
+    return rows
+
+
+def case_stats(gui: MainWindow, icase: int | str,
+               element_ids: Optional[np.ndarray]=None,
+               property_ids: Optional[np.ndarray]=None,
+               clips: Optional[list[str]]=None,
+               percentiles: tuple[float, ...]=(50., 90., 99.),
+               top: int=5) -> dict[str, Any]:
+    """
+    Statistics of a result case over the model or a region.
+
+    Parameters
+    ----------
+    icase : int or str
+        the result case (see ``find_case``)
+    element_ids : (n, ) int ndarray; default=None -> all
+        only these elements (a nodal result uses their nodes)
+    property_ids : (n, ) int ndarray; default=None -> all
+        only elements with these properties (Nastran); with element_ids,
+        the elements in both
+    clips : list[str]; default=None
+        only the side kept by these planes (see ``parse_clip``), e.g.
+        ['y>0']; tested on the nodes (nodal result) or the element
+        centroids (centroidal result)
+    percentiles : tuple[float, ...]; default=(50, 90, 99)
+        percentiles of the values (NaN ignored)
+    top : int; default=5
+        the ids of the largest/smallest values
+
+    Returns
+    -------
+    stats : dict
+        location, n (values in the region), nnan, min/max ({'value', 'id'}),
+        mean, std, abs_max, percentiles ({'p50': ...}), largest/smallest
+        ([{'id', 'value'}]), id_name ('node_id'/'element_id')
+
+    Notes
+    -----
+    Values are the fringe values (one per node or element; plies/corners
+    are already reduced by the GUI case), unweighted by area/volume.
+    """
+    icase = find_case(gui, icase)
+    location, fringe, unused_vector = _case_arrays(gui, icase)
+    ncells = gui.grid.GetNumberOfCells()
+    is_cell = np.ones(ncells, dtype='bool')
+    if element_ids is not None:
+        is_cell &= np.isin(gui.element_ids, np.asarray(element_ids, dtype='int64'))
+    if property_ids is not None:
+        is_cell &= np.isin(gui.element_ids, get_property_element_ids(
+            gui, np.asarray(property_ids, dtype='int64')))
+    node_xyz = get_node_xyz(gui)
+    if location == 'node':
+        ids, id_name = gui.node_ids, 'node_id'
+        is_filtered = element_ids is not None or property_ids is not None
+        index = (get_cell_point_ids(gui.grid, np.where(is_cell)[0]) if is_filtered
+                 else np.arange(len(fringe)))
+        points = node_xyz[index]
+    else:
+        ids, id_name = gui.element_ids, 'element_id'
+        index = np.where(is_cell)[0]
+        points = get_element_centroids(gui, node_xyz)[index]
+    if clips:
+        index = index[keep_mask(points, clips)]
+
+    values = fringe[index]
+    finite = np.isfinite(values)
+    out: dict[str, Any] = {'icase': icase, 'location': location, 'id_name': id_name,
+                           'n': int(len(values)), 'nnan': int((~finite).sum())}
+    if not finite.any():
+        out['note'] = 'no finite values in the region'
+        return out
+    index, values = index[finite], values[finite]
+    order = np.argsort(values, kind='stable')
+    imin, imax = order[0], order[-1]
+    out.update({
+        'min': {'value': float(values[imin]), 'id': int(ids[index[imin]])},
+        'max': {'value': float(values[imax]), 'id': int(ids[index[imax]])},
+        'mean': float(values.mean()),
+        'std': float(values.std()),
+        'abs_max': float(np.abs(values).max()),
+        'percentiles': {f'p{pct:g}': float(np.percentile(values, pct)) for pct in percentiles},
+        'largest': [{'id': int(ids[index[i]]), 'value': float(values[i])}
+                    for i in order[::-1][:top]],
+        'smallest': [{'id': int(ids[index[i]]), 'value': float(values[i])}
+                     for i in order[:top]],
+    })
+    return out
+
+
+def get_neighbor_cells(gui: MainWindow, icells: np.ndarray, rings: int=1) -> np.ndarray:
+    """
+    Gets the cells that share a point with ``icells``, ``rings`` times over.
+
+    Parameters
+    ----------
+    icells : (n, ) int ndarray
+        0-based cell indices of the main grid
+    rings : int; default=1
+        0 : icells only; 1 : + the cells touching them; 2 : + the next ring
+
+    Returns
+    -------
+    icells : (m, ) int ndarray
+        sorted cell indices, including the input cells
+    """
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    cell_of_point = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
+    current = np.unique(np.asarray(icells, dtype='int64'))
+    for unused_ring in range(rings):
+        points = np.unique(connectivity[np.isin(cell_of_point, current)])
+        current = np.unique(cell_of_point[np.isin(connectivity, points)])
+    return current
+
+
+def get_point_cells(gui: MainWindow, ipoints: np.ndarray) -> np.ndarray:
+    """gets the sorted 0-based cells that use any of the 0-based points"""
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    cell_of_point = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
+    return np.unique(cell_of_point[np.isin(connectivity, np.asarray(ipoints, dtype='int64'))])
+
+
+def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: str,
+                    data_format: Optional[str]=None, folder: str='Custom') -> int:
+    """
+    Adds a fringe result case (e.g., a derived or envelope value).
+
+    Parameters
+    ----------
+    title : str
+        the sidebar name and legend title
+    values : (n, ) float ndarray
+        one value per node (location='node', ``gui.node_ids`` order) or per
+        element (location='centroid', ``gui.element_ids`` order); NaN for
+        none
+    location : str
+        'node' or 'centroid'
+    data_format : str; default=None -> GUI default
+        legend format, e.g. '%.3g'; use '%.0f' for whole numbers ('%d' on
+        the float values aborts the process when the legend is drawn)
+    folder : str; default='Custom'
+        the results sidebar folder
+
+    Returns
+    -------
+    icase : int
+        the new case (use with ``save_views(icase=...)``/``find_case``)
+
+    Notes
+    -----
+    Each call adds a case; cases are not replaced, so reuse the icase when
+    the values don't change.
+    """
+    if location not in {'node', 'centroid'}:
+        raise ValueError(f"location={location!r}; use 'node' or 'centroid'")
+    values = np.asarray(values, dtype='float64')
+    nexpected = len(gui.node_ids) if location == 'node' else len(gui.element_ids)
+    if values.shape != (nexpected, ):
+        raise ValueError(f'values has shape {values.shape}; expected ({nexpected}, ) '
+                         f'for location={location!r}')
+    res = GuiResult(0, header=title, title=title, location=location, scalar=values,
+                    data_format=data_format, colormap=gui.settings.colormap)
+    icases = gui.load_actions.add_results([(folder, [(title, res)])])
+    return icases[0]
+
+
+def envelope_values(gui: MainWindow, icases: list[int | str],
+                    mode: str='absmax') -> tuple[str, np.ndarray, np.ndarray]:
+    """
+    The envelope of several result cases at each node or element.
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the cases (see ``find_case``); all at the same location (all nodal or
+        all centroidal) and usually the same quantity (e.g., von Mises of
+        every load case)
+    mode : str; default='absmax'
+        'max', 'min', or 'absmax' (the signed value with the largest |value|)
+
+    Returns
+    -------
+    location : str
+        'node' or 'centroid'
+    values : (n, ) float ndarray
+        the envelope (NaN where every case is NaN)
+    icase_controlling : (n, ) int ndarray
+        the case that sets each value (-1 where every case is NaN)
+    """
+    if mode not in ENVELOPE_MODES:
+        raise ValueError(f'mode={mode!r} not in {ENVELOPE_MODES}')
+    if len(icases) < 1:
+        raise ValueError('icases is empty')
+    icases2 = [find_case(gui, icase) for icase in icases]
+    locations = set()
+    columns = []
+    for icase in icases2:
+        location, fringe, unused_vector = _case_arrays(gui, icase)
+        locations.add(location)
+        columns.append(fringe)
+    if len(locations) > 1:
+        raise ValueError(f'the cases are at different locations {sorted(locations)}; '
+                         'use all nodal or all centroidal cases')
+    location = locations.pop()
+    stack = np.column_stack(columns)
+    all_nan = np.isnan(stack).all(axis=1)
+    if mode == 'max':
+        key = np.where(np.isnan(stack), -np.inf, stack)
+        icolumn = key.argmax(axis=1)
+    elif mode == 'min':
+        key = np.where(np.isnan(stack), np.inf, stack)
+        icolumn = key.argmin(axis=1)
+    else:
+        key = np.where(np.isnan(stack), -1., np.abs(stack))
+        icolumn = key.argmax(axis=1)
+    values = stack[np.arange(len(stack)), icolumn]
+    icase_controlling = np.asarray(icases2)[icolumn]
+    values[all_nan] = np.nan
+    icase_controlling[all_nan] = -1
+    return location, values, icase_controlling
+
+
+def envelope_case(gui: MainWindow, icases: list[int | str], mode: str='absmax',
+                  title: Optional[str]=None, data_format: Optional[str]=None,
+                  folder: str='Custom') -> tuple[int, int]:
+    """
+    Adds the envelope of several cases as a fringe case, plus a case with the
+    controlling case at each node/element (``envelope_values``).
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the cases to envelope (see ``envelope_values``)
+    mode : str; default='absmax'
+        'max', 'min', or 'absmax'
+    title : str; default=None -> '<mode> of <first title> (n cases)'
+        the sidebar name and legend title of the envelope
+    data_format : str; default=None -> GUI default
+        legend format of the envelope, e.g. '%.3g'
+    folder : str; default='Custom'
+        the results sidebar folder
+
+    Returns
+    -------
+    icase_envelope : int
+        the envelope case
+    icase_controlling : int
+        the controlling-case case (the icase number; -1 where every case is NaN)
+
+    Notes
+    -----
+    The controlling case is a fringe of icase numbers; ``get_case_titles``
+    turns them into names.
+    """
+    location, values, controlling = envelope_values(gui, icases, mode=mode)
+    if title is None:
+        first_title = get_case_titles(gui)[find_case(gui, icases[0])]
+        title = f'{mode} of {first_title} ({len(icases)} cases)'
+    icase_envelope = add_fringe_case(gui, title, values, location,
+                                     data_format=data_format, folder=folder)
+    icase_controlling = add_fringe_case(
+        gui, f'{title}: controlling icase', controlling.astype('float64'), location,
+        data_format='%.0f', folder=folder)
+    return icase_envelope, icase_controlling
+
+
+def match_case(gui: MainWindow, icase: int | str, icases: Iterable[int]) -> int:
+    """
+    Finds the same result (title and sidebar path) among other cases, e.g.
+    the rev B case that matches a rev A case.
+
+    Parameters
+    ----------
+    icase : int or str
+        the case to match (see ``find_case``)
+    icases : list[int]
+        the cases to search (e.g., from ``headless.load_results``)
+
+    Returns
+    -------
+    icase_match : int
+        the case in icases with the same title and path (the
+        '<file>-Results' root of the path is ignored); else the one with the
+        same title and subcase at the same position among the cases of its
+        file with that title and subcase
+
+    Raises
+    ------
+    ValueError
+        no case or several cases match
+
+    Notes
+    -----
+    The fallback handles labels that differ between the files, e.g. an
+    op2 without the eigenvalue table shows 'freq = 0 Hz' in its paths.
+    """
+    def split_root(icasei: int) -> tuple[str, str]:
+        parts = info[icasei]['path'].split(' / ')
+        if parts and parts[0].endswith('-Results'):
+            return parts[0], ' / '.join(parts[1:])
+        return '', ' / '.join(parts)
+
+    def peers(icases_search: Iterable[int], icase_ref: int) -> list[int]:
+        """cases with the same title and subcase as icase_ref, in order"""
+        ref = info[icase_ref]
+        return sorted(int(icasei) for icasei in icases_search
+                      if info[icasei]['title'] == ref['title'] and
+                      info[icasei]['subcase_id'] == ref['subcase_id'])
+
+    info = get_case_info(gui)
+    icase = find_case(gui, icase)
+    searched = [int(icasei) for icasei in icases if icasei in info and icasei != icase]
+    root0, path0 = split_root(icase)
+    matches = [icasei for icasei in searched
+               if info[icasei]['title'] == info[icase]['title'] and split_root(icasei)[1] == path0]
+    if len(matches) == 1:
+        return matches[0]
+
+    # same title/subcase at the same position within its own results file
+    same_file = [icasei for icasei in info if split_root(icasei)[0] == root0]
+    peers_a = peers(same_file, icase)
+    peers_b = peers(searched, icase)
+    if len(peers_a) == len(peers_b) and peers_b:
+        return peers_b[peers_a.index(icase)]
+    raise ValueError(f'icase={icase} ({info[icase]["path"] or info[icase]["title"]}) matches '
+                     f'{len(matches)} cases by path and {len(peers_b)} (vs {len(peers_a)}) by '
+                     'title/subcase in the searched cases; pass the case explicitly')
+
+
+def calculator_case(gui: MainWindow, expression: str, title: str,
+                    variables: Optional[dict[str, int | str]]=None,
+                    default_location: str='node',
+                    data_format: Optional[str]=None) -> int:
+    """
+    Adds a fringe case from an expression of other cases using the GUI's
+    Result Calculator (``gui.calculator_obj``; menu Tools > Result Calculator).
+
+    Parameters
+    ----------
+    expression : str
+        a calculator expression of results (``r<icase>``), the model
+        variables (x, y, z, nid, eid), the names in ``variables``, and the
+        calculator functions (sqrt, abs, maximum, where, max, ...); lines of
+        'name = expr' may come first, e.g. 'sqrt(oxx**2 + oyy**2)'
+    title : str
+        the sidebar name and legend title
+    variables : dict[name, case]; default=None
+        names for result cases (icase or text, see ``find_case``), e.g.
+        {'a': 'von Mises; Subcase 1', 'b': 25}; they're local to this
+        expression (not added to the calculator's user variables)
+    default_location : str; default='node'
+        the location when the expression only has constants
+        ('node', 'centroid')
+    data_format : str; default=None -> '%.2f' ('%i' for ints)
+        legend format, e.g. '%.4g'
+
+    Returns
+    -------
+    icase : int
+        the new case, in the 'Calculator' results folder
+
+    Raises
+    ------
+    ValueError
+        a bad expression/variable name, unknown case, nodal and elemental
+        results mixed, or a complex/wrong-size result
+
+    Notes
+    -----
+    A result is its fringe: a vector result (displacement, forces) is its
+    magnitude, so ``b - a`` of two displacements is the change in the
+    magnitude, not the magnitude of the change.  Each call adds a case.
+    """
+    lines = []
+    for name, case in (variables or {}).items():
+        lines.append(f'{name} = r{find_case(gui, case)}')
+    lines.append(expression.strip())
+    return gui.calculator_obj.calculate(
+        '\n'.join(lines), title, default_location=default_location,
+        data_format=data_format, show=False, show_msg=False)
+
+
+def difference_case(gui: MainWindow, case_a: int | str, case_b: int | str,
+                    title: Optional[str]=None, relative: bool=False,
+                    data_format: Optional[str]=None) -> int:
+    """
+    Adds the difference B - A of two fringe cases (e.g., the same result
+    from two results files; see ``headless.load_results`` and
+    ``match_case``) through the GUI's Result Calculator.
+
+    Parameters
+    ----------
+    case_a / case_b : int or str
+        the cases (see ``find_case``); both nodal or both elemental
+    title : str; default=None -> 'B - A: <legend title of A>'
+        the sidebar name and legend title
+    relative : bool; default=False
+        False : B - A
+        True : 100 * (B - A) / max(|A|), a percent of the largest |A|
+               (dividing by A at each node/element blows up where A ~ 0)
+    data_format : str; default=None -> GUI default
+        legend format, e.g. '%.4g'
+
+    Returns
+    -------
+    icase : int
+        the difference case, in the 'Calculator' results folder
+
+    Notes
+    -----
+    A vector result is its magnitude (see ``calculator_case``).
+    """
+    icase_a = find_case(gui, case_a)
+    icase_b = find_case(gui, case_b)
+    expression = '100. * (b - a) / max(abs(a))' if relative else 'b - a'
+    if title is None:
+        obj, (i, resname) = gui.result_cases[icase_a]
+        title_a = obj.get_legend_title(i, resname)
+        title =f"B - A{' (% of max |A|)' if relative else ''}: {title_a}"
+    return calculator_case(gui, expression, title, variables={'a': icase_a, 'b': icase_b},
+                           data_format=data_format)
+
+
+def get_id_groups(gui: MainWindow, by: str) -> dict[str, np.ndarray]:
+    """
+    Element groups by the 'PropertyID' or 'MaterialID' result.
+
+    Parameters
+    ----------
+    by : str
+        'property' or 'material'
+
+    Returns
+    -------
+    groups : dict[str, (n, ) int ndarray]
+        {'property 10': element ids, ...} sorted by id; elements without an
+        id (0, or NaN: e.g. a MaterialID of an element with no material) are
+        left out
+
+    Notes
+    -----
+    A composite has a 'MaterialID' per layer; the first one (layer 1) is used.
+    """
+    result_names = {'property': ('PropertyID', 'property'), 'material': ('MaterialID', 'material')}
+    if by not in result_names:
+        raise ValueError(f"by={by!r}; use 'property' or 'material'")
+    result_name, label = result_names[by]
+    try:
+        ids = np.asarray(gui.find_result_by_name(result_name, restype='fringe'))
+    except RuntimeError:
+        raise ValueError(f'the model has no {result_name!r} result') from None
+    if ids.ndim == 2:
+        ids = ids[:, 0]
+    groups = {}
+    for idi in np.unique(ids):
+        if idi == 0 or not np.isfinite(idi):
+            continue
+        groups[f'{label} {int(idi)}'] = gui.element_ids[ids == idi]
+    return groups
+
+
+def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.ndarray) -> None:
+    """logs the ids that aren't in the model"""
+    missing = np.setdiff1d(ids, found_ids)
+    if len(missing):
+        gui.log.warning(f'{len(missing)} {name} ids are not in the model; '
+                        f'skipping {missing[:20].tolist()}')
+
+
+def get_current_fringe_case(gui: MainWindow) -> Optional[int]:
+    """the result case the GUI shows as a fringe (None: plain geometry)"""
+    icase = gui.icase_fringe
+    if icase is None or icase not in gui.result_cases:
+        return None
+    if not gui.grid_mapper.GetScalarVisibility():
+        return None
+    return icase
+
+
+# VTK shell cell types -> number of corner points (the first points of the cell)
+_SHELL_CORNERS = {5: 3, 9: 4, 22: 3, 23: 4, 28: 4, 34: 3}  # tri, quad, quadratic, biquadratic
+
+
+def shell_normal_check(gui: MainWindow,
+                       element_ids: Optional[np.ndarray]=None) -> dict[str, Any]:
+    """
+    Finds shell elements whose normal is flipped relative to their
+    neighbors (topologically: two shells sharing an edge traverse it in the
+    same direction).
+
+    Parameters
+    ----------
+    element_ids : (n, ) int ndarray; default=None -> every shell
+        only check these elements
+
+    Returns
+    -------
+    check : dict
+        - nshells : the shells checked
+        - npatches : connected patches (shells joined by edges on exactly 2
+          shells)
+        - flipped_element_ids : (m, ) int ndarray; the minority orientation
+          of each patch (a tie flags the side without the patch's lowest
+          element id)
+        - patch : (ncells, ) float ndarray; the patch number of each cell
+          (NaN for non-shells), for a fringe
+        - is_flipped : (ncells, ) float ndarray; 1 flipped, 0 not, NaN
+          non-shell, for a fringe (``add_fringe_case``)
+        - nconflicts : shared edges that can't be made consistent
+          (a non-orientable patch, e.g. a Mobius strip; 0 normally)
+        - patches : [{'patch', 'nshells', 'nflipped', 'min_element_id'}]
+          largest first
+
+    Notes
+    -----
+    - Edges on 3+ shells (T-joints, e.g. a spar web on a skin) separate the
+      patches: there's no "right" relative normal there.
+    - The check is topological, so it works across folds and curvature;
+      it doesn't say which way a patch should point (e.g. outward).
+    - A flipped normal reverses PLOAD4 pressure and swaps composite
+      top/bottom (Z1/Z2) results.
+    - Mid-side nodes are ignored (the corners define the normal).
+    """
+    grid = gui.grid
+    ncells = grid.GetNumberOfCells()
+    cell_types = vtk_to_numpy(grid.GetCellTypesArray()).astype('int64')
+    cells = grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    ncorners = np.array([_SHELL_CORNERS.get(int(cell_type), 0) for cell_type in cell_types])
+    is_shell = ncorners > 0
+    if element_ids is not None:
+        is_shell &= np.isin(gui.element_ids, np.asarray(element_ids, dtype='int64'))
+    ishells = np.where(is_shell)[0]
+
+    patch = np.full(ncells, np.nan)
+    is_flipped = np.full(ncells, np.nan)
+    out: dict[str, Any] = {'nshells': int(len(ishells)), 'npatches': 0,
+                           'flipped_element_ids': np.zeros(0, dtype='int64'),
+                           'patch': patch, 'is_flipped': is_flipped,
+                           'nconflicts': 0, 'patches': []}
+    if not len(ishells):
+        return out
+
+    # directed corner edges (a -> b) of each shell
+    edge_cells = []
+    edge_a = []
+    edge_b = []
+    for ncorner in (3, 4):
+        icells = ishells[ncorners[ishells] == ncorner]
+        if not len(icells):
+            continue
+        corners = connectivity[offsets[icells][:, np.newaxis] + np.arange(ncorner)]
+        for icorner in range(ncorner):
+            edge_cells.append(icells)
+            edge_a.append(corners[:, icorner])
+            edge_b.append(corners[:, (icorner + 1) % ncorner])
+    edge_cells = np.concatenate(edge_cells)
+    edge_a = np.concatenate(edge_a)
+    edge_b = np.concatenate(edge_b)
+    forward = edge_a < edge_b  # traversed low -> high
+    low = np.minimum(edge_a, edge_b)
+    high = np.maximum(edge_a, edge_b)
+
+    # manifold edges: exactly 2 shells
+    order = np.lexsort((high, low))
+    low, high, forward, edge_cells = low[order], high[order], forward[order], edge_cells[order]
+    is_new = np.ones(len(low), dtype='bool')
+    is_new[1:] = (low[1:] != low[:-1]) | (high[1:] != high[:-1])
+    starts = np.where(is_new)[0]
+    counts = np.diff(np.append(starts, len(low)))
+    pairs = starts[counts == 2]
+    cell1 = edge_cells[pairs]
+    cell2 = edge_cells[pairs + 1]
+    # the same direction on both shells = opposite normals
+    differ = forward[pairs] == forward[pairs + 1]
+    keep = cell1 != cell2  # a degenerate shell can repeat an edge
+    cell1, cell2, differ = cell1[keep], cell2[keep], differ[keep]
+
+    # local shell numbering for the graph
+    local = np.full(ncells, -1, dtype='int64')
+    local[ishells] = np.arange(len(ishells))
+    row = local[cell1]
+    col = local[cell2]
+    nshells = len(ishells)
+    graph = coo_matrix((np.ones(2 * len(row)), (np.concatenate([row, col]),
+                                                 np.concatenate([col, row]))),
+                       shape=(nshells, nshells)).tocsr()
+    npatches, labels = connected_components(graph, directed=False)
+
+    # one BFS from a virtual root joined to the first shell of each patch
+    first = np.unique(labels, return_index=True)[1]
+    root = nshells
+    rows2 = np.concatenate([row, col, np.full(npatches, root)])
+    cols2 = np.concatenate([col, row, first])
+    tree_graph = coo_matrix((np.ones(len(rows2)), (rows2, cols2)),
+                            shape=(nshells + 1, nshells + 1)).tocsr()
+    bfs_order, predecessors = breadth_first_order(tree_graph, root, directed=True,
+                                                  return_predecessors=True)
+    # does the tree edge (predecessor -> shell) flip the orientation?
+    nkey = nshells + 1
+    edge_keys = np.concatenate([row * nkey + col, col * nkey + row])
+    edge_differ = np.concatenate([differ, differ])
+    key_order = np.argsort(edge_keys)
+    edge_keys, edge_differ = edge_keys[key_order], edge_differ[key_order]
+    tree_nodes = bfs_order[1:]
+    tree_preds = predecessors[tree_nodes]
+    flip = np.zeros(nshells + 1, dtype='int64')
+    is_edge = tree_preds != root
+    tree_keys = tree_preds[is_edge] * nkey + tree_nodes[is_edge]
+    flip[tree_nodes[is_edge]] = edge_differ[np.searchsorted(edge_keys, tree_keys)]
+    parity = np.zeros(nshells + 1, dtype='int64')
+    for node, pred in zip(tree_nodes.tolist(), tree_preds.tolist()):
+        parity[node] = parity[pred] ^ flip[node]
+    parity = parity[:nshells]
+    nconflicts = int(((parity[row] ^ parity[col]) != differ.astype('int64')).sum())
+
+    eids = np.asarray(gui.element_ids)[ishells]
+    flipped_local = np.zeros(nshells, dtype='bool')
+    patch_rows = []
+    for ipatch in range(npatches):
+        members = np.where(labels == ipatch)[0]
+        nodd = int(parity[members].sum())
+        neven = len(members) - nodd
+        if nodd != neven:
+            minority = 1 if nodd < neven else 0
+        else:  # tie: flag the side without the lowest element id
+            minority = 1 - parity[members[np.argmin(eids[members])]]
+        is_minority = parity[members] == minority
+        flipped_local[members[is_minority]] = True
+        patch_rows.append({'patch': ipatch, 'nshells': int(len(members)),
+                           'nflipped': int(is_minority.sum()),
+                           'min_element_id': int(eids[members].min())})
+    patch[ishells] = labels
+    is_flipped[ishells] = flipped_local
+    out.update({
+        'npatches': int(npatches),
+        'flipped_element_ids': np.sort(eids[flipped_local]),
+        'nconflicts': nconflicts,
+        'patches': sorted(patch_rows, key=lambda row: -row['nshells']),
+    })
+    return out

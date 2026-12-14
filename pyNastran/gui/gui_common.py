@@ -397,6 +397,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 # core menus
                 ('legend',             'Modify Legend...',           'legend.png',      'Set Legend', self.legend_obj.set_legend_menu, is_visible),
                 ('animation',          'Create Animation...',        'animation.png',   'Create Animation', self.legend_obj.set_animation_menu, is_visible),
+                ('calculator',         'Result Calculator...',       '',                'Create results from expressions of other results', self.calculator_obj.set_calculator_menu, is_visible),
                 ('clipping',           'Set Clipping...',            '',                'Set Clipping', self.clipping_obj.set_clipping_menu, is_visible),
                 ('set_preferences',    'Preferences...',             'preferences.png', 'Set GUI Preferences', self.preferences_obj.set_preferences_menu, is_visible),
                 ('geo_properties',     'Edit Geometry Properties...', '',               'Change Model Color/Opacity/Line Width', self.edit_geometry_properties_obj.edit_geometry_properties, is_visible),
@@ -608,7 +609,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'camera_reset', '',
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
-            'legend', 'animation', 'geo_properties',
+            'legend', 'animation', 'calculator', 'geo_properties',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
         ]

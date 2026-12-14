@@ -196,7 +196,8 @@ def create_label_hierarchy_actor(points: vtkUnstructuredGrid | vtkPolyData,
                                  label_size: float=10.0,
                                  priority: Optional[np.ndarray]=None,
                                  target_label_count: int=100,
-                                 use_depth_buffer: bool=False) -> vtkActor2D:
+                                 use_depth_buffer: bool=False,
+                                 label_array_name: Optional[str]=None) -> vtkActor2D:
     """
     Creates a single decluttered label actor for the point scalars
     (e.g., node/element ids)
@@ -205,6 +206,7 @@ def create_label_hierarchy_actor(points: vtkUnstructuredGrid | vtkPolyData,
     ----------
     points : vtkUnstructuredGrid / vtkPolyData
         the label anchor points; the point scalars (int or float) are the labels
+        (or the ``label_array_name`` point array)
     label_size : float; default=10.0
         the font size
     priority : (npoints, ) float np.ndarray; default=None
@@ -215,6 +217,9 @@ def create_label_hierarchy_actor(points: vtkUnstructuredGrid | vtkPolyData,
         at once (denser, more overlap checks)
     use_depth_buffer : bool; default=False
         hide labels that are behind rendered geometry
+    label_array_name : str; default=None
+        the point array with the labels (e.g., a vtkStringArray);
+        None: use the point scalars
 
     Returns
     -------
@@ -235,14 +240,18 @@ def create_label_hierarchy_actor(points: vtkUnstructuredGrid | vtkPolyData,
     surface (nodes, shell centroids) can z-fight with it and flicker.
     """
     point_data: vtkPointData = points.GetPointData()
-    scalars = point_data.GetScalars()
-    assert scalars is not None, 'the label points need scalars'
-    if scalars.GetName() is None:
-        scalars.SetName('labels')
+    if label_array_name is None:
+        scalars = point_data.GetScalars()
+        assert scalars is not None, 'the label points need scalars'
+        if scalars.GetName() is None:
+            scalars.SetName('labels')
+        label_array_name = scalars.GetName()
+    else:
+        assert point_data.GetAbstractArray(label_array_name) is not None, label_array_name
 
     hierarchy = vtkPointSetToLabelHierarchy()
     hierarchy.SetInputData(points)
-    hierarchy.SetLabelArrayName(scalars.GetName())
+    hierarchy.SetLabelArrayName(label_array_name)
     if priority is not None:
         assert len(priority) == points.GetNumberOfPoints(), (
             f'npriority={len(priority)}; npoints={points.GetNumberOfPoints()}')
