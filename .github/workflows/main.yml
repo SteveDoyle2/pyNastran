@@ -108,7 +108,19 @@ jobs:
       - name: Install GUI system libraries
         if: matrix.mode == 'gui'
         run: |
-          sudo apt-get update
+          # The runner image ships third-party apt repos (Microsoft, Azure CLI,
+          # etc.); when one rotates/expires its signing key, apt-get update
+          # fails with "InRelease is no longer signed". The packages below all
+          # come from the Ubuntu archive, so drop everything except
+          # ubuntu.sources (deb822 format on 24.04).
+          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -print -delete
+          # retry: the runner's Ubuntu mirror (azure.archive.ubuntu.com) can be
+          # caught mid-sync, which gives the same "no longer signed" error
+          for i in 1 2 3; do
+            sudo apt-get update && break
+            [ "$i" = 3 ] && exit 1
+            sleep 20
+          done
           sudo apt-get install -y xvfb xauth libegl1 libgl1 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
