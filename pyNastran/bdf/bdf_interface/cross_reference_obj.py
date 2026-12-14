@@ -679,6 +679,10 @@ class CrossReference:
                 import os
                 # we have to create the superelement in order to transform it...
                 for seid, sebulk in model.sebulk.items():
+                    if sebulk.superelement_type not in ('REPEAT', 'MIRROR'):
+                        # only REPEAT/MIRROR are built from a reference superelement;
+                        # external ones (EXTOP2/EXTOP4/...) have no geometry in the deck
+                        continue
                     super_key = ('SUPER', seid, '')
                     super_filename = f'super_{seid:d}.bdf'
                     if os.path.exists(super_filename):

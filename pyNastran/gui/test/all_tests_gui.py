@@ -11,6 +11,7 @@ from pyNastran.gui.test.test_group_arrows import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *
 from pyNastran.gui.menus.test.test_preferences import *
+from pyNastran.gui.menus.test.test_group_display_gui import *
 from pyNastran.gui.menus.test.test_user_formats_menu import *
 from pyNastran.gui.menus.test.test_user_tools_menu import *
 from pyNastran.gui.menus.clipping.test_clipping import *
