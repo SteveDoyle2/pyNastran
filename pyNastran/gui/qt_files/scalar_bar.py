@@ -15,6 +15,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.gui_objects.settings import Settings
 
 NCOLORS_DEFAULT = 11
+# the legend bar's color resolution for a continuous (not discrete) fringe
+NCOLORS_CONTINUOUS = 256
+# the legend title is this much bigger than the labels (fixed text size)
+TITLE_TO_LABEL_SIZE = 1.25
 
 class ScalarBar:
     """defines the ScalarBar at the side of the vtk panel"""
@@ -70,6 +74,11 @@ class ScalarBar:
         self.nlabels = 11
         self.ncolors = 11
         self.data_format = '%i'
+        # the number of colors/discreteness the color function was filled with
+        self.color_function_ncolors = NCOLORS_DEFAULT
+        self.is_discrete = False
+        # the label font size in pixels (None: VTK fits the text to the bar)
+        self.text_size: Optional[int] = None
 
         #self.color_function.SetNanColor(0., 0., 0.)
         #self.color_function.SetColorSpaceToLab()
@@ -139,8 +148,9 @@ class ScalarBar:
                               ncolors: int,
                               colormap: str='jet',
                               colormap_space: str='',
-                              is_low_to_high: bool=True):
-        """updates the color_function"""
+                              is_low_to_high: bool=True,
+                              is_discrete: bool=False):
+        """updates the color_function (is_discrete: ncolors bands)"""
         # jet - HSV :)
         # jet with RGB is red to blue (not a bad colormap, but not jet)
 
@@ -160,6 +170,8 @@ class ScalarBar:
             is_low_to_high != self.is_low_to_high or
             min_value != self.min_value or
             max_value != self.max_value or
+            ncolors != self.color_function_ncolors or
+            is_discrete != self.is_discrete or
             colormap != self.colormap # this iss last, so it's faster
         )
         if not update_color_function:
@@ -168,8 +180,11 @@ class ScalarBar:
         self.colormap = colormap
         self.colormap_space = colormap_space
         self.is_low_to_high = is_low_to_high
+        self.color_function_ncolors = ncolors
+        self.is_discrete = is_discrete
         fill_color_function(self.color_function, min_value, max_value, ncolors,
-                            colormap, colormap_space, is_low_to_high)
+                            colormap, colormap_space, is_low_to_high,
+                            is_discrete=is_discrete)
 
     def update_position(self, is_horizontal: bool=True) -> None:
         """updates if the scalar bar is horizontal/vertical"""
@@ -210,71 +225,67 @@ class ScalarBar:
     def update_data_format(self,
                            min_value: float, max_value: float,
                            data_format: str,
-                           nlabels=None, ncolors=None):
+                           nlabels=None, ncolors=None,
+                           is_discrete: bool=False) -> None:
         """updates the data format and number of values/colors"""
-        data_format_display = data_format
-        if nlabels is None: # and labelsize is None:
-            nvalues = NCOLORS_DEFAULT
-            if data_format == '%i':
-                data_format_display = '%.0f'
-                nvalues = int(max_value - min_value) + 1
-
-                # old
-                if nvalues < 7:
-                    nvalues = 7
-                elif nvalues > 30:
-                    nvalues = 11
-
-                # new
-                #if 0:
-                    #text_prop = self.scalar_bar.GetLabelTextProperty()
-                    ##font_size = text_prop.GetFontSize()
-                    #nvalues_max = 11
-                    #nvalues_min = 7
-                    #if nvalues > nvalues_max:
-                        #font_size = 4
-                        #nvalues = nvalues_max
-                        #font_size = text_prop.SetFontSize(font_size)
-                        #text_prop.Modified()
-                    #elif nvalues < nvalues_min:
-                        #nvalues = nvalues_min
-                        #font_size = 12
-                        #font_size = text_prop.SetFontSize(font_size)
-                        #text_prop.Modified()
-        else:
-            if data_format == '%i':
-                data_format_display = '%.0f'
-            nvalues = nlabels
-
-        if ncolors is None:
-            ncolors = nvalues
-
-        assert data_format_display is not None, f'data_format is invalid = {data_format_display!r}'
-
-        # the code explodes if these are too big
-        if nvalues > 100:
-            nvalues = 100
-        if ncolors > 100:
-            ncolors = 100
-
-        if ncolors < 2 and (max_value - min_value) > 0: # data_format == '%i' and
-            ncolors = 2
+        data_format_display, nvalues, ncolors = get_nlabels_ncolors(
+            min_value, max_value, data_format, nlabels, ncolors, is_discrete)
+        # the legend bar matches the model: bands when discrete, else smooth
+        ncolors_bar = ncolors if is_discrete else NCOLORS_CONTINUOUS
 
         update_data_format = (
             min_value != self.min_value or
             max_value != self.max_value or
             data_format != self.data_format or
-            #nlabels != self.nlabels or
-            ncolors != self.ncolors
+            nvalues != self.nlabels or
+            ncolors_bar != self.ncolors
         )
         if not update_data_format:
             return
 
         self.scalar_bar.SetLabelFormat(data_format_display)
-
-        #print('ncolors=%s nvalues=%s' % (ncolors, nvalues))
         self.scalar_bar.SetNumberOfLabels(nvalues)
-        self.scalar_bar.SetMaximumNumberOfColors(ncolors)
+        self.scalar_bar.SetMaximumNumberOfColors(ncolors_bar)
+        self.data_format = data_format
+        self.nlabels = nvalues
+        self.ncolors = ncolors_bar
+
+    def set_text_size(self, text_size: Optional[int], magnify: int=1) -> None:
+        """
+        Sets the legend label font size (the title is 25% bigger)
+
+        Parameters
+        ----------
+        text_size : int or None
+            the label font size in pixels; None/0: VTK fits the text to the
+            bar (the old behavior; the text can get very big or very small)
+        magnify : int; default=1
+            screenshot magnification (the font is in screen pixels, so it's
+            scaled with the image)
+
+        Notes
+        -----
+        vtkScalarBarActor normally sizes its text to fill the bar, so the
+        size depends on the title length, the window size, and the bar
+        orientation.  UnconstrainedFontSize uses the text property's size.
+
+        TODO: a fixed-size title wider than the space right of the bar runs
+              off the window (long titles in small images); it could shrink
+              to fit the render window width.
+        """
+        text_size = None if not text_size else int(text_size)
+        self.text_size = text_size
+        scalar_bar = self.scalar_bar
+        if text_size is None:
+            scalar_bar.UnconstrainedFontSizeOff()
+        else:
+            scalar_bar.UnconstrainedFontSizeOn()
+            label_size = text_size * magnify
+            title_size = int(round(text_size * TITLE_TO_LABEL_SIZE)) * magnify
+            scalar_bar.GetLabelTextProperty().SetFontSize(label_size)
+            scalar_bar.GetTitleTextProperty().SetFontSize(title_size)
+            scalar_bar.GetAnnotationTextProperty().SetFontSize(label_size)
+        scalar_bar.Modified()
 
     def update(self, title: str,
                min_value: float,
@@ -303,10 +314,17 @@ class ScalarBar:
         labelsize = None if labelsize == -1 else labelsize
         ncolors = None if ncolors == -1 else ncolors
         colormap = settings.colormap if colormap == '' else colormap
+        is_discrete = settings.is_discrete_colors
 
-        self.update_color_function(min_value, max_value, ncolors,
+        # the model and the legend bar get the same number of bands
+        unused_format, unused_nvalues, ncolors_model = get_nlabels_ncolors(
+            min_value, max_value, '%g' if data_format is None else data_format,
+            nlabels, ncolors, is_discrete)
+        self.update_color_function(min_value, max_value, ncolors_model,
                                    colormap=colormap, colormap_space=colormap_space,
-                                   is_low_to_high=is_low_to_high)
+                                   is_low_to_high=is_low_to_high, is_discrete=is_discrete)
+        # the result's Label Size, else the Preferences legend text size
+        self.set_text_size(labelsize if labelsize else settings.legend_text_size)
 
         self.update_position(is_horizontal=is_horizontal)
 
@@ -326,7 +344,8 @@ class ScalarBar:
         if data_format is not None:
             # None is RealGridPointForces
             self.update_data_format(min_value, max_value, data_format,
-                                    nlabels=nlabels, ncolors=ncolors)
+                                    nlabels=nlabels, ncolors=ncolors,
+                                    is_discrete=is_discrete)
 
         self.update_labels(labels, min_value, max_value)
         self.set_out_of_range_colors(
@@ -395,6 +414,14 @@ class ScalarBar:
         self.has_nan = _has_nan(scalars)
         mapper.SetLookupTable(self.model_lookup_table)
         mapper.UseLookupTableScalarRangeOn()
+        # Interpolating the values (not the colors) across a face keeps the
+        # band edges of a discrete fringe sharp; interpolating colors blends
+        # neighboring bands inside every face (nodal results).  Integer
+        # results always interpolate values (set_grid_mapper).
+        is_float = (scalars is not None and
+                    scalars.GetDataType() in (VTK_FLOAT, VTK_DOUBLE))
+        mapper.SetInterpolateScalarsBeforeMapping(
+            bool(self.settings.is_discrete_colors) or not is_float)
 
     def update_lookup_table(self) -> None:
         """resamples ``lookup_table`` from the color function"""
@@ -472,7 +499,8 @@ def fill_color_function(color_function: vtkColorTransferFunction,
                         ncolors: int,
                         colormap: str='jet',
                         colormap_space: str='',
-                        is_low_to_high: bool=True) -> vtkColorTransferFunction:
+                        is_low_to_high: bool=True,
+                        is_discrete: bool=False) -> vtkColorTransferFunction:
     """
     Fills a vtkColorTransferFunction with a colormap over min..max
 
@@ -488,7 +516,23 @@ def fill_color_function(color_function: vtkColorTransferFunction,
         'rgb', 'hsv' or '' (from the colormap)
     is_low_to_high : bool; default=True
         the pyNastran convention: the first colormap color goes on max_value
+    is_discrete : bool; default=False
+        ncolors constant-color bands (see ``discretize_color_function``)
+        instead of a smooth blend
     """
+    _fill_continuous_color_function(color_function, min_value, max_value, ncolors,
+                                    colormap, colormap_space, is_low_to_high)
+    if is_discrete:
+        discretize_color_function(color_function, min_value, max_value, ncolors)
+    return color_function
+
+
+def _fill_continuous_color_function(color_function: vtkColorTransferFunction,
+                                    min_value: float, max_value: float,
+                                    ncolors: int, colormap: str,
+                                    colormap_space: str,
+                                    is_low_to_high: bool) -> vtkColorTransferFunction:
+    """the smooth colormap of ``fill_color_function``"""
     colormap_space, colormap = get_colormap_space(colormap_space, colormap)
     color_function.RemoveAllPoints()
 
@@ -526,6 +570,88 @@ def fill_color_function(color_function: vtkColorTransferFunction,
     for val, (red, green, blue) in zip(vals, colormap_array2):
         color_function.AddRGBPoint(val, red, green, blue)
     return color_function
+
+
+def discretize_color_function(color_function: vtkColorTransferFunction,
+                              min_value: float, max_value: float,
+                              ncolors: int) -> vtkColorTransferFunction:
+    """
+    Turns a smooth color function into ncolors equal-width constant bands
+
+    The band colors are the smooth colors at k/(ncolors-1) of the range, so
+    the first/last bands get the end colors of the colormap.
+
+    Notes
+    -----
+    A band is two points with the same color (its start and just before its
+    end), so the function steps between bands in any color space.  The step
+    is 1e-6 of the range wide.  The above/below range and NaN colors aren't
+    points, so they're kept.
+    """
+    if ncolors < 2 or not max_value > min_value:
+        return color_function
+    drange = max_value - min_value
+    colors = [color_function.GetColor(min_value + drange * k / (ncolors - 1))
+              for k in range(ncolors)]
+    edges = np.linspace(min_value, max_value, num=ncolors + 1)
+    eps = drange * 1e-6
+    color_function.RemoveAllPoints()
+    color_function.SetColorSpaceToRGB()
+    for k, (red, green, blue) in enumerate(colors):
+        color_function.AddRGBPoint(edges[k], red, green, blue)
+        end = edges[k + 1] if k == ncolors - 1 else edges[k + 1] - eps
+        color_function.AddRGBPoint(end, red, green, blue)
+    return color_function
+
+
+def get_nlabels_ncolors(min_value: float, max_value: float,
+                        data_format: str,
+                        nlabels: Optional[int], ncolors: Optional[int],
+                        is_discrete: bool=False) -> tuple[str, int, int]:
+    """
+    Gets the legend's label format, number of labels, and number of colors
+
+    Returns
+    -------
+    data_format_display : str
+        the label format ('%i' -> '%.0f')
+    nvalues : int
+        the number of labels (2-100)
+    ncolors : int
+        the number of colors/bands (2-100)
+
+    Notes
+    -----
+    A discrete float fringe defaults to nlabels-1 bands, so the labels sit
+    on the band edges.  An integer ('%i') result keeps one band per label.
+    """
+    data_format_display = data_format
+    if nlabels is None:
+        nvalues = NCOLORS_DEFAULT
+        if data_format == '%i':
+            data_format_display = '%.0f'
+            nvalues = int(max_value - min_value) + 1
+            if nvalues < 7:
+                nvalues = 7
+            elif nvalues > 30:
+                nvalues = 11
+    else:
+        if data_format == '%i':
+            data_format_display = '%.0f'
+        nvalues = nlabels
+
+    if ncolors is None:
+        ncolors = nvalues
+        if is_discrete and data_format != '%i':
+            ncolors = nvalues - 1
+
+    # the code explodes if these are too big
+    nvalues = min(nvalues, 100)
+    ncolors = min(ncolors, 100)
+    if ncolors < 2 and (max_value - min_value) > 0:
+        ncolors = 2
+    assert data_format_display is not None, f'data_format is invalid = {data_format_display!r}'
+    return data_format_display, nvalues, ncolors
 
 
 def color_function_to_lookup_table(color_function: vtkColorTransferFunction,

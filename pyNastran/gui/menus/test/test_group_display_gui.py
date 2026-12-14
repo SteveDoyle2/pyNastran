@@ -7,7 +7,7 @@ from vtkmodules.util.numpy_support import vtk_to_numpy
 
 import pyNastran
 from pyNastran.gui.headless import create_headless_gui, load_model
-from pyNastran.gui.menus.groups_modify.groups import Group
+from pyNastran.gui.menus.groups_modify.groups import Group, relative_luminance, contrast_ratio
 from pyNastran.gui.menus.groups_modify.groups_modify import GroupsModify
 
 PKG_PATH = pyNastran.__path__[0]
@@ -173,6 +173,26 @@ class TestGroupDisplay(unittest.TestCase):
         menu.opacity_spinner.setValue(0.25)
         self.assertEqual((group_a.opacity, group_b.opacity), (0.25, 0.25))
         self.assertAlmostEqual(gui.group_actors['b'].GetProperty().GetOpacity(), 0.25)
+
+        # Random gives a and b (not main) different colors; the actors
+        # are redrawn with them (exact) and the opacity is kept
+        old_color_b = group_b.color
+        names = menu.on_display_random_colors(rng=np.random.default_rng(1))
+        self.assertEqual(names, ['a', 'b'])
+        self.assertNotEqual(group_a.color, group_b.color)
+        self.assertNotEqual(group_b.color, old_color_b)
+        self.assertEqual(group_b.opacity, 0.25)
+        self.assertEqual(gui.group_actors['b'].GetProperty().GetColor(), group_b.color)
+        menu.random_color_button.click()  # the button is connected
+
+        # a white background: the random colors aren't white-on-white
+        gui.settings.set_background_color((1.0, 1.0, 1.0))
+        gui.settings.set_gradient_background(use_gradient_background=False)
+        self.assertEqual(menu._background_colors(), [(1.0, 1.0, 1.0)])
+        menu.on_display_random_colors(rng=np.random.default_rng(2))
+        for group in (group_a, group_b):
+            contrast = contrast_ratio(relative_luminance(group.color), 1.0)
+            self.assertGreaterEqual(contrast, 1.6, group.color)
 
         # delete a and b
         # the Nastran loader also makes the property/material groups

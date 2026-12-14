@@ -26,7 +26,7 @@ from pyNastran.gui.utils.qt.checks.qlineedit import QLINEEDIT_GOOD, QLINEEDIT_ER
 from pyNastran.gui.utils.qt.qpush_button_color import QPushButtonColor
 
 from pyNastran.gui.menus.groups_modify.groups import (
-    Group, _get_collapsed_text, GROUP_REPRESENTATIONS)
+    Group, _get_collapsed_text, get_random_group_colors, GROUP_REPRESENTATIONS)
 #from .groups_modify.color_display import ColorDisplay
 from pyNastran.gui.utils.vtk.gui_utils import add_actors_to_gui, remove_actors_from_gui
 from pyNastran.gui.menus.highlight.highlight import create_highlighted_actors
@@ -55,7 +55,7 @@ class GroupsModify(PyDialog):
     |  Color       xxx Default      |
     |  Add         xxx Add     Show |
     |  Remove      xxx Remove  Show |
-    |  Display  [x] Show color [ ] Fringe |
+    |  Display  [x] Show color Random [ ] Fringe |
     |              opacity  style   |
     |                               |
     |      Set  OK Cancel           |
@@ -189,6 +189,10 @@ class GroupsModify(PyDialog):
         self.color_label = QLabel('Color:')
         self.color_button = QPushButtonColor((255, 127, 0))
         self.color_button.setToolTip('Sets the color of the selected groups')
+        self.random_color_button = QPushButton('Random')
+        self.random_color_button.setToolTip(
+            'Gives each selected group a different random color.\n'
+            'Select all the groups (Ctrl+A) to recolor every group.')
         self.fringe_checkbox = QCheckBox('Fringe')
         self.fringe_checkbox.setToolTip(
             "Colors the selected groups by the model's fringe.\n"
@@ -303,6 +307,7 @@ class GroupsModify(PyDialog):
         display_box1.addWidget(self.display_checkbox)
         display_box1.addWidget(self.color_label)
         display_box1.addWidget(self.color_button)
+        display_box1.addWidget(self.random_color_button)
         display_box1.addWidget(self.fringe_checkbox)
         display_box1.addWidget(self.representation_label)
         display_box1.addWidget(self.representation_combo)
@@ -387,6 +392,7 @@ class GroupsModify(PyDialog):
 
         self.display_checkbox.toggled.connect(self.on_display_visible)
         self.color_button.clicked.connect(self.on_display_color)
+        self.random_color_button.clicked.connect(self.on_display_random_colors)
         self.fringe_checkbox.toggled.connect(self.on_display_fringe)
         self.representation_combo.currentTextChanged.connect(self.on_display_representation)
         self.opacity_spinner.valueChanged.connect(self.on_display_opacity)
@@ -763,7 +769,7 @@ class GroupsModify(PyDialog):
         """the display widgets are disabled if only 'main' is selected"""
         enabled = len(self._selected_display_groups()) > 0
         for widget in (self.display_checkbox, self.color_label, self.color_button,
-                       self.fringe_checkbox,
+                       self.random_color_button, self.fringe_checkbox,
                        self.representation_label, self.representation_combo,
                        self.opacity_label, self.opacity_spinner,
                        self.line_width_label, self.line_width_spinner,
@@ -813,6 +819,45 @@ class GroupsModify(PyDialog):
         color = (qcolor.redF(), qcolor.greenF(), qcolor.blueF())
         self.color_button.set_color(color)
         self.set_display(color=color)
+
+    def on_display_random_colors(self, checked: bool=False,
+                                 rng: np.random.Generator | None=None) -> list[str]:
+        """
+        Gives each selected group a different random color
+
+        Parameters
+        ----------
+        checked : bool
+            unused (QPushButton.clicked passes it)
+        rng : np.random.Generator; default=None
+            the random generator (for repeatable tests)
+
+        Returns
+        -------
+        names : list[str]
+            the names of the recolored groups
+        """
+        groups = self._selected_display_groups()
+        if len(groups) == 0:
+            return []
+        colors = get_random_group_colors(len(groups), rng=rng,
+                                         avoid_colors=self._background_colors())
+        for group, color in zip(groups, colors):
+            group.set_display(color=color)
+        self.color_button.set_color(self.out_data[self.active_key].color)
+        self._update_gui_display()
+        return [group.name for group in groups]
+
+    def _background_colors(self) -> list[tuple[float, float, float]]:
+        """the gui's background colors (both, for a gradient background)"""
+        gui = self.win_parent
+        if gui is None:
+            return []
+        settings = gui.settings
+        colors = [tuple(settings.background_color)]
+        if settings.use_gradient_background:
+            colors.append(tuple(settings.background_color2))
+        return colors
 
     def on_display_fringe(self, use_fringe: bool) -> None:
         if not self._is_loading_display:

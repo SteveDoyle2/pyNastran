@@ -48,7 +48,7 @@ else:  # pragma: no cover
 from qtpy import QtCore
 from qtpy.QtWidgets import QDockWidget, QAction
 
-from pyNastran.gui.vtk_common_core import vtkPoints
+from pyNastran.gui.vtk_common_core import vtkPoints, vtkFloatArray
 from pyNastran.gui.vtk_interface import (
     vtkVertex, vtkLine, vtkQuad,
     vtkUnstructuredGrid,
@@ -98,6 +98,8 @@ from pyNastran.op2.tools.result_transforms import (
     ResultGeometry, create_coord)
 
 
+from pyNastran.gui.utils.vtk.point_scaling import (
+    SCALES, VALUE_ARRAY, is_point_scaled, set_point_scaling)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     numpy_to_vtk_points,
     create_vtk_cells_of_constant_element_type,
@@ -431,6 +433,33 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 geometry_properties['caero'].is_visible = True
                 geometry_properties['caero_boxes'].is_visible = False
         gui.on_update_geometry_properties_override_dialog(geometry_properties)
+
+    def toggle_mass_scaling(self) -> None:
+        """
+        Toggles the masses (the 'conm2' actor) between fixed-size points and
+        spheres with a radius proportional to the mass (``set_point_scaling``,
+        scale='linear')
+        """
+        name = 'conm2'
+        gui: MainWindow = self.gui
+        if name not in gui.alt_grids:
+            return
+        scale = None if is_point_scaled(gui, name) else 'linear'
+        set_point_scaling(gui, name, scale=scale)
+        # saved, so the next model (and session) opens the same way
+        gui.settings.nastran_settings.mass_scale = scale or ''
+
+    def _apply_mass_scaling(self) -> None:
+        """draws the masses as spheres if the saved setting says so"""
+        gui: MainWindow = self.gui
+        scale = gui.settings.nastran_settings.mass_scale
+        if not scale or 'conm2' not in gui.geometry_actors:
+            return
+        if scale not in SCALES:
+            gui.log_warning(f'mass_scale={scale!r} not in {list(SCALES)}; drawing points')
+            gui.settings.nastran_settings.mass_scale = ''
+            return
+        set_point_scaling(gui, 'conm2', scale=scale, render=False)
 
     def toggle_conms(self) -> None:
         """Toggle the visibility of the CONMs"""
@@ -847,6 +876,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         # set default representation
         self._set_caero_representation(has_control_surface)
+        self._apply_mass_scaling()
 
         for grid_name in geometry_names:
             if grid_name in gui.geometry_actors:
@@ -1028,6 +1058,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         Sets the following actors:
           - spline_%s_structure_points % spline_id
           - spline_%s_boxes % spline_id
+          - all_spline_points / all_spline_boxes (only for 2+ splines)
 
         Parameters
         ----------
@@ -1051,6 +1082,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         iaero = 2
         nsplines = 0
         all_structure_points_list = []
+        all_aero_box_ids_list = []
         for spline_id, spline in sorted(model.splines.items()):
             # SPLINE2 -> spline2
             # SPLINE3_ZONEA -> spline3
@@ -1078,6 +1110,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 raise
             if spline.type != 'SPLINE3_ZAERO':
                 assert len(aero_box_ids) > 0, spline
+            all_aero_box_ids_list.extend(aero_box_ids)
             # the control surfaces all lie perfectly on top of each other
             # such that we have z fighting, so based on the aero index,
             # we calculate a z offset.
@@ -1117,6 +1150,23 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 grid_name, all_structure_points, model, msg, store_msg=True)
             if stored_msgi:
                 stored_msg.append(stored_msgi)
+
+            # union of the splined boxes; boxes in caero_boxes but not here
+            # are unsplined (they carry aero load that never reaches the FEM)
+            all_aero_box_ids = np.unique(all_aero_box_ids_list)
+            if len(all_aero_box_ids):
+                grid_name = 'all_spline_boxes'
+                gui.create_alternate_vtk_grid(
+                    grid_name, color=BLUE_FLOAT, opacity=0.3,
+                    line_width=4,
+                    representation='toggle', is_visible=False)
+                zfighting_offset = 0.0001 * (iaero + 1)
+                # missing boxes were already reported per spline above, so
+                # the duplicate message is dropped
+                self.set_caero_control_surface_grid(
+                    grid_name, all_aero_box_ids,
+                    box_id_to_caero_element_map, caero_points,
+                    zfighting_offset=zfighting_offset, store_msg=True)
 
         if stored_msg:
             log.warning('\n' + '\n'.join(stored_msg))
@@ -3309,7 +3359,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         #gui.actions['about'].Disable()
         menu_items = {
             'nastran_toolbar': (gui.nastran_toolbar,
-                                ('caero', 'caero_boxes', 'conm2'))
+                                ('caero', 'caero_boxes', 'conm2', 'scale_conm2'))
         }
         # menu_items = [
         #     (self.menu_help2, ('about_nastran',)),
@@ -3945,7 +3995,15 @@ def update_mass_grid(gui: MainWindow,
                      points: vtkPoints,
                      node_ids: np.ndarray,
                      nodes: np.ndarray) -> None:
-    j2 = 0
+    """
+    Moves the mass points (CONM2 offset point, CMASS1/CMASS2 node average)
+    to the deflected ``nodes``.
+
+    Notes
+    -----
+    Only the points change; the vertex cells are built once with the actor
+    (inserting them here added a cell per CMASS on every update).
+    """
     xyzs = []
     for unused_eid, element in sorted(model.masses.items()):
         if isinstance(element, CONM2):
@@ -3971,15 +4029,6 @@ def update_mass_grid(gui: MainWindow,
                 factor += 1.
             centroid /= factor
             xyzs.append(centroid)
-
-            elem = vtkVertex()
-            point_ids = elem.GetPointIds()
-            point_ids.SetId(0, j2)
-            mass_grid.InsertNextCell(elem.GetCellType(), point_ids)
-        else:
-            continue
-            #self.gui.log_info("skipping %s" % element.type)
-        j2 += 1
     xyz = np.array(xyzs)
     xyz = gui.scale_length(xyz)
     numpy_to_vtk_points(xyz, points=points)
@@ -4031,6 +4080,7 @@ def _set_conm_grid(gui: MainWindow,
         return
     j = 0
     xyzs = []
+    masses = []
 
     #sphere_size = self._get_sphere_size(dim_max)
     alt_grid = gui.alt_grids['conm2']
@@ -4038,6 +4088,7 @@ def _set_conm_grid(gui: MainWindow,
         if isinstance(element, CONM2):
             xyz_nid = element.nid_ref.get_position()
             centroid = element.offset(xyz_nid)
+            masses.append(element.Mass())
             #centroid_old = element.Centroid()
             #assert np.all(np.allclose(centroid_old, centroid)), 'centroid_old=%s new=%s' % (centroid_old, centroid)
             #d = norm(xyz - c)
@@ -4056,6 +4107,7 @@ def _set_conm_grid(gui: MainWindow,
             j += 1
         elif element.type in ('CMASS1', 'CMASS2'):
             centroid = element.Centroid()
+            masses.append(element.Mass())
             #n1 = element.G1()
             #n2 = element.G2()
             #print('n1=%s n2=%s centroid=%s' % (n1, n2, centroid))
@@ -4073,6 +4125,15 @@ def _set_conm_grid(gui: MainWindow,
     xyz = gui.scale_length(xyz)
     vtk_points = numpy_to_vtk_points(xyz)
     alt_grid.SetPoints(vtk_points)
+
+    # the per-point value that set_point_scaling sizes the masses by
+    # (deck mass units; WTMASS isn't applied)
+    value_array = vtkFloatArray()
+    value_array.SetName(VALUE_ARRAY)
+    value_array.SetNumberOfValues(len(masses))
+    for imass, mass in enumerate(masses):
+        value_array.SetValue(imass, mass)
+    alt_grid.GetPointData().AddArray(value_array)
 
 
 def _create_caero_actors(gui: MainWindow, ncaeros: int,

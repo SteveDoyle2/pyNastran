@@ -255,7 +255,6 @@ class LegendPropertiesWindow(PyDialog):
             self._default_filter_value = default_filter_value
             self._default_format = default_data_format
             #self._default_is_low_to_high = is_low_to_high
-            self._default_is_discrete = True
             #self._default_is_horizontal = is_horizontal_scalar_bar
             self._default_nlabels = default_nlabels
             self._default_labelsize = default_labelsize
@@ -404,7 +403,9 @@ class LegendPropertiesWindow(PyDialog):
             self.low_to_high_radio, self.high_to_low_radio,
             self.format_label, self.format_edit, self.format_button,
             self.nlabels_label, self.nlabels_edit, self.nlabels_button,
+            self.labelsize_label, self.labelsize_edit, self.labelsize_button,
             self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+            self.discrete_checkbox,
             self.grid2_title, self.vertical_radio, self.horizontal_radio,
             self.colormap_label, self.colormap_edit, self.colormap_button,
             self.above_range_checkbox, self.above_range_color_edit,
@@ -483,11 +484,22 @@ class LegendPropertiesWindow(PyDialog):
 
         self.labelsize_label = QLabel('Label Size:')
         self.labelsize_edit = QIntEdit(func_str_or_none(self._labelsize))
+        self.labelsize_edit.setToolTip(
+            'The legend label font size in pixels (the title is 25% bigger).\n'
+            'Blank: the Preferences Legend Text Size')
         self.labelsize_button = QPushButton('Default')
 
         self.ncolors_label = QLabel('Number of Colors:')
         self.ncolors_edit = QIntEdit(func_str_or_none(self._ncolors))
+        self.ncolors_edit.setToolTip(
+            'The number of color bands (Discrete Colors).\n'
+            'Blank: Number of Labels - 1, so the labels are on the band edges')
         self.ncolors_button = QPushButton("Default")
+        self.discrete_checkbox = QCheckBox('Discrete Colors')
+        self.discrete_checkbox.setChecked(bool(self._default_is_discrete))
+        self.discrete_checkbox.setToolTip(
+            'Checked: the model and legend are Number of Colors constant bands\n'
+            'Unchecked: a smooth blend (applies to all results)')
 
         self.colormap_label = QLabel('Color Map:')
         self.colormap_edit = QComboBox(self)
@@ -560,7 +572,9 @@ class LegendPropertiesWindow(PyDialog):
                 self.low_to_high_radio, self.high_to_low_radio,
                 self.format_label, self.format_edit, self.format_button,
                 self.nlabels_label, self.nlabels_edit, self.nlabels_button,
-                self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+                self.labelsize_label, self.labelsize_edit, self.labelsize_button,
+            self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+            self.discrete_checkbox,
                 self.grid2_title, self.vertical_radio, self.horizontal_radio,
                 self.colormap_label, self.colormap_edit, self.colormap_button,
                 self.above_range_checkbox, self.above_range_color_edit,
@@ -634,14 +648,17 @@ class LegendPropertiesWindow(PyDialog):
         grid.addWidget(self.nlabels_button, irow, 2)
         irow += 1
 
-        #grid.addWidget(self.labelsize_label, 6, 0)
-        #grid.addWidget(self.labelsize_edit, 6, 1)
-        #grid.addWidget(self.labelsize_button, 6, 2)
-        #irow += 1
+        grid.addWidget(self.labelsize_label, irow, 0)
+        grid.addWidget(self.labelsize_edit, irow, 1)
+        grid.addWidget(self.labelsize_button, irow, 2)
+        irow += 1
 
         grid.addWidget(self.ncolors_label, irow, 0)
         grid.addWidget(self.ncolors_edit, irow, 1)
         grid.addWidget(self.ncolors_button, irow, 2)
+        irow += 1
+
+        grid.addWidget(self.discrete_checkbox, irow, 1)
         irow += 1
 
         grid.addWidget(self.colormap_label, irow, 0)
@@ -953,6 +970,7 @@ class LegendPropertiesWindow(PyDialog):
             self.out_data['below_range_color'] = self._below_range_color
 
             self.out_data['is_low_to_high'] = self.low_to_high_radio.isChecked()
+            self.out_data['is_discrete'] = self.discrete_checkbox.isChecked()
             self.out_data['is_horizontal'] = self.horizontal_radio.isChecked()
             self.out_data['is_shown'] = self.show_radio.isChecked()
 

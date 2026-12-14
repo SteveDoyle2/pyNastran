@@ -111,6 +111,9 @@ SKIP_FINAL = [
 ]
 SKIP = [
     'MATDMG', 'acmodl', 'acplnw', 'amlreg', 'ao_element_flags',
+    # TODO: acoustic cards not supported in bdf_vectorized3 (ACMODPE, ALOAD,
+    #       ACPRESS/ACPNVEL/ACPOLE1/ACPOLE2, IPLANE, MATF10C, PANEL)
+    'acmodpe', 'aloads', 'acoustic_loads', 'iplanes', 'matf10c', 'panels',
     'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bsurf', 'bsurfs', 'bcprop', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'micpnt', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'rotorgs', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
 
 def bdf_to_bdf_vectorized(model: BDF,

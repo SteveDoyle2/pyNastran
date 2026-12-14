@@ -4,6 +4,7 @@ defines:
 
 """
 # -*- coding: utf-8 -*-
+import colorsys
 import numpy as np
 
 from pyNastran.bdf.utils import parse_patran_syntax  # parse_patran_syntax_dict
@@ -240,6 +241,132 @@ class NodeGroup:
         msg += '  node_str: [%s]\n' % self.node_str
         msg += '  nodes_pound: %s\n' % self.nodes_pound
         return msg
+
+
+def get_random_group_colors(ncolors: int,
+                            rng: np.random.Generator | None=None,
+                            avoid_colors: list[tuple[float, float, float]] | None=None,
+                            min_contrast: float=1.6,
+                            ) -> list[tuple[float, float, float]]:
+    """
+    Gets random, distinguishable RGB colors for groups
+
+    Parameters
+    ----------
+    ncolors : int
+        the number of colors
+    rng : np.random.Generator; default=None
+        the random generator (None -> np.random.default_rng())
+    avoid_colors : list[(3, ) float tuple]; default=None
+        colors (e.g., the background colors) the group colors must stand
+        out against
+    min_contrast : float; default=1.6
+        the minimum luminance contrast ratio (WCAG 2; 1.0=same brightness,
+        21.0=black on white) against each of the avoid_colors
+
+    Returns
+    -------
+    colors : list[(3, ) float tuple]
+        RGB colors in [0, 1]
+
+    Notes
+    -----
+    Fully random RGB colors often come out muddy/gray or nearly identical,
+    so the hue starts at a random value and steps by the golden ratio
+    (~137.5 deg), which keeps neighboring groups far apart in hue for any
+    count.  Saturation and value are randomized in a bright band.
+
+    Contrast is checked on luminance, not on RGB/Lab distance: yellow is far
+    from white in RGB and CIELAB (big chroma difference), but it's nearly
+    invisible on a white background because the brightness is the same.
+    A color that fails keeps its hue (so the groups stay distinguishable)
+    and gets the nearest value/saturation that passes.  If none passes
+    (e.g., a gradient from black to white), the one with the best worst-case
+    contrast is used.
+    """
+    if rng is None:
+        rng = np.random.default_rng()
+    if avoid_colors is None:
+        avoid_colors = []
+    golden_ratio = 0.618033988749895
+    hue0 = rng.random()
+    colors = []
+    for i in range(ncolors):
+        hue = (hue0 + i * golden_ratio) % 1.0
+        saturation = rng.uniform(0.55, 0.95)
+        value = rng.uniform(0.75, 1.0)
+        if avoid_colors:
+            saturation, value = _get_contrasting_saturation_value(
+                hue, saturation, value, avoid_colors, min_contrast)
+        red, green, blue = colorsys.hsv_to_rgb(hue, saturation, value)
+        colors.append((float(red), float(green), float(blue)))
+    return colors
+
+
+def _get_contrasting_saturation_value(hue: float, saturation: float, value: float,
+                                      avoid_colors: list[tuple[float, float, float]],
+                                      min_contrast: float) -> tuple[float, float]:
+    """
+    Gets the (saturation, value) nearest the given one, with the same hue,
+    that has a luminance contrast >= min_contrast against all avoid_colors
+    """
+    def worst_contrast(sat: float, val: float) -> float:
+        luminance = relative_luminance(colorsys.hsv_to_rgb(hue, sat, val))
+        return min(contrast_ratio(luminance, relative_luminance(color))
+                   for color in avoid_colors)
+
+    if worst_contrast(saturation, value) >= min_contrast:
+        return saturation, value
+
+    best_passing = None
+    best_distance = np.inf
+    best_failing = (saturation, value)
+    best_contrast = -np.inf
+    for sat in np.linspace(0.3, 1.0, 15):
+        for val in np.linspace(0.15, 1.0, 35):
+            contrast = worst_contrast(sat, val)
+            if contrast >= min_contrast:
+                distance = abs(sat - saturation) + abs(val - value)
+                if distance < best_distance:
+                    best_distance = distance
+                    best_passing = (float(sat), float(val))
+            elif best_passing is None and contrast > best_contrast:
+                best_contrast = contrast
+                best_failing = (float(sat), float(val))
+    return best_failing if best_passing is None else best_passing
+
+
+def relative_luminance(color: tuple[float, float, float]) -> float:
+    """
+    Gets the WCAG 2 relative luminance of an sRGB color
+
+    Parameters
+    ----------
+    color : (3, ) float tuple
+        RGB color in [0, 1]
+
+    Returns
+    -------
+    luminance : float
+        0.0 (black) to 1.0 (white)
+    """
+    linear = [colori / 12.92 if colori <= 0.04045 else ((colori + 0.055) / 1.055) ** 2.4
+              for colori in color]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(luminance1: float, luminance2: float) -> float:
+    """
+    Gets the WCAG 2 contrast ratio of two relative luminances
+
+    Returns
+    -------
+    ratio : float
+        1.0 (same brightness) to 21.0 (black/white)
+    """
+    lmax = max(luminance1, luminance2)
+    lmin = min(luminance1, luminance2)
+    return (lmax + 0.05) / (lmin + 0.05)
 
 
 def _get_collapsed_text(values: list[int]) -> str:

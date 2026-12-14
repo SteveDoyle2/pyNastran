@@ -31,6 +31,7 @@ from pyNastran.gui.utils.qt.qpush_button_color import QPushButtonColor
 from pyNastran.gui.utils.qt.checks.qlineedit import QLINEEDIT_GOOD, QLINEEDIT_ERROR
 
 from pyNastran.gui.menus.menu_utils import eval_float_from_string
+from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES
 from pyNastran.gui.gui_objects.settings import (
     FLUENT_PRESSURE_TYPES,
     FONT_SIZE, FONT_SIZE_MIN, FONT_SIZE_MAX,
@@ -44,7 +45,8 @@ from pyNastran.gui.gui_objects.settings import (
     SHEAR_MOMENT_TORQUE_COLOR, SHEAR_MOMENT_TORQUE_OPACITY,
     SHEAR_MOMENT_TORQUE_POINT_SIZE, SHEAR_MOMENT_TORQUE_LINE_WIDTH,
     OPACITY_MIN, OPACITY_MAX,
-    USE_PARALLEL_PROJECTION, IS_TRACKBALL_CAMERA,
+    USE_PARALLEL_PROJECTION, IS_TRACKBALL_CAMERA, LIGHTING,
+    IS_DISCRETE_COLORS, LEGEND_TEXT_SIZE, LEGEND_TEXT_SIZE_MIN, LEGEND_TEXT_SIZE_MAX,
     NASTRAN_BOOL_KEYS,
     POINT_SIZE_MIN, POINT_SIZE_MAX,
     COORD_TEXT_SCALE_MIN, COORD_TEXT_SCALE_MAX,
@@ -182,6 +184,9 @@ class PreferencesWindow(PyDialog):
 
         self._is_trackball_camera = data['is_trackball_camera']
         self._parallel_projection = data['use_parallel_projection']
+        self._lighting = data.get('lighting', LIGHTING)
+        self._is_discrete_colors = data.get('is_discrete_colors', IS_DISCRETE_COLORS)
+        self._legend_text_size = data.get('legend_text_size', LEGEND_TEXT_SIZE)
         self._use_gradient_background = data['use_gradient_background']  # bool
         self._show_corner_coord = data['show_corner_coord']
         self._annotation_size = data['annotation_size']  # int
@@ -381,6 +386,34 @@ class PreferencesWindow(PyDialog):
         self.trackball_camera_label = QLabel('Trackball Camera:')
         self.trackball_camera_checkbox = QCheckBox()
         self.trackball_camera_checkbox.setChecked(self._is_trackball_camera)
+        self.lighting_label = QLabel('Lighting:')
+        self.lighting_pulldown = QComboBox(self)
+        self.lighting_pulldown.addItems(LIGHTING_MODES)
+        self.lighting_pulldown.setCurrentText(self._lighting)
+        self.lighting_pulldown.setToolTip(
+            'shaded: the model is lit by a headlight (default); shows the shape,\n'
+            '        but faces angled away from you are darker than the legend\n'
+            'auto:   flat when a fringe is shown (the colors match the legend),\n'
+            '        shaded otherwise\n'
+            'flat:   no shading; the colors are exact')
+
+        self.discrete_colors_label = QLabel('Discrete Colors:')
+        self.discrete_colors_checkbox = QCheckBox()
+        self.discrete_colors_checkbox.setChecked(self._is_discrete_colors)
+        self.discrete_colors_checkbox.setToolTip(
+            'Checked: the fringe and legend are Number of Colors constant bands\n'
+            'Unchecked: a smooth blend (default)')
+
+        self.legend_text_size_label = QLabel('Legend Text Size:')
+        self.legend_text_size_edit = QSpinBox(self)
+        self.legend_text_size_edit.setRange(LEGEND_TEXT_SIZE_MIN, LEGEND_TEXT_SIZE_MAX)
+        self.legend_text_size_edit.setSpecialValueText('Auto')
+        self.legend_text_size_edit.setValue(self._legend_text_size)
+        self.legend_text_size_edit.setToolTip(
+            'The legend label font size in pixels (the title is 25% bigger).\n'
+            "A result's Legend > Label Size overrides it.\n"
+            'Auto (0): fit the text to the legend bar (can be very big or small)')
+
         self.trackball_camera_checkbox.setToolTip('Checked: Trackball Camera (default)\n'
                                                   'Unchecked: Joystick Camera (for 3d mice)')
 
@@ -712,6 +745,18 @@ class PreferencesWindow(PyDialog):
 
         grid.addWidget(self.trackball_camera_label, irow, 0)
         grid.addWidget(self.trackball_camera_checkbox, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.lighting_label, irow, 0)
+        grid.addWidget(self.lighting_pulldown, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.discrete_colors_label, irow, 0)
+        grid.addWidget(self.discrete_colors_checkbox, irow, 1)
+        irow += 1
+
+        grid.addWidget(self.legend_text_size_label, irow, 0)
+        grid.addWidget(self.legend_text_size_edit, irow, 1)
         irow += 1
 
         #--------------------------------------------------
@@ -1147,6 +1192,9 @@ class PreferencesWindow(PyDialog):
 
         self.parallel_projection_checkbox.clicked.connect(self.on_parallel_projection)
         self.trackball_camera_checkbox.clicked.connect(self.on_trackball_camera)
+        self.lighting_pulldown.currentTextChanged.connect(self.on_lighting)
+        self.discrete_colors_checkbox.clicked.connect(self.on_discrete_colors)
+        self.legend_text_size_edit.valueChanged.connect(self.on_legend_text_size)
 
         self.coord_scale_edit.valueChanged.connect(self.on_coord_scale)
         self.coord_scale_edit.editingFinished.connect(self.on_coord_scale)
@@ -1195,6 +1243,10 @@ class PreferencesWindow(PyDialog):
         self.nan_opacity_edit.setValue(NAN_OPACITY)
         self.parallel_projection_checkbox.setChecked(USE_PARALLEL_PROJECTION)
         self.trackball_camera_checkbox.setChecked(IS_TRACKBALL_CAMERA)
+        self.lighting_pulldown.setCurrentText(LIGHTING)
+        self.discrete_colors_checkbox.setChecked(IS_DISCRETE_COLORS)
+        self.on_discrete_colors()
+        self.legend_text_size_edit.setValue(LEGEND_TEXT_SIZE)
         #self.highlight_line_width_edit.setValue(HIGHLIGHT_LINE_WIDTH)
 
         self.background_color1_float = BACKGROUND_COLOR
@@ -1541,6 +1593,25 @@ class PreferencesWindow(PyDialog):
         if self.win_parent is not None:
             self.settings.set_parallel_projection(is_checked)
 
+    def on_lighting(self, lighting: str) -> None:
+        """sets the lighting ('shaded', 'auto', 'flat')"""
+        self._lighting = lighting
+        if self.win_parent is not None:
+            self.settings.set_lighting(lighting)
+
+    def on_discrete_colors(self) -> None:
+        """sets the fringe to bands (checked) or a smooth blend"""
+        is_checked = self.discrete_colors_checkbox.isChecked()
+        self._is_discrete_colors = is_checked
+        if self.win_parent is not None:
+            self.settings.set_discrete_colors(is_checked)
+
+    def on_legend_text_size(self, text_size: int) -> None:
+        """sets the legend font size (0: auto)"""
+        self._legend_text_size = text_size
+        if self.win_parent is not None:
+            self.settings.set_legend_text_size(text_size)
+
     def on_trackball_camera(self) -> None:
         """set the nastran properties preferences"""
         is_checked = self.trackball_camera_checkbox.isChecked()
@@ -1860,6 +1931,9 @@ def main():  # pragma: no cover
 
         'is_trackball_camera': True,
         'use_parallel_projection': True,
+        'lighting': 'shaded',
+        'is_discrete_colors': False,
+        'legend_text_size': 14,
         'annotation_color': (1., 0., 0.),  # red
         'annotation_size': 11,
         'picker_size': 10.,

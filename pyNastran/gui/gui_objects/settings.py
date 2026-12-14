@@ -30,6 +30,7 @@ from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.utils import get_setting
 from pyNastran.gui.utils.colormaps import colormap_keys as COLORMAPS
+from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES, update_actor_lighting
 from pyNastran.utils import object_attributes  # object_stats
 
 from pyNastran.gui.qt_files.colors import (
@@ -55,6 +56,15 @@ BACKGROUND_COLOR = GREY_FLOAT
 BACKGROUND_COLOR2 = GREY_FLOAT
 
 HIGHLIGHT_COLOR = ORANGE_FLOAT
+# 'shaded', 'auto' (flat when a fringe is shown), 'flat'; see lighting.py
+LIGHTING = 'shaded'
+# legend/fringe: constant-color bands (Number of Colors) or a smooth blend
+IS_DISCRETE_COLORS = False
+# legend label font size in pixels (the title is 25% bigger); 0: VTK fits
+# the text to the legend bar (very big or very small, depending on the bar)
+LEGEND_TEXT_SIZE = 14
+LEGEND_TEXT_SIZE_MIN = 0
+LEGEND_TEXT_SIZE_MAX = 72
 # legend colors for values outside min/max (off by default)
 ABOVE_RANGE_COLOR = HOT_PINK_FLOAT
 BELOW_RANGE_COLOR = (0.3, 0.3, 0.3)  # dark grey; NaN is white
@@ -125,7 +135,7 @@ NASTRAN_COLOR_KEYS = [
     'nastran_caero_color', 'nastran_rbe_line_color',
     'nastran_plotel_color',
 ]
-NASTRAN_STR_KEYS = ['nastran_version']
+NASTRAN_STR_KEYS = ['nastran_version', 'nastran_mass_scale']
 NASTRAN_BOOL_KEYS = [
     'nastran_create_coords',
     'nastran_is_properties',
@@ -414,6 +424,12 @@ class NastranSettings:
         self.show_caero_boxes = False
 
         self.show_caero_actor = True  # show the caero mesh
+
+        #: how the masses (the 'conm2' actor) are drawn (Scale Masses)
+        #:   ''  -> fixed-size points
+        #:   'linear', 'sqrt', 'cbrt', 'log' -> spheres sized by mass
+        #:   (see ``pyNastran.gui.utils.vtk.point_scaling.SCALES``)
+        self.mass_scale = ''
         #self.show_control_surfaces = True
         #self.show_conm = True
 
@@ -635,6 +651,9 @@ class Settings:
 
         self.is_trackball_camera = IS_TRACKBALL_CAMERA
         self.use_parallel_projection = USE_PARALLEL_PROJECTION
+        self.lighting = LIGHTING  # str in LIGHTING_MODES
+        self.is_discrete_colors = IS_DISCRETE_COLORS  # bool
+        self.legend_text_size = LEGEND_TEXT_SIZE      # int; 0=auto
         self.displacement_model_scale = DISPLACEMENT_MODEL_SCALE
         self.show_info = True
         self.show_debug = False
@@ -684,6 +703,8 @@ class Settings:
         self.set_nan_color(self.nan_color, self.nan_opacity, render=False, quiet=True)
         self.set_background_color(self.background_color, render=False, quiet=True)
         self.set_background_color2(self.background_color2, render=False, quiet=True)
+        if hasattr(self.parent, 'scalar_bar'):
+            self.parent.scalar_bar.set_text_size(self.legend_text_size)
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
 
     def add_settings_to_dict(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -748,6 +769,9 @@ class Settings:
             'coord_text_scale': self.coord_text_scale,
             # str
             'colormap': self.colormap,
+            'lighting': self.lighting,
+            'is_discrete_colors': self.is_discrete_colors,
+            'legend_text_size': self.legend_text_size,
             'use_above_range_color': self.use_above_range_color,
             'above_range_color': self.above_range_color,
             'use_below_range_color': self.use_below_range_color,
@@ -971,6 +995,18 @@ class Settings:
         _set_setting(self, settings, setting_keys, ['colormap'], default=DEFAULT_COLORMAP, save=True)
         if self.colormap not in COLORMAPS:
             self.colormap = DEFAULT_COLORMAP
+
+        _set_setting(self, settings, setting_keys, ['lighting'], default=LIGHTING,
+                     save=True, auto_type=str)
+        if self.lighting not in LIGHTING_MODES:
+            self.lighting = LIGHTING
+        _set_setting(self, settings, setting_keys, ['is_discrete_colors'],
+                     default=IS_DISCRETE_COLORS, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['legend_text_size'],
+                     default=LEGEND_TEXT_SIZE, save=True, auto_type=int)
+        self.legend_text_size = force_ranged(
+            self.legend_text_size, min_value=LEGEND_TEXT_SIZE_MIN,
+            max_value=LEGEND_TEXT_SIZE_MAX)
         # legend colors for values outside min/max
         _set_setting(self, settings, setting_keys, ['use_above_range_color'],
                      default=False, save=True, auto_type=bool)
@@ -1537,6 +1573,67 @@ class Settings:
             camera.ParallelProjectionOn()
         else:
             camera.ParallelProjectionOff()
+        if render:
+            self.parent.vtk_interactor.Render()
+
+    def set_discrete_colors(self, is_discrete: bool, render: bool=True) -> None:
+        """
+        Draws the fringe (and legend) as Number of Colors constant bands
+        (True) or as a smooth blend (False)
+        """
+        self.is_discrete_colors = bool(is_discrete)
+        self._refresh_fringe()
+        self.parent.log_command(f'self.settings.set_discrete_colors({self.is_discrete_colors})')
+        if render:
+            self.parent.vtk_interactor.Render()
+
+    def set_legend_text_size(self, text_size: int, render: bool=True) -> None:
+        """
+        Sets the legend label font size in pixels (the title is 25% bigger)
+
+        A result's legend Label Size overrides it.  0 lets VTK fit the text
+        to the legend bar.
+        """
+        text_size = int(text_size)
+        if not LEGEND_TEXT_SIZE_MIN <= text_size <= LEGEND_TEXT_SIZE_MAX:
+            raise ValueError(f'legend_text_size={text_size} not in '
+                             f'[{LEGEND_TEXT_SIZE_MIN}, {LEGEND_TEXT_SIZE_MAX}]')
+        self.legend_text_size = text_size
+        if hasattr(self.parent, 'scalar_bar'):
+            self.parent.scalar_bar.set_text_size(text_size)
+        self._refresh_fringe()
+        self.parent.log_command(f'self.settings.set_legend_text_size({text_size})')
+        if render:
+            self.parent.vtk_interactor.Render()
+
+    def _refresh_fringe(self) -> None:
+        """redraws the current fringe and legend with the current settings"""
+        parent = self.parent
+        icase = getattr(parent, 'icase_fringe', None)
+        if icase is None or icase not in getattr(parent, 'result_cases', {}):
+            return
+        parent.on_fringe(icase, update_legend_window=False, show_msg=False)
+
+    def set_lighting(self, lighting: str, render: bool=True) -> None:
+        """
+        Sets the lighting of the model and group actors
+
+        Parameters
+        ----------
+        lighting : str
+            'shaded' : the VTK headlight (shows the shape; shading darkens
+                       a fringe, so it doesn't match the legend exactly)
+            'auto'   : flat when a fringe is shown, shaded otherwise
+            'flat'   : no shading; colors are exact
+        render : bool; default=True
+            render the change
+        """
+        if lighting not in LIGHTING_MODES:
+            raise ValueError(f'lighting={lighting!r} not in {list(LIGHTING_MODES)}')
+        self.lighting = lighting
+        # also applied by the render observer; this covers no render
+        update_actor_lighting(self.parent)
+        self.parent.log_command(f'self.settings.set_lighting({lighting!r})')
         if render:
             self.parent.vtk_interactor.Render()
 

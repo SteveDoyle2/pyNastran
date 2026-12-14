@@ -226,10 +226,10 @@ class ToolActions:
         for itext, text in enumerate(texts):
             text_actors[itext].SetInput(text)
 
-        if ntext == 4:  # label
-            text_actors[3].VisibilityOn()
-        else:
-            text_actors[3].VisibilityOff()
+        # the label follows the other lines, so it stays off when the corner
+        # text is off (e.g., while animating)
+        is_text_visible = bool(text_actors[0].GetVisibility())
+        text_actors[3].SetVisibility(ntext == 4 and is_text_visible)
 
     def _get_corner_min_max_text(self,
                                  imin: int, min_value: float,
@@ -413,6 +413,9 @@ class ToolActions:
             msg = 'magnify=%r type=%s' % (magnify, type(magnify))
             raise TypeError(msg)
         self.settings.update_corner_text_size(magnify=magnify)
+        # the legend's fixed font is in pixels, so it's scaled with the image
+        scalar_bar = self.gui.scalar_bar
+        scalar_bar.set_text_size(scalar_bar.text_size, magnify=magnify)
 
         coord_scale0 = settings.coord_scale
         coord_text_scale0 = settings.coord_text_scale
@@ -464,6 +467,8 @@ class ToolActions:
                              axes_actor: vtkAxesActor) -> None:
         """helper method for ``on_take_screenshot``"""
         self.settings.update_corner_text_size(magnify=1.0)
+        scalar_bar = self.gui.scalar_bar
+        scalar_bar.set_text_size(scalar_bar.text_size)
         # show corner axes
         axes_actor.SetVisibility(True)
 

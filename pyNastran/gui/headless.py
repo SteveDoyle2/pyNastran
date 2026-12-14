@@ -55,11 +55,12 @@ from typing import Any, Callable, Optional, TYPE_CHECKING
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonCore import vtkPoints, vtkDoubleArray
 from vtkmodules.vtkCommonDataModel import vtkPolyData, vtkCellArray
 from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper, vtkProp
 from vtkmodules.vtkCommonTransforms import vtkTransform
-from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkFeatureEdges
+from vtkmodules.vtkFiltersGeometry import vtkGeometryFilter
 from vtkmodules.vtkFiltersGeneral import vtkTransformPolyDataFilter
 from vtkmodules.vtkFiltersSources import vtkArrowSource
 
@@ -67,10 +68,15 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.arg_handling import determine_format, get_inputs
 from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
+from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.utils.colormaps import colormap_keys
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
+from pyNastran.gui.utils.vtk.point_scaling import (
+    GLYPH_SCALE_ARRAY, is_point_scaled, set_point_scaling, sphere_glyph)
+from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES
 from pyNastran.gui.menus.clipping.clip_utils import (
     CLIP_MODES, parse_clip, keep_mask, box_clips, check_box, rotate_box, euler_rotations)
+from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO, _get_scale_profile_info
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -81,6 +87,29 @@ if TYPE_CHECKING:  # pragma: no cover
 CURRENT_CASE = 'current'
 # the named highlight set of save_views (see MarkActions.clear_highlight)
 HIGHLIGHT_NAME = 'headless_highlight'
+# envelope_values(mode=...)
+ENVELOPE_MODES = ('max', 'min', 'absmax')
+# save_views(animation=...) profiles (see write_gif._get_scale_profile_info)
+ANIMATION_PROFILES = (
+    '0 to scale', '0 to scale to 0', '-scale to scale', '-scale to scale to -scale',
+    '0 to scale to -scale to 0', 'sinusoidal: 0 to scale to -scale to 0',
+    'sinusoidal: scale to -scale to scale')
+# save_views(animation=...) options
+#   profile : the deflection cycle (ANIMATION_PROFILES; not for phase/time)
+#   time : the gif length in seconds (time steps: spread over it)
+#   fps : frames per second (scale/phase)
+#   nrepeat : 0 loops forever; n plays n times
+#   phase : animate a complex result through 0-360 degrees of phase
+#   animate_fringe : scale the fringe with the deflection (scale/phase)
+#   icase_disp_end : time steps from icase_disp to this case
+#   icase_fringe_end : time steps: the fringe goes from icase to this case
+#   delta : time steps: the icase stride (None: the next case with the same title)
+ANIMATION_DEFAULTS: dict[str, Any] = {
+    'profile': 'sinusoidal: 0 to scale to -scale to 0',
+    'time': 2.0, 'fps': 15, 'nrepeat': 0,
+    'phase': False, 'animate_fringe': False,
+    'icase_disp_end': None, 'icase_fringe_end': None, 'delta': None,
+}
 # render presets for save_views(quality=...); 'normal' keeps the GUI's settings
 #   multisamples : MSAA samples (0 = off; also forced off by translucency)
 #   smoothing : line/polygon/point smoothing (on_set_anti_aliasing turns them on)
@@ -972,6 +1001,709 @@ def draw_load_arrows(gui: MainWindow, arrows: list[dict[str, Any]],
     return actors
 
 
+def get_node_xyz(gui: MainWindow) -> np.ndarray:
+    """
+    Gets the undeformed (nnodes, 3) node locations in grid point order.
+
+    Notes
+    -----
+    ``gui.xyz_cid0`` (Nastran: basic) is used when it matches the grid, so
+    a deflected picture from an earlier ``save_views`` doesn't move the
+    points; otherwise the (possibly displaced) grid points.
+    """
+    npoints = gui.grid.GetNumberOfPoints()
+    xyz = getattr(gui, 'xyz_cid0', None)
+    if xyz is None or len(xyz) != npoints:
+        xyz = vtk_to_numpy(gui.grid.GetPoints().GetData())
+    return np.asarray(xyz, dtype='float64')
+
+
+def get_element_centroids(gui: MainWindow,
+                          xyz: Optional[np.ndarray]=None) -> np.ndarray:
+    """
+    Gets the (ncells, 3) centroids (mean of the cell points) of the main grid.
+
+    Parameters
+    ----------
+    xyz : (nnodes, 3) float ndarray; default=None -> ``get_node_xyz``
+        the point locations
+
+    Notes
+    -----
+    The centroid is the average of the corner points (not the area
+    centroid), so a mid-side node shifts it; NaN for a cell without points.
+    """
+    if xyz is None:
+        xyz = get_node_xyz(gui)
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    counts = np.diff(offsets)
+    centroids = np.full((len(counts), 3), np.nan)
+    nonempty = counts > 0
+    if nonempty.any():
+        # empty cells share the next cell's offset, so skipping them keeps
+        # each reduceat segment equal to one cell
+        sums = np.add.reduceat(xyz[connectivity], offsets[:-1][nonempty], axis=0)
+        centroids[nonempty] = sums / counts[nonempty, np.newaxis]
+    return centroids
+
+
+def _case_arrays(gui: MainWindow, icase: int
+                 ) -> tuple[str, np.ndarray, Optional[np.ndarray]]:
+    """(location, (n, ) fringe, (n, 3) vector or None) of a node/centroid case"""
+    obj, (i, resname) = gui.result_cases[icase]
+    location = obj.get_location(i, resname)
+    if location not in {'node', 'centroid'}:
+        raise ValueError(f'icase={icase} is at location={location!r}; '
+                         "only 'node' and 'centroid' results have values")
+    fringe, vector = obj.get_fringe_vector_result(i, resname)
+    if fringe is None:
+        raise ValueError(f'icase={icase} does not have a fringe result')
+    fringe = np.asarray(fringe, dtype='float64')
+    if vector is not None:
+        vector = np.asarray(vector)
+        if vector.ndim != 2 or vector.shape != (len(fringe), 3):
+            vector = None
+    return location, fringe, vector
+
+
+def _float_or_none(value: float) -> Optional[float]:
+    """NaN -> None (json-friendly)"""
+    value = float(value)
+    return None if np.isnan(value) else value
+
+
+def probe_case(gui: MainWindow, icase: int | str,
+               node_ids: Optional[np.ndarray]=None,
+               element_ids: Optional[np.ndarray]=None,
+               xyz: Optional[np.ndarray]=None,
+               nnearest: int=1) -> list[dict[str, Any]]:
+    """
+    Gets the values of a result case at ids or near points.
+
+    Parameters
+    ----------
+    icase : int or str
+        the result case (see ``find_case``)
+    node_ids : (n, ) int ndarray; default=None
+        nodes to probe (nodal results only)
+    element_ids : (n, ) int ndarray; default=None
+        elements to probe; a nodal result gives the nodes of these elements
+    xyz : (npoints, 3) float ndarray; default=None
+        points (basic); the ``nnearest`` nodes (nodal result) or element
+        centroids (centroidal result) closest to each point
+    nnearest : int; default=1
+        results per xyz point
+
+    Returns
+    -------
+    rows : list[dict]
+        {'node_id' or 'element_id', 'value', 'vector' (3 components, only
+        for vector results), 'xyz' (undeformed node or centroid), and for xyz
+        queries 'point' (the query index) and 'distance'}; NaN -> None
+
+    Notes
+    -----
+    The values are the GUI's fringe values (e.g., the magnitude of a
+    displacement, the von Mises of a stress case), at the GUI's current
+    phase/time step for that case.  Ids that aren't in the model are
+    skipped with a warning.
+    """
+    icase = find_case(gui, icase)
+    location, fringe, vector = _case_arrays(gui, icase)
+    node_xyz = get_node_xyz(gui)
+    if location == 'node':
+        ids, points, id_name = gui.node_ids, node_xyz, 'node_id'
+    else:
+        ids, points, id_name = gui.element_ids, get_element_centroids(gui, node_xyz), 'element_id'
+
+    def row(index: int) -> dict[str, Any]:
+        out: dict[str, Any] = {id_name: int(ids[index]),
+                               'value': _float_or_none(fringe[index])}
+        if vector is not None:
+            out['vector'] = [_float_or_none(v) for v in vector[index]]
+        out['xyz'] = [_float_or_none(v) for v in points[index]]
+        return out
+
+    rows: list[dict[str, Any]] = []
+    id_indices = []
+    if node_ids is not None and len(node_ids):
+        if location != 'node':
+            raise ValueError(f'icase={icase} is a centroidal (element) result; '
+                             'use element_ids or xyz')
+        node_ids = np.unique(np.asarray(node_ids, dtype='int64'))
+        inodes = np.where(np.isin(gui.node_ids, node_ids))[0]
+        _warn_missing(gui, 'node', node_ids, gui.node_ids[inodes])
+        id_indices.append(inodes)
+    if element_ids is not None and len(element_ids):
+        element_ids = np.unique(np.asarray(element_ids, dtype='int64'))
+        icells = get_group_cells(gui, element_ids)
+        _warn_missing(gui, 'element', element_ids, gui.element_ids[icells])
+        id_indices.append(icells if location == 'centroid'
+                          else get_cell_point_ids(gui.grid, icells))
+    if id_indices:
+        # a node asked for directly and through an element is listed once
+        rows.extend(row(index) for index in np.unique(np.concatenate(id_indices)))
+    if xyz is not None:
+        query = np.atleast_2d(np.asarray(xyz, dtype='float64'))
+        if query.shape[1] != 3:
+            raise ValueError(f'xyz must be (npoints, 3); shape={query.shape}')
+        if nnearest < 1:
+            raise ValueError(f'nnearest={nnearest} must be >= 1')
+        valid = np.where(np.all(np.isfinite(points), axis=1))[0]
+        nnear = min(nnearest, len(valid))
+        for ipoint, point in enumerate(query):
+            distance = np.linalg.norm(points[valid] - point, axis=1)
+            near = np.argsort(distance, kind='stable')[:nnear]
+            for inear in near:
+                rowi = row(valid[inear])
+                rowi['point'] = ipoint
+                rowi['distance'] = float(distance[inear])
+                rows.append(rowi)
+    return rows
+
+
+def case_stats(gui: MainWindow, icase: int | str,
+               element_ids: Optional[np.ndarray]=None,
+               property_ids: Optional[np.ndarray]=None,
+               clips: Optional[list[str]]=None,
+               percentiles: tuple[float, ...]=(50., 90., 99.),
+               top: int=5) -> dict[str, Any]:
+    """
+    Statistics of a result case over the model or a region.
+
+    Parameters
+    ----------
+    icase : int or str
+        the result case (see ``find_case``)
+    element_ids : (n, ) int ndarray; default=None -> all
+        only these elements (a nodal result uses their nodes)
+    property_ids : (n, ) int ndarray; default=None -> all
+        only elements with these properties (Nastran); with element_ids,
+        the elements in both
+    clips : list[str]; default=None
+        only the side kept by these planes (see ``parse_clip``), e.g.
+        ['y>0']; tested on the nodes (nodal result) or the element
+        centroids (centroidal result)
+    percentiles : tuple[float, ...]; default=(50, 90, 99)
+        percentiles of the values (NaN ignored)
+    top : int; default=5
+        the ids of the largest/smallest values
+
+    Returns
+    -------
+    stats : dict
+        location, n (values in the region), nnan, min/max ({'value', 'id'}),
+        mean, std, abs_max, percentiles ({'p50': ...}), largest/smallest
+        ([{'id', 'value'}]), id_name ('node_id'/'element_id')
+
+    Notes
+    -----
+    Values are the fringe values (one per node or element; plies/corners
+    are already reduced by the GUI case), unweighted by area/volume.
+    """
+    icase = find_case(gui, icase)
+    location, fringe, unused_vector = _case_arrays(gui, icase)
+    ncells = gui.grid.GetNumberOfCells()
+    is_cell = np.ones(ncells, dtype='bool')
+    if element_ids is not None:
+        is_cell &= np.isin(gui.element_ids, np.asarray(element_ids, dtype='int64'))
+    if property_ids is not None:
+        is_cell &= np.isin(gui.element_ids, get_property_element_ids(
+            gui, np.asarray(property_ids, dtype='int64')))
+    node_xyz = get_node_xyz(gui)
+    if location == 'node':
+        ids, id_name = gui.node_ids, 'node_id'
+        is_filtered = element_ids is not None or property_ids is not None
+        index = (get_cell_point_ids(gui.grid, np.where(is_cell)[0]) if is_filtered
+                 else np.arange(len(fringe)))
+        points = node_xyz[index]
+    else:
+        ids, id_name = gui.element_ids, 'element_id'
+        index = np.where(is_cell)[0]
+        points = get_element_centroids(gui, node_xyz)[index]
+    if clips:
+        index = index[keep_mask(points, clips)]
+
+    values = fringe[index]
+    finite = np.isfinite(values)
+    out: dict[str, Any] = {'icase': icase, 'location': location, 'id_name': id_name,
+                           'n': int(len(values)), 'nnan': int((~finite).sum())}
+    if not finite.any():
+        out['note'] = 'no finite values in the region'
+        return out
+    index, values = index[finite], values[finite]
+    order = np.argsort(values, kind='stable')
+    imin, imax = order[0], order[-1]
+    out.update({
+        'min': {'value': float(values[imin]), 'id': int(ids[index[imin]])},
+        'max': {'value': float(values[imax]), 'id': int(ids[index[imax]])},
+        'mean': float(values.mean()),
+        'std': float(values.std()),
+        'abs_max': float(np.abs(values).max()),
+        'percentiles': {f'p{pct:g}': float(np.percentile(values, pct)) for pct in percentiles},
+        'largest': [{'id': int(ids[index[i]]), 'value': float(values[i])}
+                    for i in order[::-1][:top]],
+        'smallest': [{'id': int(ids[index[i]]), 'value': float(values[i])}
+                     for i in order[:top]],
+    })
+    return out
+
+
+def draw_patches(gui: MainWindow, patches: list[dict[str, Any]],
+                 name: Optional[str]=None,
+                 edge_color: Optional[tuple[float, float, float]]=(0., 0., 0.)
+                 ) -> list[vtkProp]:
+    """
+    Draws flat colored polygons (e.g., aero boxes colored by spline).
+
+    Parameters
+    ----------
+    patches : list[dict]
+        each {'corners': (n >= 3, 3) points in order (basic), 'color':
+        (r, g, b) in [0, 1], 'opacity': float (optional; default 1),
+        'label': str (optional; drawn at the corner average)}
+    name : str; default=None
+        adds the actors to a named highlight set, so
+        ``gui.mark_actions.clear_highlight(name)`` removes them
+    edge_color : (r, g, b); default=black
+        polygon edge color; None hides the edges
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        one actor per (color, opacity) plus the labels
+
+    Notes
+    -----
+    Polygons with the same color/opacity share one actor, so thousands of
+    patches stay cheap.  Lighting is off, so the color is exact in the image
+    (no shading), which keeps a categorical coloring readable.
+    """
+    by_style: dict[tuple[float, ...], list[np.ndarray]] = {}
+    labels = []
+    for patch in patches:
+        corners = np.asarray(patch['corners'], dtype='float64')
+        if corners.ndim != 2 or corners.shape[1] != 3 or len(corners) < 3:
+            raise ValueError(f"patch corners must be (n>=3, 3); shape={corners.shape}")
+        color = tuple(float(value) for value in patch.get('color', (0.5, 0.5, 0.5)))
+        if len(color) != 3 or not all(0. <= value <= 1. for value in color):
+            raise ValueError(f'patch color={color!r} must be 3 floats in [0, 1]')
+        opacity = float(patch.get('opacity', 1.0))
+        by_style.setdefault((*color, opacity), []).append(corners)
+        if patch.get('label'):
+            labels.append((str(patch['label']), corners.mean(axis=0), color))
+
+    actors: list[vtkProp] = []
+    for (red, green, blue, opacity), polygons in by_style.items():
+        points = vtkPoints()
+        cells = vtkCellArray()
+        ipoint = 0
+        for corners in polygons:
+            cells.InsertNextCell(len(corners))
+            for xyz in corners:
+                points.InsertNextPoint(*xyz)
+                cells.InsertCellPoint(ipoint)
+                ipoint += 1
+        poly = vtkPolyData()
+        poly.SetPoints(points)
+        poly.SetPolys(cells)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        prop = actor.GetProperty()
+        prop.SetColor(red, green, blue)
+        prop.SetOpacity(opacity)
+        prop.LightingOff()
+        if edge_color is not None:
+            prop.EdgeVisibilityOn()
+            prop.SetEdgeColor(*edge_color)
+        gui.rend.AddActor(actor)
+        actors.append(actor)
+    for text, xyz, color in labels:
+        # a darker label than the patch, so it reads on top of it
+        actors.append(_create_label(gui, text, xyz, tuple(0.5 * value for value in color)))
+    gui.mark_actions.add_highlight(name, actors)
+    return actors
+
+
+def draw_spheres(gui: MainWindow, spheres: list[dict[str, Any]],
+                 name: Optional[str]=None, resolution: int=16) -> list[vtkProp]:
+    """
+    Draws spheres at points (e.g., CONM2s sized by mass).
+
+    Parameters
+    ----------
+    spheres : list[dict]
+        each {'xyz': (3, ) center (basic), 'radius': float > 0, 'color':
+        (r, g, b) in [0, 1] (optional; default orange), 'opacity': float
+        (optional; default 1), 'label': str (optional)}
+    name : str; default=None
+        adds the actors to a named highlight set, so
+        ``gui.mark_actions.clear_highlight(name)`` removes them
+    resolution : int; default=16
+        sphere theta/phi resolution
+
+    Returns
+    -------
+    actors : list[vtkProp]
+        one actor per (color, opacity) plus the labels
+
+    Notes
+    -----
+    Spheres of one color share a vtkGlyph3D actor (scaled by radius), so
+    thousands of masses stay cheap.  They are drawn at the undeformed
+    position.
+    """
+    by_style: dict[tuple[float, ...], list[tuple[np.ndarray, float]]] = {}
+    labels = []
+    for sphere in spheres:
+        xyz = np.asarray(sphere['xyz'], dtype='float64')
+        radius = float(sphere['radius'])
+        if xyz.shape != (3, ) or not radius > 0.:
+            raise ValueError(f'sphere xyz must be 3 floats and radius > 0: {sphere}')
+        color = tuple(float(value) for value in sphere.get('color', (1., 0.55, 0.)))
+        if len(color) != 3 or not all(0. <= value <= 1. for value in color):
+            raise ValueError(f'sphere color={color!r} must be 3 floats in [0, 1]')
+        opacity = float(sphere.get('opacity', 1.0))
+        by_style.setdefault((*color, opacity), []).append((xyz, radius))
+        if sphere.get('label'):
+            labels.append((str(sphere['label']), xyz, color))
+
+    actors: list[vtkProp] = []
+    for (red, green, blue, opacity), centers in by_style.items():
+        points = vtkPoints()
+        diameters = vtkDoubleArray()
+        diameters.SetName(GLYPH_SCALE_ARRAY)
+        for xyz, radius in centers:
+            points.InsertNextPoint(*xyz)
+            diameters.InsertNextValue(2. * radius)
+        poly = vtkPolyData()
+        poly.SetPoints(points)
+        poly.GetPointData().AddArray(diameters)
+        glyph = sphere_glyph(poly, GLYPH_SCALE_ARRAY, resolution=resolution)
+        glyph.Update()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(glyph.GetOutput())
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        prop = actor.GetProperty()
+        prop.SetColor(red, green, blue)
+        prop.SetOpacity(opacity)
+        gui.rend.AddActor(actor)
+        actors.append(actor)
+    for text, xyz, color in labels:
+        actors.append(_create_label(gui, text, xyz, tuple(0.6 * value for value in color)))
+    gui.mark_actions.add_highlight(name, actors)
+    return actors
+
+
+def draw_labels(gui: MainWindow, labels: list[dict[str, Any]],
+                name: Optional[str]=None) -> list[vtkProp]:
+    """
+    Draws 3d text labels (white box, offset above the point).
+
+    Parameters
+    ----------
+    labels : list[dict]
+        each {'xyz': (3, ) point (basic), 'text': str, 'color': (r, g, b)
+        (optional; default black)}
+    name : str; default=None
+        adds the actors to a named highlight set, so
+        ``gui.mark_actions.clear_highlight(name)`` removes them
+
+    Returns
+    -------
+    actors : list[vtkProp]
+    """
+    actors: list[vtkProp] = []
+    for label in labels:
+        xyz = np.asarray(label['xyz'], dtype='float64')
+        if xyz.shape != (3, ):
+            raise ValueError(f'label xyz must be 3 floats: {label}')
+        color = tuple(float(value) for value in label.get('color', (0., 0., 0.)))
+        actors.append(_create_label(gui, str(label['text']), xyz, color))
+    gui.mark_actions.add_highlight(name, actors)
+    return actors
+
+
+def get_neighbor_cells(gui: MainWindow, icells: np.ndarray, rings: int=1) -> np.ndarray:
+    """
+    Gets the cells that share a point with ``icells``, ``rings`` times over.
+
+    Parameters
+    ----------
+    icells : (n, ) int ndarray
+        0-based cell indices of the main grid
+    rings : int; default=1
+        0 : icells only; 1 : + the cells touching them; 2 : + the next ring
+
+    Returns
+    -------
+    icells : (m, ) int ndarray
+        sorted cell indices, including the input cells
+    """
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    cell_of_point = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
+    current = np.unique(np.asarray(icells, dtype='int64'))
+    for unused_ring in range(rings):
+        points = np.unique(connectivity[np.isin(cell_of_point, current)])
+        current = np.unique(cell_of_point[np.isin(connectivity, points)])
+    return current
+
+
+def get_point_cells(gui: MainWindow, ipoints: np.ndarray) -> np.ndarray:
+    """gets the sorted 0-based cells that use any of the 0-based points"""
+    cells = gui.grid.GetCells()
+    offsets = vtk_to_numpy(cells.GetOffsetsArray()).astype('int64')
+    connectivity = vtk_to_numpy(cells.GetConnectivityArray()).astype('int64')
+    cell_of_point = np.repeat(np.arange(len(offsets) - 1), np.diff(offsets))
+    return np.unique(cell_of_point[np.isin(connectivity, np.asarray(ipoints, dtype='int64'))])
+
+
+def add_fringe_case(gui: MainWindow, title: str, values: np.ndarray, location: str,
+                    data_format: Optional[str]=None, folder: str='Custom') -> int:
+    """
+    Adds a fringe result case (e.g., a derived or envelope value).
+
+    Parameters
+    ----------
+    title : str
+        the sidebar name and legend title
+    values : (n, ) float ndarray
+        one value per node (location='node', ``gui.node_ids`` order) or per
+        element (location='centroid', ``gui.element_ids`` order); NaN for
+        none
+    location : str
+        'node' or 'centroid'
+    data_format : str; default=None -> GUI default
+        legend format, e.g. '%.3g'
+    folder : str; default='Custom'
+        the results sidebar folder
+
+    Returns
+    -------
+    icase : int
+        the new case (use with ``save_views(icase=...)``/``find_case``)
+
+    Notes
+    -----
+    Each call adds a case; cases are not replaced, so reuse the icase when
+    the values don't change.
+    """
+    if location not in {'node', 'centroid'}:
+        raise ValueError(f"location={location!r}; use 'node' or 'centroid'")
+    values = np.asarray(values, dtype='float64')
+    nexpected = len(gui.node_ids) if location == 'node' else len(gui.element_ids)
+    if values.shape != (nexpected, ):
+        raise ValueError(f'values has shape {values.shape}; expected ({nexpected}, ) '
+                         f'for location={location!r}')
+    res = GuiResult(0, header=title, title=title, location=location, scalar=values,
+                    data_format=data_format, colormap=gui.settings.colormap)
+    icases = gui.load_actions.add_results([(folder, [(title, res)])])
+    return icases[0]
+
+
+def envelope_values(gui: MainWindow, icases: list[int | str],
+                    mode: str='absmax') -> tuple[str, np.ndarray, np.ndarray]:
+    """
+    The envelope of several result cases at each node or element.
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the cases (see ``find_case``); all at the same location (all nodal or
+        all centroidal) and usually the same quantity (e.g., von Mises of
+        every load case)
+    mode : str; default='absmax'
+        'max', 'min', or 'absmax' (the signed value with the largest |value|)
+
+    Returns
+    -------
+    location : str
+        'node' or 'centroid'
+    values : (n, ) float ndarray
+        the envelope (NaN where every case is NaN)
+    icase_controlling : (n, ) int ndarray
+        the case that sets each value (-1 where every case is NaN)
+    """
+    if mode not in ENVELOPE_MODES:
+        raise ValueError(f'mode={mode!r} not in {ENVELOPE_MODES}')
+    if len(icases) < 1:
+        raise ValueError('icases is empty')
+    icases2 = [find_case(gui, icase) for icase in icases]
+    locations = set()
+    columns = []
+    for icase in icases2:
+        location, fringe, unused_vector = _case_arrays(gui, icase)
+        locations.add(location)
+        columns.append(fringe)
+    if len(locations) > 1:
+        raise ValueError(f'the cases are at different locations {sorted(locations)}; '
+                         'use all nodal or all centroidal cases')
+    location = locations.pop()
+    stack = np.column_stack(columns)
+    all_nan = np.isnan(stack).all(axis=1)
+    if mode == 'max':
+        key = np.where(np.isnan(stack), -np.inf, stack)
+        icolumn = key.argmax(axis=1)
+    elif mode == 'min':
+        key = np.where(np.isnan(stack), np.inf, stack)
+        icolumn = key.argmin(axis=1)
+    else:
+        key = np.where(np.isnan(stack), -1., np.abs(stack))
+        icolumn = key.argmax(axis=1)
+    values = stack[np.arange(len(stack)), icolumn]
+    icase_controlling = np.asarray(icases2)[icolumn]
+    values[all_nan] = np.nan
+    icase_controlling[all_nan] = -1
+    return location, values, icase_controlling
+
+
+def envelope_case(gui: MainWindow, icases: list[int | str], mode: str='absmax',
+                  title: Optional[str]=None, data_format: Optional[str]=None,
+                  folder: str='Custom') -> tuple[int, int]:
+    """
+    Adds the envelope of several cases as a fringe case, plus a case with the
+    controlling case at each node/element (``envelope_values``).
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the cases to envelope (see ``envelope_values``)
+    mode : str; default='absmax'
+        'max', 'min', or 'absmax'
+    title : str; default=None -> '<mode> of <first title> (n cases)'
+        the sidebar name and legend title of the envelope
+    data_format : str; default=None -> GUI default
+        legend format of the envelope, e.g. '%.3g'
+    folder : str; default='Custom'
+        the results sidebar folder
+
+    Returns
+    -------
+    icase_envelope : int
+        the envelope case
+    icase_controlling : int
+        the controlling-case case (the icase number; -1 where every case is NaN)
+
+    Notes
+    -----
+    The controlling case is a fringe of icase numbers; ``get_case_titles``
+    turns them into names.
+    """
+    location, values, controlling = envelope_values(gui, icases, mode=mode)
+    if title is None:
+        first_title = get_case_titles(gui)[find_case(gui, icases[0])]
+        title = f'{mode} of {first_title} ({len(icases)} cases)'
+    icase_envelope = add_fringe_case(gui, title, values, location,
+                                     data_format=data_format, folder=folder)
+    icase_controlling = add_fringe_case(
+        gui, f'{title}: controlling icase', controlling.astype('float64'), location,
+        data_format='%d', folder=folder)
+    return icase_envelope, icase_controlling
+
+
+def draw_free_edges(gui: MainWindow, color: tuple[float, float, float]=(1., 0., 0.),
+                    line_width: float=3., non_manifold: bool=False,
+                    name: str=HIGHLIGHT_NAME) -> int:
+    """
+    Draws the free edges of the main model (edges on only one face).
+
+    Parameters
+    ----------
+    color : (r, g, b) in [0, 1]; default=red
+        the line color
+    line_width : float; default=3.
+        the line width in pixels
+    non_manifold : bool; default=False
+        also draw edges on 3+ faces (e.g., T-joints of shells)
+    name : str; default=HIGHLIGHT_NAME
+        the highlight set (``gui.mark_actions.clear_highlight(name)`` removes it)
+
+    Returns
+    -------
+    nedges : int
+        the number of edges drawn
+
+    Notes
+    -----
+    - Shell free edges are the model boundary plus cracks (unequivalenced
+      nodes, missing elements); solids only show the outside surface, so a
+      closed solid has none.
+    - Bars, springs, and masses don't have faces, so they aren't checked.
+    - The lines follow ``gui.grid``, so they move with a deflected shape.
+    """
+    geometry = vtkGeometryFilter()
+    geometry.SetInputData(gui.grid)
+    edges = vtkFeatureEdges()
+    edges.SetInputConnection(geometry.GetOutputPort())
+    edges.BoundaryEdgesOn()
+    edges.FeatureEdgesOff()
+    edges.ManifoldEdgesOff()
+    edges.SetNonManifoldEdges(non_manifold)
+    edges.ColoringOff()
+    edges.Update()
+    nedges = edges.GetOutput().GetNumberOfCells()
+
+    mapper = vtkPolyDataMapper()
+    mapper.SetInputConnection(edges.GetOutputPort())
+    mapper.ScalarVisibilityOff()
+    # draw the lines over the faces they lie on
+    mapper.SetResolveCoincidentTopologyToPolygonOffset()
+    actor = vtkActor()
+    actor.SetMapper(mapper)
+    prop = actor.GetProperty()
+    prop.SetColor(*color)
+    prop.SetLineWidth(line_width)
+    prop.SetLighting(False)
+    actor.PickableOff()
+    gui.rend.AddActor(actor)
+    gui.mark_actions.add_highlight(name, [actor])
+    return nedges
+
+
+def show_coords(gui: MainWindow, coord_ids: list[int] | str) -> list[int]:
+    """
+    Shows coordinate system triads (the GUI builds one per coord, hidden).
+
+    Parameters
+    ----------
+    coord_ids : list[int] or 'all'
+        the coords to show; 'all' is every coord except the global (0)
+
+    Returns
+    -------
+    coord_ids : list[int]
+        the coords shown
+
+    Notes
+    -----
+    - The triad size is ``settings.coord_scale`` x the model size.
+    - The Nastran GUI only builds them with Preferences -> Nastran ->
+      Create Coords on (``nastran_settings.create_coords``).
+    - Hide them with ``hide_actors(gui, [f'Coord {cid}'])`` (``save_views``
+      restores the visibility itself).
+    """
+    available = sorted(cid for cid in gui.axes if cid != 0)
+    if isinstance(coord_ids, str):
+        if coord_ids != 'all':
+            raise ValueError(f"coord_ids={coord_ids!r}; use 'all' or a list of ids")
+        coord_ids = available
+    missing = [cid for cid in coord_ids if cid not in gui.axes]
+    if missing:
+        raise ValueError(f'coord_ids={missing} are not in the model; available={available}')
+    for cid in coord_ids:
+        gui.axes[cid].VisibilityOn()
+    return [int(cid) for cid in coord_ids]
+
+
 def _warn_missing(gui: MainWindow, name: str, ids: np.ndarray, found_ids: np.ndarray) -> None:
     """logs the ids that aren't in the model"""
     missing = np.setdiff1d(ids, found_ids)
@@ -1163,6 +1895,13 @@ def save_views(gui: MainWindow,
                highlight_color: tuple[float, float, float]=(1., 0., 1.),
                load_arrows: Optional[list[dict[str, Any]]]=None,
                load_arrow_length: Optional[float]=None,
+               patches: Optional[list[dict[str, Any]]]=None,
+               spheres: Optional[list[dict[str, Any]]]=None,
+               point_scales: Optional[dict[str, Any]]=None,
+               labels: Optional[list[dict[str, Any]]]=None,
+               free_edges: bool=False,
+               coords: Optional[list[int] | str]=None,
+               animation: Optional[dict[str, Any]]=None,
                above_color: Optional[tuple[float, float, float]]=None,
                below_color: Optional[tuple[float, float, float]]=None,
                camera: Optional[str | dict[str, Any]]=None,
@@ -1177,7 +1916,10 @@ def save_views(gui: MainWindow,
                clip_mode: str='cut',
                show_clip_outlines: bool=True,
                quality: str='normal',
-               jpeg_quality: Optional[int]=None) -> list[str]:
+               jpeg_quality: Optional[int]=None,
+               lighting: Optional[str]=None,
+               discrete_colors: Optional[bool]=None,
+               legend_text_size: Optional[int]=None) -> list[str]:
     """
     Saves a picture per view (and group) of the model already loaded in ``gui``.
 
@@ -1260,6 +2002,21 @@ def save_views(gui: MainWindow,
         ``draw_load_arrows``)
     load_arrow_length : float; default=None -> 15% of the model size
         the length of the largest force (and moment) arrow
+    patches : list[dict]; default=None
+        flat colored polygons drawn for this call (e.g., aero boxes colored
+        by spline); each {'corners', 'color', 'opacity', 'label'} (see
+        ``draw_patches``)
+    spheres : list[dict]; default=None
+        spheres drawn for this call (e.g., CONM2s sized by mass); each
+        {'xyz', 'radius', 'color', 'opacity', 'label'} (see ``draw_spheres``)
+    point_scales : dict[str, str | callable | dict]; default=None
+        point actors drawn as spheres sized by a per-point value for this
+        call (see ``set_point_scaling``), e.g. {'conm2': 'linear'} (radius ~
+        mass) or {'conm2': {'scale': 'cbrt', 'size': 0.05, 'value': array}};
+        an actor that wasn't scaled before goes back to points afterwards
+    labels : list[dict]; default=None
+        text labels for this call, each {'xyz', 'text', 'color'} (see
+        ``draw_labels``)
     above_color / below_color : (r, g, b) floats in [0, 1]; default=None
         the color of values above max_value / below min_value (a swatch is
         added to the legend), e.g. above_color=(1, 0, 1) with
@@ -1309,11 +2066,36 @@ def save_views(gui: MainWindow,
         magnify >= 2); restored after the call
     jpeg_quality : int; default=None -> the preset's (95 for 'normal')
         the quality in [0, 100] of .jpg/.jpeg images
+    lighting : str; default=None -> the GUI's (settings.lighting)
+        'shaded' (headlight; shows the shape, but darkens a fringe on angled
+        faces), 'auto' (flat when a fringe is shown, so the image colors
+        match the legend; shaded otherwise), or 'flat' (exact colors);
+        restored after the call
+    discrete_colors : bool; default=None -> the GUI's (settings.is_discrete_colors)
+        True: the fringe and legend are ncolors constant bands (default
+        nlabels-1, so the labels are on the band edges); False: a smooth
+        blend; restored after the call
+    legend_text_size : int; default=None -> the GUI's (settings.legend_text_size)
+        the legend label font size in pixels before magnify (the title is
+        25% bigger); 0 fits the text to the legend bar; ``labelsize``
+        overrides it for this result; restored after the call
+
+    free_edges : bool; default=False
+        draw the free edges of the model in red (``draw_free_edges``)
+    coords : list[int] or 'all'; default=None
+        show these coordinate system triads (``show_coords``)
+    animation : dict; default=None
+        write an animated .gif per view/group instead of an image (the
+        png_filename extension becomes .gif); the deflection is icase_disp
+        (or icase, if it is a displacement) at deflection_scale (default: the
+        case's).  Options (``ANIMATION_DEFAULTS``): profile, time, fps,
+        nrepeat, phase (complex), animate_fringe, and for time steps
+        icase_disp_end, icase_fringe_end, delta.  Needs imageio.
 
     Returns
     -------
     png_filenames : list[str]
-        the images that were written
+        the images (or gifs) that were written
 
     Notes
     -----
@@ -1330,6 +2112,10 @@ def save_views(gui: MainWindow,
         raise ValueError(f'quality={quality!r} not in {list(RENDER_QUALITIES)}')
     if jpeg_quality is not None and not 0 <= jpeg_quality <= 100:
         raise ValueError(f'jpeg_quality={jpeg_quality} is not in [0, 100]')
+    if lighting is not None and lighting not in LIGHTING_MODES:
+        raise ValueError(f'lighting={lighting!r} not in {list(LIGHTING_MODES)}')
+    if legend_text_size is not None and not 0 <= legend_text_size <= 72:
+        raise ValueError(f'legend_text_size={legend_text_size} is not in [0, 72]')
     if camera is not None:
         if views != ['iso']:
             raise ValueError(f'use camera or views={views}, not both')
@@ -1364,6 +2150,14 @@ def save_views(gui: MainWindow,
     icase, icase_disp, icase_vector = _check_result_inputs(
         gui, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
         min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
+    animation_kwargs = None
+    if animation is not None:
+        animation_kwargs = _check_animation(gui, animation, icase, icase_disp, deflection_scale)
+    if coords is not None and not isinstance(coords, str):
+        coords = [int(cid) for cid in coords]
+        missing = [cid for cid in coords if cid not in gui.axes]
+        if missing:
+            raise ValueError(f'coords={missing} are not in the model')
     for name, color in (('above_color', above_color), ('below_color', below_color)):
         if color is None:
             continue
@@ -1403,8 +2197,17 @@ def save_views(gui: MainWindow,
                    clipping_obj.box, clipping_obj.box_axes, clipping_obj.box_origin,
                    clipping_obj.show_outlines)
     actor_state = _get_actor_state(gui)
+    # point actors scaled for this call only (put back to points afterwards)
+    unscale_names: list[str] = []
     groups2: dict[str, np.ndarray] = {}
     try:
+        settings = gui.settings
+        if discrete_colors is not None:
+            restore.append((settings.set_discrete_colors, settings.is_discrete_colors, False))
+            settings.set_discrete_colors(discrete_colors, render=False)
+        if legend_text_size is not None:
+            restore.append((settings.set_legend_text_size, settings.legend_text_size, False))
+            settings.set_legend_text_size(legend_text_size, render=False)
         _apply_result_settings(
             gui, restore, icase, icase_disp, deflection_scale, icase_vector, arrow_scale,
             min_value, max_value, colormap, nlabels, ncolors, labelsize, data_format)
@@ -1416,6 +2219,22 @@ def save_views(gui: MainWindow,
                 name=HIGHLIGHT_NAME)
         if load_arrows:
             draw_load_arrows(gui, load_arrows, length=load_arrow_length, name=HIGHLIGHT_NAME)
+        if patches:
+            draw_patches(gui, patches, name=HIGHLIGHT_NAME)
+        if spheres:
+            draw_spheres(gui, spheres, name=HIGHLIGHT_NAME)
+        for name, options in (point_scales or {}).items():
+            if not isinstance(options, dict):
+                options = {'scale': options}
+            if not is_point_scaled(gui, name):
+                unscale_names.append(name)
+            set_point_scaling(gui, name, render=False, **options)
+        if labels:
+            draw_labels(gui, labels, name=HIGHLIGHT_NAME)
+        if free_edges:
+            draw_free_edges(gui, name=HIGHLIGHT_NAME)
+        if coords is not None:
+            show_coords(gui, coords)
         if is_clipped:
             clipping_obj.set_outline_visibility(
                 show_clip_outlines, render=False, show_log=False)
@@ -1440,6 +2259,9 @@ def save_views(gui: MainWindow,
             hide_actors(gui, hidden_actors)
         # after set_opacity, so the preset caps its depth peels
         preset = set_render_quality(gui, quality, restore)
+        if lighting is not None:
+            restore.append((gui.settings.set_lighting, gui.settings.lighting, False))
+            gui.settings.set_lighting(lighting, render=False)
         png_filenames = _save_group_views(gui, png_filename, views, groups2, icase,
                                           zoom, max(magnify, preset.get('magnify', 1)),
                                           show_min_max,
@@ -1447,7 +2269,8 @@ def save_views(gui: MainWindow,
                                           save_camera_filename=save_camera_filename,
                                           jpeg_quality=(preset.get('jpeg_quality')
                                                         if jpeg_quality is None
-                                                        else jpeg_quality))
+                                                        else jpeg_quality),
+                                          animation_kwargs=animation_kwargs)
     finally:
         # leave the GUI reusable
         gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
@@ -1461,6 +2284,8 @@ def save_views(gui: MainWindow,
         for setter, *args in reversed(restore):
             setter(*args)
         _set_actor_state(gui, actor_state)
+        for name in unscale_names:
+            set_point_scaling(gui, name, scale=None, render=False)
         if groups2:
             gui.show_eids(gui.element_ids)
     return png_filenames
@@ -1652,16 +2477,20 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                       fit_camera: bool=False,
                       clips: Optional[list[str]]=None,
                       save_camera_filename: Optional[str]=None,
-                      jpeg_quality: Optional[int]=None) -> list[str]:
+                      jpeg_quality: Optional[int]=None,
+                      animation_kwargs: Optional[dict[str, Any]]=None) -> list[str]:
     """
     writes one image per group (None is the full model) and view
-    (camera: one image per group with that camera)
+    (camera: one image per group with that camera); animation_kwargs: a gif
+    (``_check_animation``) instead of an image
     """
     if camera is not None:
         views = ['camera']
     group_names: list[Optional[str]] = list(groups) if groups else [None]
     base, ext = os.path.splitext(png_filename)
-    if not ext:
+    if animation_kwargs is not None:
+        ext = '.gif'
+    elif not ext:
         ext = '.png'
     png_filenames = []
     for group_name in group_names:
@@ -1691,13 +2520,124 @@ def _save_group_views(gui: MainWindow, png_filename: str,
                     save_camera(gui, save_camera_filename)
                 png_filenamei = (f'{group_base}{ext}' if len(views) == 1 else
                                  f'{group_base}_{_view_name(view)}{ext}')
-                gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False,
-                                       jpeg_quality=jpeg_quality)
+                if animation_kwargs is None:
+                    gui.on_take_screenshot(png_filenamei, magnify=magnify, show_msg=False,
+                                           jpeg_quality=jpeg_quality)
+                else:
+                    _save_animation(gui, png_filenamei, animation_kwargs, magnify)
                 png_filenames.append(png_filenamei)
         finally:
             for actor in marker_actors:
                 gui.rend.RemoveActor(actor)
     return png_filenames
+
+
+def _check_animation(gui: MainWindow, animation: dict[str, Any],
+                     icase: Optional[int], icase_disp: Optional[int],
+                     deflection_scale: Optional[float]) -> dict[str, Any]:
+    """
+    Checks ``save_views``' animation options (see ``ANIMATION_DEFAULTS``).
+
+    Returns
+    -------
+    kwargs : dict
+        the ``gui.make_gif`` keywords (except the filename and magnify)
+    """
+    if not IS_IMAGEIO:
+        raise RuntimeError('animation requires imageio (pip install imageio)')
+    unknown = sorted(set(animation) - set(ANIMATION_DEFAULTS))
+    if unknown:
+        raise ValueError(f'animation keys {unknown} not in {list(ANIMATION_DEFAULTS)}')
+    options = {**ANIMATION_DEFAULTS, **animation}
+    info = get_case_info(gui)
+    if icase_disp is None:
+        if icase is None or not info[icase]['is_displacement']:
+            raise ValueError('animation requires icase_disp (or a displacement icase)')
+        icase_disp = icase
+    time = float(options['time'])
+    fps = int(options['fps'])
+    nrepeat = int(options['nrepeat'])
+    if not np.isfinite(time) or time <= 0.:
+        raise ValueError(f'animation time={time} must be > 0')
+    if fps < 1 or nrepeat < 0:
+        raise ValueError(f'animation fps={fps} must be >= 1 and nrepeat={nrepeat} >= 0')
+    profile = str(options['profile']).lower()
+    try:
+        _get_scale_profile_info(profile)
+    except NotImplementedError:
+        raise ValueError(f'animation profile={profile!r} not in {ANIMATION_PROFILES}') from None
+
+    obj, (i, resname) = gui.result_cases[icase_disp]
+    scale = obj.get_scale(i, resname) if deflection_scale is None else deflection_scale
+    kwargs: dict[str, Any] = {
+        'scale': float(scale), 'time': time, 'fps': fps, 'nrepeat': nrepeat,
+        'animation_profile': profile,
+        'icase_fringe': icase, 'icase_disp': icase_disp, 'icase_vector': None,
+        'animate_scale': True, 'animate_phase': False, 'animate_time': False,
+        'animate_fringe': bool(options['animate_fringe']) and icase is not None,
+        'animate_disp': True, 'animate_vector': False,
+    }
+    icase_disp_end = options['icase_disp_end']
+    if icase_disp_end is not None:
+        if options['phase']:
+            raise ValueError('use animation phase or icase_disp_end, not both')
+        icase_disp_end = find_case(gui, icase_disp_end)
+        if icase_disp_end <= icase_disp:
+            raise ValueError(f'icase_disp_end={icase_disp_end} must be > icase_disp={icase_disp}')
+        delta = options['delta']
+        delta = _time_step_delta(gui, icase_disp) if delta is None else int(delta)
+        if delta < 1:
+            raise ValueError(f'animation delta={delta} must be >= 1')
+        kwargs.update({'animate_scale': False, 'animate_time': True,
+                       'icase_disp_start': icase_disp, 'icase_disp_end': icase_disp_end,
+                       'icase_disp_delta': delta})
+        icase_fringe_end = options['icase_fringe_end']
+        if icase_fringe_end is not None:
+            if icase is None:
+                raise ValueError('animation icase_fringe_end requires icase')
+            icase_fringe_end = find_case(gui, icase_fringe_end)
+            nfringe = len(range(icase, icase_fringe_end + 1, delta))
+            ndisp = len(range(icase_disp, icase_disp_end + 1, delta))
+            if nfringe != ndisp:
+                raise ValueError(f'the fringe has {nfringe} steps and the deflection {ndisp}; '
+                                 'icase_fringe_end must give as many as icase_disp_end')
+            kwargs.update({'icase_fringe_start': icase, 'icase_fringe_end': icase_fringe_end,
+                           'icase_fringe_delta': delta})
+    elif options['phase']:
+        kwargs.update({'animate_scale': False, 'animate_phase': True})
+    return kwargs
+
+
+def _time_step_delta(gui: MainWindow, icase_disp: int) -> int:
+    """
+    the icase stride to the next step (mode/time/frequency) of the same result
+
+    Notes
+    -----
+    The steps of a result share one result object and name (the step is
+    the index); the titles differ (they include the mode/time).
+    """
+    obj0, (unused_i, resname0) = gui.result_cases[icase_disp]
+    for icase in sorted(gui.result_cases):
+        if icase <= icase_disp:
+            continue
+        obj, (unused_i, resname) = gui.result_cases[icase]
+        if obj is obj0 and resname == resname0:
+            return icase - icase_disp
+    raise ValueError(f'no later step of the icase_disp={icase_disp} result; pass animation delta')
+
+
+def _save_animation(gui: MainWindow, gif_filename: str, kwargs: dict[str, Any],
+                    magnify: int) -> None:
+    """writes one gif with ``gui.make_gif`` (the frames are deleted)"""
+    if os.path.exists(gif_filename):
+        os.remove(gif_filename)
+    gui.make_gif(gif_filename, magnify=magnify,
+                 make_images=True, delete_images=True, make_gif=True,
+                 animate_in_gui=False, stop_animation_after_cycle=True, **kwargs)
+    if not os.path.exists(gif_filename):
+        # make_gif logs its errors instead of raising
+        raise RuntimeError(f'the animation {gif_filename} was not written; see the log')
 
 
 def take_screenshots(input_filename: str | Any,
@@ -1936,6 +2876,10 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     parser.add_argument('--quality', choices=list(RENDER_QUALITIES), default='normal',
                         help="render preset: draft (fast, no anti-aliasing), normal "
                              "(GUI settings), high (8x multisampling, magnify>=2)")
+    parser.add_argument('--lighting', choices=list(LIGHTING_MODES), default=None,
+                        help="'shaded' (headlight), 'auto' (flat when a fringe is shown, "
+                             "so colors match the legend), 'flat' (exact colors); "
+                             "default: the GUI's setting")
     parser.add_argument('--jpeg_quality', type=int, default=None,
                         help='JPEG quality in [0, 100] for .jpg output (default: the preset)')
     parser.add_argument('--background', nargs=3, type=float, default=None,
@@ -1978,7 +2922,7 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
         input_format=args.format, views=None if args.camera else args.view.split(','),
         icase=args.case, zoom=args.zoom,
         width=width, height=height, magnify=args.magnify,
-        quality=args.quality, jpeg_quality=args.jpeg_quality,
+        quality=args.quality, jpeg_quality=args.jpeg_quality, lighting=args.lighting,
         background=args.background, show_text=args.text,
         opacity=opacity, show_min_max=args.min_max,
         groups=groups_eid, groups_by_property=args.groups_by_property,

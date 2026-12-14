@@ -497,6 +497,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('caero',       'Show/Hide CAERO Panels', '', 'Show/Hide CAERO Panel Outlines', self.toggle_caero_panels, is_visible),
                 ('caero_boxes', 'Toggle CAERO Boxes', '', 'Show/Hide CAERO Box Outlines', self.toggle_caero_boxes, is_visible),
                 ('conm2', 'Toggle CONM2s', '', 'Show/Hide CONM2s', self.toggle_conms, is_visible),
+                ('scale_conm2', 'Scale Masses', '', 'Draw the masses (CONM2/CMASS) as spheres sized by mass, or as points', self.toggle_mass_scaling, is_visible),
                 ('min',   'Min',           '', 'Show/Hide Min Label', self.view_actions.on_show_hide_min_actor, is_visible),
                 ('max',   'Max',           '', 'Show/Hide Max Label', self.view_actions.on_show_hide_max_actor, is_visible),
             ]

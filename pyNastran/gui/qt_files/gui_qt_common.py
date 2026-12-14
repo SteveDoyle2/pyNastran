@@ -1347,7 +1347,8 @@ class GuiQtCommon(GuiAttributes):
         if self._names_storage.has_exact_name(name):
             return None
         #print('name=%r case=%r' % (name, case))
-        grid_result = numpy_array_to_vtk_array(self.grid_mapper, case, vector_size, phase)
+        grid_result = numpy_array_to_vtk_array(self.grid_mapper, case, vector_size, phase,
+                                               is_discrete=self.settings.is_discrete_colors)
         return grid_result
 
     def update_grid_by_icase_scale_phase(self,

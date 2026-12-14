@@ -146,6 +146,24 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(window.background_color2_edit.isEnabled(),
                          window.gradient_scale_checkbox.isChecked())
 
+        self.assertEqual(window.lighting_pulldown.currentText(), settings.lighting)
+        window.lighting_pulldown.setCurrentText('auto')
+        self.assertEqual(settings.lighting, 'auto')
+        self.assertEqual(gui.preferences_obj.get_preferences_data()['lighting'], 'auto')
+
+        self.assertFalse(window.discrete_colors_checkbox.isChecked())
+        window.discrete_colors_checkbox.click()
+        self.assertTrue(settings.is_discrete_colors)
+        self.assertEqual(window.legend_text_size_edit.value(), settings.legend_text_size)
+        window.legend_text_size_edit.setValue(22)
+        self.assertEqual(settings.legend_text_size, 22)
+        self.assertEqual(gui.scalar_bar.text_size, 22)
+        window.legend_text_size_edit.setValue(0)
+        self.assertEqual(window.legend_text_size_edit.text(), 'Auto')
+        self.assertIsNone(gui.scalar_bar.text_size)
+        data = gui.preferences_obj.get_preferences_data()
+        self.assertEqual((data['is_discrete_colors'], data['legend_text_size']), (True, 0))
+
         red = QtGui.QColor(255, 0, 0)
         with mock.patch.object(preferences_module.QColorDialog, 'getColor', return_value=red):
             window.on_background_color()

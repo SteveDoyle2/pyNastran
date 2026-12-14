@@ -285,6 +285,9 @@ class GuiAttributes:
         self.eid_maps: dict[str, dict[int, int]] = {}
         self.name = 'main'
         self.models = {}
+        # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
+        # spheres (see pyNastran.gui.utils.vtk.point_scaling)
+        self.point_glyphs: dict[str, tuple] = {}
 
         #if not isinstance(res_widget, MockResWidget):
             #if qt_version == 5:
@@ -741,7 +744,9 @@ class GuiAttributes:
         if show_msg:
             self.log_command(txt)
         try:
-            exec(txt, sys._getframe().f_locals)
+            # Python 3.13 (PEP 667): f_locals is a proxy and exec needs a
+            # dict; the copy still has self, so scripts can use it
+            exec(txt, dict(sys._getframe().f_locals))
         except TypeError as error:
             self.log_error('\n' + ''.join(traceback.format_stack()))
             #traceback.print_exc(file=self.log_error)
@@ -880,7 +885,7 @@ class GuiAttributes:
                          arrow_scale: float=1.,
                          data_format: str='%.0f',
                          is_low_to_high: bool=True,
-                         is_discrete: bool=True,
+                         is_discrete: Optional[bool]=None,
                          is_horizontal: bool=True,
                          nlabels: Optional[int]=None,
                          labelsize: Optional[int]=None,

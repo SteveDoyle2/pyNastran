@@ -132,7 +132,7 @@ class LegendObject(BaseGui):
             'below_range_color': self.settings.below_range_color,
 
             'is_low_to_high': True,
-            'is_discrete': True,
+            'is_discrete': self.settings.is_discrete_colors,
             'is_horizontal': gui.scalar_bar.is_horizontal,
             'is_shown': gui.scalar_bar.is_shown,
             'is_fringe': gui._is_fringe,
@@ -437,7 +437,7 @@ class LegendObject(BaseGui):
                          arrow_scale: float=1.,
                          data_format: str='%.0f',
                          is_low_to_high: bool=True,
-                         is_discrete: bool=True,
+                         is_discrete: Optional[bool]=None,
                          is_horizontal: bool=True,
                          nlabels=None, labelsize=None,
                          ncolors=None, colormap=None,
@@ -450,6 +450,9 @@ class LegendObject(BaseGui):
         ----------
         scale : float
             displacemnt scale factor; true scale
+        is_discrete : bool; default=None (keep settings.is_discrete_colors)
+            Number of Colors constant bands (True) or a smooth blend (False);
+            applies to all results
 
         TODO: speed up by using existing values to skip update steps
         """
@@ -580,6 +583,10 @@ class LegendObject(BaseGui):
             #grid_result = self.set_vtk_fringe(name, norm_plot_value, vector_size1,
                                               #is_low_to_high=is_low_to_high)
         #else:
+        if is_discrete is not None and is_discrete != gui.settings.is_discrete_colors:
+            # redraws the fringe and legend with the new nlabels/ncolors too
+            gui.settings.set_discrete_colors(is_discrete, render=False)
+            update_legend = False
         if update_legend:
             gui.update_scalar_bar(title, min_value, max_value,
                                   data_format,

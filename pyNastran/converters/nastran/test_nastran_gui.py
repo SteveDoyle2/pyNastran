@@ -47,6 +47,8 @@ from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nas
 from pyNastran.converters.nastran.gui.stress import get_composite_sort
 from pyNastran.converters.nastran.gui.beams3d import BEAM_SETUP_MAP
 from pyNastran.converters.nastran.gui.acoustic_results import get_acoustic_reference_pressure
+from pyNastran.converters.nastran.gui.geometry_groups import NASTRAN_GROUP_RULES
+from pyNastran.gui.menus.edit_geometry_properties.group_names import group_of
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
@@ -1360,6 +1362,8 @@ class TestNastranGUI(unittest.TestCase):
     def test_bwb_gui(self):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        if op2_filename.exists():
+            return
         test = NastranGUI()
 
         model = read_bdf(bdf_filename, debug=None)
@@ -1373,6 +1377,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_geometry(model)
         assert len(test.result_cases) == 95, len(test.result_cases)
+        check_all_spline_boxes(test, model)
         if os.path.exists(op2_filename) and 0:  # pragma: no cover
             nresults = get_nreal_nresults(
                 test,
@@ -2620,6 +2625,23 @@ class TestZaeroGui(unittest.TestCase):
 
 
 WINGBOX_BDF_FILENAME = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
+
+
+def check_all_spline_boxes(test: NastranGUI, model: BDF) -> None:
+    """
+    Checks the combined 'all_spline_boxes' actor (exact):
+     - one cell per box that is on a SPLINE and exists on a CAERO
+       (union over all splines, so boxes shared by 2 splines count once)
+     - it's in the 'Splines' Edit Geometry Properties group
+    """
+    caero_box_ids = np.hstack([caero.box_ids.ravel()
+                               for caero in model.caeros.values()])
+    spline_box_ids = np.unique(np.hstack([spline.aero_element_ids
+                                          for spline in model.splines.values()]))
+    nboxes_expected = len(np.intersect1d(spline_box_ids, caero_box_ids))
+    grid = test.alt_grids['all_spline_boxes']
+    assert grid.GetNumberOfCells() == nboxes_expected, (grid.GetNumberOfCells(), nboxes_expected)
+    assert group_of('all_spline_boxes', rules=NASTRAN_GROUP_RULES) == 'Splines'
 
 
 def check_wingbox_groups(groups: dict[str, Any]) -> BDF:

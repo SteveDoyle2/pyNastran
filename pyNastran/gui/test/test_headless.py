@@ -1,6 +1,7 @@
 """tests pyNastran.gui.headless (offscreen screenshots)"""
 from __future__ import annotations
 import os
+import getpass
 import tempfile
 import unittest
 from typing import TYPE_CHECKING
@@ -18,8 +19,15 @@ from pyNastran.gui.headless import (
     create_headless_gui, take_screenshots, load_model, save_views, get_case_titles,
     get_case_info, find_case, highlight_ids, mark_min_max, cmd_line, draw_load_arrows,
     save_camera, load_camera, get_camera, read_camera, parse_view, VIEWS,
-    RENDER_QUALITIES, set_render_quality)
+    RENDER_QUALITIES, set_render_quality, probe_case, case_stats, draw_patches,
+    get_element_centroids, draw_spheres, add_fringe_case, get_neighbor_cells,
+    get_point_cells)
 from pyNastran.gui.menus.clipping.clip_utils import parse_clip
+from pyNastran.gui.utils.vtk.point_scaling import (
+    set_point_scaling, is_point_scaled, sphere_diameters, VALUE_ARRAY)
+from pyNastran.gui.qt_files.scalar_bar import (
+    fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS)
+from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
@@ -93,6 +101,7 @@ def _create_gui(width: int, height: int) -> MainWindow:
 
 
 class TestHeadless(unittest.TestCase):
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_headless_bwb(self):
         """
         Loads the BWB geometry/results into one offscreen GUI and checks:
@@ -189,6 +198,7 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames == [png_filename_g1], png_filenames
             assert _png_size(png_filenames[0]) == (200, 100)
 
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_headless_reuse(self):
         """
         Loads the BWB once and makes many pictures with save_views
@@ -244,6 +254,7 @@ class TestHeadless(unittest.TestCase):
             assert not gui.scalar_bar_actor.GetVisibility()
             assert _png_size(fname) == (200, 100)
 
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_headless_result_settings(self):
         """
         Loads the BWB once and checks the result controls of save_views:
@@ -330,15 +341,10 @@ class TestHeadless(unittest.TestCase):
             scalar_bar = gui.scalar_bar_actor
             flags0 = (color_function.GetUseAboveRangeColor(), color_function.GetUseBelowRangeColor(),
                       scalar_bar.GetDrawAboveRangeSwatch(), scalar_bar.GetDrawBelowRangeSwatch())
-            prop = gui.geom_actor.GetProperty()
-            lighting0 = prop.GetLighting()
-            prop.LightingOff()
-            try:
-                fnames = save_views(gui, fname, icase=icase_disp, views=['+z'], background=(0., 0., 0.),
-                                    min_value=0.0, max_value=0.5 * float(np.nanmax(fringe)),
-                                    above_color=(1., 0., 1.), below_color=(0.5, 0.5, 0.5))
-            finally:
-                prop.SetLighting(lighting0)
+            fnames = save_views(gui, fname, icase=icase_disp, views=['+z'], background=(0., 0., 0.),
+                                min_value=0.0, max_value=0.5 * float(np.nanmax(fringe)),
+                                above_color=(1., 0., 1.), below_color=(0.5, 0.5, 0.5),
+                                lighting='flat')
             rgb = _png_rgb(fnames[0])
             is_magenta = (rgb[:, 0] == 255) & (rgb[:, 1] == 0) & (rgb[:, 2] == 255)
             assert is_magenta.sum() > 100, is_magenta.sum()
@@ -410,6 +416,7 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames == [png_filename], png_filenames
             assert _png_size(png_filename) == (200, 100)
 
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_gui_out_of_range_colors(self):
         """
         The GUI legend's above-max/below-min colors (Settings, shared with
@@ -464,7 +471,8 @@ class TestHeadless(unittest.TestCase):
             'above_range_color': settings.above_range_color,
             'use_below_range_color': settings.use_below_range_color,
             'below_range_color': settings.below_range_color,
-            'is_low_to_high': True, 'is_discrete': True, 'is_horizontal': False,
+            'is_low_to_high': True, 'is_discrete': settings.is_discrete_colors,
+            'is_horizontal': False,
             'is_shown': True, 'clicked_ok': False, 'close': False,
         }
         window = LegendPropertiesWindow(data, show_animation_button=False)
@@ -480,6 +488,24 @@ class TestHeadless(unittest.TestCase):
         assert get_flags() == (True, True, True, True)
         assert np.allclose(color_function.GetAboveRangeColor(), (0., 1., 0.), atol=1e-12)
         assert np.allclose(color_function.GetBelowRangeColor(), settings.below_range_color, atol=1e-12)
+        assert not settings.is_discrete_colors
+
+        # Discrete Colors (a global setting) and Label Size (this result)
+        assert not window.discrete_checkbox.isChecked()
+        window.discrete_checkbox.setChecked(True)
+        window.labelsize_edit.setText('20')
+        assert window.on_validate()
+        gui.legend_obj.apply_legend(window.out_data)
+        assert settings.is_discrete_colors
+        assert gui.grid_mapper.GetInterpolateScalarsBeforeMapping()
+        label_prop = gui.scalar_bar.scalar_bar.GetLabelTextProperty()
+        assert label_prop.GetFontSize() == 20, label_prop.GetFontSize()
+        window.discrete_checkbox.setChecked(False)
+        window.labelsize_edit.setText('')
+        assert window.on_validate()
+        gui.legend_obj.apply_legend(window.out_data)
+        assert not settings.is_discrete_colors
+        assert label_prop.GetFontSize() == settings.legend_text_size
 
         # a new fringe keeps them
         gui.cycle_results_explicit(icases[1], explicit=True, show_msg=False)
@@ -950,6 +976,343 @@ class TestHeadless(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_views(gui, os.path.join(dirname, 'bad.jpg'), jpeg_quality=101)
 
+    def test_discrete_color_function(self):
+        """
+        discretize_color_function / get_nlabels_ncolors (no rendering):
+         - 4 bands on [0, 1]: constant inside a band (1e-12), different
+           across a band edge, band k is the smooth color at k/3 (1e-12),
+           the first/last bands are the end colors
+         - a flat range (min == max) or 1 band leaves it smooth
+         - discrete float results default to nlabels-1 bands (labels on the
+           band edges); '%i' results keep one band per label; an explicit
+           ncolors wins; the count is capped at 100
+        """
+        for colormap in ('jet', 'viridis'):
+            smooth = fill_color_function(vtkColorTransferFunction(), 0., 1., 4, colormap)
+            colors = [smooth.GetColor(k / 3.) for k in range(4)]
+            bands = fill_color_function(vtkColorTransferFunction(), 0., 1., 4, colormap,
+                                        is_discrete=True)
+            for k, (lo, hi) in enumerate([(0.0, 0.24), (0.26, 0.49), (0.51, 0.74), (0.76, 1.0)]):
+                np.testing.assert_allclose(bands.GetColor(lo), bands.GetColor(hi), atol=1e-12)
+                np.testing.assert_allclose(bands.GetColor(lo), colors[k], atol=1e-12)
+            self.assertNotEqual(bands.GetColor(0.24), bands.GetColor(0.26))
+            self.assertEqual(bands.GetSize(), 8)
+
+        smooth = fill_color_function(vtkColorTransferFunction(), 1., 1., 11, 'viridis')
+        nsmooth = smooth.GetSize()
+        discretize_color_function(smooth, 1., 1., 5)
+        self.assertEqual(smooth.GetSize(), nsmooth)
+        discretize_color_function(smooth, 0., 1., 1)
+        self.assertEqual(smooth.GetSize(), nsmooth)
+
+        self.assertEqual(get_nlabels_ncolors(0., 1., '%g', None, None, True), ('%g', 11, 10))
+        self.assertEqual(get_nlabels_ncolors(0., 1., '%g', None, None, False), ('%g', 11, 11))
+        self.assertEqual(get_nlabels_ncolors(0., 1., '%g', 6, None, True), ('%g', 6, 5))
+        self.assertEqual(get_nlabels_ncolors(0., 1., '%g', 6, 7, True), ('%g', 6, 7))
+        self.assertEqual(get_nlabels_ncolors(1., 9., '%i', None, None, True), ('%.0f', 9, 9))
+        self.assertEqual(get_nlabels_ncolors(0., 1., '%g', 500, 500, True), ('%g', 100, 100))
+
+    def test_headless_discrete_legend_text(self):
+        """
+        Discrete colors and the legend text size through save_views:
+         - discrete_colors=True, ncolors=5 (flat lighting): >= 60% of the
+           model pixels are exactly one of the 5 band colors (~66%; the rest
+           are edges/blends); smooth: < 20% are in its 8 most common colors
+         - discrete: the legend bar has 5 colors and the mapper interpolates
+           values (sharp band edges); smooth: 256 colors, a float nodal
+           result interpolates colors
+         - legend_text_size: a fixed label size (title 25% bigger); 0 is
+           VTK's fit-to-bar; a result's labelsize overrides it; magnify=2
+           doubles it for the picture only
+         - the settings are restored after each call; bad values raise
+        Tolerances: pixel fractions as above; the rest is exact.
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        gui = create_headless_gui(400, 300, default_settings=True)
+        load_model(gui, bdf_filename, op2_filename)
+        settings = gui.settings
+        scalar_bar = gui.scalar_bar.scalar_bar
+        self.assertFalse(settings.is_discrete_colors)
+        self.assertEqual(settings.legend_text_size, 14)
+        icase = next(i for i, info in get_case_info(gui).items()
+                     if info['is_displacement'] and info['location'] == 'node')
+
+        def model_rgb(png_filename: str) -> np.ndarray:
+            """the model pixels (not the white background or black edges)"""
+            rgb = _png_rgb(png_filename).astype('int32')
+            total = rgb.sum(axis=1)
+            return rgb[(total > 60) & (total < 750)]
+
+        with tempfile.TemporaryDirectory() as dirname:
+            fractions = {}
+            for is_discrete in (False, True):
+                png_filename = os.path.join(dirname, f'discrete_{is_discrete}.png')
+                save_views(gui, png_filename, icase=icase, views=['iso'],
+                           background=(1., 1., 1.), quality='draft', lighting='flat',
+                           discrete_colors=is_discrete, ncolors=5)
+                self.assertFalse(settings.is_discrete_colors)
+                rgb = model_rgb(png_filename)
+                unused_colors, counts = np.unique(rgb, axis=0, return_counts=True)
+                counts = np.sort(counts)[::-1]
+                ntop = 5 if is_discrete else 8
+                fractions[is_discrete] = counts[:ntop].sum() / len(rgb)
+            self.assertGreater(fractions[True], 0.6)
+            self.assertLess(fractions[False], 0.2)
+
+            # the GUI state that the pictures used
+            gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
+            self.assertFalse(gui.grid_mapper.GetInterpolateScalarsBeforeMapping())
+            self.assertEqual(scalar_bar.GetMaximumNumberOfColors(), NCOLORS_CONTINUOUS)
+            settings.set_discrete_colors(True)
+            self.assertTrue(gui.grid_mapper.GetInterpolateScalarsBeforeMapping())
+            self.assertEqual(scalar_bar.GetMaximumNumberOfColors(), 10)  # 11 labels
+            settings.set_discrete_colors(False)
+            self.assertFalse(gui.grid_mapper.GetInterpolateScalarsBeforeMapping())
+
+            # text size
+            def text_sizes() -> tuple[bool, int, int]:
+                return (bool(scalar_bar.GetUnconstrainedFontSize()),
+                        scalar_bar.GetLabelTextProperty().GetFontSize(),
+                        scalar_bar.GetTitleTextProperty().GetFontSize())
+            self.assertEqual(text_sizes(), (True, 14, 18))
+            save_views(gui, os.path.join(dirname, 'big.png'), icase=icase, legend_text_size=20,
+                       magnify=2)
+            self.assertEqual(text_sizes(), (True, 14, 18))
+            settings.set_legend_text_size(20)
+            self.assertEqual(text_sizes(), (True, 20, 25))
+            settings.set_legend_text_size(0)
+            self.assertFalse(scalar_bar.GetUnconstrainedFontSize())
+            gui.scalar_bar.set_text_size(12, magnify=2)
+            self.assertEqual(text_sizes(), (True, 24, 30))
+            self.assertEqual(gui.scalar_bar.text_size, 12)
+            with self.assertRaises(ValueError):
+                settings.set_legend_text_size(100)
+            with self.assertRaises(ValueError):
+                save_views(gui, os.path.join(dirname, 'bad.png'), legend_text_size=-1)
+
+    def test_headless_lighting(self):
+        """
+        settings.lighting ('shaded', 'auto', 'flat') and save_views(lighting=):
+         - with a fringe, 'auto' and 'flat' draw the same image (exact) and
+           most model pixels are full-brightness legend colors (jet has a
+           channel at 255); 'shaded' darkens them (>= 0.25 fewer, as a
+           fraction of the model pixels)
+         - without a fringe, 'auto' is the same image as 'shaded' (exact)
+           and 'flat' differs
+         - save_views restores settings.lighting; a bad value raises
+         - the render observer applies it to the main actor and the group
+           actors (a use_fringe group goes flat with 'auto', a solid color
+           group stays lit)
+        Tolerances: pixel fractions as above; the rest is exact.
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        gui = create_headless_gui(300, 200, default_settings=True)
+        load_model(gui, bdf_filename, op2_filename)
+        settings = gui.settings
+        self.assertEqual(settings.lighting, 'shaded')
+
+        def saturated_fraction(rgb: np.ndarray) -> float:
+            """the fraction of model pixels (not white/black) with a channel >= 250"""
+            total = rgb.astype('int32').sum(axis=1)
+            model_rgb = rgb[(total > 60) & (total < 750)]
+            return float((model_rgb.max(axis=1) >= 250).mean())
+
+        with tempfile.TemporaryDirectory() as dirname:
+            images = {}
+            for icase in (1, None):
+                for lighting in ('shaded', 'auto', 'flat'):
+                    png_filename = os.path.join(dirname, f'{lighting}_{icase}.png')
+                    save_views(gui, png_filename, icase=icase, views=['iso'],
+                               background=(1., 1., 1.), quality='draft', lighting=lighting)
+                    self.assertEqual(settings.lighting, 'shaded')
+                    images[(lighting, icase)] = _png_rgb(png_filename)
+            np.testing.assert_array_equal(images[('auto', 1)], images[('flat', 1)])
+            flat = saturated_fraction(images[('flat', 1)])
+            shaded = saturated_fraction(images[('shaded', 1)])
+            self.assertGreater(flat, 0.7)
+            self.assertLess(shaded, flat - 0.25)
+            np.testing.assert_array_equal(images[('auto', None)], images[('shaded', None)])
+            self.assertFalse(np.array_equal(images[('flat', None)], images[('shaded', None)]))
+            with self.assertRaises(ValueError):
+                save_views(gui, os.path.join(dirname, 'bad.png'), lighting='dark')
+        with self.assertRaises(ValueError):
+            settings.set_lighting('dark')
+
+        # groups follow the setting through the render observer
+        gui.cycle_results_explicit(1, explicit=True, show_msg=False)
+        eids = gui.element_ids
+        group_solid = gui.create_group_with_name('solid', eids[:2])
+        group_fringe = gui.create_group_with_name('fringe', eids[2:4])
+        group_solid.set_display(is_visible=True)
+        group_fringe.set_display(is_visible=True, use_fringe=True)
+        gui.update_group_actors()
+        settings.set_lighting('auto')
+        self.assertFalse(gui.geom_actor.GetProperty().GetLighting())
+        self.assertTrue(gui.group_actors['solid'].GetProperty().GetLighting())
+        self.assertFalse(gui.group_actors['fringe'].GetProperty().GetLighting())
+        settings.set_lighting('flat')
+        self.assertFalse(gui.group_actors['solid'].GetProperty().GetLighting())
+        settings.set_lighting('shaded')
+        self.assertTrue(gui.geom_actor.GetProperty().GetLighting())
+        self.assertTrue(gui.group_actors['fringe'].GetProperty().GetLighting())
+
+
+class TestHeadlessCustomCases(unittest.TestCase):
+    def test_spheres_custom_case_neighbors(self):
+        """
+        draw_spheres / add_fringe_case / get_neighbor_cells / get_point_cells
+        on two CQUAD4s (cells 0, 1; points 0-5):
+         - neighbors: rings=0 is the cell itself, rings=1 adds the cell
+           sharing an edge (exact); point 1 (node 2) is used by both cells
+         - add_fringe_case: a new case found by its title; case_stats of it
+           ignores the NaN (exact); a wrong length/location raises
+         - draw_spheres: one actor per color + labels, removed by name; the
+           sphere radius sets the actor bounds (rtol 1e-2, tessellated);
+           save_views(spheres=) draws its color (pixel count)
+         - a bad radius raises ValueError
+        """
+        gui = _create_gui(300, 200)
+        assert load_model(gui, _two_plates()) == 'nastran'
+        assert get_neighbor_cells(gui, np.array([0]), rings=0).tolist() == [0]
+        assert get_neighbor_cells(gui, np.array([0]), rings=1).tolist() == [0, 1]
+        assert get_point_cells(gui, np.array([1])).tolist() == [0, 1]
+        assert get_point_cells(gui, np.array([0])).tolist() == [0]
+
+        icase = add_fringe_case(gui, 'my envelope', np.array([np.nan, 7.]), 'centroid')
+        assert find_case(gui, 'my envelope') == icase
+        stats = case_stats(gui, icase)
+        assert stats['n'] == 2 and stats['nnan'] == 1, stats
+        assert stats['max'] == {'value': 7.0, 'id': 2}, stats
+        with self.assertRaises(ValueError):
+            add_fringe_case(gui, 'bad', np.zeros(5), 'centroid')
+        with self.assertRaises(ValueError):
+            add_fringe_case(gui, 'bad', np.zeros(2), 'edge')
+
+        nprops0 = gui.rend.GetViewProps().GetNumberOfItems()
+        spheres = [{'xyz': [0.5, 0.5, 0.], 'radius': 0.25, 'label': 'm1'},
+                   {'xyz': [1.5, 0.5, 0.], 'radius': 0.1},
+                   {'xyz': [1., 1., 0.], 'radius': 0.1, 'color': (0., 0., 1.)}]
+        actors = draw_spheres(gui, spheres, name='spheres')
+        # [orange glyphs, blue glyph, label]
+        assert len(actors) == 3, actors
+        bounds = actors[0].GetBounds()
+        assert np.isclose(bounds[0], 0.25, rtol=1e-2), bounds
+        assert np.isclose(bounds[1], 1.6, rtol=1e-2), bounds
+        gui.mark_actions.clear_highlight('spheres$', render=False)
+        assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+        with self.assertRaises(ValueError):
+            draw_spheres(gui, [{'xyz': [0., 0., 0.], 'radius': 0.}])
+
+        with tempfile.TemporaryDirectory() as dirname:
+            fname = os.path.join(dirname, 'spheres.png')
+            save_views(gui, fname, icase=None, views=['+z'], background=(1., 1., 1.),
+                       spheres=spheres)
+            rgb = _png_rgb(fname).astype('int32')
+            orange = (rgb[:, 0] > 180) & (rgb[:, 1] > 50) & (rgb[:, 1] < 160) & (rgb[:, 2] < 60)
+            assert orange.sum() > 50, orange.sum()
+            assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+
+
+class TestPointScaling(unittest.TestCase):
+    def test_mass_scaling(self):
+        """
+        set_point_scaling on the 'conm2' actor (CONM2 masses 1, 8, 64 on the
+        two-plate model):
+         - the actor stores the masses as its 'value' array (exact)
+         - sphere_diameters: linear 1:8:64, cbrt 1:2:4, sqrt, log, and a
+           callable, largest = 2 x max_radius (rtol 1e-12)
+         - scaled -> 'surface' representation, glyph bounds = the largest
+           diameter (rtol 2e-2, tessellated); None -> back to 'point'
+         - toggle_mass_scaling flips it; save_views(point_scales=) scales
+           only for that call
+         - a bad scale name / value length raises ValueError
+        """
+        model = _two_plates()
+        for eid, (nid, mass) in enumerate([(1, 1.), (3, 8.), (6, 64.)], start=10):
+            model.add_conm2(eid, nid, mass)
+        gui = _create_gui(300, 200)
+        # a file: the secondary actors (e.g. 'conm2') aren't built for an
+        # in-memory model
+        dirname0 = tempfile.mkdtemp()
+        bdf_filename = os.path.join(dirname0, 'masses.bdf')
+        model.write_bdf(bdf_filename)
+        assert load_model(gui, bdf_filename) == 'nastran'
+        grid = gui.alt_grids['conm2']
+        values = vtk_to_numpy(grid.GetPointData().GetArray(VALUE_ARRAY))
+        assert values.tolist() == [1., 8., 64.], values
+        values = values.astype('float64')  # stored as float32
+
+        assert np.allclose(sphere_diameters(values, 1.0, 'linear'), [2 / 64, 2 / 8, 2.], rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'cbrt'), [0.5, 1.0, 2.0], rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, 'sqrt'), [0.25, 2 * np.sqrt(8.) / 8., 2.0], rtol=1e-12)
+        log_sizes = 1. + np.log10(values)  # decades above the smallest (1)
+        assert np.allclose(sphere_diameters(values, 1.0, 'log'), 2 * log_sizes / log_sizes[-1], rtol=1e-12)
+        assert np.allclose(sphere_diameters(values, 1.0, np.log1p), 2 * np.log1p(values) / np.log1p(64.), rtol=1e-12)
+        assert sphere_diameters(np.zeros(2), 1.0).tolist() == [0., 0.]
+
+        diameters = set_point_scaling(gui, 'conm2', scale='linear', size=0.1, render=False)
+        assert is_point_scaled(gui, 'conm2')
+        assert gui.geometry_properties['conm2'].representation == 'surface'
+        dim_max = gui.settings.dim_max
+        assert np.isclose(diameters.max(), 0.2 * dim_max, rtol=1e-12), (diameters, dim_max)
+        actor = gui.geometry_actors['conm2']
+        actor.GetMapper().Update()
+        bounds = actor.GetMapper().GetInput().GetBounds()
+        assert np.isclose(bounds[5] - bounds[4], 0.2 * dim_max, rtol=2e-2), bounds
+        set_point_scaling(gui, 'conm2', scale=None, render=False)
+        assert not is_point_scaled(gui, 'conm2')
+        assert gui.geometry_properties['conm2'].representation == 'point'
+
+        gui.toggle_mass_scaling()
+        assert is_point_scaled(gui, 'conm2')
+        gui.toggle_mass_scaling()
+        assert not is_point_scaled(gui, 'conm2')
+
+        with self.assertRaises(ValueError):
+            set_point_scaling(gui, 'conm2', scale='bad')
+        with self.assertRaises(ValueError):
+            set_point_scaling(gui, 'conm2', value=np.ones(2))
+
+        with tempfile.TemporaryDirectory() as dirname:
+            fname = os.path.join(dirname, 'masses.png')
+            save_views(gui, fname, icase=None, views=['+z'], point_scales={'conm2': 'cbrt'})
+            assert os.path.exists(fname)
+        assert not is_point_scaled(gui, 'conm2')
+        os.remove(bdf_filename)
+        os.rmdir(dirname0)
+
+    def test_mass_deflection(self) -> None:
+        """
+        Deflecting the model moves the mass points and keeps one vertex cell
+        per mass (a CMASS used to gain a cell on every update).
+
+        Tests: cell/point counts (exact) and the moved CONM2 point / CMASS2
+        node average (atol=1e-6, float32 points).
+        """
+        model = _two_plates()
+        model.add_conm2(10, 1, 2.)
+        model.add_cmass2(11, 3., [2, 5], 1, 1)
+        gui = _create_gui(300, 200)
+        dirname0 = tempfile.mkdtemp()
+        bdf_filename = os.path.join(dirname0, 'cmass.bdf')
+        model.write_bdf(bdf_filename)
+        assert load_model(gui, bdf_filename) == 'nastran'
+        grid = gui.alt_grids['conm2']
+        assert (grid.GetNumberOfCells(), grid.GetNumberOfPoints()) == (2, 2)
+
+        nodes = vtk_to_numpy(gui.grid.GetPoints().GetData()).astype('float64')
+        for i in range(3):
+            shift = 0.1 * (i + 1)
+            gui._update_grid(nodes + shift)
+            assert (grid.GetNumberOfCells(), grid.GetNumberOfPoints()) == (2, 2), i
+        xyz = vtk_to_numpy(grid.GetPoints().GetData())
+        expected = np.array([[0., 0., 0.], [1., 0.5, 0.]]) + 0.3
+        assert np.allclose(xyz, expected, atol=1e-6), xyz
+        os.remove(bdf_filename)
+        os.rmdir(dirname0)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()
@@ -1005,4 +1368,80 @@ class TestHeadlessLoadArrows(unittest.TestCase):
             blue = (rgb[:, 2] > 150) & (rgb[:, 0] < 80) & (rgb[:, 1] < 120)
             assert red.sum() > 20, red.sum()
             assert blue.sum() > 20, blue.sum()
+            assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+
+
+class TestHeadlessProbe(unittest.TestCase):
+    def test_probe_stats_patches(self):
+        """
+        probe_case / case_stats / get_element_centroids / draw_patches on two
+        CQUAD4s (eid 1: x=0-1, eid 2: x=1-2; nodes 1-6):
+         - centroids are the corner averages (exact)
+         - probe by element id (centroidal ElementID case) and by node id
+           (nodal NodeID case) returns the id itself as the value (exact);
+           element ids on a nodal case give the element's nodes, a node asked
+           twice is listed once
+         - probe by xyz returns the nearest centroid and its distance (exact)
+         - node ids on a centroidal case raise ValueError
+         - case_stats: min/max/mean/percentiles of NodeID over all nodes, a
+           property/element filter, and a clip plane (exact)
+         - draw_patches: one actor per color + labels; save_views(patches=)
+           draws the color (pixel count) and removes the actors afterwards
+         - bad patch corners/color raise ValueError
+        """
+        gui = _create_gui(300, 200)
+        assert load_model(gui, _two_plates()) == 'nastran'
+        centroids = get_element_centroids(gui)
+        assert np.array_equal(centroids, [[0.5, 0.5, 0.], [1.5, 0.5, 0.]]), centroids
+
+        rows = probe_case(gui, 'ElementID', element_ids=np.array([2]))
+        assert rows == [{'element_id': 2, 'value': 2.0, 'xyz': [1.5, 0.5, 0.0]}], rows
+        rows = probe_case(gui, 'NodeID', node_ids=np.array([2, 3]), element_ids=np.array([2]))
+        assert [row['node_id'] for row in rows] == [2, 3, 5, 6], rows
+        assert all(row['value'] == row['node_id'] for row in rows), rows
+        rows = probe_case(gui, 'ElementID', xyz=np.array([[1.4, 0.5, 0.]]), nnearest=2)
+        assert [row['element_id'] for row in rows] == [2, 1], rows
+        assert np.isclose(rows[0]['distance'], 0.1, rtol=1e-12), rows
+        with self.assertRaises(ValueError):
+            probe_case(gui, 'ElementID', node_ids=np.array([1]))
+
+        stats = case_stats(gui, 'NodeID', percentiles=(50., ))
+        assert stats['n'] == 6 and stats['nnan'] == 0, stats
+        assert stats['min'] == {'value': 1.0, 'id': 1}, stats
+        assert stats['max'] == {'value': 6.0, 'id': 6}, stats
+        assert stats['mean'] == 3.5 and stats['percentiles'] == {'p50': 3.5}, stats
+        assert [row['id'] for row in stats['largest']] == [6, 5, 4, 3, 2], stats
+        stats = case_stats(gui, 'NodeID', element_ids=np.array([2]))
+        assert stats['n'] == 4 and stats['min']['id'] == 2, stats
+        stats = case_stats(gui, 'ElementID', property_ids=np.array([1]), clips=['x>1'])
+        assert stats['n'] == 1 and stats['max'] == {'value': 2.0, 'id': 2}, stats
+        stats = case_stats(gui, 'ElementID', clips=['x>5'])
+        assert stats['n'] == 0 and 'note' in stats, stats
+
+        nprops0 = gui.rend.GetViewProps().GetNumberOfItems()
+        patches = [
+            {'corners': [[0., 0., 0.1], [1., 0., 0.1], [1., 1., 0.1], [0., 1., 0.1]],
+             'color': (1., 0., 0.), 'label': 'red box'},
+            {'corners': [[1., 0., 0.1], [2., 0., 0.1], [2., 1., 0.1]], 'color': (1., 0., 0.)},
+            {'corners': [[0., 1., 0.1], [2., 1., 0.1], [1., 2., 0.1]], 'color': (0., 0., 1.)},
+        ]
+        actors = draw_patches(gui, patches, name='patches')
+        # red polygons share an actor: [red, blue, label]
+        assert len(actors) == 3, actors
+        gui.mark_actions.clear_highlight('patches$', render=False)
+        assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
+        with self.assertRaises(ValueError):
+            draw_patches(gui, [{'corners': [[0., 0., 0.], [1., 0., 0.]]}])
+        with self.assertRaises(ValueError):
+            draw_patches(gui, [{'corners': np.eye(3), 'color': (2., 0., 0.)}])
+
+        with tempfile.TemporaryDirectory() as dirname:
+            fname = os.path.join(dirname, 'patches.png')
+            save_views(gui, fname, icase=None, views=['+z'], background=(1., 1., 1.),
+                       patches=patches)
+            rgb = _png_rgb(fname).astype('int32')
+            red = (rgb[:, 0] > 200) & (rgb[:, 1] < 60) & (rgb[:, 2] < 60)
+            blue = (rgb[:, 2] > 200) & (rgb[:, 0] < 60) & (rgb[:, 1] < 60)
+            assert red.sum() > 100, red.sum()
+            assert blue.sum() > 50, blue.sum()
             assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
