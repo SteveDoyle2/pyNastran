@@ -2548,9 +2548,10 @@ class Add1dElements:
                    b_tables: Optional[list[int]]=None,
                    ge_tables: Optional[list[int]]=None,
                    kn_tables: Optional[list[int]]=None,
+                   bw_tables: Optional[list[int]]=None,
                    comment: str='') -> PBUSHT:
-        """Creates a PBUSHT card"""
-        prop = PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables,
+        """Creates a PBUSHT card (see ``PBUSHT``)"""
+        prop = PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables, bw_tables,
                       comment=comment)
         self._add_methods.add_pbusht_object(prop)
         return prop

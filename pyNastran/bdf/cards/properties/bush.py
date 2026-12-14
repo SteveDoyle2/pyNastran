@@ -1080,7 +1080,8 @@ class PBUSHT(BushingProperty):
         b_tables = []
         ge_tables = []
         kn_tables = []
-        return PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables, comment='')
+        bw_tables = []
+        return PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables, bw_tables, comment='')
 
     def update_by_pname_fid(self, name, value):
         if name == 'TGEID1':
@@ -1095,7 +1096,25 @@ class PBUSHT(BushingProperty):
                  b_tables: Optional[list[int]]=None,
                  ge_tables: Optional[list[int]]=None,
                  kn_tables: Optional[list[int]]=None,
+                 bw_tables: Optional[list[int]]=None,
                  comment: str=''):
+        """
+        Creates a PBUSHT card
+
+        Parameters
+        ----------
+        pid : int
+            property id (matches a PBUSH)
+        k_tables, b_tables, ge_tables : list[int]; default=None
+            stiffness / viscous damping / structural damping vs frequency
+            TABLEDi ids (frequency response)
+        kn_tables : list[int]; default=None
+            nonlinear force vs deflection TABLEDi ids (nonlinear solutions)
+        bw_tables : list[int]; default=None
+            nonlinear damping force vs velocity TABLEDi ids (NX)
+        comment : str; default=''
+            a comment for the card
+        """
         BushingProperty.__init__(self)
         if comment:
             self.comment = comment
@@ -1105,11 +1124,13 @@ class PBUSHT(BushingProperty):
         b_tables = _append_nones(b_tables, 6)
         ge_tables = _append_nones(ge_tables, 6)
         kn_tables = _append_nones(kn_tables, 6)
+        bw_tables = _append_nones(bw_tables, 6)
 
         self.k_tables = k_tables
         self.b_tables = b_tables
         self.ge_tables = ge_tables
         self.kn_tables = kn_tables
+        self.bw_tables = bw_tables
 
     @classmethod
     def add_card(cls, card: BDFCard, comment: str=''):
@@ -1128,6 +1149,7 @@ class PBUSHT(BushingProperty):
         b_tables = []
         ge_tables = []
         kn_tables = []
+        bw_tables = []
 
         pid = integer(card, 1, 'pid')
         nfields = len(card) - 1
@@ -1150,21 +1172,23 @@ class PBUSHT(BushingProperty):
                 ge_tables = table
             elif param == 'KN':
                 kn_tables = table
+            elif param == 'BW':
+                bw_tables = table
             else:
                 raise ValueError(param)
-        return PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables,
+        return PBUSHT(pid, k_tables, b_tables, ge_tables, kn_tables, bw_tables,
                       comment=comment)
 
     def raw_fields(self):
         list_fields = ['PBUSHT', self.pid]
-        if self.k_tables:
-            list_fields += ['K'] + self.k_tables + [None]
-        if self.b_tables:
-            list_fields += ['B'] + self.b_tables + [None]
-        if self.ge_tables:
-            list_fields += ['GE'] + self.ge_tables + [None]
-        if self.kn_tables:
-            list_fields += ['KN'] + self.kn_tables
+        rows = [(name, tables) for name, tables in (
+            ('K', self.k_tables), ('B', self.b_tables), ('GE', self.ge_tables),
+            ('KN', self.kn_tables), ('BW', self.bw_tables))
+                if any(table is not None for table in tables)]
+        for irow, (name, tables) in enumerate(rows):
+            list_fields += [name] + tables
+            if irow < len(rows) - 1:
+                list_fields.append(None)
         return list_fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:

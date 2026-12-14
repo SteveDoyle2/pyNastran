@@ -9,7 +9,16 @@ from io import StringIO
 from pathlib import Path
 
 import numpy as np
-from cpylog import capture_log, get_logger, SimpleLogger
+from cpylog import get_logger, SimpleLogger
+try:
+    from cpylog import capture_log
+except ImportError:
+    # TODO: remove once cpylog>1.6.0 (with capture_log) is released and required
+    def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        msgs = []
+        log = SimpleLogger(level=level,
+                           log_func=lambda typ, filename, lineno, msg: msgs.append(msg))
+        return log, msgs
 
 try:
     import pandas  # pylint: disable=unused-import
