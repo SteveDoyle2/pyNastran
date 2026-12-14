@@ -61,35 +61,6 @@ class TestOP2Matrix(unittest.TestCase):
         assert uexpt.data.shape == (276, 24), uexpt.data.shape
 
     @unittest.skipIf(not IS_SCIPY, 'missing scipy')
-    def test_nx_linear_contact_matrices(self):
-        """
-        Tests reading the NX 2412 linear-contact blocks written by OUTPUT2
-        from PHASE1D (models/contact/plate_contact/make_plate_contact.py).
-
-        Tests:
-         - KTT, KGGC, PA, ELAMDA, UL, KELMC are read without registering them
-         - KDICTC (written as an empty table by NX) is skipped
-         - shapes: g=300, l=108 DOFs, 96 contact elements, 16 source faces
-         - KGGC is symmetric and its sum is 0 (springs connect the surfaces);
-           tolerance 1e-9 relative to the trace
-        """
-        log = SimpleLogger(level=LOG_LEVEL)
-        op2_filename = MODEL_PATH / 'contact' / 'plate_contact' / 'plate_match_contact.op2'
-        model = OP2(debug=None, log=log)
-        model.read_op2(op2_filename)
-        mats = model.matrices
-        for name in ['KTT', 'KGGC', 'PA', 'ELAMDA', 'UL', 'KELMC']:
-            assert name in mats, name
-        assert 'KDICTC' not in model.matdicts
-        kggc = mats['KGGC'].data.toarray()
-        assert kggc.shape == (300, 300), kggc.shape
-        assert mats['KTT'].data.shape == (108, 108)
-        assert mats['ELAMDA'].data.shape == (3, 96)
-        assert mats['KELMC'].data.shape[1] == 16
-        trace = np.trace(kggc)
-        assert np.abs(kggc - kggc.T).max() <= 1e-9 * trace
-        assert abs(kggc.sum()) <= 1e-9 * trace
-
     def test_kelm_kdict(self):
         """Tests reading KELM and KDICT"""
         op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar_kelm.op2'

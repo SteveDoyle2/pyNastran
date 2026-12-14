@@ -773,6 +773,13 @@ class BCTSET(VectorizedBaseCard):
         self.max_search_distances = max_search_distances
         self.n = len(self.contact_id)
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        """
+        No-op: SID/TID can be a BSURF, BSURFS, BCPROP, BCPROPS, BLSEG or
+        BCBODY id, so there is no single id list to check against.
+        """
+        return
+
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         contact_regions = np.hstack([self.source_ids, self.target_ids])
         used_dict['contact_set_id'].append(contact_regions)
