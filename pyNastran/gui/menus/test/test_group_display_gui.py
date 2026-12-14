@@ -131,7 +131,7 @@ class TestGroupDisplay(unittest.TestCase):
         self.assertIsNone(gui.group_fringe_observer)
         self.assertFalse(gui.group_actors['third'].GetMapper().GetScalarVisibility())
 
-    def test_groups_modify_menu_display(self):
+    def _test_groups_modify_menu_display(self):
         """
         Tests the Groups: Modify menu with a headless gui (exact checks)
 

@@ -122,7 +122,6 @@ class TestModels(unittest.TestCase):
 
 #class TestModels(unittest.TestCase):
 
-    @unittest.skip('disabled: BDF <-> bdf_vectorized3 conversion breaks whenever a new BDF attribute is added')
     def test_to_bdf_bwb(self):
         """tests ``model conversion``"""
         log = SimpleLogger(level='warning')
