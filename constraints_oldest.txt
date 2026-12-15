@@ -1,12 +1,17 @@
-# Oldest supported numpy/scipy/pandas on Python 3.11 (the oldest supported Python).
-# Used by the 'oldest' CI job:
-#   pip install -e .[nogui,dev,ci] -c constraints_oldest.txt
+# Oldest supported numpy/scipy/pandas/vtk on Python 3.11 (the oldest supported Python).
+# Used by the oldest CI job (a GUI job, so it covers the non-GUI tests too):
+#   pip install -e .[gui_pyqt5,dev,ci] -c constraints_oldest.txt
 #
 # How these were chosen (PyPI, 2026-12-06):
 #  - pandas 1.5.0: first release with cp311 wheels (1.4.x has none)
 #  - numpy 1.25.1: oldest allowed by pyproject.toml ('numpy>1.25');
 #    pandas 1.5.0 needs >=1.21, scipy 1.9.2 needs <1.26
 #  - scipy 1.9.2: first release with cp311 wheels
+#  - vtk 9.2.4: first release with cp311 wheels (PyPI, 2026-12-14; 9.2.3 was
+#    never published, 9.2.2 stops at cp310)
+#  - pillow 9.2.0: first release with cp311 wheels (PyPI, 2026-12-14)
 numpy==1.25.1
 scipy==1.9.2
 pandas==1.5.0
+vtk==9.2.4
+pillow==9.2.0

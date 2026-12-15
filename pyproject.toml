@@ -141,9 +141,9 @@ gui_pyqt5 = [
 ]
 gui = [
     'pyNastran[nogui]',
-    'vtk>=9.0,<9.8', # rendering library
+    'vtk>=9.2.4,<9.8', # rendering library; first with Python 3.11 wheels
     'imageio < 3.0',
-    'pillow >= 8.4.0',
+    'pillow>=9.2.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'natsort',
     'python-docx',
     'openpyxl',
