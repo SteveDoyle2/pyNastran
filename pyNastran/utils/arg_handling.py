@@ -38,7 +38,21 @@ def argparse_to_dict(args):
     return argdict
 
 def update_message(parser, usage: str, arg_msg: str, examples: str):
-    """overwrites the default argparse help message"""
+    """
+    overwrites the default argparse help message
+
+    Notes
+    -----
+    -h/--help prints ``usage + arg_msg + examples``.  On a parse error,
+    argparse calls ``print_usage`` and then prints ``prog: error: ...``,
+    so only ``usage`` and the error are printed (like docopt).
+    """
+    def _print_usage(file=None):
+        """prints the short usage on an error"""
+        if file is None:
+            file = sys.stdout
+        file.write(usage)
+
     def _print_message(message, file=None):
         """overwrites the argparse print to get a better help message"""
         mymsg = usage + arg_msg + examples
@@ -52,7 +66,8 @@ def update_message(parser, usage: str, arg_msg: str, examples: str):
                 'unrecognized arguments' in message or         # pyNastranGUI --at
                 'ignored explicit argument' in message or      # ???
                 'ambiguous option' in message or               # pyNastranGUI --q  (--qt, --quiet)
-                'following arguments are required' in message) # test_bdf <no_args>
+                'following arguments are required' in message or # test_bdf <no_args>
+                ': error: ' in message)                        # any other parser.error (e.g., --msc --nx)
             if is_error:
                 mymsg = message
             elif message.strip() == pyNastran.__version__:
@@ -62,3 +77,4 @@ def update_message(parser, usage: str, arg_msg: str, examples: str):
             file.write(mymsg)
 
     parser._print_message = _print_message
+    parser.print_usage = _print_usage

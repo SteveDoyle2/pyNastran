@@ -1,10 +1,12 @@
 import os
 import sys
+import argparse
 from pathlib import Path
 from typing import Optional
 
 import pyNastran
 from pyNastran.utils import PathLike
+from pyNastran.utils.arg_handling import update_message
 from pyNastran.utils.dev import get_files_of_types  # get_files_of_type,
 PKG_PATH = Path(pyNastran.__path__[0])
 
@@ -325,9 +327,16 @@ def run(regenerate=True, make_geom=False, combine=True,
     sys.exit(f'{msg}\ndt = {seconds:.2f} seconds = {minutes:.2f} minutes')
 
 
-def main():
-    """the interface for op2_test"""
-    from docopt import docopt
+def main(argv: Optional[list[str]]=None) -> None:
+    """
+    the interface for op2_test
+
+    Notes
+    -----
+    -h is --write_hdf5, so only --help prints the help message.
+    """
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
     msg = (
@@ -368,10 +377,32 @@ def main():
         #msg += "  -s <sub>, --subcase   Specify one or more subcases to parse; (e.g. 2_5)\n"
         "   -d, --debug            debug logging\n"
     )
-    if len(sys.argv) == 0:
-        sys.exit(msg)
+    parser = argparse.ArgumentParser(prog='op2_test', add_help=False)
+    parser.add_argument('--help', action='help')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    parser.add_argument('-r', '--regenerate', action='store_true')
+    parser.add_argument('-b', '--binary_debug', action='store_true')
+    parser.add_argument('-c', '--disablecompare', action='store_true')
+    parser.add_argument('-t', '--short_stats', action='store_true')
+    parser.add_argument('-g', '--geometry', action='store_true')
+    parser.add_argument('-n', '--write_bdf', action='store_true')
+    parser.add_argument('-f', '--write_f06', action='store_true')
+    parser.add_argument('-o', '--write_op2', action='store_true')
+    parser.add_argument('-h', '--write_hdf5', action='store_true')
+    parser.add_argument('--skip_dataframe', action='store_true')
+    parser.add_argument('--nocombine', action='store_true')
+    parser.add_argument('-s', '--save_cases', action='store_true')
+    parser.add_argument('-x', '--exclude', action='append', default=[])
+    parser.add_argument('-i', '--include', action='append', default=[])
+    parser.add_argument('--safe', action='store_true')
+    parser.add_argument('--stop_on_skip', action='store_true')
+    parser.add_argument('-d', '--debug', action='store_true')
 
-    data = docopt(msg, version=ver)
+    # print the docopt-style message for --help
+    ioptions = msg.index('Options:')
+    update_message(parser, msg[:ioptions], msg[ioptions:], '')
+    args = parser.parse_args(argv[1:])
+    data = {'--' + key: value for key, value in vars(args).items()}
     debug = data['--debug']
     #binary_debug = data['--binary_debug']
     regenerate = data['--regenerate']

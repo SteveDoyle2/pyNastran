@@ -4,6 +4,7 @@ https://2021.help.altair.com/2021/hwdesktop/hwx/topics/conversion_between_solver
 from __future__ import annotations
 import os
 import sys
+import argparse
 from itertools import count
 from collections import defaultdict
 from typing import Callable, cast, Optional, TYPE_CHECKING
@@ -1312,41 +1313,16 @@ def _get_elements(model: Abaqus, eid: int | str) -> list[int]:
             raise
     return eids
 
-def cmd_abaqus_to_nastran(argv=None, log: Optional[SimpleLogger]=None,
+def cmd_abaqus_to_nastran(argv: Optional[list[str]]=None,
+                          log: Optional[SimpleLogger]=None,
                           quiet: bool=False) -> None:
     """Interface for abaqus_to_nastran"""
     if argv is None:  # pragma: no cover
         argv = sys.argv
 
+    import pyNastran
     default_encoding = sys.getdefaultencoding()
-    other = '[--large] [--encoding ENCODING] [--debug]'
-    other += ' [--xform]'
-    msg = (
-        'Usage:\n'
-        f'  abaqus_to_nastran ABAQUS_INP_IN                 {other}\n'
-        f'  abaqus_to_nastran ABAQUS_INP_IN NASTRAN_BDF_OUT {other}\n'
-        '  abaqus_to_nastran -h | --help\n'
-        '  abaqus_to_nastran -v | --version\n'
-        '\n'
-        'Required Arguments:\n'
-        '  ABAQUS_INP_IN       path to abaqus.inp file\n'
-        '  NASTRAN_BDF_OUT     path to nastran.bdf file (default=abaqus.bdf)\n'
-        '\n'
-
-        'Nastran Options:\n'
-        '  --large             writes the data in large field format\n'
-        '\n'
-
-        'Abaqus Options:\n' # 'utf8bom' = 'utf-8-sig'
-        '  --encoding ENCODING  Specify the encoding (e.g., latin1, cp1252, '
-        f'utf8, utf-8-sig); default={default_encoding!s}\n'
-        f'  --debug              Turns on debugging\n'
-        '\n'
-
-        'Info:\n'
-        '  -h, --help     show this help message and exit\n'
-        "  -v, --version  show program's version number and exit\n"
-        '\n'
+    epilog = (
         'Examples:\n'
         '  # creates model.bdf\n'
         '  abaqus_to_nastran model.inp\n\n'
@@ -1355,43 +1331,51 @@ def cmd_abaqus_to_nastran(argv=None, log: Optional[SimpleLogger]=None,
         '  # creates model.bdf with large field format\n'
         '  abaqus_to_nastran model.inp --large\n\n'
         '  # creates model.bdf an alternate encoding\n'
-        '  abaqus_to_nastran model.inp --encoding utf-8-sig\n\n'
-        '\n'
+        '  abaqus_to_nastran model.inp --encoding utf-8-sig\n'
     )
-    from docopt import docopt
-    import pyNastran
-    ver = str(pyNastran.__version__)
-    data = docopt(msg, version=ver, argv=argv[1:])
+    parser = argparse.ArgumentParser(
+        prog='abaqus_to_nastran', description='Converts an Abaqus .inp to a Nastran .bdf',
+        epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('ABAQUS_INP_IN', help='path to abaqus.inp file')
+    parser.add_argument('NASTRAN_BDF_OUT', nargs='?', default=None,
+                        help='path to nastran.bdf file (default=abaqus.bdf)')
+    parser.add_argument('-v', '--version', action='version',
+                        version=str(pyNastran.__version__))
 
-    encoding = default_encoding
-    if data['--encoding']:
-        encoding = data['--encoding']
+    nastran_group = parser.add_argument_group('Nastran Options')
+    nastran_group.add_argument('--large', action='store_true',
+                               help='writes the data in large field format')
+    nastran_group.add_argument('--xform', action='store_true',
+                               help='transform the model')
+
+    abaqus_group = parser.add_argument_group('Abaqus Options')
+    abaqus_group.add_argument('--encoding', default=default_encoding,
+                              help='Specify the encoding (e.g., latin1, cp1252, utf8, utf-8-sig); '
+                              f'default={default_encoding!s}')
+    abaqus_group.add_argument('--debug', action='store_true', help='Turns on debugging')
+
+    args = parser.parse_args(argv[1:])
     if not quiet:  # pragma: no cover
-        print(data)
-    abaqus_inp_filename = data['ABAQUS_INP_IN']
+        print(args)
+    abaqus_inp_filename = args.ABAQUS_INP_IN
     nastran_filename_out = os.path.splitext(abaqus_inp_filename)[0] + '.bdf'
 
     if log is None:
-        is_debug = data['--debug']
-        default_level = 'debug' if is_debug else 'info'
+        default_level = 'debug' if args.debug else 'info'
         level = 'warning' if quiet else default_level
         from cpylog import SimpleLogger
         log = SimpleLogger(level=level)
 
-    if data['NASTRAN_BDF_OUT']:
-        nastran_filename_out = data['NASTRAN_BDF_OUT']
+    if args.NASTRAN_BDF_OUT:
+        nastran_filename_out = args.NASTRAN_BDF_OUT
     else:
         log.info(f"NASTRAN_BDF_OUT wasn't specified; using {nastran_filename_out!r}")
 
-    size = 8
-    if data['--large']:
-        size = 16
-
-    xform = ['--xform']
+    size = 16 if args.large else 8
     nastran_model = abaqus_to_nastran_filename(
         abaqus_inp_filename, nastran_filename_out,
-        encoding=encoding, size=size,
-        xform=xform, log=log)
+        encoding=args.encoding, size=size,
+        xform=args.xform, log=log)
     nastran_model.log.info(f"finished creating Nastran BDF = '{nastran_filename_out}'")
 
 

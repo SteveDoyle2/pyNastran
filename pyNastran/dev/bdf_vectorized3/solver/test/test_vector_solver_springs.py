@@ -3,9 +3,11 @@ from pathlib import Path
 import unittest
 
 import numpy as np
+from scipy.sparse import dok_matrix
 from cpylog import SimpleLogger
 import pyNastran
 from pyNastran.dev.bdf_vectorized3.solver.solver import Solver, partition_vector2
+from pyNastran.dev.bdf_vectorized3.solver.matrices.springs import _add_spring, _spring_dof
 from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
 
 from pyNastran.bdf.cards.params import PARAM
@@ -205,6 +207,17 @@ class TestStaticSpring(unittest.TestCase):
         solver = Solver(model)
         model.sol = 101
         solver.run()
+
+    def test_celas2_grounded(self):
+        """
+        Grounded CELAS1/CELAS2 (blank G2) on a free grid: u = F / k in Kgg (exact,
+        rtol 1e-12); the grounded end adds only the diagonal term.
+        """
+        dof_map = {(1, 1): 0, (1, 2): 1}
+        kbb = dok_matrix((2, 2), dtype='float64')
+        _add_spring(kbb, _spring_dof(dof_map, 1, 1), _spring_dof(dof_map, 0, 0), 1000.)
+        _add_spring(kbb, _spring_dof(dof_map, None, 0), _spring_dof(dof_map, 1, 2), 500.)
+        np.testing.assert_allclose(kbb.toarray(), [[1000., 0.], [0., 500.]], rtol=1e-12)
 
     def _test_celas2_cd(self):
         """Tests a CELAS2"""

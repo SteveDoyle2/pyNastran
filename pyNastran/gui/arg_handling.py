@@ -256,7 +256,7 @@ def determine_format(input_filename: str,
 
 def get_inputs(print_inputs: bool=False,
                argv: Optional[list[str]]=None) -> dict[str, Any]:
-    """Gets the inputs for pyNastranGUI using docopt."""
+    """Gets the inputs for pyNastranGUI using argparse."""
     if argv is None:
         argv = sys.argv[1:]  # same as argparse
         #print('get_inputs; argv was None -> %s' % argv)

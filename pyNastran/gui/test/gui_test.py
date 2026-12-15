@@ -6,7 +6,9 @@ Not a pytest test (pytest collects ``*_test.py`` files, so this must import).
 """
 import os
 import sys
+import argparse
 import traceback
+from typing import Optional
 
 from cpylog import get_logger
 import pyNastran
@@ -147,32 +149,18 @@ def run_lots_of_files(files: list[str], debug: bool=False) -> list[str]:
     return failed_files
 
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
     """the interface for gui_test"""
-    from docopt import docopt
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
-
-    msg = "Usage:\n"
-    is_release = False
-    msg += "gui_test [-r]\n"
-    msg += "  gui_test -h | --help\n"
-    msg += "  gui_test -v | --version\n"
-    msg += "\n"
-    msg += "Tests to see if many BDFs will work with pyNastran %s.\n" % ver
-    msg += "\n"
-    #msg += "Positional Arguments:\n"
-    #msg += "  OP2_FILENAME         Path to OP2 file\n"
-    #msg += "\n"
-    msg += "Options:\n"
-    msg += "  -r, --regenerate     Resets the tests\n"
-    if len(sys.argv) == 0:
-        sys.exit(msg)
-
-    data = docopt(msg, version=ver)
-    #print(data)
-    regenerate = data['--regenerate']
-
-    run(regenerate=regenerate)
+    parser = argparse.ArgumentParser(
+        prog='gui_test',
+        description=f'Tests to see if many BDFs will work with pyNastran {ver}.')
+    parser.add_argument('-r', '--regenerate', action='store_true', help='Resets the tests')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv[1:])
+    run(regenerate=args.regenerate)
 
 
 if __name__ == '__main__':  # pragma: no cover

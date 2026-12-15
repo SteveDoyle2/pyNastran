@@ -304,7 +304,8 @@ def build_Mbb(model: BDF, subcase: Subcase,
     is_all_grids = not has_special_points
     unused_can_dof_slice = is_all_grids and not has_mass
     if Mbb.nnz > 0:
-        i = np.arange(0, ndof).reshape(ndof // 6, 6)[:, :3].ravel()
+        # translational GRID DOFs; SPOINTs/EPOINTs (component 0) have 1 DOF each
+        i = [idof for (nid, comp), idof in dof_map.items() if comp in (1, 2, 3)]
         massi = sum(Mbb[ii, ii] for ii in i)
         log.info(f"finished build_Mbb; M={massi:.6g}; mass_total={mass_total:.6g}")
     else:

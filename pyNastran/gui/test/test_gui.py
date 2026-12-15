@@ -3,11 +3,12 @@
 import os
 import sys
 import time
+import argparse
 import itertools
 import traceback
-from pyNastran.utils import PathLike
+from typing import Optional
 
-from docopt import docopt
+from pyNastran.utils import PathLike
 
 import pyNastran
 from cpylog import get_logger
@@ -95,51 +96,62 @@ class FakeGUI(FakeGUIMethods, NastranIO):
             raise NotImplementedError(msg)
 
 
-def run_docopt(argv=None):
+def run_argparse(argv: Optional[list[str]]=None) -> tuple:
     """
-    The main function for the command line ``test_pynastran_gui`` script.
+    Parses the arguments for the command line ``test_pynastrangui`` script.
+
+    Notes
+    -----
+    INPUT is a file unless -d/--dir or -r/--regenerate is used (or it is
+    left off), in which case it is the directory to run tests on.
     """
-    options = '[--log LOG] [--test] [--noquality]'
-    msg = (
-        "Usage:\n"
-        # INPUT format may be explicitly or implicitly defined with or
-        # without an output file
-        f'  test_pynastrangui [-f FORMAT]           INPUT_FILENAME  OUTPUT_FILENAME {options}\n'
-        f'  test_pynastrangui [-f FORMAT]           INPUT_FILENAME  {options}\n'
-        f'  test_pynastrangui  -f FORMAT  [-r] [-d] INPUT_DIRECTORY {options}\n'
-        f'  test_pynastrangui  -f FORMAT  [-r] [-d]                 {options}\n'
-
-        '  test_pynastrangui -h | --help\n'
-        '  test_pynastrangui -v | --version\n'
-        '\n'
-
-        'Positional Arguments:\n'
-        '  INPUT_FILENAME   path to input file\n'
-        '  OUTPUT_FILENAME  path to output file\n'
-        '  INPUT_DIRECTORY  path to input directory\n'
-        '\n'
-
-        'Options:\n'
-        '  -f FORMAT, --format  format type (avus, cart3d, lawgs, nastran, panair,\n'
-        '                                    su2, stl, surf, tetgen, usm3d, ugrid)\n'
-        '  -d, --dir            directory to run tests on\n'
-        "  -r, --regenerate     Resets the tests\n"
-        '  --log LOG            debug, info, warning, error; default=debug\n'
-        '  --noquality          nastran specific thing to skip quality\n'
-        '\n'
-
-        'Debug:\n'
-        '  --test    temporary dev mode (default=False)\n'
-
-        'Info:\n'
-         '  -q, --quiet    prints debug messages (default=True)\n'
-        '  -h, --help     show this help message and exit\n'
-        "  -v, --version  show program's version number and exit\n"
-    )
-    if len(sys.argv) == 1:
-        sys.exit(msg)
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
-    data = docopt(msg, argv=argv, version=ver, options_first=False) # help=True,
+    epilog = (
+        'Usage:\n'
+        '  test_pynastrangui [-f FORMAT]           INPUT_FILENAME [OUTPUT_FILENAME]\n'
+        '  test_pynastrangui  -f FORMAT  [-r] [-d] [INPUT_DIRECTORY]\n'
+    )
+    parser = argparse.ArgumentParser(
+        prog='test_pynastrangui', description='Tests the pyNastran GUI readers',
+        epilog=epilog, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('INPUT', nargs='?', default=None,
+                        help='path to input file or directory')
+    parser.add_argument('OUTPUT_FILENAME', nargs='?', default=None,
+                        help='path to output file')
+    parser.add_argument('-f', '--format', default=None,
+                        help='format type (avus, cart3d, lawgs, nastran, panair, '
+                        'su2, stl, surf, tetgen, usm3d, ugrid)')
+    parser.add_argument('-d', '--dir', action='store_true', help='directory to run tests on')
+    parser.add_argument('-r', '--regenerate', action='store_true', help='Resets the tests')
+    parser.add_argument('--log', default=None,
+                        help='debug, info, warning, error; default=debug')
+    parser.add_argument('--noquality', action='store_true',
+                        help='nastran specific thing to skip quality')
+    parser.add_argument('--test', action='store_true',
+                        help='temporary dev mode (default=False)')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv[1:])
+
+    isdir = args.dir or args.regenerate or args.INPUT is None
+    if isdir and args.format is None:
+        parser.error('-f/--format is required when testing a directory')
+    if isdir and args.OUTPUT_FILENAME is not None:
+        parser.error('OUTPUT_FILENAME is not supported when testing a directory')
+
+    # the rest of the function uses the original docopt-style keys
+    data = {
+        'INPUT_DIRECTORY': args.INPUT if isdir else None,
+        'INPUT_FILENAME': None if isdir else args.INPUT,
+        'OUTPUT_FILENAME': args.OUTPUT_FILENAME,
+        '--format': args.format,
+        '--dir': args.dir,
+        '--regenerate': args.regenerate,
+        '--log': args.log,
+        '--test': args.test,
+        '--noquality': args.noquality,
+    }
 
     isdir = data['INPUT_DIRECTORY'] or not data['INPUT_FILENAME'] or data['--dir']
     if isdir or data['--dir']:
@@ -202,7 +214,7 @@ def run_docopt(argv=None):
 def main():
     """runs the gui"""
     (formati, input_filenames, output_filenames,
-     failed_cases_filename, log_method, test, quality) = run_docopt()
+     failed_cases_filename, log_method, test, quality) = run_argparse()
     log = get_logger(log=None, level=log_method, encoding='utf-8')
     npass = 0
     nfailed = 0

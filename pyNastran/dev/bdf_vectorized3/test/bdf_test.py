@@ -2,12 +2,15 @@
 """the interface for bdf_test"""
 import os
 import sys
+import argparse
+from typing import Optional
 
 import pyNastran
 from pyNastran.dev.bdf_vectorized3.test.test_bdf import run_lots_of_files
 from pyNastran.bdf.test.bdf_test import remove_marc_files
 from pyNastran.op2.test.op2_test import get_failed_files, get_all_files
 from pyNastran.utils.dev import get_files_of_type
+from pyNastran.utils.arg_handling import update_message
 
 
 def run(regenerate=True, run_nastran=False, debug=False,
@@ -101,9 +104,10 @@ def run(regenerate=True, run_nastran=False, debug=False,
     sys.exit('finished...')
 
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
     """the interface for bdf_test"""
-    from docopt import docopt
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
     #is_release = False
@@ -127,10 +131,24 @@ def main():
         '  --skip_equivalence   skips nodal equivalencing\n'
         '  --safe               Use safe cross-reference (default=False)\n' % ver
     )
-    if len(sys.argv) == 0:
-        sys.exit(msg)
+    parser = argparse.ArgumentParser(prog='bdf_test')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    parser.add_argument('-r', '--regenerate', action='store_true')
+    parser.add_argument('-c', '--crash_cards', default=None)
+    parser.add_argument('-n', '--run_nastran', action='store_true')
+    parser.add_argument('-L', '--sum_loads', action='store_true')
+    parser.add_argument('-s', '--size', action='append', default=[])
+    parser.add_argument('-e', '--nerrors', default=None)
+    parser.add_argument('-x', '--xref', action='store_true')
+    parser.add_argument('--skip_nominal', action='store_true')
+    parser.add_argument('--skip_equivalence', action='store_true')
+    parser.add_argument('--safe', action='store_true')
 
-    data = docopt(msg, version=ver)
+    # print the docopt-style message for -h/--help
+    ioptions = msg.index('Options:')
+    update_message(parser, msg[:ioptions], msg[ioptions:], '')
+    args = parser.parse_args(argv[1:])
+    data = {'--' + key: value for key, value in vars(args).items()}
     #print(data)
     regenerate = data['--regenerate']
     run_nastran = data['--run_nastran']

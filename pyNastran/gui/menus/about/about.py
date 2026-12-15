@@ -7,7 +7,6 @@ from importlib.metadata import version as dist_version, PackageNotFoundError
 
 import numpy
 import scipy
-import docopt
 from pyNastran.gui.vtk_common_core import VTK_VERSION
 import pyNastran
 
@@ -236,7 +235,6 @@ def get_packages() -> dict[str, str]:
         qt_name: PYQT_VERSION,
         'QScintilla2': QSCINTILLA_VERSION,
         'pygments': 'N/A',
-        'docopt-ng': docopt.__version__,
     }
     if 'pyside' in qt_name.lower():
         del packages['QScintilla2']
