@@ -755,7 +755,9 @@ class AMLREG(BaseCard):
         self.sid = sid
         self.rid = rid
         self.name = name
-        self.infid = infid
+        # up to 3 infinite planes; blank = 0 (write_card writes all three fields)
+        assert len(infid) <= 3, f'AMLREG: at most 3 INFIDs; infid={infid}'
+        self.infid = list(infid) + [0] * (3 - len(infid))
         self.nlayers = nlayers
         self.radsurf = radsurf
 

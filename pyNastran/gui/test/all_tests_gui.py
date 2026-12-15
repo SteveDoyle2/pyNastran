@@ -9,6 +9,7 @@ from pyNastran.gui.test.test_gui_api import *
 from pyNastran.gui.test.test_headless import *
 from pyNastran.gui.test.test_headless_batch_gui import *
 from pyNastran.gui.test.test_group_arrows import *
+from pyNastran.gui.utils.vtk.test_vector_glyphs_gui import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *
 from pyNastran.gui.menus.test.test_preferences import *

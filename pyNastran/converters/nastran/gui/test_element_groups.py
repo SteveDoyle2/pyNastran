@@ -10,7 +10,7 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from pyNastran.converters.nastran.gui.element_groups import (
     get_element_groups, UNGROUPED_NAME, get_id_groups, get_model_browser_categories,
-    get_bdf_element_type_groups, get_bdf_include_file_groups)
+    get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children)
 
 #: a deck with an INCLUDE: 2 CQUAD4s in the main deck; a CTRIA3 (2 materials)
 #: and a CELAS2 (no property/material) in the include
@@ -140,8 +140,11 @@ class TestElementGroups(unittest.TestCase):
         np.testing.assert_array_equal(file_groups['tmp_main.bdf'], [0, 2])
         np.testing.assert_array_equal(file_groups['tmp_part2.inc'], [1, 3])
 
+        self.assertEqual(get_bdf_include_file_children(model),
+                         {'tmp_main.bdf': ['tmp_part2.inc']})
         model.active_filenames = []
         self.assertEqual(get_bdf_include_file_groups(model, element_ids), {})
+        self.assertEqual(get_bdf_include_file_children(model), {})
 
         pids = np.array([1, 2, 1, 0, 0])
         mids = np.array([[1, 0], [1, 2], [1, 0], [0, 0], [0, 0]])
@@ -153,6 +156,34 @@ class TestElementGroups(unittest.TestCase):
         np.testing.assert_array_equal(categories['Material']['MID 2'], [1])
         np.testing.assert_array_equal(categories['Material']['No Material'], [3, 4])
         self.assertEqual(categories['Model Group'], {})
+
+    def test_include_file_children(self):
+        """
+        Tests get_bdf_include_file_children with nested INCLUDEs (exact)
+
+         - main INCLUDEs a.inc and c.inc; a.inc INCLUDEs sub/b.inc
+         - a parent lists its nested children (main -> a, b, c)
+         - names are relative to the main deck (sub/b.inc), like the groups
+         - files without INCLUDEs aren't keys
+        """
+        log = SimpleLogger(level='error')
+        with tempfile.TemporaryDirectory() as dirname:
+            os.makedirs(os.path.join(dirname, 'sub'))
+            files = {
+                'tmp_main.bdf': 'SOL 103\nCEND\nBEGIN BULK\nINCLUDE a.inc\n'
+                                'INCLUDE c.inc\nGRID,1,,0.,0.,0.\nENDDATA\n',
+                'a.inc': 'INCLUDE sub/b.inc\nGRID,2,,1.,0.,0.\n',
+                os.path.join('sub', 'b.inc'): 'GRID,3,,2.,0.,0.\n',
+                'c.inc': 'GRID,4,,3.,0.,0.\n',
+            }
+            for filename, text in files.items():
+                with open(os.path.join(dirname, filename), 'w') as file_obj:
+                    file_obj.write(text)
+            model = read_bdf(os.path.join(dirname, 'tmp_main.bdf'), xref=False, log=log)
+        b_inc = os.path.join('sub', 'b.inc')
+        children = get_bdf_include_file_children(model)
+        self.assertEqual(children, {'tmp_main.bdf': ['a.inc', 'c.inc', b_inc],
+                                    'a.inc': [b_inc]})
 
 
 if __name__ == '__main__':  # pragma: no cover

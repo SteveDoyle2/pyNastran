@@ -88,7 +88,7 @@ from pyNastran.bdf.cards.aero.zaero import CAERO7, BODY7
 #     CPYRAM5, CPYRAM13,
 # )
 from pyNastran.bdf.mesh_utils.export_mcids import export_mcids_all
-from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays, get_pressure_array
+from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays, get_pressure_faces
 from pyNastran.bdf.mesh_utils.mpc_dependency import get_mpc_node_ids
 from pyNastran.bdf.mesh_utils.bdf_renumber import superelement_renumber
 
@@ -113,13 +113,14 @@ from pyNastran.gui.errors import NoGeometry, NoSuperelements
 from pyNastran.gui.gui_objects.gui_result import GuiResult  # NormalResult
 #from pyNastran.gui.gui_objects.displacements import ElementalTableResults
 from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.gui.gui_objects.face_result import FaceResult
 
 
 from pyNastran.converters.nastran.gui.types import CasesDict
 from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGroups
 from pyNastran.converters.nastran.gui.element_groups import (
     get_bdf_property_names, get_bdf_material_names,
-    get_bdf_element_type_groups, get_bdf_include_file_groups)
+    get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children)
 from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import (
@@ -935,6 +936,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                     'Element Type', get_bdf_element_type_groups(model, element_ids))
                 model_browser_obj.add_category(
                     'Include File', get_bdf_include_file_groups(model, element_ids))
+                model_browser_obj.include_file_children = get_bdf_include_file_children(model)
                 constrained_node_ids, node_links = get_model_check_data(model)
                 gui.model_check_obj.set_model(np.asarray(gui.node_ids), self.xyz_cid0,
                                               constrained_node_ids, node_links)
@@ -2004,13 +2006,16 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             out_msg = store_warning(model.log, store_msg, msg)
             return out_msg
         gui: MainWindow = self.gui
-        gui.follower_nodes[name] = node_ids
 
         j = 0
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
         missing_nodes = []
         xyzs = []
+        # only the nodes actually added (in point order) may follow the
+        # deflected model; a skipped node (not in nid_map) would raise a
+        # KeyError in _update_follower_grids
+        follower_nids = []
         for nid in sorted(node_ids):
             try:
                 unused_i = nid_map[nid]
@@ -2027,6 +2032,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
             node = model.nodes[nid]
             xyzs.append(node.get_position())
+            follower_nids.append(nid)
 
             #if 1:
             elem = vtkVertex()
@@ -2042,6 +2048,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             alt_grid.InsertNextCell(elem.GetCellType(), point_ids)
             j += 1
 
+        gui.follower_nodes[name] = follower_nids
         out_msg = ''
         if missing_nodes:
             stored_msg = 'nids=[%s] do not exist%s' % (', '.join(missing_nodes), msg)
@@ -2076,7 +2083,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             name, color=BLUE_FLOAT, line_width=1, opacity=1.,
             point_size=5, representation='point', bar_scale=0., is_visible=True)
 
-        gui.follower_nodes[name] = spoint_ids
+        follower_nids = []
         points = vtkPoints()
         points.SetNumberOfPoints(nspoints)
 
@@ -2096,6 +2103,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             # points.InsertPoint(j, *point)
 
             points.InsertPoint(j, 0., 0., 0.)
+            follower_nids.append(spointi)
 
             elem = vtkVertex()
             point_ids = elem.GetPointIds()
@@ -2103,6 +2111,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             alt_grid.InsertNextCell(elem.GetCellType(), point_ids)
             j += 1
         alt_grid.SetPoints(points)
+        gui.follower_nodes[name] = follower_nids
 
     def _add_nastran_lines_to_grid(self, name: str,
                                    lines: np.ndarray,
@@ -2116,10 +2125,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         if nnodes == 0:  # pragma: no cover
             return
         gui: MainWindow = self.gui
-        gui.follower_nodes[name] = lines.ravel()
-
         j = 0
         xyzs = []
+        follower_nids = []
         etype = 3 # vtkLine
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
@@ -2139,6 +2147,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 continue
             xyzs.append(model.nodes[nid1].get_position())
             xyzs.append(model.nodes[nid2].get_position())
+            follower_nids.extend([nid1, nid2])
 
             elem = vtkLine()
             point_ids = elem.GetPointIds()
@@ -2152,6 +2161,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         xyz = gui.scale_length(xyz)
         points = numpy_to_vtk_points(xyz, deep=1)
         alt_grid.SetPoints(points)
+        gui.follower_nodes[name] = follower_nids
 
     def _fill_suport(self, suport_id: int,
                      unused_subcase_id: int,
@@ -2811,21 +2821,16 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         form0,
                         icase: int, subcase_id: int) -> int:
         """
-        pressure act normal to a shell (as opposed to anti-normal to a
-        solid face)
-        """
-        fdtype = 'float32'
-        # quit out if we're going to make pressure plots anyway
-        #if self.plot_applied_loads:
-            #return icase
+        Makes the 'Pressure' case: the loaded shell/solid faces colored by
+        pressure (Fringe) with a pressure arrow on each face (Vector).
 
+        A positive pressure acts along a shell normal and into a solid face.
+        """
         # quit out if we don't have pressures
-        if not any(['PLOAD' in model.card_count, 'PLOAD2' in model.card_count,
-                    'PLOAD4' in model.card_count]):
+        if not any(['PLOAD2' in model.card_count, 'PLOAD4' in model.card_count]):
             return icase
 
         subcase = model.subcases[subcase_id]
-
         try:
             load_case_id = subcase.get_int_parameter('LOAD')
         except KeyError:
@@ -2836,23 +2841,35 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             self.gui.log.warning(f'LOAD={load_case_id:d} not found')
             return icase
 
-        is_pressure, pressures = get_pressure_array(
-            model, load_case_id, eids=self.element_ids,
-            stop_on_failure=False, fdtype=fdtype)
-        if not is_pressure:
+        faces = get_pressure_faces(model, load_case_id, stop_on_failure=False)
+        # if there is no applied pressure, don't make a plot
+        if faces is None or np.abs(faces.pressure).max() == 0.:
             return icase
 
-        # if there is no applied pressure, don't make a plot
-        if np.abs(pressures).max():
-            case_name = 'Pressure'
-            # print('iload=%s' % iload)
-            # print(case_name)
-            pressure_res = GuiResult(
-                subcase_id, header='Pressure', title='Pressure',
-                location='centroid', scalar=pressures)
-            cases[icase] = (pressure_res, (0, 'Pressure'))
-            form0.append((case_name, icase, []))
-            icase += 1
+        eid_map = self.eid_map
+        is_shown = np.array([eid in eid_map for eid in faces.eids])
+        if not is_shown.all():
+            missing_eids = faces.eids[~is_shown]
+            self.gui.log.warning(f'skipping pressure on elements not in the model '
+                                 f'grid; eids={missing_eids.tolist()}')
+        if not is_shown.any():
+            return icase
+        element_index = np.array([eid_map[eid] for eid in faces.eids[is_shown]])
+
+        nelements = len(self.element_ids)
+        pressure_res = FaceResult(
+            subcase_id, header='Pressure', title='Pressure', nelements=nelements,
+            element_index=element_index,
+            face_xyz=faces.xyz[is_shown],
+            face_nnodes=faces.nnodes[is_shown],
+            face_centroid=faces.centroid[is_shown],
+            face_value=faces.pressure[is_shown],
+            face_vector=faces.load_direction[is_shown],
+            face_outward=faces.outward[is_shown],
+            data_format='%g', uname='NastranGeometry-Pressure')
+        cases[icase] = (pressure_res, (0, 'Pressure'))
+        form0.append(('Pressure', icase, []))
+        icase += 1
         return icase
 
     def _plot_applied_loads(self, model,
@@ -2895,13 +2912,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             #log.info('subcase_id=%s is_loads=%s is_temperatures=%s' % (
                 #subcase_id, is_loads, is_temperatures))
             if is_loads:
-                centroidal_pressures, forces, moments, spcd = load_data
-                if np.abs(centroidal_pressures).max():
-                    pressure_res = GuiResult(subcase_id, header='Pressure', title='Pressure',
-                                             location='centroid', scalar=centroidal_pressures)
-                    cases[icase] = (pressure_res, (0, 'Pressure'))
-                    form0.append(('Pressure', icase, []))
-                    icase += 1
+                unused_centroidal_pressures, forces, moments, spcd = load_data
+                # the loaded faces, not the whole element
+                icase = self._plot_pressures(model, cases, form0, icase, subcase_id)
 
                 if np.abs(forces.max() - forces.min()) > 0.0:
                     fxyz = forces[:, :3]

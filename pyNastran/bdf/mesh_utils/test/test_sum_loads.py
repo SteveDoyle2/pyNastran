@@ -8,7 +8,7 @@ from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.bdf import GRID
 from pyNastran.bdf.mesh_utils.loads import (
     sum_forces_moments, sum_forces_moments_elements, get_pload1_nodal_loads)
-from pyNastran.bdf.mesh_utils.forces_moments import get_forces_moments_array
+from pyNastran.bdf.mesh_utils.forces_moments import get_forces_moments_array, get_pressure_faces
 from pyNastran.op2.op2 import read_op2
 model_path = os.path.join(pyNastran.__path__[0], '..', 'models')
 
@@ -825,6 +825,109 @@ class TestLoadSum(unittest.TestCase):
             model, np.zeros(3), 200, {}, 4, np.zeros((0, 3)), set(), nid_map,
             fdtype='float64')
         assert np.allclose(forces[0], [15., 0., 0.]), forces
+
+
+    def test_pressure_faces(self):
+        """
+        Tests get_pressure_faces on a CHEXA/CTETRA/CPENTA/CQUAD4 model
+
+        Tests (exact unless noted):
+         - one face per loaded element face; triangle faces repeat node 1
+         - face areas and centroids
+         - positive pressure acts into a solid face and along a shell normal
+         - the outward normal points away from the solid
+         - a face loaded twice in a LOAD combination has the summed pressure
+         - PLOAD2 on a shell
+         - the summed face forces match sum_forces_moments (atol=1e-8)
+        """
+        model = get_pressure_faces_model()
+        faces = get_pressure_faces(model, 10)
+        assert faces.nfaces == 6, faces
+        assert faces.eids.tolist() == [1, 1, 2, 3, 3, 4]
+        assert faces.nnodes.tolist() == [4, 4, 3, 3, 4, 4]
+        assert np.allclose(faces.area, [1., 1., 0.5, 0.5, 1., 1.])
+        assert np.allclose(faces.pressure, [5., 2., 3., 4., 6., 7.])
+        assert np.allclose(faces.centroid[0], [0.5, 0.5, 1.])
+        assert np.allclose(faces.centroid[2], [7/3, 1/3, 0.])
+        expected_direction = np.array([
+            [0., 0., -1.],  # hexa top -> inward
+            [0., 0., 1.],   # hexa bottom -> inward
+            [0., 0., 1.],   # tetra z=0 -> inward
+            [0., 0., -1.],  # penta top triangle -> inward
+            [0., 1., 0.],   # penta y=0 quad -> inward
+            [0., 0., 1.],   # quad -> along the normal
+        ])
+        assert np.allclose(faces.load_direction, expected_direction)
+        assert np.allclose(faces.outward[:5], -expected_direction[:5])
+        assert np.allclose(faces.outward[5], expected_direction[5])
+        assert np.allclose(faces.xyz[2, 3], faces.xyz[2, 0])
+
+        # LOAD 100 = 1*PLOAD4(10) + 2*PLOAD4(11); 11 is the hexa top again
+        faces = get_pressure_faces(model, 100)
+        assert faces.nfaces == 6, faces
+        assert np.allclose(faces.pressure, [15., 2., 3., 4., 6., 7.])
+
+        faces = get_pressure_faces(model, 12)
+        assert faces.nfaces == 1, faces
+        assert np.allclose(faces.pressure, [1.5])
+        assert np.allclose(faces.load_direction, [[0., 0., 1.]])
+
+        p0 = np.zeros(3)
+        for load_id in [10, 100, 12]:
+            faces = get_pressure_faces(model, load_id)
+            force, unused_moment = sum_forces_moments(model, p0, load_id, include_grav=False)
+            assert np.allclose(faces.force.sum(axis=0), force, atol=1e-8), (
+                load_id, faces.force.sum(axis=0), force)
+
+
+def get_pressure_faces_model() -> BDF:
+    """
+    A unit CHEXA, CTETRA, CPENTA and CQUAD4 with PLOAD4/PLOAD2 pressures
+
+    Load sets:
+     - 10: PLOAD4 on the hexa top/bottom, a tetra face, the penta
+           triangle/quad faces and the quad
+     - 11: PLOAD4 on the hexa top (again)
+     - 100: LOAD = 1*10 + 2*11
+     - 12: PLOAD2 on the quad
+    """
+    model = BDF(log=None, debug=None)
+    xyz = [(0., 0., 0.), (1., 0., 0.), (1., 1., 0.), (0., 1., 0.),
+           (0., 0., 1.), (1., 0., 1.), (1., 1., 1.), (0., 1., 1.)]
+    for i, xyzi in enumerate(xyz):
+        model.add_grid(i + 1, xyzi)
+    model.add_chexa(1, 1, [1, 2, 3, 4, 5, 6, 7, 8])
+
+    xyz = [(2., 0., 0.), (3., 0., 0.), (2., 1., 0.), (2., 0., 1.)]
+    for i, xyzi in enumerate(xyz):
+        model.add_grid(11 + i, xyzi)
+    model.add_ctetra(2, 1, [11, 12, 13, 14])
+
+    xyz = [(4., 0., 0.), (5., 0., 0.), (4., 1., 0.), (4., 0., 1.), (5., 0., 1.), (4., 1., 1.)]
+    for i, xyzi in enumerate(xyz):
+        model.add_grid(21 + i, xyzi)
+    model.add_cpenta(3, 1, [21, 22, 23, 24, 25, 26])
+
+    xyz = [(0., 0., -1.), (1., 0., -1.), (1., 1., -1.), (0., 1., -1.)]
+    for i, xyzi in enumerate(xyz):
+        model.add_grid(31 + i, xyzi)
+    model.add_cquad4(4, 2, [31, 32, 33, 34])
+
+    model.add_psolid(1, 1)
+    model.add_pshell(2, mid1=1, t=0.1)
+    model.add_mat1(1, 3.0e7, None, 0.3)
+
+    model.add_pload4(10, [1], [5., None, None, None], g1=5, g34=7)    # hexa top
+    model.add_pload4(10, [1], [2., None, None, None], g1=1, g34=3)    # hexa bottom
+    model.add_pload4(10, [2], [3., None, None, None], g1=11, g34=14)  # tetra z=0
+    model.add_pload4(10, [3], [4., None, None, None], g1=24)          # penta top
+    model.add_pload4(10, [3], [6., None, None, None], g1=21, g34=25)  # penta y=0
+    model.add_pload4(10, [4], [7., None, None, None])                 # quad
+    model.add_pload4(11, [1], [5., None, None, None], g1=5, g34=7)    # hexa top
+    model.add_load(100, 1., [1., 2.], [10, 11])
+    model.add_pload2(12, 1.5, [4])
+    model.cross_reference()
+    return model
 
 
 def _forces_moments_array_resultant(model: BDF, load_id: int) -> tuple[np.ndarray, np.ndarray]:

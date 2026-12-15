@@ -150,6 +150,11 @@ class Module:
     8. full control: override ``get_tools_checkables``/``get_tool_formats``
     9. menus: ``@tool(menu='view')``; reorder/move/remove any menu entry
        or menu with ``edit_menus``
+    10. vectors on existing results: append a
+        ``pyNastran.gui.gui_objects.vector_glyphs.VectorGlyphProvider`` to
+        ``self.gui.vector_glyph_providers``; the Vector checkbox of the cases
+        it supports is enabled (unchecked by default) and draws its glyphs
+        (arrows, double arrows, or lines)
 
     Set ``formats`` (e.g., ``('nastran', 'nastran3')``) to only show the
     tools while one of those formats is loaded; () -> always shown.

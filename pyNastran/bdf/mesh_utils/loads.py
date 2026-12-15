@@ -14,6 +14,9 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.utils import get_xyz_cid0_dict, transform_load
 from pyNastran.bdf.cards.loads.static_loads import update_pload4_vector, PLOAD, PLOAD2, PLOAD4
 from pyNastran.femutils.inertia_relief import rforce_alpha_operator, skew_stack
+
+SOLID_TYPES = {'CTETRA', 'CPENTA', 'CPYRAM', 'CHEXA'}
+
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import (
@@ -800,14 +803,21 @@ def _get_pload4_area_centroid_normal_nface(
             #    2
             #  /   \
             # 1-----3
-            p1 = xyzs[in13[0]]
-            p3 = xyzs[in13[1]]
+            #
+            # Walk the base edge in element order (i -> i+1, with 3 -> 0)
+            # so the normal points into the element on all 4 side faces.
+            # Sorting the pair is wrong for the 1-4 face: (0, 3) runs
+            # against the base order and flips the normal outward.
+            ia = in13[1] if in13 == (0, 3) else in13[0]
+            ib = in13[0] if in13 == (0, 3) else in13[1]
+            p1 = xyzs[ia]
+            p3 = xyzs[ib]
             p2 = xyzs[4]  # top node
             v21 = p2 - p1  # towards the top
             v31 = p3 - p1  # towards the base
             normal = np.cross(v21, v31)
             face_centroid = (p1 + p2 + p3) / 3.
-            nodes = [nids[in13[0]], nids[4], nids[in13[1]]]
+            nodes = [nids[ia], nids[4], nids[ib]]
             nface = 3
         else:
             msg = (
@@ -845,13 +855,22 @@ def _pload4_helper(loadcase_id: int, load: PLOAD4, scale: float,
     assert len(pressures) == nface
     cid = load.Cid()
     if load.surf_or_line == 'SURF':
-        pressure = _mean_pressure_on_pload4(pressures, load, elem)
         load_dir = update_pload4_vector(load, normal, cid)
-
-        r = face_centroid - xyz_ref
-        fi = pressure * area * load_dir * scale
+        if elem.type in SOLID_TYPES:
+            # TODO: map P1-P4 to the solid face corners (P1 at G1); the
+            #       corner order isn't verified against NX, so a
+            #       non-uniform solid face uses the mean pressure
+            pressure = _mean_pressure_on_pload4(pressures, load, elem)
+            face_pressures = np.full(nface, pressure)
+        else:
+            # shells: P1-P4 are at G1-G4 (verified on NX:
+            # models/unit/pload4/cquad4.bdf, ctria3.bdf)
+            face_pressures = np.asarray(pressures, dtype='float64')
+        xyz_face = np.array([xyz[nid] for nid in nodes[:nface]])
+        p_da, p_r_da = _integrate_face_pressure(xyz_face, face_pressures)
+        fi = p_da * load_dir * scale
         #load.cid_ref.transform_to_global()
-        mi = np.cross(r, fi)
+        mi = np.cross(p_r_da - p_da * xyz_ref, load_dir) * scale
 
     elif load.surf_or_line == 'LINE':
         load_dir = update_pload4_vector(load, normal, cid)
@@ -861,6 +880,61 @@ def _pload4_helper(loadcase_id: int, load: PLOAD4, scale: float,
             load.surf_or_line, str(load))
         raise NotImplementedError(msg)
     return fi, mi
+
+
+def _integrate_face_pressure(xyz_face: np.ndarray,
+                             pressures: np.ndarray) -> tuple[float, np.ndarray]:
+    """
+    Integrates a corner-interpolated pressure over a tri/quad face.
+
+    Parameters
+    ----------
+    xyz_face : (3, 3) or (4, 3) np.ndarray
+        the corner positions in face order
+    pressures : (3,) or (4,) np.ndarray
+        the corner pressures (linear on a tri, bilinear on a quad)
+
+    Returns
+    -------
+    p_da : float
+        int(p dA)
+    p_r_da : (3,) np.ndarray
+        int(p * r dA); the moment about xyz_ref of a load in the constant
+        direction ``load_dir`` is (p_r_da - p_da * xyz_ref) x load_dir
+
+    Notes
+    -----
+    Exact for a flat face: a tri uses int(Ni Nj dA) = A (1 + delta_ij) / 12;
+    a quad uses 2x2 Gauss, which is exact because p, r and |J| are at most
+    bilinear. The force acts at the center of pressure, not the vertex
+    average (they differ for a non-parallelogram quad and for non-uniform
+    pressure). Midside nodes (CTRIA6, CQUAD8, CHEXA20, ...) are ignored,
+    so curved faces are treated as flat/bilinear.
+    """
+    nface = len(pressures)
+    if nface == 3:
+        p1, p2, p3 = xyz_face
+        area = 0.5 * np.linalg.norm(np.cross(p2 - p1, p3 - p1))
+        p_da = area * pressures.sum() / 3.
+        p_r_da = area / 12. * (pressures.sum() * xyz_face.sum(axis=0) + pressures @ xyz_face)
+        return p_da, p_r_da
+
+    assert nface == 4, nface
+    gauss = 1. / np.sqrt(3.)
+    p_da = 0.
+    p_r_da = np.zeros(3)
+    for xi in (-gauss, gauss):
+        for eta in (-gauss, gauss):
+            shape = 0.25 * np.array([
+                (1 - xi) * (1 - eta), (1 + xi) * (1 - eta),
+                (1 + xi) * (1 + eta), (1 - xi) * (1 + eta)])
+            dshape_dxi = 0.25 * np.array([-(1 - eta), (1 - eta), (1 + eta), -(1 + eta)])
+            dshape_deta = 0.25 * np.array([-(1 - xi), -(1 + xi), (1 + xi), (1 - xi)])
+            jacobian = np.linalg.norm(np.cross(dshape_dxi @ xyz_face, dshape_deta @ xyz_face))
+            p_dai = (shape @ pressures) * jacobian  # unit Gauss weights
+            p_da += p_dai
+            p_r_da += p_dai * (shape @ xyz_face)
+    return p_da, p_r_da
 
 
 def _get_area_normal(axb: np.ndarray,

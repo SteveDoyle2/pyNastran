@@ -145,6 +145,10 @@ class TestAcoustic(unittest.TestCase):
         name = 'AMLREG test'
         infid = [3, 4, 5]
         model.add_amlreg(rid, sid, name, infid, nlayers=5, radsurf='AML', comment='amlreg')
+        # fewer than 3 infinite planes: padded with 0 (write_card writes all three)
+        amlreg = model.add_amlreg(rid + 1, sid, 'no planes', [], comment='amlreg')
+        assert amlreg.infid == [0, 0, 0], amlreg.infid
+        assert model.add_amlreg(rid + 2, sid, 'one plane', [7]).infid == [7, 0, 0]
         save_load_deck(model)
 
     def test_micpnt(self):

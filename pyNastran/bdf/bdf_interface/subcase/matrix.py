@@ -1,4 +1,7 @@
 from typing import Any
+
+import numpy as np
+
 from pyNastran.utils.numpy_utils import integer_types
 
 class RealMatrixCard:
@@ -10,9 +13,15 @@ class RealMatrixCard:
        SET 100=M1, M2
        M2GG=100
 
+    A2GG also takes complex in-line scale factors, ``A2GG=(1.5,0.3)*ADMIG``
+    (``allow_complex_scale``); the scale is then stored as a complex.
+
     """
     type = 'RealMatrixCard'
-    def __init__(self, value: int | list[tuple[float, str]]):
+    #: (re,im)*name in-line scale factors are allowed
+    allow_complex_scale = False
+
+    def __init__(self, value: int | list[tuple[float | complex, str]]):
         """
         Creates an IntCard
 
@@ -47,13 +56,20 @@ class RealMatrixCard:
         if value.isdigit():
             values2 = int(value) # SET id
         else:
-            sline = value.split(',')
+            sline = split_outside_parentheses(value)
             values2 = []
             for val in sline:
                 if '*' in val:
-                    assert '*' in val, f'{cls.type} val={val!r} requires a *; line={line!r}'
                     scale_str, name = val.split('*')
-                    scale = float(scale_str)
+                    scale_str = scale_str.strip()
+                    if scale_str.startswith('('):
+                        if not cls.allow_complex_scale:
+                            raise SyntaxError(f'{cls.type} does not take a complex scale '
+                                              f'factor; line={line!r}')
+                        real_str, imag_str = scale_str.strip('()').split(',')
+                        scale = complex(float(real_str), float(imag_str))
+                    else:
+                        scale = float(scale_str)
                 else:
                     scale = 1.
                     name = val
@@ -90,7 +106,10 @@ class RealMatrixCard:
             rows = []
             msg = f'{self.type} = '
             for (scale, name) in self.value:
-                msgi = f'{scale}*{name},'
+                if isinstance(scale, complex) or np.iscomplexobj(scale):
+                    msgi = f'({scale.real},{scale.imag})*{name},'
+                else:
+                    msgi = f'{scale}*{name},'
                 if len(msg) + len(msgi) < max_chars:
                     msg += msgi
                 else:
@@ -238,6 +257,26 @@ class ImagMatrixCard:
         return out
 
 
+def split_outside_parentheses(chars: str) -> list[str]:
+    """
+    Splits on the commas that are not inside parentheses:
+    ``'(1.5,0.3)*A, 1.0*B'`` -> ``['(1.5,0.3)*A', ' 1.0*B']``
+    """
+    sline = []
+    depth = 0
+    i0 = 0
+    for i, char in enumerate(chars):
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+        elif char == ',' and depth == 0:
+            sline.append(chars[i0:i])
+            i0 = i + 1
+    sline.append(chars[i0:])
+    return [val for val in sline if val.strip()]
+
+
 def split_every_other_comma(chars: str) -> list[str]:
     i0 = 0
     ncomma = 0
@@ -272,7 +311,18 @@ class M2GG(RealMatrixCard):
     type = 'M2GG'
 
 class A2GG(RealMatrixCard):
+    """
+    A2GG=ADMIG
+    A2GG=1.25*ADMIG1, 1.0*ADMIG2
+    A2GG=(1.5,0.3)*ADMIG
+
+    Notes
+    -----
+    NX 2412 accepts and applies a complex in-line scale factor (not in the QRG); the
+    DMIG itself must be real (UFM 5421).
+    """
     type = 'A2GG'
+    allow_complex_scale = True
 
 class B2GG(RealMatrixCard):
     type = 'B2GG'

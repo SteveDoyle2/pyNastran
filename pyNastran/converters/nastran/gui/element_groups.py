@@ -10,6 +10,7 @@ defines:
                                 material_names, model_groups, log)
  - get_bdf_element_type_groups(model, element_ids)
  - get_bdf_include_file_groups(model, element_ids)
+ - get_bdf_include_file_children(model)
  - get_bdf_property_names(model) / get_bdf_material_names(model)
  - type_title(card_type, title)
  - is_material_result_name(name)
@@ -298,17 +299,9 @@ def get_bdf_include_file_groups(model: BDF, element_ids: np.ndarray) -> dict[str
     ``read_bdf`` sets on every card.  Cards without it (e.g., made with
     ``add_*``) are 'Unknown'.
     """
-    filenames = list(getattr(model, 'active_filenames', []))
-    if not filenames:
+    short_names = _get_short_filenames(model)
+    if not short_names:
         return {}
-    main_dirname = os.path.dirname(os.path.abspath(filenames[0]))
-    short_names = []
-    for filename in filenames:
-        try:
-            short_names.append(os.path.relpath(os.path.abspath(filename), main_dirname))
-        except ValueError:
-            # relpath fails for a file on another drive (Windows)
-            short_names.append(filename)
 
     cards = _get_bdf_element_cards(model, np.asarray(element_ids))
     labels = []
@@ -319,6 +312,77 @@ def get_bdf_include_file_groups(model: BDF, element_ids: np.ndarray) -> dict[str
         else:
             labels.append(short_names[ifile])
     return _group_by_label(labels)
+
+
+def _get_short_filenames(model: BDF) -> list[str]:
+    """
+    Gets ``model.active_filenames`` relative to the main deck's folder
+    ([] if the model wasn't read from a file)
+    """
+    filenames = list(getattr(model, 'active_filenames', []))
+    if not filenames:
+        return []
+    main_dirname = os.path.dirname(os.path.abspath(filenames[0]))
+    short_names = []
+    for filename in filenames:
+        try:
+            short_names.append(os.path.relpath(os.path.abspath(filename), main_dirname))
+        except ValueError:
+            # relpath fails for a file on another drive (Windows)
+            short_names.append(filename)
+    return short_names
+
+
+def get_bdf_include_file_children(model: BDF) -> dict[str, list[str]]:
+    """
+    Gets the files each file INCLUDEs, directly or through other INCLUDEs.
+
+    Parameters
+    ----------
+    model : BDF
+        the loaded model
+
+    Returns
+    -------
+    children : dict[filename, list[child_filename]]
+        the names match ``get_bdf_include_file_groups`` (relative to the
+        main deck's folder); only files with INCLUDEs are keys; {} if the
+        model wasn't read from a file
+
+    Notes
+    -----
+    ``model.include_filenames`` is {parent index into
+    ``model.active_filenames``: [child filename, ...]}.  A file that's
+    INCLUDEd twice is in ``active_filenames`` twice, so the child's index
+    is the first match.
+    """
+    short_names = _get_short_filenames(model)
+    if not short_names:
+        return {}
+    abs_names = [os.path.abspath(filename) for filename in model.active_filenames]
+    direct: dict[int, list[int]] = {}
+    for iparent, child_filenames in getattr(model, 'include_filenames', {}).items():
+        for child_filename in child_filenames:
+            child_filename = os.path.abspath(child_filename)
+            if child_filename in abs_names:
+                direct.setdefault(iparent, []).append(abs_names.index(child_filename))
+
+    children: dict[str, list[str]] = {}
+    for iparent in direct:
+        found: list[int] = []
+        stack = list(direct[iparent])
+        while stack:
+            ichild = stack.pop(0)
+            if ichild in found or ichild == iparent:  # an INCLUDE loop
+                continue
+            found.append(ichild)
+            stack.extend(direct.get(ichild, []))
+        names = []
+        for ichild in found:
+            if short_names[ichild] not in names:
+                names.append(short_names[ichild])
+        children[short_names[iparent]] = names
+    return children
 
 
 def get_bdf_property_names(model: BDF) -> dict[int, str]:

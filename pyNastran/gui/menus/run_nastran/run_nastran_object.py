@@ -47,3 +47,13 @@ class RunNastranPlugin(Module):
         self.window.raise_()
         self.window.activateWindow()
         return self.window
+
+
+if __name__ == '__main__':  # pragma: no cover
+    # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
+    import os
+    from pyNastran.gui.menus.menu_debug import MODEL_PATH, run_menu
+    run_menu('run_nastran', 'Run Nastran...',
+             default_input=os.path.join(MODEL_PATH, 'solid_bending', 'solid_bending.bdf'),
+             default_results='',
+             default_format='nastran')

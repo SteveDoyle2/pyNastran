@@ -2517,7 +2517,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
         (is_enabled_fringe, is_checked_fringe,
          is_enabled_disp, is_checked_disp,
-         is_enabled_vector, is_checked_vector) = obj.has_output_checks(i, resname)
+         is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
 
         self.res_widget.set_methods_table_visible(is_methods_visible)
         self.res_widget.set_coord_transform_visible(is_coord_visible, coords)

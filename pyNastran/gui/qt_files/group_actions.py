@@ -24,6 +24,11 @@ class GroupActions:
         """
         gui: MainWindow = self.gui
         log = gui.log
+        ngroups = 0
+        if gui.icase not in gui.result_cases:
+            # icase=-1 when no result is active (e.g., right after loading)
+            log.error(f'not creating groups; no active result (icase={gui.icase})')
+            return ngroups
         try:
             #self.scalar_bar.title
             case_key = gui.icase # int for object

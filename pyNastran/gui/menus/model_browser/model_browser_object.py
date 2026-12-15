@@ -44,6 +44,9 @@ class ModelBrowserObject(BaseGui):
         super().__init__(gui)
         #: category -> item name -> 0-based element indices
         self.categories: dict[str, dict[str, np.ndarray]] = {}
+        #: 'Include File' item -> the item names it INCLUDEs (directly or
+        #: nested); set by the loader after the categories
+        self.include_file_children: dict[str, list[str]] = {}
         #: the dock widget; created the first time the menu is shown
         self.dock: Optional[ModelBrowserDock] = None
         #: (location, name) of the fringe array replaced by the highlight
@@ -57,6 +60,7 @@ class ModelBrowserObject(BaseGui):
         Empty categories are skipped.
         """
         self.categories = {}
+        self.include_file_children = {}
         # the old highlight is for the old model's grid
         self.gui.mark_actions.clear_highlight(f'{HIGHLIGHT_NAME}$', render=False)
         self._highlight_fringe = None

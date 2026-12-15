@@ -16,12 +16,12 @@ from numpy.linalg import norm  # type: ignore
 
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonCore import vtkTypeFloat32Array, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray
 from vtkmodules.vtkRenderingCore import (
     vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper,
     vtkColorTransferFunction)
 from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCenters, vtkGlyph3D
-from vtkmodules.vtkFiltersSources import vtkArrowSource
+from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCenters
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
@@ -30,6 +30,9 @@ from pyNastran.utils.numpy_utils import integer_types
 
 from pyNastran.gui.gui_objects.names_storage import NamesStorage
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
+from pyNastran.gui.gui_objects.face_result import FaceResult
+from pyNastran.gui.gui_objects.vector_glyphs import (
+    VectorGlyphs, VectorGlyphProvider, get_vector_glyph_provider)
 from pyNastran.gui.qt_files.gui_attributes import GuiAttributes
 from pyNastran.gui.qt_files.colors import RED_FLOAT, WHITE_FLOAT, BLUE_FLOAT
 #from pyNastran.gui.vtk_common_core import VTK_VERSION
@@ -37,6 +40,7 @@ from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, VTK_VERSION_SPLIT
 from pyNastran.gui.qt_files.scalar_bar import fill_color_function, color_function_to_lookup_table
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.gui.utils.vtk.gui_utils import numpy_array_to_vtk_array
+from pyNastran.gui.utils.vtk.vtk_vector import build_vector_glyph_actor
 from pyNastran.gui.utils.utils import is_blank
 #from pyNastran.gui import IS_DEV
 IS_TESTING = 'test' in sys.argv[0]
@@ -83,6 +87,13 @@ class GuiQtCommon(GuiAttributes):
         self._names_storage = NamesStorage()
         # shell normal arrows for the 'Normal' case
         self.normal_arrow_actor: Optional[vtkActor] = None
+        # loaded faces (Fringe) and their arrows (Vector) for a FaceResult
+        self.face_fringe_actor: Optional[vtkActor] = None
+        self.face_vector_actor: Optional[vtkActor] = None
+        # the Vector checkbox of a case a provider supports (see VectorGlyphProvider);
+        # plugins append to vector_glyph_providers
+        self.vector_glyph_providers: list[VectorGlyphProvider] = []
+        self.vector_glyph_actor: Optional[vtkActor] = None
 
         self.vtk_version = VTK_VERSION_SPLIT
         #if not IS_TESTING or not pyNastran.is_pynastrangui_exe:  # pragma: no cover
@@ -112,15 +123,21 @@ class GuiQtCommon(GuiAttributes):
         #self.cycle_results(icase)
         #self.icase = icase
 
-        icase = self.icase - 1
-        while 1:  # TODO: speed this up
-            if icase == -1:
-                icase = self.ncases - 1
+        # icase is a result_cases key (case_keys can have holes after
+        # delete_cases) and is -1 when no case is active (e.g., right after
+        # the results are loaded), so step back through the sorted keys;
+        # no active case -> the last case.  Stepping icase-1 numerically
+        # looped forever from icase=-1.
+        keys = sorted(self.case_keys)
+        nkeys = len(keys)
+        ikey = keys.index(self.icase) if self.icase in keys else nkeys
+        for unused_i in range(nkeys):
+            ikey = (ikey - 1) % nkeys
             try:
-                self.cycle_results(icase, show_msg=show_msg)
+                self.cycle_results(keys[ikey], show_msg=show_msg)
                 break
             except IndexError:
-                icase -= 1
+                continue
         self.update_icase()
 
     def on_cycle_results(self, show_msg: bool=True) -> None:
@@ -252,6 +269,8 @@ class GuiQtCommon(GuiAttributes):
         self.arrow_actor.SetVisibility(False)
         self.arrow_actor_centroid.SetVisibility(False)
         self._hide_normal_arrows()
+        self._hide_face_result()
+        self._hide_vector_glyphs()
 
         prop = self.geom_actor.GetProperty()
         prop.SetColor(WHITE_FLOAT)
@@ -1042,6 +1061,8 @@ class GuiQtCommon(GuiAttributes):
 
 
         self._hide_normal_arrows()
+        self._hide_face_result()
+        self._hide_vector_glyphs()
 
         # these will be fixed later in this function
         self.icase_fringe = None
@@ -1062,7 +1083,7 @@ class GuiQtCommon(GuiAttributes):
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
         (_is_enabled_fringe, is_checked_fringe,
          _is_enabled_disp, is_checked_disp,
-         _is_enabled_vector, is_checked_vector) = obj.has_output_checks(i, resname)
+         _is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
 
         # assume the thingy is checked if it's active and you cycled
         user_is_checked_fringe = sidebar_kwargs.get('is_checked_fringe', is_checked_fringe)
@@ -1108,6 +1129,9 @@ class GuiQtCommon(GuiAttributes):
         #else:
         # default
         fringe, vector = obj.get_fringe_vector_result(i, resname)
+        if isinstance(obj, FaceResult):
+            # the faces are colored (see _show_face_result), not the elements
+            fringe = np.full(len(fringe), np.nan, dtype=fringe.dtype)
 
         subcase_id = obj.subcase_id
         legend_title = obj.get_legend_title(i, resname)
@@ -1216,7 +1240,7 @@ class GuiQtCommon(GuiAttributes):
                     name_fringe, fringe, vector_size, phase)
 
         #if vector_size0 >= 3:
-        if user_is_checked_disp or user_is_checked_vector:
+        if (user_is_checked_disp or user_is_checked_vector) and vector is not None:
             vector_size = 3
             name_vector = (vector_size, subcase_id, legend_title, label, scalei)
             if not self._names_storage.has_exact_name(name_vector):
@@ -1262,6 +1286,14 @@ class GuiQtCommon(GuiAttributes):
                 imin=imin, min_value=min_value,
                 imax=imax, max_value=max_value,
             )
+
+        if isinstance(obj, FaceResult):
+            self._show_face_result(obj, user_is_checked_fringe, user_is_checked_vector)
+            if user_is_checked_vector:
+                icase_vector = icase
+        elif user_is_checked_vector:
+            # icase_vector isn't set; the animation only knows nodal vectors
+            self._show_provider_vector_glyphs(obj, i, resname)
 
         filter_value = None
         self.legend_obj.update_legend(
@@ -1417,32 +1449,11 @@ class GuiQtCommon(GuiAttributes):
                              f'and ncells={ncells}')
             return
 
-        poly = vtkPolyData()
-        points = vtkPoints()
-        numpy_to_vtk_points(centers[ishell, :], points=points, dtype='<f', deep=1)
-        poly.SetPoints(points)
         unit_normals = normals[ishell, :] / mag[ishell, np.newaxis]
-        poly.GetPointData().SetVectors(numpy_to_vtk(unit_normals, deep=1))
-
-        arrow_length = self.dim_mean
-        # keep a reference to the source; a temporary vtkArrowSource() is
-        # garbage collected and SetSourceConnection then segfaults
-        arrow_source = vtkArrowSource()
-        glyphs = vtkGlyph3D()
-        glyphs.SetInputData(poly)
-        glyphs.SetSourceConnection(arrow_source.GetOutputPort())
-        glyphs.SetVectorModeToUseVector()
-        glyphs.SetScaleModeToDataScalingOff()
-        glyphs.SetScaleFactor(arrow_length)
-        glyphs.OrientOn()
-
-        mapper = vtkPolyDataMapper()
-        mapper.SetInputConnection(glyphs.GetOutputPort())
-        mapper.ScalarVisibilityOff()
-
-        actor = vtkActor()
-        actor.SetMapper(mapper)
-        actor.GetProperty().SetColor(1., 1., 0.)  # yellow; visible on red/blue faces
+        glyphs = VectorGlyphs(centers[ishell, :], self.dim_mean * unit_normals)
+        actor = build_vector_glyph_actor(glyphs, color=(1., 1., 0.))  # yellow; visible on red/blue faces
+        if actor is None:
+            return
         self.rend.AddActor(actor)
         self.normal_arrow_actor = actor
 
@@ -1453,6 +1464,122 @@ class GuiQtCommon(GuiAttributes):
         if actor is not None:
             self.rend.RemoveActor(actor)
             self.normal_arrow_actor = None
+
+    def _show_face_result(self, obj: FaceResult,
+                          is_fringe: bool, is_vector: bool) -> None:
+        """
+        Draws a FaceResult: the faces colored by the value (Fringe) and an
+        arrow on each face (Vector)
+
+        Notes
+        -----
+        The faces are pushed off the elements by 1% of ``dim_mean`` (the
+        mean edge length), so they're not hidden by the element faces.
+        The arrow of the largest |value| is ``dim_mean`` long.
+        The faces/arrows use the legend's color function, so they follow
+        the legend min/max/colormap.  An arrow-only plot is yellow.
+        """
+        self._hide_face_result()
+        dim_mean = self.dim_mean
+        color_function = self.scalar_bar.color_function
+        if is_fringe:
+            xyz, polygons = obj.get_face_polygons(0.01 * dim_mean)
+            points = vtkPoints()
+            numpy_to_vtk_points(xyz, points=points, dtype='<f', deep=1)
+            cells = vtkCellArray()
+            for polygon in polygons:
+                cells.InsertNextCell(len(polygon), polygon.tolist())
+            poly = vtkPolyData()
+            poly.SetPoints(points)
+            poly.SetPolys(cells)
+            poly.GetCellData().SetScalars(numpy_to_vtk(obj.face_value.astype('float32'), deep=1))
+
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputData(poly)
+            mapper.SetScalarModeToUseCellData()
+            mapper.SetLookupTable(color_function)
+            mapper.UseLookupTableScalarRangeOn()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            self.rend.AddActor(actor)
+            self.face_fringe_actor = actor
+
+        if is_vector:
+            tail, arrow = obj.get_face_arrows(dim_mean)
+            # an arrow-only plot is yellow
+            glyphs = VectorGlyphs(tail, arrow, values=obj.face_value)
+            lookup_table = color_function if is_fringe else None
+            actor = build_vector_glyph_actor(glyphs, lookup_table=lookup_table)
+            if actor is None:
+                return
+            self.rend.AddActor(actor)
+            self.face_vector_actor = actor
+
+    def get_output_checks(self, obj, i: int, resname) -> tuple[bool, bool, bool,
+                                                               bool, bool, bool]:
+        """
+        Gets the sidebar Fringe/Disp/Vector checkbox states of a case
+
+        ``obj.has_output_checks``, with the Vector checkbox enabled (and
+        unchecked) when a ``vector_glyph_providers`` entry supports the
+        case and the result has no vector of its own.
+        """
+        out = obj.has_output_checks(i, resname)
+        (is_enabled_fringe, is_checked_fringe,
+         is_enabled_disp, is_checked_disp,
+         is_enabled_vector, is_checked_vector) = out
+        if is_enabled_vector or is_checked_vector:
+            return out
+        providers = getattr(self, 'vector_glyph_providers', [])  # FakeGUIMethods
+        if get_vector_glyph_provider(providers, obj, i, resname) is None:
+            return out
+        return (is_enabled_fringe, is_checked_fringe,
+                is_enabled_disp, is_checked_disp,
+                True, False)
+
+    def _show_provider_vector_glyphs(self, obj, i: int, resname) -> None:
+        """
+        Draws the vector glyphs of a ``vector_glyph_providers`` entry
+
+        Notes
+        -----
+        The longest glyph is about ``dim_mean`` (the mean element edge
+        length).  The glyphs are black: legend-colored glyphs vanish into
+        a fringe of the same color, and yellow is lost on the yellow band.
+        """
+        self._hide_vector_glyphs()
+        providers = getattr(self, 'vector_glyph_providers', [])  # FakeGUIMethods
+        provider = get_vector_glyph_provider(providers, obj, i, resname)
+        if provider is None:
+            return
+        glyphs = provider.get_vector_glyphs(obj, i, resname, self.dim_mean)
+        if glyphs is None:
+            return
+        actor = build_vector_glyph_actor(glyphs, color=(0., 0., 0.))
+        if actor is None:
+            return
+        self.rend.AddActor(actor)
+        self.vector_glyph_actor = actor
+
+    def _hide_vector_glyphs(self) -> None:
+        """removes the provider vector glyphs (see ``_show_provider_vector_glyphs``)"""
+        # getattr: FakeGUIMethods (testing) may not call GuiQtCommon.__init__
+        actor = getattr(self, 'vector_glyph_actor', None)
+        if actor is not None:
+            self.rend.RemoveActor(actor)
+            self.vector_glyph_actor = None
+
+    def _hide_face_result(self) -> None:
+        """removes the FaceResult faces/arrows (see ``_show_face_result``)"""
+        # getattr: FakeGUIMethods (testing) doesn't call GuiQtCommon.__init__
+        fringe_actor = getattr(self, 'face_fringe_actor', None)
+        if fringe_actor is not None:
+            self.rend.RemoveActor(fringe_actor)
+            self.face_fringe_actor = None
+        vector_actor = getattr(self, 'face_vector_actor', None)
+        if vector_actor is not None:
+            self.rend.RemoveActor(vector_actor)
+            self.face_vector_actor = None
 
     def numpy_array_to_vtk_array(self,
                                  name: str,

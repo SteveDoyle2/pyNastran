@@ -80,7 +80,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         """
         self.geometry = geometry
         title = ''
-        ntitles = 9
+        # 9 OES columns + 'abs_principal' (see get_legend_tuple)
+        ntitles = 10
         iresult_map = _get_iresult_map(case.is_stress)
 
         VectorResultsCommon.__init__(
@@ -417,7 +418,10 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                          #title: str) -> None:
         #self.title = title
     def get_legend_tuple(self, itime: int, case_tuple: CaseTuple) -> int:
+        """the self.title index: the OES column, or 9 for 'abs_principal'"""
         (itime, iresult, header) = case_tuple
+        if iresult == 'abs_principal':
+            return 9
         return iresult
     def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:  # type: ignore
         """Composite Stress Layers: 1, 2, 3, 4"""
@@ -427,6 +431,9 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #self.result
         #method = method_ + ', '.join(str(idx) for idx in (self.layer_indices+1))
         #title = f'{self.title} {method}'
+        if isinstance(iresult, str):
+            # derived results (e.g., 'abs_principal')
+            return self.result[iresult]
         results = list(self.result.values())
         try:
             result = results[iresult]
@@ -632,6 +639,8 @@ def _composite_method_map(is_stress: bool,
             'minor' : 'Min Principal',
             'max_shear' : 'Max Shear',
             'von_mises' : 'von Mises',
+            # derived (not an OES column; last, so the positions are unchanged)
+            'abs_principal' : 'Abs Principal',
         }
     else:
         word = 'Strain'
@@ -647,6 +656,8 @@ def _composite_method_map(is_stress: bool,
             'minor' : 'Min Principal',
             'max_shear' : 'Max Shear',
             'von_mises' : 'von Mises',
+            # derived (not an OES column; last, so the positions are unchanged)
+            'abs_principal' : 'Abs Principal',
         }
     #methods = ['fiber_distance'] + [method_map[headeri] for headeri in case_headers]
     #methods = case_headers

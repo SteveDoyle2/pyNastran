@@ -4,6 +4,7 @@ defines methods to access force/moment/pressure/temperature data:
                             eid_map, nnodes, normals, dependents_nodes,
                             nid_map=None, include_grav=False)
   - get_pressure_array(model, load_case, eids, stop_on_failure=True)
+  - get_pressure_faces(model, load_case_id, stop_on_failure=True)
   - get_temperatures_array(model, load_case_id, nid_map=None,
                            fdtype='float32')
   - get_load_arrays(model, subcase_id, nid_map, eid_map, node_ids, normals)
@@ -557,6 +558,226 @@ def get_pressure_array(model: BDF, load_case_id: int, eids,
     if len(etypes_skipped):
         model.log.warning(f'skipping pressure on {list(etypes_skipped)}')
     return True, pressures
+
+
+SHELL_PRESSURE_TYPES = {
+    'CTRIA3', 'CTRIA6', 'CTRIAR',
+    'CQUAD4', 'CQUAD8', 'CQUAD', 'CQUADR', 'CSHEAR'}
+SOLID_PRESSURE_TYPES = {'CTETRA', 'CPENTA', 'CHEXA'}
+
+
+class PressureFaces:
+    """
+    The loaded faces of a pressure load case (see ``get_pressure_faces``)
+
+    Attributes
+    ----------
+    eids : (nfaces, ) int ndarray
+        the element id of each face
+    nnodes : (nfaces, ) int ndarray
+        3 (triangle) or 4 (quad)
+    xyz : (nfaces, 4, 3) float ndarray
+        the corner positions in the basic frame; xyz[i, 3] = xyz[i, 0]
+        for a triangle
+    centroid : (nfaces, 3) float ndarray
+        the face centroids in the basic frame
+    area : (nfaces, ) float ndarray
+        the face areas
+    pressure : (nfaces, ) float ndarray
+        the scaled mean pressure on each face (PLOAD4 P1-P4 are averaged)
+    load_direction : (nfaces, 3) float ndarray
+        the unit direction a positive pressure acts in
+        (the force on a face is pressure * area * load_direction)
+    outward : (nfaces, 3) float ndarray
+        the unit normal pointing away from the element (solids) or the
+        element normal (shells); used to offset a face so it's visible
+
+    """
+    def __init__(self, eids: np.ndarray, nnodes: np.ndarray, xyz: np.ndarray,
+                 centroid: np.ndarray, area: np.ndarray, pressure: np.ndarray,
+                 load_direction: np.ndarray, outward: np.ndarray):
+        self.eids = eids
+        self.nnodes = nnodes
+        self.xyz = xyz
+        self.centroid = centroid
+        self.area = area
+        self.pressure = pressure
+        self.load_direction = load_direction
+        self.outward = outward
+
+    @property
+    def nfaces(self) -> int:
+        return len(self.eids)
+
+    @property
+    def force(self) -> np.ndarray:
+        """(nfaces, 3) float ndarray: the resultant force on each face"""
+        return (self.pressure * self.area)[:, np.newaxis] * self.load_direction
+
+    def __repr__(self) -> str:
+        return f'PressureFaces(nfaces={self.nfaces})'
+
+
+def get_pressure_faces(model: BDF, load_case_id: int,
+                       stop_on_failure: bool=True) -> Optional[PressureFaces]:
+    """
+    Gets the loaded faces (shell and solid) for a pressure load case
+
+    Parameters
+    ----------
+    model : BDF
+        a cross-referenced model
+    load_case_id : int
+        the LOAD id (LOAD combinations are reduced)
+    stop_on_failure : bool; default=True
+        crashes if the load_case_id doesn't exist
+
+    Returns
+    -------
+    faces : PressureFaces or None
+        None if there is no PLOAD2/PLOAD4 pressure
+
+    Notes
+    -----
+    - Supports PLOAD4 (SURF) on CTRIA3/6/R, CQUAD4/8/R, CQUAD, CSHEAR,
+      CTETRA, CPENTA, CHEXA and PLOAD2 on shells.
+    - A positive pressure on a shell acts along the element normal; on a
+      solid face it acts into the element (NX QRG PLOAD4).  The solid face
+      normal is oriented with the element centroid because the
+      ``get_face_area_centroid_normal`` normals don't have a consistent
+      sign across element types.
+    - A face loaded more than once (e.g., two PLOAD4s in a LOAD
+      combination) is one face with the summed pressure; the direction of
+      the first load is used.
+    - TODO: PLOAD (grid-defined faces), CPYRAM, PLOAD4 LINE and PLOAD4
+      with CID != 0 are skipped
+    - TODO: PLOAD4 P1-P4 corner pressures are averaged (no variation
+      across the face)
+
+    """
+    if not isinstance(load_case_id, integer_types):
+        raise TypeError(f'load_case_id must be an integer; type={type(load_case_id)}, '
+                        f'load_case_id=\n{load_case_id!r}')
+
+    loads, scale_factors = model.get_reduced_loads(
+        load_case_id, stop_on_failure=stop_on_failure)[:2]
+    log = model.log
+
+    # (eid, sorted face node ids) -> face index
+    face_map: dict[tuple[int, tuple[int, ...]], int] = {}
+    eids = []
+    nnodes = []
+    xyzs = []
+    centroids = []
+    areas = []
+    pressures = []
+    load_directions = []
+    outwards = []
+    etypes_skipped = set()
+    messages = []
+
+    def _add_face(eid: int, face_nids: list[int], xyz: np.ndarray,
+                  pressure: float, load_direction: np.ndarray,
+                  outward: np.ndarray) -> None:
+        key = (eid, tuple(sorted(face_nids)))
+        if key in face_map:
+            pressures[face_map[key]] += pressure
+            return
+        face_map[key] = len(eids)
+        nface = len(face_nids)
+        centroid = xyz.mean(axis=0)
+        if nface == 3:
+            area = 0.5 * np.linalg.norm(np.cross(xyz[1] - xyz[0], xyz[2] - xyz[0]))
+            xyz = np.vstack([xyz, xyz[0]])
+        else:
+            area = 0.5 * np.linalg.norm(np.cross(xyz[2] - xyz[0], xyz[3] - xyz[1]))
+        eids.append(eid)
+        nnodes.append(nface)
+        xyzs.append(xyz)
+        centroids.append(centroid)
+        areas.append(area)
+        pressures.append(pressure)
+        load_directions.append(load_direction)
+        outwards.append(outward)
+
+    for load, scale in zip(loads, scale_factors):
+        if load.type == 'PLOAD4':
+            if load.surf_or_line != 'SURF':
+                messages.append(f'surf_or_line={load.surf_or_line!r} on PLOAD4 is not supported\n{load}')
+                continue
+            cid = load.Cid()
+            for elem in load.eids_ref:
+                if isinstance(elem, integer_types):
+                    messages.append(f'missing PLOAD4 element id={elem} on:\n{load.rstrip()}')
+                    continue
+                etype = elem.type
+                if etype in SHELL_PRESSURE_TYPES:
+                    nface = 3 if etype.startswith('CTRIA') else 4
+                    face_nids = elem.node_ids[:nface]
+                    xyz = np.array([node.get_position() for node in elem.nodes_ref[:nface]])
+                    outward = elem.Normal()
+                elif etype in SOLID_PRESSURE_TYPES:
+                    # same argument order as _get_forces_moments_pload4
+                    if etype == 'CTETRA':
+                        face = elem.get_face_area_centroid_normal(load.g1_ref.nid, load.g34_ref.nid)[0]
+                    elif etype == 'CHEXA':
+                        face = elem.get_face_area_centroid_normal(load.g34_ref.nid, load.g1_ref.nid)[0]
+                    else:
+                        g34 = None if load.g34 is None else load.g34_ref.nid
+                        face = elem.get_face_area_centroid_normal(load.g1_ref.nid, g34)[0]
+                    all_nids = elem.node_ids
+                    face_nids = [all_nids[iface] for iface in face]
+                    xyz = np.array([elem.nodes_ref[iface].get_position() for iface in face])
+                    nface = len(face)
+                    if nface == 3:
+                        normal = np.cross(xyz[1] - xyz[0], xyz[2] - xyz[0])
+                    else:
+                        normal = np.cross(xyz[2] - xyz[0], xyz[3] - xyz[1])
+                    normal /= np.linalg.norm(normal)
+                    if normal @ (xyz.mean(axis=0) - elem.Centroid()) < 0.:
+                        normal *= -1.
+                    outward = normal
+                else:
+                    etypes_skipped.add(etype)
+                    continue
+
+                # positive pressure acts into a solid
+                default_direction = outward if etype in SHELL_PRESSURE_TYPES else -outward
+                try:
+                    load_direction = update_pload4_vector(load, default_direction, cid)
+                except NotImplementedError as error:
+                    # PLOAD4 with a CID; log it and skip the face
+                    messages.append(str(error))
+                    continue
+                pressure = scale * _mean_pressure_on_pload4(load.pressures[:nface], load, elem)
+                _add_face(elem.eid, face_nids, xyz, pressure, load_direction, outward)
+
+        elif load.type == 'PLOAD2':
+            for eid in load.element_ids:
+                elem = model.elements[eid]
+                etype = elem.type
+                if etype not in SHELL_PRESSURE_TYPES:
+                    etypes_skipped.add(etype)
+                    continue
+                nface = 3 if etype.startswith('CTRIA') else 4
+                xyz = np.array([node.get_position() for node in elem.nodes_ref[:nface]])
+                normal = elem.Normal()
+                _add_face(eid, elem.node_ids[:nface], xyz, scale * load.pressure,
+                          normal, normal)
+
+    if messages:
+        log.warning('\n'.join(messages))
+    if etypes_skipped:
+        log.warning(f'get_pressure_faces: skipping pressure on {sorted(etypes_skipped)}')
+    if len(eids) == 0:
+        return None
+
+    faces = PressureFaces(
+        np.array(eids, dtype='int32'), np.array(nnodes, dtype='int32'),
+        np.array(xyzs, dtype='float64'), np.array(centroids, dtype='float64'),
+        np.array(areas, dtype='float64'), np.array(pressures, dtype='float64'),
+        np.array(load_directions, dtype='float64'), np.array(outwards, dtype='float64'))
+    return faces
 
 def get_temperatures_array(model: BDF,
                            load_case_id: int,

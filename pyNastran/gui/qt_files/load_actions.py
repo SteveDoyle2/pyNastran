@@ -217,6 +217,7 @@ class LoadActions(BaseGui):
         #print("on_load_geometry(infile_name=%r, geometry_format=None)" % infile_name)
         gui.infile_name = infile_name
         gui.out_filename = None
+        gui.results_filenames = []
         #if self.out_filename is not None:
             #msg = '%s - %s - %s' % (self.format, self.infile_name, self.out_filename)
 
@@ -432,6 +433,8 @@ class LoadActions(BaseGui):
                 #raise
 
             gui.out_filename = out_filenamei
+            if out_filenamei not in gui.results_filenames:
+                gui.results_filenames.append(out_filenamei)
             msg = '%s - %s - %s' % (gui.format, gui.infile_name, out_filenamei)
             gui.window_title = msg
             print("self.load_actions.on_load_results(%r)" % out_filenamei)

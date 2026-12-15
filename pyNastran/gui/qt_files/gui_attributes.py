@@ -236,6 +236,8 @@ class GuiAttributes:
 
         self.infile_name = None
         self.out_filename = None
+        #: every results file loaded onto the current geometry (in load order)
+        self.results_filenames: list[str] = []
 
         # file
         self.menu_bar_format = None

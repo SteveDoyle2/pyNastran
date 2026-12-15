@@ -999,6 +999,29 @@ class CompositeStressStrainData(_StressStrainData):
             geometry, self.element_id, self.element_ncorner)
         cos, sin, flip = get_plate_transform(material_axes, geometry.coords[cid], centroid)
 
+        ply_theta = self.get_ply_theta(geometry)
+
+        transformed = copy.copy(self)
+        transformed.centroid_data = transform_composite_data(
+            self.centroid_data, cos, sin, ply_theta, self.is_stress, flip)
+        return transformed
+
+    def get_ply_theta(self, geometry: ResultGeometry) -> np.ndarray:
+        """
+        Gets the ply angles of every element/ply
+
+        Parameters
+        ----------
+        geometry : ResultGeometry
+            needs the element property ids and the PCOMP/PCOMPG ply angles
+
+        Returns
+        -------
+        ply_theta : (nelement, nply) float np.ndarray
+            the ply THETA (degrees) from the material x-axis, about the
+            element normal; NaN where an element doesn't have the ply or
+            its property has no ply angles
+        """
         ply_theta = np.full((len(self.element_id), len(self.ply_id)), np.nan)
         ply_ids = self.ply_id.tolist()
         ielement = geometry.element_index(self.element_id, allow_missing=True)
@@ -1008,11 +1031,7 @@ class CompositeStressStrainData(_StressStrainData):
             if thetas is None:
                 continue
             ply_theta[pids == pid, :] = [thetas.get(ply_id, np.nan) for ply_id in ply_ids]
-
-        transformed = copy.copy(self)
-        transformed.centroid_data = transform_composite_data(
-            self.centroid_data, cos, sin, ply_theta, self.is_stress, flip)
-        return transformed
+        return ply_theta
 
     def _ply_index(self, ply: str | int | tuple[int, ...]) -> np.ndarray:
         """ply ids -> column index"""

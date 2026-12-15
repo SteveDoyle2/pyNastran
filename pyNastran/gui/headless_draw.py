@@ -241,6 +241,10 @@ def highlight_ids(gui: MainWindow,
                 prop.EdgeVisibilityOn()
                 prop.SetEdgeColor(0., 0., 0.)
                 prop.LightingOff()
+                # the faces coincide with the main model's: pull them toward the
+                # camera, or they z-fight with it (a translucent main model hides
+                # most of a lower skin seen from below)
+                actor.GetMapper().SetRelativeCoincidentTopologyPolygonOffsetParameters(-4., -4.)
             actors.append(actor)
             if label:
                 for icell in icells[:max_labels]:

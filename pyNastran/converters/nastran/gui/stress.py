@@ -838,8 +838,9 @@ def get_plate_stress_strains2(cases: CasesDict,
         plate_cases, is_stress)
 
     if not use_new_terms:
+        # Abs Principal (the signed larger |major|/|minor|; the critical
+        # principal value) is always shown
         del iresult_to_title_annotation_map[max_sheari]
-        del iresult_to_title_annotation_map['abs_principal']
 
     title = f'Plate {word}'
     keys_map[key] = KeyMap(plate_case.subtitle, plate_case.label,
@@ -1087,8 +1088,12 @@ def get_composite_plate_stress_strains2(#log: SimpleLogger,
         form.append((f'Composite Plate {word}', None, formi))
         form_dict[(key, itime)] = form
 
-        for imethod, method in enumerate(methods): # o11, o22, o12, maxprincipal, ...
-            cases[icase] = (res, (subcase_id, (itime, imethod, header)))
+        # o11, o22, o12, maxprincipal, ...; the iresult is the data column
+        iresult_methods = list(enumerate(methods))
+        # the signed larger |major|/|minor| (the critical principal value)
+        iresult_methods.append(('abs_principal', method_map['abs_principal']))
+        for iresult, method in iresult_methods:
+            cases[icase] = (res, (subcase_id, (itime, iresult, header)))
             formi.append((f'{method}', icase, []))
             form_name2 = f'Composite Plate {word}: {method}'
             form_names.append(form_name2)

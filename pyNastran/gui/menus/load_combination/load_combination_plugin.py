@@ -40,3 +40,13 @@ class LoadCombinationPlugin(Module):
         self.window.raise_()
         self.window.activateWindow()
         return self.window
+
+
+if __name__ == '__main__':  # pragma: no cover
+    # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
+    import os
+    from pyNastran.gui.menus.menu_debug import MODEL_PATH, run_menu
+    run_menu('load_combination', 'Load Case Combination...',
+             default_input=os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf'),
+             default_results=os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2'),
+             default_format='nastran')

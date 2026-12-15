@@ -316,3 +316,13 @@ class ContactDisplayWindow(QDialog):
     def on_show_all(self) -> int:
         return self.contact.show_pairs(opacity=self._opacity(),
                                        label=self.label_checkbox.isChecked())
+
+
+if __name__ == '__main__':  # pragma: no cover
+    # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
+    import os
+    from pyNastran.gui.menus.menu_debug import MODEL_PATH, run_menu
+    run_menu('contact_display', 'Contact / Glue...',
+             default_input=os.path.join(MODEL_PATH, 'nx', 'contact_model.bdf'),
+             default_results='',
+             default_format='nastran')

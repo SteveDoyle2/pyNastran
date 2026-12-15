@@ -1,5 +1,7 @@
 Tool = tuple[str, str, str, str]
 
+# Shortcuts that aren't shown on a menu (listed in the About menu's
+# Shortcuts tab).  Keep in sync with hidden_tools in gui_common.py.
 CONTROLS: dict[str, tuple[str, str]] = {
     'reset': ('R', 'reset camera view'),
     'xsnap': ('Shift+X/X', 'snap to x axis'),
@@ -21,6 +23,8 @@ CONTROLS: dict[str, tuple[str, str]] = {
     'scale': ('m/Shift+M', 'scale up/scale down by 1.1 times'),
     'rotate': ('o/Shift+O', 'rotate counter-clockwise/clockwise 5 degrees'),
     'pick': ('P', 'pick node/element'),
+    'pick_all': ('A', 'pick node/element for all results'),
+    'font_size': ('Ctrl+Plus/Ctrl+Minus', 'increase/decrease font size'),
     'edge1': ('E', 'view model edges'),
     'edge2': ('B', 'change edge color from scalar/black'),
     # '',

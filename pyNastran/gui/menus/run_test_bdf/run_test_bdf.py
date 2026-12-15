@@ -1014,3 +1014,13 @@ def _time_str(dt: float) -> str:
     """83.2 -> '1:23'"""
     minutes, seconds = divmod(int(dt), 60)
     return f'{minutes:d}:{seconds:02d}'
+
+
+if __name__ == '__main__':  # pragma: no cover
+    # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
+    import os
+    from pyNastran.gui.menus.menu_debug import MODEL_PATH, run_menu
+    run_menu('test_bdf', 'Test BDF...',
+             default_input=os.path.join(MODEL_PATH, 'solid_bending', 'solid_bending.bdf'),
+             default_results='',
+             default_format='nastran')

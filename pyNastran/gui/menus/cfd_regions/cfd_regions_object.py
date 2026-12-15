@@ -494,3 +494,13 @@ class CfdRegionsObject(Module):
         f, m = self.force, self.moment
         return (f'Fx={f[0]:.6g} Fy={f[1]:.6g} Fz={f[2]:.6g}\n'
                 f'Mx={m[0]:.6g} My={m[1]:.6g} Mz={m[2]:.6g}')
+
+
+if __name__ == '__main__':  # pragma: no cover
+    # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
+    import os
+    from pyNastran.gui.menus.menu_debug import PKG_PATH, run_menu
+    run_menu('cfd_regions', 'CFD Regions...',
+             default_input=os.path.join(PKG_PATH, 'converters', 'cart3d', 'models', 'threePlugs.a.tri'),
+             default_results='',
+             default_format='cart3d')
