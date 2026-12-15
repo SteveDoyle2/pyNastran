@@ -14,7 +14,9 @@ from qtpy.QtWidgets import QTreeWidgetItem
 from pyNastran.gui.headless import create_headless_gui, load_model
 from pyNastran.gui.vtk_util import vtk_to_numpy
 from pyNastran.gui.qt_files.visibility_actions import parse_id_string, GOTO_HIGHLIGHT_NAME
-from pyNastran.gui.menus.model_browser.model_browser_object import HIDDEN, PARTIAL, SHOWN
+from pyNastran.gui.headless_cases import find_case
+from pyNastran.gui.menus.model_browser.model_browser_object import (
+    HIDDEN, PARTIAL, SHOWN, HIGHLIGHT_NAME, HIGHLIGHT_ARRAY_NAME)
 from pyNastran.gui.menus.model_browser.model_browser import CheckTreeWidget
 from pyNastran.gui.menus.goto_id import GoToIdWindow
 from pyNastran.converters.nastran.gui.test_element_groups import MAIN_DECK, INCLUDE_DECK
@@ -166,6 +168,82 @@ class TestModelBrowser(unittest.TestCase):
         self.assertEqual(browser.categories, {})
         self.assertEqual(dock.category_pulldown.count(), 0)
         self.assertEqual(tree.topLevelItemCount(), 0)
+
+    def test_model_browser_highlight(self):
+        """
+        Tests the Model Browser highlight (exact)
+
+         - centroidal fringe: the highlighted cells keep their values, the
+           others are NaN; the highlight actor is added
+         - clear: the original fringe is active again and the temp array and
+           actor are removed
+         - nodal fringe: the nodes of the highlighted cells keep their values
+         - hidden elements aren't highlighted; nothing shown -> nothing happens
+         - the dock Highlight/Clear Highlight buttons
+        """
+        with tempfile.TemporaryDirectory() as dirname:
+            gui = _load_include_model(dirname)
+        browser = gui.model_browser_obj
+        grid = gui.grid
+        eids = np.asarray(gui.element_ids)
+        quads = np.flatnonzero(np.isin(eids, [10, 11]))
+
+        # centroidal
+        gui.cycle_results(find_case(gui, 'ElementID'))
+        cell_data = grid.GetCellData()
+        original_name = cell_data.GetScalars().GetName()
+        original = vtk_to_numpy(cell_data.GetScalars()).copy()
+        icells = browser.highlight_items('Element Type', ['CQUAD4'])
+        np.testing.assert_array_equal(icells, quads)
+        self.assertEqual(cell_data.GetScalars().GetName(), HIGHLIGHT_ARRAY_NAME)
+        values = vtk_to_numpy(cell_data.GetScalars())
+        np.testing.assert_array_equal(values[quads], original[quads])
+        self.assertTrue(np.isnan(np.delete(values, quads)).all())
+        self.assertEqual(len(gui.mark_actions.highlights[HIGHLIGHT_NAME]), 1)
+
+        browser.clear_highlight()
+        self.assertEqual(cell_data.GetScalars().GetName(), original_name)
+        np.testing.assert_array_equal(vtk_to_numpy(cell_data.GetScalars()), original)
+        self.assertIsNone(cell_data.GetArray(HIGHLIGHT_ARRAY_NAME))
+        self.assertNotIn(HIGHLIGHT_NAME, gui.mark_actions.highlights)
+
+        # nodal
+        gui.cycle_results(find_case(gui, 'NodeID'))
+        point_data = grid.GetPointData()
+        original = vtk_to_numpy(point_data.GetScalars()).copy()
+        browser.highlight_items('Element Type', ['CTRIA3'])
+        itria = np.flatnonzero(eids == 20)
+        inodes = np.flatnonzero(np.isin(gui.node_ids, [1, 3, 4]))
+        values = vtk_to_numpy(point_data.GetScalars())
+        np.testing.assert_array_equal(values[inodes], original[inodes])
+        self.assertTrue(np.isnan(np.delete(values, inodes)).all())
+        browser.clear_highlight()
+        np.testing.assert_array_equal(vtk_to_numpy(point_data.GetScalars()), original)
+
+        # hidden elements aren't highlighted
+        gui.visibility_actions.hide_elements([20])
+        icells = browser.highlight_items('Element Type', ['CTRIA3'])
+        self.assertEqual(len(icells), 0)
+        self.assertNotIn(HIGHLIGHT_NAME, gui.mark_actions.highlights)
+        np.testing.assert_array_equal(vtk_to_numpy(point_data.GetScalars()), original)
+        gui.visibility_actions.show_all_elements()
+
+        # the dock
+        browser.show_menu()
+        dock = browser.dock
+        dock.category_pulldown.setCurrentIndex(dock.category_pulldown.findText('Element Type'))
+        tree = dock.tree
+        for irow in range(tree.topLevelItemCount()):
+            item = tree.topLevelItem(irow)
+            item.setSelected(item.data(0, Qt.UserRole) == 'CTRIA3')
+        dock.on_highlight_selected()
+        self.assertEqual(point_data.GetScalars().GetName(), HIGHLIGHT_ARRAY_NAME)
+        self.assertIn(HIGHLIGHT_NAME, gui.mark_actions.highlights)
+        dock.on_clear_highlight()
+        self.assertNotIn(HIGHLIGHT_NAME, gui.mark_actions.highlights)
+        tree.clearSelection()
+        dock.on_highlight_selected()  # nothing selected -> error, no highlight
+        self.assertNotIn(HIGHLIGHT_NAME, gui.mark_actions.highlights)
 
     def test_check_tree_click(self):
         """

@@ -1856,5 +1856,82 @@ class TestLoads(unittest.TestCase):
         model.setup(run_geom_check=True)
         model.cross_reference()
 
+    def test_pload1_sum(self):
+        """
+        PLOAD1 summation in bdf_vectorized3.
+
+        Tests (tolerances):
+        - NX reference (models/unit/pload4/pload1.op2): concentrated and
+          distributed FX..MZ with a blank P2 (= 0.0) vs -sum(SPC forces)
+          about the origin (atol=1e-8)
+        - a CBAR/CBEAM model with every TYPE (FX..MZE) and SCALE
+          (FR, LE, FRPR, LEPR), linear/uniform/concentrated loads, a CBAR
+          with WA/WB offsets (OFFT=GGG) and a LOAD card vs the
+          non-vectorized sum_forces_moments (atol=1e-10)
+        """
+        from io import StringIO
+        from pyNastran.bdf.bdf import BDF as BDF_old
+        from pyNastran.bdf.mesh_utils.loads import sum_forces_moments as sum_forces_moments_old
+        p0 = np.zeros(3)
+
+        # NX reference
+        bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'pload1.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'pload1.op2')
+        model = read_bdf(bdf_filename, log=log)
+        op2 = read_op2(op2_filename, log=log)
+        unused_loads_by_load_id, loads_by_subcase_id = sum_forces_moments(model, p0)
+        grid = model.grid
+        for isubcase, spc in op2.spc_forces.items():
+            xyz = grid.xyz_cid0()[np.searchsorted(grid.node_id, spc.node_gridtype[:, 0])]
+            f_spc = spc.data[0, :, :3]
+            expected = -np.hstack([
+                f_spc.sum(axis=0),
+                spc.data[0, :, 3:].sum(axis=0) + np.cross(xyz, f_spc).sum(axis=0)])
+            assert np.allclose(loads_by_subcase_id[isubcase], expected, atol=1e-8), (
+                isubcase, loads_by_subcase_id[isubcase], expected)
+
+        # all TYPE/SCALE combinations vs the non-vectorized code
+        model_old = BDF_old(debug=None, log=log)
+        model_old.add_grid(1, [0., 0., 0.])
+        model_old.add_grid(2, [3., 4., 0.])
+        model_old.add_mat1(100, 3.0e7, None, 0.3)
+        model_old.add_pbar(10, 100, A=1., i1=1., i2=1., j=1.)
+        model_old.add_pbeam(20, 100, [0.], ['C'], [1.], [1.], [1.], [0.], [1.])
+        model_old.add_cbar(1, 10, [1, 2], [0., 0., 1.], None)
+        model_old.add_cbeam(2, 20, [1, 2], [0., 0., 1.], None)
+        model_old.add_cbar(3, 10, [1, 2], [0.3, 0.2, 1.], None, offt='GGG',
+                           wa=[0., 0.5, 1.], wb=[0.2, 0., 1.])
+        cases = []
+        for axis in ['X', 'Y', 'Z', 'XE', 'YE', 'ZE']:
+            for kind in 'FM':
+                load_type = kind + axis
+                cases.extend([
+                    (load_type, 'FR', 0.3, 7., 0.3, 0.),
+                    (load_type, 'LE', 1.0, 2., 4.0, 6.),
+                    (load_type, 'FR', 0.0, 2., 1.0, 2.),
+                    (load_type, 'FRPR', 0.2, 1., 0.8, 3.),
+                    (load_type, 'LEPR', 0.5, 4., 2.0, -1.),
+                    (load_type, 'LEPR', 2.5, 4., 2.5, 4.),
+                ])
+        sid = 0
+        for eid in [1, 2, 3]:
+            for load_type, scale, x1, p1, x2, p2 in cases:
+                sid += 1
+                model_old.add_pload1(sid, eid, load_type, scale, x1, p1, x2=x2, p2=p2)
+        model_old.add_load(10000, 2.0, [1.5], [5])
+        model_old.cross_reference()
+        expected = {load_id: np.hstack(sum_forces_moments_old(model_old, p0, load_id))
+                    for load_id in list(model_old.loads) + [10000]}
+
+        bdf_file = StringIO()
+        model_old.write_bdf(bdf_file, close=False)
+        bdf_file.seek(0)
+        model = BDF(log=log)
+        model.read_bdf(bdf_file, punch=True)
+        loads_by_load_id, unused_loads_by_subcase_id = sum_forces_moments(model, p0)
+        for load_id, expectedi in expected.items():
+            assert np.allclose(loads_by_load_id[load_id], expectedi, atol=1e-10), (
+                load_id, loads_by_load_id[load_id], expectedi)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

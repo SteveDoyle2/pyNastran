@@ -96,6 +96,8 @@ MODEL_VARIABLES: dict[str, tuple[str, str]] = {
     'z': ('node', 'nodal z coordinate (global)'),
     'nid': ('node', 'node id'),
     'eid': ('centroid', 'element id'),
+    'pid': ('centroid', 'property id (the PropertyID result)'),
+    'mid': ('centroid', 'material id (the MaterialID result)'),
 }
 RESULT_REGEX = re.compile(r'^r(\d+)$')
 
@@ -221,7 +223,7 @@ def check_variable_name(name: str) -> None:
     ------
     ValueError
         the name isn't an identifier, is a Python keyword, or collides with
-        a function, constant, model variable (x, y, z, nid, eid) or a
+        a function, constant, model variable (x, y, z, nid, eid, pid, mid) or a
         result name (r0, r1, ...)
     """
     if not name.isidentifier() or keyword.iskeyword(name):
@@ -433,7 +435,7 @@ class VariableResolver:
     Parameters
     ----------
     get_base_variable : Callable[[str], (value, location)]
-        returns a result (r12) or model variable (x, y, z, nid, eid) and
+        returns a result (r12) or model variable (x, y, z, nid, eid, pid, mid) and
         its location ('node'/'centroid'); raises KeyError if it's unknown
     user_variables : dict[name] = expression
         the user variables

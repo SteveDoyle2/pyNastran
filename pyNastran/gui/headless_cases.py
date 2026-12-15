@@ -12,6 +12,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import breadth_first_order, connected_components
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
+from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.gui.menus.clipping.clip_utils import keep_mask
@@ -22,6 +23,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 # envelope_values(mode=...)
 ENVELOPE_MODES = ('max', 'min', 'absmax')
+# controlling_labels(by=...)
+CONTROLLING_BY = ('auto', 'icase', 'subcase', 'index')
 
 
 def get_case_titles(gui: MainWindow) -> dict[int, str]:
@@ -152,6 +155,25 @@ def find_case(gui: MainWindow, case: int | str,
     if len(exact) == 1:
         return exact[0]
 
+    matches = _match_cases(info, text)
+    if len(matches) == 1:
+        return matches[0]
+
+    candidates = matches if matches else list(info)
+    listing = '\n'.join(f"  {icase}: {info[icase]['path'] or info[icase]['title']}"
+                        for icase in candidates[:30])
+    more = f'\n  ... ({len(candidates)} total)' if len(candidates) > 30 else ''
+    if matches:
+        raise ValueError(f'case={case!r} matches {len(matches)} result cases; '
+                         f'add text or use the icase:\n{listing}{more}')
+    raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
+
+
+def _match_cases(info: dict[int, dict[str, Any]], text: str) -> list[int]:
+    """
+    The cases whose '<title>; <path>; <subtitle>; <label>' has every ';'
+    piece of text (lower case); 'subcase N' matches subcase N exactly.
+    """
     subcase_id = None
     parts = []
     for part in text.split(';'):
@@ -170,17 +192,154 @@ def find_case(gui: MainWindow, case: int | str,
                       f"{infoi['subtitle']}; {infoi['label']}").lower()
         if all(part in searchable for part in parts):
             matches.append(icase)
-    if len(matches) == 1:
-        return matches[0]
+    return matches
 
-    candidates = matches if matches else list(info)
-    listing = '\n'.join(f"  {icase}: {info[icase]['path'] or info[icase]['title']}"
-                        for icase in candidates[:30])
-    more = f'\n  ... ({len(candidates)} total)' if len(candidates) > 30 else ''
-    if matches:
-        raise ValueError(f'case={case!r} matches {len(matches)} result cases; '
-                         f'add text or use the icase:\n{listing}{more}')
-    raise ValueError(f'case={case!r} matches no result case; the cases are:\n{listing}{more}')
+
+def find_cases(gui: MainWindow, cases: str | Iterable[int | str],
+               icases: Optional[Iterable[int]]=None) -> list[int]:
+    """
+    Gets several result cases (e.g., every mode, or a result in every subcase).
+
+    Parameters
+    ----------
+    cases : str or list[int or str]
+        str : Patran syntax of icase numbers ('10:20,25') or the ';'
+              separated text of ``find_case`` (e.g., 'Eigenvector',
+              'von Mises; Composite'), which keeps every match instead of
+              requiring one
+        list : icases / case text (each must match one case)
+    icases : list[int]; default=None -> every case
+        only search these cases
+
+    Returns
+    -------
+    icases : list[int]
+        the matched cases in icase order (text) or the given order (list)
+
+    Raises
+    ------
+    ValueError
+        nothing matches (the cases are listed)
+    """
+    if not isinstance(cases, str):
+        return [find_case(gui, case, icases=icases) for case in cases]
+    text = cases.strip()
+    if text and all(char.isdigit() or char in ':, ' for char in text):
+        return [find_case(gui, int(icase), icases=icases)
+                for icase in parse_patran_syntax(text.replace(',', ' '))]
+
+    info = get_case_info(gui)
+    if icases is not None:
+        allowed = {int(icase) for icase in icases}
+        info = {icase: infoi for icase, infoi in info.items() if icase in allowed}
+    matches = _match_cases(info, text.lower())
+    if not matches:
+        listing = '\n'.join(f"  {icase}: {info[icase]['path'] or info[icase]['title']}"
+                            for icase in list(info)[:30])
+        raise ValueError(f'cases={cases!r} matches no result case; the cases are:\n{listing}')
+    return sorted(matches)
+
+
+def result_options(gui: MainWindow, icase: int | str,
+                   transform: Optional[int | str]=None,
+                   methods: Optional[list[int | str]]=None,
+                   layers: Optional[Iterable[int]]=None,
+                   derivation: Optional[str]=None,
+                   nodal_combine: Optional[str]=None) -> dict[str, Any]:
+    """
+    Checks the results-sidebar options of a case and turns them into the
+    result object's ``set_sidebar_args`` keywords.
+
+    Parameters
+    ----------
+    icase : int or str
+        the case (see ``find_case``)
+    transform : int or str; default=None -> the result's default
+        the coordinate system of the components: a coord id (0 -> 'Global'),
+        'Global', 'Material', or 'Coord N' (cylindrical/spherical coords
+        give R/theta/Z components, e.g. a radial deflection)
+    methods : list[str]; default=None -> the result's default
+        the rows of the methods table (case-insensitive), e.g. ['Tx'] for a
+        displacement component, ['Top'] for plate stress, ['Corner'] for solids
+    layers : list[int]; default=None
+        composite ply ids ('Layer N' methods); plies the result doesn't have
+        are skipped (e.g., 1:10 on a 5-ply model is plies 1-5)
+    derivation : str; default=None -> the result's default
+        how several values (layers, components) are reduced to one
+        (e.g., 'Absolute Max', 'Max', 'Min', 'Mean'); a vector result
+        with one component in ``methods`` defaults to 'Value' (signed)
+    nodal_combine : str; default=None -> the result's default
+        'Centroid' or a nodal averaging (e.g., 'Mean', 'Absolute Max')
+
+    Returns
+    -------
+    sidebar_kwargs : dict[str, Any]
+        {'transform', 'methods_keys', 'min_max_method', 'nodal_combine'}
+        (only the given ones); {} -> the defaults
+
+    Raises
+    ------
+    ValueError
+        an option the result doesn't have (the choices are listed)
+
+    Notes
+    -----
+    The sidebar's default derivation of a vector result is 'Magnitude', so
+    picking only Tx shows |Tx|; here one component is signed ('Value')
+    unless derivation is given.
+    """
+    icase = find_case(gui, icase)
+    obj, (i, resname) = gui.result_cases[icase]
+    title = get_case_titles(gui)[icase]
+    kwargs: dict[str, Any] = {}
+    if transform is not None:
+        has_transform, transforms = obj.has_coord_transform(i, resname)
+        if isinstance(transform, (int, np.integer)):
+            transform = 'Global' if int(transform) == 0 else f'Coord {int(transform)}'
+        if not has_transform or transform not in transforms:
+            raise ValueError(f'icase={icase} ({title!r}): transform={transform!r} not in '
+                             f'{transforms if has_transform else []}')
+        kwargs['transform'] = transform
+
+    names = list(methods or [])
+    if layers is not None:
+        method_set = {str(method) for method in obj.get_methods(i, resname)}
+        layer_names = [f'Layer {int(layer)}' for layer in layers]
+        found = [name for name in layer_names if name in method_set]
+        if not found:
+            raise ValueError(f'icase={icase} ({title!r}): layers={list(layers)} not in '
+                             f'{sorted(method_set)}')
+        names.extend(found)
+    if names:
+        if not obj.has_methods_table(i, resname):
+            raise ValueError(f'icase={icase} ({title!r}) has no methods (components/layers)')
+        all_methods = [str(method).lower() for method in obj.get_methods(i, resname)]
+        keys = []
+        for name in names:
+            if str(name).lower() not in all_methods:
+                raise ValueError(f'icase={icase} ({title!r}): method={name!r} not in '
+                                 f'{obj.get_methods(i, resname)}')
+            keys.append(all_methods.index(str(name).lower()))
+        kwargs['methods_keys'] = sorted(set(keys))
+        is_derivation, derivations = obj.has_derivation_transform(i, resname)
+        if (derivation is None and len(kwargs['methods_keys']) == 1 and is_derivation and
+                'Value' in derivations.get('derivation', [])):
+            # one component (e.g., Tx): signed, not the sidebar's default |Tx|
+            derivation = 'Value'
+
+    for key, value, method_name in (
+            ('min_max_method', derivation, 'has_derivation_transform'),
+            ('nodal_combine', nodal_combine, 'has_nodal_combine_transform')):
+        if value is None:
+            continue
+        is_option, options = getattr(obj, method_name)(i, resname)
+        if isinstance(options, dict):
+            options = options.get('derivation', [])
+        if not is_option or value not in options:
+            raise ValueError(f'icase={icase} ({title!r}): {key}={value!r} not in '
+                             f'{options if is_option else []}')
+        kwargs[key] = value
+    return kwargs
 
 
 def get_group_cells(gui: MainWindow, element_ids: np.ndarray) -> np.ndarray:
@@ -581,9 +740,112 @@ def envelope_values(gui: MainWindow, icases: list[int | str],
     return location, values, icase_controlling
 
 
+def controlling_labels(gui: MainWindow, icases: list[int | str],
+                       by: str='auto') -> tuple[str, dict[int, int]]:
+    """
+    The number that stands for each enveloped case in the controlling-case
+    fringe.
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the enveloped cases (see ``find_case``)
+    by : str; default='auto'
+        'icase' : the icase number
+        'subcase' : the subcase id (the cases must be in different subcases)
+        'index' : the 1-based position in icases (e.g., the mode number when
+                  icases are modes 1-n)
+        'auto' : 'subcase' if the subcases differ, else 'index'
+
+    Returns
+    -------
+    by : str
+        the resolved choice
+    labels : dict[int, int]
+        {icase: the fringe value}
+    """
+    if by not in CONTROLLING_BY:
+        raise ValueError(f'by={by!r} not in {CONTROLLING_BY}')
+    icases2 = [find_case(gui, icase) for icase in icases]
+    info = get_case_info(gui)
+    subcase_ids = [info[icase]['subcase_id'] for icase in icases2]
+    is_unique_subcase = len(set(subcase_ids)) == len(subcase_ids)
+    if by == 'auto':
+        by = 'subcase' if is_unique_subcase else 'index'
+    if by == 'subcase' and not is_unique_subcase:
+        raise ValueError(f'by=subcase: the cases share subcases {subcase_ids}; '
+                         "use 'index' or 'icase'")
+    if by == 'icase':
+        labels = {icase: icase for icase in icases2}
+    elif by == 'subcase':
+        labels = dict(zip(icases2, subcase_ids))
+    else:
+        labels = {icase: index + 1 for index, icase in enumerate(icases2)}
+    return by, labels
+
+
+def envelope_summary(gui: MainWindow, icases: list[int | str], mode: str='absmax',
+                     element_ids: Optional[np.ndarray]=None,
+                     by: str='auto') -> list[dict[str, Any]]:
+    """
+    Which case governs the envelope where, as a table (e.g., which load case
+    sizes how much of the structure).
+
+    Parameters
+    ----------
+    icases : list[int or str]
+        the cases to envelope (see ``envelope_values``)
+    mode : str; default='absmax'
+        'max', 'min', or 'absmax'
+    element_ids : (n, ) int ndarray; default=None -> all
+        only count these elements (centroidal results; a nodal result
+        counts the nodes of these elements)
+    by : str; default='auto'
+        the label column (see ``controlling_labels``)
+
+    Returns
+    -------
+    rows : list[dict]
+        one per case that governs somewhere, sorted by count (largest
+        first): {label, icase, subcase_id, title, path, count, fraction,
+        max_abs (the largest |envelope| it sets), id (the node/element
+        id of max_abs)}
+    """
+    location, values, controlling = envelope_values(gui, icases, mode=mode)
+    by, labels = controlling_labels(gui, icases, by=by)
+    ids = np.asarray(gui.node_ids if location == 'node' else gui.element_ids)
+    keep = np.ones(len(values), dtype=bool)
+    if element_ids is not None:
+        icells = get_group_cells(gui, np.asarray(element_ids))
+        if location == 'node':
+            keep[:] = False
+            keep[get_cell_point_ids(gui.grid, icells)] = True
+        else:
+            keep[:] = False
+            keep[icells] = True
+    keep &= controlling >= 0
+    nkeep = int(keep.sum())
+    info = get_case_info(gui)
+    rows = []
+    for icase in np.unique(controlling[keep]):
+        mask = keep & (controlling == icase)
+        abs_values = np.abs(values[mask])
+        imax = int(np.argmax(abs_values))
+        icase = int(icase)
+        rows.append({
+            'label': labels[icase], 'icase': icase,
+            'subcase_id': info[icase]['subcase_id'],
+            'title': info[icase]['title'], 'path': info[icase]['path'],
+            'count': int(mask.sum()), 'fraction': float(mask.sum() / max(nkeep, 1)),
+            'max_abs': float(abs_values[imax]), 'id': int(ids[mask][imax]),
+        })
+    rows.sort(key=lambda row: -row['count'])
+    return rows
+
+
 def envelope_case(gui: MainWindow, icases: list[int | str], mode: str='absmax',
                   title: Optional[str]=None, data_format: Optional[str]=None,
-                  folder: str='Custom') -> tuple[int, int]:
+                  folder: str='Custom', controlling_by: str='icase') -> tuple[int, int]:
     """
     Adds the envelope of several cases as a fringe case, plus a case with the
     controlling case at each node/element (``envelope_values``).
@@ -594,33 +856,41 @@ def envelope_case(gui: MainWindow, icases: list[int | str], mode: str='absmax',
         the cases to envelope (see ``envelope_values``)
     mode : str; default='absmax'
         'max', 'min', or 'absmax'
-    title : str; default=None -> '<mode> of <first title> (n cases)'
+    title : str; default=None -> '<mode> of <legend title of the first case> (n cases)'
         the sidebar name and legend title of the envelope
     data_format : str; default=None -> GUI default
         legend format of the envelope, e.g. '%.3g'
     folder : str; default='Custom'
         the results sidebar folder
+    controlling_by : str; default='icase'
+        the number shown in the controlling-case fringe: 'icase',
+        'subcase', 'index' (1-based position in icases), or 'auto' (see
+        ``controlling_labels``)
 
     Returns
     -------
     icase_envelope : int
         the envelope case
     icase_controlling : int
-        the controlling-case case (the icase number; -1 where every case is NaN)
+        the controlling-case case (NaN where every case is NaN)
 
     Notes
     -----
-    The controlling case is a fringe of icase numbers; ``get_case_titles``
-    turns them into names.
+    With controlling_by='icase', ``get_case_titles`` turns the fringe values
+    into names; ``envelope_summary`` tabulates them.
     """
     location, values, controlling = envelope_values(gui, icases, mode=mode)
+    by, labels = controlling_labels(gui, icases, by=controlling_by)
     if title is None:
-        first_title = get_case_titles(gui)[find_case(gui, icases[0])]
-        title = f'{mode} of {first_title} ({len(icases)} cases)'
+        obj, (i, resname) = gui.result_cases[find_case(gui, icases[0])]
+        title = f'{mode} of {obj.get_legend_title(i, resname)} ({len(icases)} cases)'
     icase_envelope = add_fringe_case(gui, title, values, location,
                                      data_format=data_format, folder=folder)
+    controlling_values = np.full(len(controlling), np.nan)
+    for icase, label in labels.items():
+        controlling_values[controlling == icase] = label
     icase_controlling = add_fringe_case(
-        gui, f'{title}: controlling icase', controlling.astype('float64'), location,
+        gui, f'{title}: controlling {by}', controlling_values, location,
         data_format='%.0f', folder=folder)
     return icase_envelope, icase_controlling
 
@@ -700,7 +970,7 @@ def calculator_case(gui: MainWindow, expression: str, title: str,
     ----------
     expression : str
         a calculator expression of results (``r<icase>``), the model
-        variables (x, y, z, nid, eid), the names in ``variables``, and the
+        variables (x, y, z, nid, eid, pid, mid), the names in ``variables``, and the
         calculator functions (sqrt, abs, maximum, where, max, ...); lines of
         'name = expr' may come first, e.g. 'sqrt(oxx**2 + oyy**2)'
     title : str

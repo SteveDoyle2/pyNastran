@@ -14,7 +14,7 @@ from vtkmodules.vtkRenderingCore import (
 from vtkmodules.vtkRenderingLOD import vtkLODActor
 
 from qtpy import QtGui
-from qtpy.QtWidgets import QMainWindow, QAction
+from qtpy.QtWidgets import QMainWindow, QAction, QMenu
 
 try:
     import matplotlib
@@ -1336,13 +1336,7 @@ class GuiAttributes:
         self.settings.font_size = font_size
         font = make_font(self.settings.font_size, is_bold=False)
         self.setFont(font)
-
-        if isinstance(self, QMainWindow):
-            #self.toolbar.setFont(font)
-            self.menu_file.setFont(font)
-            self.menu_view.setFont(font)
-            self.menu_window.setFont(font)
-            self.menu_help.setFont(font)
+        self.set_menu_font(font)
 
         self.legend_obj.set_font_size(font_size)
         self.camera_obj.set_font_size(font_size)
@@ -1363,6 +1357,22 @@ class GuiAttributes:
         #self.menu_scripts.setFont(font)
         self.log_command(f'self.settings.on_set_font_size({font_size})')
         return False
+
+    def set_menu_font(self, font: QtGui.QFont) -> None:
+        """
+        Applies the font to the menu bar and every menu (File, Tools, plugin menus, ...)
+
+        Notes
+        -----
+        QMenuBar and QMenu have class-specific application fonts (e.g., from
+        the Windows theme), so they don't inherit the main window's font and
+        must be set explicitly.
+        """
+        if not isinstance(self, QMainWindow) or not hasattr(self, 'menubar'):
+            return
+        self.menubar.setFont(font)
+        for menu in self.findChildren(QMenu):
+            menu.setFont(font)
 
     def make_cutting_plane(self, data) -> None:
         model_name = data['model_name']

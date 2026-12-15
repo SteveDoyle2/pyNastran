@@ -11,11 +11,14 @@ defines the ModelBrowserDock
 | +--------------------------+ |
 | [Show All] [Hide All]        |
 | [Isolate Selected]           |
+| [Highlight] [Clear Highlight]|
 +------------------------------+
 
  - check/uncheck: show/hide the item's elements; checking a box of a
    highlighted row shows/hides every highlighted row
  - double click: show only the item's elements
+ - Highlight: the selected rows' elements get the highlight color and
+   the fringe of the other elements is NaN
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
@@ -121,6 +124,10 @@ class ModelBrowserDock(QDockWidget):
         self.hide_all_button = QPushButton('Hide All', widget)
         self.isolate_button = QPushButton('Isolate Selected', widget)
         self.isolate_button.setToolTip('show only the selected (highlighted) rows')
+        self.highlight_button = QPushButton('Highlight', widget)
+        self.highlight_button.setToolTip(
+            'draw the selected rows in the highlight color; the other elements are NaN')
+        self.clear_highlight_button = QPushButton('Clear Highlight', widget)
 
         grid = QHBoxLayout()
         grid.addWidget(QLabel('Group By:', widget))
@@ -132,12 +139,16 @@ class ModelBrowserDock(QDockWidget):
         buttons.addWidget(self.show_all_button)
         buttons.addWidget(self.hide_all_button)
         buttons.addWidget(self.isolate_button)
+        highlight_buttons = QHBoxLayout()
+        highlight_buttons.addWidget(self.highlight_button)
+        highlight_buttons.addWidget(self.clear_highlight_button)
 
         vbox = QVBoxLayout(widget)
         vbox.addLayout(grid)
         vbox.addLayout(filter_box)
         vbox.addWidget(self.tree, stretch=1)
         vbox.addLayout(buttons)
+        vbox.addLayout(highlight_buttons)
         self.setWidget(widget)
 
         self.category_pulldown.currentIndexChanged.connect(self.on_category)
@@ -147,6 +158,8 @@ class ModelBrowserDock(QDockWidget):
         self.show_all_button.clicked.connect(self.on_show_all)
         self.hide_all_button.clicked.connect(self.on_hide_all)
         self.isolate_button.clicked.connect(self.on_isolate_selected)
+        self.highlight_button.clicked.connect(self.on_highlight_selected)
+        self.clear_highlight_button.clicked.connect(self.on_clear_highlight)
 
     @property
     def category(self) -> str:
@@ -237,6 +250,17 @@ class ModelBrowserDock(QDockWidget):
             return
         self.browser.isolate_items(self.category, names)
         self.refresh_states()
+
+    def on_highlight_selected(self) -> None:
+        names = [item.data(0, Qt.UserRole) for item in self.tree.selectedItems()
+                 if not item.isHidden()]
+        if not names:
+            self.browser.gui.log_error('select (highlight) one or more rows to highlight')
+            return
+        self.browser.highlight_items(self.category, names)
+
+    def on_clear_highlight(self) -> None:
+        self.browser.clear_highlight()
 
     def on_show_all(self) -> None:
         self.browser.show_all()

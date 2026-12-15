@@ -18,8 +18,8 @@ plugin_name_to_path = [
      'LoadCombinationPlugin'),
     ('modal_tables', os.path.join(PLUGIN_DIR, '..', 'menus', 'modal_tables', 'modal_tables.py'),
      'ModalTablesPlugin'),
-    ('vg_vf', os.path.join(PLUGIN_DIR, '..', 'menus', 'vg_vf', 'vg_vf.py'),
-     'VgVfPlugin'),
+    # vg_vf (VgVfPlugin, f06 V-g/V-f) isn't in the Tools menu; its helpers
+    # (read_flutter_f06, make_flutter_modes, ...) are still used
     ('dynamic_results', os.path.join(PLUGIN_DIR, '..', 'menus', 'dynamic_results', 'dynamic_results.py'),
      'DynamicResultsPlugin'),
     ('beam_diagrams', os.path.join(PLUGIN_DIR, '..', 'menus', 'beam_diagrams', 'beam_diagrams.py'),

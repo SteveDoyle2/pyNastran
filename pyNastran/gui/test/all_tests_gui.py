@@ -7,6 +7,7 @@ from pyNastran.gui.test.test_formats import *
 from pyNastran.gui.test.test_user_formats import *
 from pyNastran.gui.test.test_gui_api import *
 from pyNastran.gui.test.test_headless import *
+from pyNastran.gui.test.test_headless_batch_gui import *
 from pyNastran.gui.test.test_group_arrows import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *

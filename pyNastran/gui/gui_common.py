@@ -923,6 +923,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         menu = self.base_menu_items[key][0] if key in self.base_menu_items else self.plugin_menus.get(key)
         if menu is None:
             menu = QMenu(key, self)
+            menu.setFont(self.font())
             self.plugin_menus[key] = menu
             self.menubar.addMenu(menu)
             self.applied_menu_layout[key] = None
@@ -1704,6 +1705,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         self.set_tools()
         self.init_ui()
+        # the menus are built after settings.load, so they need the saved font size
+        self.set_menu_font(self.font())
         if self.reset_settings:
             self.res_dock.toggleViewAction()
         self.init_cell_picker()

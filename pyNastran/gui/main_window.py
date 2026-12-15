@@ -46,14 +46,14 @@ from pyNastran.gui.user_formats import (
     USER_FORMATS_FILENAME, read_user_formats, load_user_format_classes,
     load_plugin_class)
 from pyNastran.gui.user_tools import (
-    USER_TOOLS_FILENAME, read_user_tools, load_user_tool_classes)
+    USER_TOOLS_FILENAME, read_user_tools, write_user_tools, load_user_tool_classes)
 from pyNastran.gui.gui_common import GuiCommon
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
 from pyNastran.gui.menus.download import DownloadWindow
 from pyNastran.gui.menus.about.about import AboutWindow
 from pyNastran.gui.menus.user_formats.user_formats import UserFormatsWindow
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
-from pyNastran.gui.menus.loaded_plugins import LoadedPluginsWindow, get_loaded_plugins_text
+from pyNastran.gui.menus.loaded_plugins import LoadedPluginsWindow
 #try:
     #import pyNastran2
     #ISPY2 = True
@@ -101,6 +101,66 @@ def get_plugin_states_filename(settings_filename: Optional[str]) -> str:
     if settings_filename is None:
         settings_filename = os.path.join(os.path.expanduser('~'), 'pyNastranGUI.json')
     return os.path.splitext(str(settings_filename))[0] + '_plugins.json'
+
+
+def get_disabled_plugins_filename(settings_filename: Optional[str]) -> str:
+    """
+    Gets the turned-off plugins file next to the GUI settings file
+
+    Parameters
+    ----------
+    settings_filename : str; default=None -> ~/pyNastranGUI.json
+        the GUI settings json
+
+    Returns
+    -------
+    disabled_plugins_filename : str
+        <settings base>_disabled_plugins.json
+        (e.g., ~/pyNastranGUI_disabled_plugins.json)
+    """
+    if settings_filename is None:
+        settings_filename = os.path.join(os.path.expanduser('~'), 'pyNastranGUI.json')
+    return os.path.splitext(str(settings_filename))[0] + '_disabled_plugins.json'
+
+
+def read_disabled_plugins(filename: str, log: Optional[SimpleLogger]=None) -> set[str]:
+    """
+    Reads the names of the turned-off plugins
+
+    Parameters
+    ----------
+    filename : str
+        the json file (a list of plugin names)
+    log : SimpleLogger; default=None
+        logs a bad file; None -> silently ignored
+
+    Returns
+    -------
+    disabled_plugins : set[str]
+        the plugin names; {} for a missing/bad file
+    """
+    if not os.path.exists(filename):
+        return set()
+    try:
+        with open(filename, 'r', encoding='utf-8') as json_file:
+            names = json.load(json_file)
+    except (OSError, ValueError) as error:
+        # a bad file must not keep the GUI from opening
+        if log is not None:
+            log.error(f'failed to read the turned-off plugins {filename}; {error}')
+        return set()
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        if log is not None:
+            log.error(f'{filename}: expected a list of plugin names; ignoring it')
+        return set()
+    return set(names)
+
+
+def write_disabled_plugins(filename: str, disabled_plugins: set[str]) -> None:
+    """writes the names of the turned-off plugins (sorted json list)"""
+    with open(filename, 'w', encoding='utf-8') as json_file:
+        json.dump(sorted(disabled_plugins), json_file, indent=4)
+        json_file.write('\n')
 
 
 class MainWindow(GuiCommon, NastranIO):
@@ -205,6 +265,18 @@ class MainWindow(GuiCommon, NastranIO):
         # the saved data of the persistent plugins (Module.persistent), next
         # to the settings file: ~/pyNastranGUI.json -> ~/pyNastranGUI_plugins.json
         self.plugin_states_filename: str = get_plugin_states_filename(self.settings_filename)
+        # the plugins turned off in Tools > Loaded Plugins... (not loaded on
+        # start): ~/pyNastranGUI.json -> ~/pyNastranGUI_disabled_plugins.json
+        self.disabled_plugins_filename: str = inputs.get(
+            'disabled_plugins_filename', get_disabled_plugins_filename(self.settings_filename))
+        self.disabled_plugins: set[str] = set()
+        # the turned-off plugins (and the user tools with "enabled": false in
+        # the json): name -> (source, origin), like plugin_sources
+        self.disabled_plugin_sources: dict[str, tuple[str, str]] = {}
+        # how to load a turned-off plugin when it's turned back on:
+        # pyNastran plugin -> (file, class); package plugin -> entry point
+        self.builtin_plugin_files: dict[str, tuple[str, str]] = {}
+        self.plugin_entry_points: dict[str, importlib.metadata.EntryPoint] = {}
 
         self.logo = os.path.join(ICON_PATH, 'logo.png')
         self.set_script_path(SCRIPT_PATH)
@@ -218,6 +290,7 @@ class MainWindow(GuiCommon, NastranIO):
         # needs the log, so it's after start_logging; setup_gui builds the
         # formats after loading the enabled formats (so disabled formats aren't imported)
         self.load_user_formats(self.user_formats_filename, update_formats=False)
+        self.disabled_plugins = read_disabled_plugins(self.disabled_plugins_filename, log=self.log)
         self._load_plugins(plugin_name_to_path)
         self._load_entry_point_plugins()
         self._load_user_tool_modules()
@@ -333,28 +406,36 @@ class MainWindow(GuiCommon, NastranIO):
         for module_name, plugin_file, class_name in plugin_name_to_path:  # list
             if module_name in self.modules:
                 raise RuntimeError('module_name=%r is already defined' % module_name)
-
-            if not os.path.exists(plugin_file):
-                # auto_wireframe is a test module and is not intended to
-                # actually load unless you're testing
-                #print('Failed to load plugin %r because %s doesnt exist' % (
-                    #module_name, plugin_file))
-
-                if module_name != 'auto_wireframe':
-                    self.log_warning('Failed to load plugin %r because %s doesnt exist' % (
-                        module_name, plugin_file))
-                    self.plugin_load_errors.append(
-                        (module_name, 'pyNastran', plugin_file, 'file not found'))
+            self.builtin_plugin_files[module_name] = (plugin_file, class_name)
+            if module_name in self.disabled_plugins:
+                self.disabled_plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
                 continue
+            self._load_builtin_plugin(module_name, plugin_file, class_name)
 
-            my_class = load_plugin_class(module_name, plugin_file, class_name, self.log)
-            if my_class is None:
+    def _load_builtin_plugin(self, module_name: str, plugin_file: str, class_name: str) -> bool:
+        """loads one pyNastran plugin (see ``_load_plugins``); True if it loaded"""
+        if not os.path.exists(plugin_file):
+            # auto_wireframe is a test module and is not intended to
+            # actually load unless you're testing
+            #print('Failed to load plugin %r because %s doesnt exist' % (
+                #module_name, plugin_file))
+
+            if module_name != 'auto_wireframe':
+                self.log_warning('Failed to load plugin %r because %s doesnt exist' % (
+                    module_name, plugin_file))
                 self.plugin_load_errors.append(
-                    (module_name, 'pyNastran', plugin_file, f'could not load class {class_name}'))
-                continue
-            class_obj = my_class(self)
-            self.modules[module_name] = class_obj
-            self.plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
+                    (module_name, 'pyNastran', plugin_file, 'file not found'))
+            return False
+
+        my_class = load_plugin_class(module_name, plugin_file, class_name, self.log)
+        if my_class is None:
+            self.plugin_load_errors.append(
+                (module_name, 'pyNastran', plugin_file, f'could not load class {class_name}'))
+            return False
+        class_obj = my_class(self)
+        self.modules[module_name] = class_obj
+        self.plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
+        return True
 
     def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP) -> list[str]:
         """
@@ -389,19 +470,29 @@ class MainWindow(GuiCommon, NastranIO):
                 self.plugin_load_errors.append(
                     (name, 'package', entry_point.value, 'name already loaded'))
                 continue
-            try:
-                my_class = entry_point.load()
-                self.modules[name] = my_class(self)
-            except Exception as error:
-                # a broken plugin (bad import, missing dependency, ...) must not
-                # stop the GUI from starting
-                self.log_error(f'failed to load plugin {name!r} ({entry_point.value}): {error}')
-                self.plugin_load_errors.append(
-                    (name, 'package', entry_point.value, f'{type(error).__name__}: {error}'))
+            self.plugin_entry_points[name] = entry_point
+            if name in self.disabled_plugins:
+                self.disabled_plugin_sources[name] = ('package', entry_point.value)
                 continue
-            self.plugin_sources[name] = ('package', entry_point.value)
-            names.append(name)
+            if self._load_entry_point_plugin(name, entry_point):
+                names.append(name)
         return names
+
+    def _load_entry_point_plugin(self, name: str,
+                                 entry_point: importlib.metadata.EntryPoint) -> bool:
+        """loads one package plugin (see ``_load_entry_point_plugins``); True if it loaded"""
+        try:
+            my_class = entry_point.load()
+            self.modules[name] = my_class(self)
+        except Exception as error:
+            # a broken plugin (bad import, missing dependency, ...) must not
+            # stop the GUI from starting
+            self.log_error(f'failed to load plugin {name!r} ({entry_point.value}): {error}')
+            self.plugin_load_errors.append(
+                (name, 'package', entry_point.value, f'{type(error).__name__}: {error}'))
+            return False
+        self.plugin_sources[name] = ('package', entry_point.value)
+        return True
 
     def _load_user_tool_modules(self) -> list[str]:
         """
@@ -416,14 +507,28 @@ class MainWindow(GuiCommon, NastranIO):
         Notes
         -----
         A user tool with the same name as an already loaded plugin
-        (e.g., an entry point) is skipped.  Disabled tools aren't loaded.
+        (e.g., an entry point) is skipped.  Disabled tools ("enabled": false
+        in the json or turned off in Loaded Plugins...) aren't loaded; they're
+        put in ``disabled_plugin_sources``.
         """
         user_tools = read_user_tools(self.user_tools_filename, log=self.log)
-        class_map = load_user_tool_classes(user_tools, self.log)
+        for name, value in user_tools.items():
+            if not value.get('enabled', True):
+                # "enabled": false in the json (User Tools...)
+                self.disabled_plugin_sources[name] = ('user tool', value['path'])
+        enabled_tools = {name: value for name, value in user_tools.items()
+                         if name not in self.disabled_plugins}
+        for name in user_tools.keys() - enabled_tools.keys():
+            self.disabled_plugin_sources[name] = ('user tool', user_tools[name]['path'])
+        class_map = load_user_tool_classes(enabled_tools, self.log)
         names = []
         for name, my_class in class_map.items():
             # a directory's tools are named <name>/<stem>.<class>
             source = user_tools[name]['path'] if name in user_tools else my_class.__module__
+            if name in self.disabled_plugins:
+                # one tool of a directory
+                self.disabled_plugin_sources[name] = ('user tool', source)
+                continue
             if name in self.modules:
                 self.log_warning(f'plugin {name!r} is already loaded; skipping user tool {source}')
                 self.plugin_load_errors.append(
@@ -497,6 +602,8 @@ class MainWindow(GuiCommon, NastranIO):
         # the user tools are re-read; the other errors stay
         self.plugin_load_errors = [error for error in self.plugin_load_errors
                                    if error[1] != 'user tool']
+        self.disabled_plugin_sources = {name: source for name, source in self.disabled_plugin_sources.items()
+                                        if source[0] != 'user tool'}
 
     def load_user_tools(self, user_tools_filename: Optional[str]=None) -> list[str]:
         """
@@ -601,10 +708,123 @@ class MainWindow(GuiCommon, NastranIO):
         """reloads the user tools (Tools > Reload Tools)"""
         return self.load_user_tools()
 
+    def is_plugin_enabled(self, name: str) -> bool:
+        """is the plugin turned on (loaded, or turned on but failed to load)?"""
+        return name not in self.disabled_plugin_sources
+
+    def set_plugin_enabled(self, name: str, enabled: bool) -> bool:
+        """
+        Turns a plugin on/off now and on the next start
+        (Tools > Loaded Plugins... checkbox)
+
+        Parameters
+        ----------
+        name : str
+            the plugin (a key of ``modules``, ``disabled_plugin_sources``, or
+            ``plugin_load_errors``)
+        enabled : bool
+            True: load it (its menus, preferences, and saved state too);
+            False: close and unload it
+
+        Returns
+        -------
+        is_loaded : bool
+            is the plugin loaded now
+
+        Notes
+        -----
+        The turned-off names are saved to ``disabled_plugins_filename``.
+        Turning on a user tool with "enabled": false in the json sets it to
+        true there and reloads the user tools.  A persistent plugin's state
+        is saved before it's unloaded.
+        """
+        if enabled:
+            self.disabled_plugins.discard(name)
+        else:
+            self.disabled_plugins.add(name)
+        try:
+            write_disabled_plugins(self.disabled_plugins_filename, self.disabled_plugins)
+        except OSError as error:
+            # it's still turned on/off for this session
+            self.log_error(f'failed to write the turned-off plugins {self.disabled_plugins_filename}; {error}')
+        if enabled:
+            return self._enable_plugin(name)
+        self._disable_plugin(name)
+        return False
+
+    def _disable_plugin(self, name: str) -> None:
+        """closes and unloads a plugin; it goes in ``disabled_plugin_sources``"""
+        if name in self.disabled_plugin_sources:
+            return
+        module = self.modules.get(name)
+        if module is None:
+            # it failed to load; now it's off instead of an error
+            errors = [error for error in self.plugin_load_errors if error[0] == name]
+            if errors:
+                self.disabled_plugin_sources[name] = (errors[0][1], errors[0][2])
+                self.plugin_load_errors = [error for error in self.plugin_load_errors
+                                           if error[0] != name]
+            return
+        if getattr(module, 'persistent', False):
+            self.save_plugin_states()
+        on_close = getattr(module, 'on_close', None)
+        if on_close is not None:
+            try:
+                on_close()
+            except Exception as error:
+                # a broken plugin must not stop it from being turned off
+                self.log_error(f'plugin {name!r} failed to close: {error}')
+        self.remove_tools_menu_group(name)
+        del self.modules[name]
+        self.disabled_plugin_sources[name] = self.plugin_sources.pop(name, ('unknown', ''))
+        if name in self.user_tool_names:
+            self.user_tool_names.remove(name)
+        self.log_info(f'turned off plugin {name!r}')
+
+    def _enable_plugin(self, name: str) -> bool:
+        """loads a turned-off plugin (menus, preferences, saved state); True if it loaded"""
+        if name in self.modules:
+            return True
+        source = self.disabled_plugin_sources.get(name, ('', ''))[0]
+        if not source:
+            # a failed plugin: try it again
+            errors = [error for error in self.plugin_load_errors if error[0] == name]
+            source = errors[0][1] if errors else ''
+        self.plugin_load_errors = [error for error in self.plugin_load_errors if error[0] != name]
+        if source == 'user tool':
+            user_tools = read_user_tools(self.user_tools_filename, log=self.log)
+            if name in user_tools and not user_tools[name].get('enabled', True):
+                user_tools[name]['enabled'] = True
+                write_user_tools(user_tools, self.user_tools_filename)
+            # also adds the menus, preferences, and saved state
+            self.load_user_tools()
+            return name in self.modules
+
+        self.disabled_plugin_sources.pop(name, None)
+        if source == 'pyNastran' and name in self.builtin_plugin_files:
+            plugin_file, class_name = self.builtin_plugin_files[name]
+            is_loaded = self._load_builtin_plugin(name, plugin_file, class_name)
+        elif source == 'package' and name in self.plugin_entry_points:
+            is_loaded = self._load_entry_point_plugin(name, self.plugin_entry_points[name])
+        else:
+            self.log_error(f'plugin {name!r} is unknown; it can\'t be loaded')
+            return False
+        if not is_loaded:
+            return False
+        if hasattr(self, 'menu_tools'):
+            self._add_plugin_actions(name)
+            self.update_tools_menu()
+        self.update_plugin_preferences([name])
+        self.restore_plugin_states([name])
+        self.log_info(f'turned on plugin {name!r}')
+        return True
+
     def on_show_loaded_plugins(self) -> LoadedPluginsWindow:
-        """shows the loaded plugins as read-only text (Tools > Loaded Plugins...)"""
-        window = LoadedPluginsWindow(get_loaded_plugins_text(self),
-                                     font_size=self.settings.font_size, win_parent=self)
+        """
+        shows the plugins: a table (on/off checkbox, name, path) and the
+        read-only details (Tools > Loaded Plugins...)
+        """
+        window = LoadedPluginsWindow(self, font_size=self.settings.font_size, win_parent=self)
         window.show()
         return window
 

@@ -15,7 +15,7 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.cards.loads.static_loads import update_pload4_vector
-from pyNastran.bdf.mesh_utils.loads import _mean_pressure_on_pload4
+from pyNastran.bdf.mesh_utils.loads import _mean_pressure_on_pload4, get_pload1_nodal_loads
 
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
@@ -78,7 +78,9 @@ def get_forces_moments_array(model: BDF,
             the SPCD load application
 
     Considers
-    FORCE
+    FORCE, FORCE1, FORCE2, MOMENT, MOMENT1, MOMENT2
+    PLOAD
+    PLOAD1 - CBAR, CBEAM (lever-rule split to GA/GB; see get_pload1_nodal_loads)
     PLOAD2 - CTRIA3, CQUAD4, CSHEAR
     PLOAD4 - CTRIA3, CTRIA6, CTRIAR
              CQUAD4, CQUAD8, CQUAD, CQUADR, CSHEAR
@@ -89,10 +91,9 @@ def get_forces_moments_array(model: BDF,
     is_loads = False
     if nid_map is None:
         nid_map = model.nid_map
-    if not any(['FORCE' in model.card_count, 'MOMENT' in model.card_count,
-                'PLOAD' in model.card_count, 'PLOAD2' in model.card_count,
-                'PLOAD4' in model.card_count, 'SPCD' in model.card_count,
-                'SLOAD' in model.card_count]):
+    # model.loads is used instead of card_count, which is only filled in by
+    # read_bdf (models built with add_* have an empty card_count)
+    if not model.loads and not model.load_combinations:
         return is_loads, (None, None, None, None)
     assert len(nid_map) == nnodes, f'len(nid_map)={len(nid_map)} nnodes={nnodes}'
 
@@ -113,7 +114,7 @@ def get_forces_moments_array(model: BDF,
     fail_nids = set()
     fail_count = 0
     fail_count_max = 3
-    loads_to_skip = {'MOMENT1', 'MOMENT2', 'FORCE1', 'TEMP'}
+    loads_to_skip = {'TEMP'}
     nodes = model.nodes
 
     log = model.log
@@ -124,20 +125,41 @@ def get_forces_moments_array(model: BDF,
         load_type = load.type
         if load_type in loads_to_skip:
             pass
-        elif load_type in {'FORCE', 'MOMENT'}:
+        elif load_type in {'FORCE', 'MOMENT', 'FORCE1', 'FORCE2', 'MOMENT1', 'MOMENT2'}:
             is_loads = True
-            scale2 = load.mag * scale  # does this need a magnitude?
-            nid = load.node
+            if load_type in {'FORCE', 'MOMENT'}:
+                # xyz is in the CID frame
+                vector = load.to_global() * scale
+            else:
+                # xyz is the basic unit vector defined by the nodes
+                vector = load.xyz * (load.mag * scale)
+            nid = load.node_id
             if nid in dependents_nodes:
                 fail_nids.add(nid)
                 fail_count += 1
                 if fail_count < fail_count_max:
                     warnings_list.append(f'    nid={nid} is a dependent node and has a {load_type} applied\n{load}')
             inid = nid_map[nid]
-            if load_type == 'FORCE':
-                forces[inid] += load.xyz * scale2
+            if load_type.startswith('FORCE'):
+                forces[inid] += vector
             else:
-                moments[inid] += load.xyz * scale2
+                moments[inid] += vector
+
+        elif load_type == 'PLOAD1':
+            out = get_pload1_nodal_loads(model, load, scale, loadcase_id=load_case_id)
+            if out is None:
+                continue
+            is_loads = True
+            for nid, force, moment in zip(*out):
+                if nid in dependents_nodes:
+                    fail_nids.add(nid)
+                    fail_count += 1
+                    if fail_count < fail_count_max:
+                        warnings_list.append(f'    nid={nid} is a dependent node and has a '
+                                             f'PLOAD1 applied\n{load}')
+                inid = nid_map[nid]
+                forces[inid] += force
+                moments[inid] += moment
 
         elif load_type == 'PLOAD':
             is_loads = True
@@ -224,7 +246,7 @@ def get_forces_moments_array(model: BDF,
         elif load_type == 'SLOAD':
             is_loads = True
             for nid, mag in zip(load.nodes, load.mags):
-                forces[nid_map[nid]] += np.array([mag, 0., 0.])
+                forces[nid_map[nid]] += np.array([mag * scale, 0., 0.])
         else:
             if load_type not in cards_ignored:
                 cards_ignored.add(load_type)

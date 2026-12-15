@@ -312,7 +312,7 @@ class CalculatorObject(BaseGui):
     def get_base_variable(self, name: str) -> tuple[Any, Optional[str]]:
         """
         Gets a result alias, a result with its default settings (r<icase>),
-        or a model variable (x, y, z, nid, eid).
+        or a model variable (x, y, z, nid, eid, pid, mid).
 
         Returns
         -------
@@ -343,6 +343,14 @@ class CalculatorObject(BaseGui):
             return np.asarray(gui.node_ids), 'node'
         if name == 'eid':
             return np.asarray(gui.element_ids), 'centroid'
+        if name in ('pid', 'mid'):
+            result_name = 'PropertyID' if name == 'pid' else 'MaterialID'
+            try:
+                values = gui.find_result_by_name(result_name, restype='fringe')
+            except RuntimeError:
+                # the format has no property/material ids (e.g., stl)
+                raise ValueError(f'{name}: the model has no {result_name} result') from None
+            return np.asarray(values, dtype='float64'), 'centroid'
         raise KeyError(name)
 
     def _read_result(self, icase: int, settings: dict[str, Any],

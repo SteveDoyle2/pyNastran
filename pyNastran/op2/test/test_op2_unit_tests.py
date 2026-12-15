@@ -1245,6 +1245,85 @@ class TestNX(Tester):
         if IS_MATPLOTLIB:
             campbell_data.plot()
 
+    def test_nx_response_spectrum_1(self):
+        """NX SOL 103 RSAPPLY (response spectrum) of a 3-bar cantilever, 8 methods.
+
+        One subcase per RSPOPT method: 1 ABS, 2 SRSS, 3 NRL, 4 CQC, 5 DSUM, 6 ROSE,
+        7 GRP, 8 TEN. RSAPPLY writes DISP/VELO/ACCE as OUPV1 tables with thermal=0
+        and SPCF as OQP1, all at TIME=0.
+
+        Two modes respond to the Z input: mode 1 (3741.902 Hz) and mode 4
+        (21122.52 Hz); mode 2 bends in Y, mode 3 is axial. Per value, with modal peaks a, b:
+        ABS = |a| + |b| and SRSS = sqrt(a^2 + b^2) give |a b|; then
+
+        - NRL = ABS (two modes), GRP = TEN = SRSS (modes 5.6x apart); rtol=1e-6
+        - CQC^2 = SRSS^2 + 2 rho a b (Der Kiureghian 1981, zeta=0.02)
+        - DSUM^2 = SRSS^2 + 2 eps |a b|, ROSE^2 = SRSS^2 + 2 eps a b
+          (RG 1.92 eps, duration = FACTOR = 1 s)
+          cross-term coefficients to rtol=0.02 (a 1e-5 difference of float32 data)
+
+        Also: no warnings reading the bdf/op2, and the f06/op2 round trip (run_op2).
+        """
+        folder = MODEL_PATH / 'nx' / 'response_spectrum'
+        op2_filename = folder / 'rsa_cantilever.op2'
+        bdf_filename = folder / 'rsa_cantilever.bdf'
+        log, messages = capture_log(level='warning')
+        read_bdf(bdf_filename, xref=False, log=log)
+        op2 = read_op2(op2_filename, log=log)
+        assert not messages, messages
+
+        isubcases = list(range(1, 9))
+        for results in (op2.displacements, op2.velocities, op2.accelerations, op2.spc_forces):
+            assert sorted(results) == isubcases, sorted(results)
+        methods = ['ABS', 'SRSS', 'NRL', 'CQC', 'DSUM', 'ROSE', 'GRP', 'TEN']
+        for isubcase, method in zip(isubcases, methods):
+            # NX tags RSA results as a transient (analysis_code=6) at TIME=0,
+            # like its f06; the subcase LABEL names the method
+            for res in (op2.displacements[isubcase], op2.velocities[isubcase],
+                        op2.accelerations[isubcase], op2.spc_forces[isubcase],
+                        op2.op2_results.force.cbar_force[isubcase]):
+                assert res.label.split() == [method, 'SUBCASE', str(isubcase)], res.label
+                assert res.analysis_code == 6, res.analysis_code
+                assert np.array_equal(res._times, [0.0]), res._times
+            assert op2.velocities[isubcase].table_name == 'OUPV1'
+            assert op2.spc_forces[isubcase].table_name == 'OQP1'
+            disp = op2.displacements[isubcase]
+            assert disp.data.shape == (1, 4, 6), disp.data.shape
+            assert np.all(disp.data[0, 0, :] == 0.0)    # the clamped root
+
+        # free-grid T3 displacement of each method
+        tz = {isubcase: op2.displacements[isubcase].data[0, 1:, 2].astype('float64')
+              for isubcase in isubcases}
+        abs_, srss, nrl, cqc, dsum, rose, grp, ten = (tz[i] for i in isubcases)
+        assert np.all(srss > 0.0) and np.all(abs_ > srss)
+        assert np.allclose(nrl, abs_, rtol=1e-6)
+        assert np.allclose(grp, srss, rtol=1e-6)
+        assert np.allclose(ten, srss, rtol=1e-6)
+
+        zeta, duration = 0.02, 1.0
+        w1, w4 = 2 * np.pi * 3741.902, 2 * np.pi * 21122.52
+        r = w4 / w1
+        rho = (8 * zeta ** 2 * (1 + r) * r ** 1.5
+               / ((1 - r ** 2) ** 2 + 4 * zeta ** 2 * r * (1 + r ** 2)
+                  + 8 * zeta ** 2 * r ** 2))
+        wd1, wd4 = w1 * np.sqrt(1 - zeta ** 2), w4 * np.sqrt(1 - zeta ** 2)
+        z1, z4 = zeta + 2 / (duration * w1), zeta + 2 / (duration * w4)
+        eps = 1 / (1 + ((wd1 - wd4) / (z1 * w1 + z4 * w4)) ** 2)
+
+        ab = (abs_ ** 2 - srss ** 2) / 2                 # |a b|
+        assert np.allclose(np.abs(cqc ** 2 - srss ** 2) / (2 * ab), rho, rtol=0.02)
+        assert np.allclose((dsum ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+        assert np.allclose(np.abs(rose ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+
+        log = get_logger(level=LOG_LEVEL)
+        run_op2(
+            op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
+            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
+            exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
+            binary_debug=True, quiet=True, stop_on_failure=True,
+            dev=False, xref_safe=False, post=None, load_as_h5=False)
+
     def test_nx_normalized_mass_density_1(self):
         log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'

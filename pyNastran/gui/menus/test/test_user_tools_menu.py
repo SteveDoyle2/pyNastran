@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QApplication
 from cpylog import capture_log
 
@@ -13,7 +14,8 @@ from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui import ICON_PATH
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.plugins import PLUGIN_ENTRY_POINT_GROUP
-from pyNastran.gui.menus.loaded_plugins import get_loaded_plugins_text
+from pyNastran.gui.menus.loaded_plugins import (
+    ENABLED_COLUMN, NAME_COLUMN, PATH_COLUMN, get_loaded_plugins_text)
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
 from pyNastran.gui.user_tools import read_user_tools, write_user_tools
 
@@ -427,7 +429,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(_menu_texts(gui),
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
                                   '', 'Run Nastran...', '', 'Test BDF...', '', 'Load Case Combination...',
-                                  '', 'Modal Tables...', '', 'V-g / V-f Flutter...',
+                                  '', 'Modal Tables...',
                                   '', 'Dynamic Results...',
                                   '', 'Bar/Beam Force Diagrams...',
                                   '', 'Contact / Glue...',
@@ -530,6 +532,124 @@ class TestUserToolsMenu(UsesQApplication):
             finally:
                 sys.modules.pop('pynastrangui_user_tool_tmp_listed', None)
                 sys.modules.pop('pynastrangui_user_tool_tmp_broken', None)
+
+    def test_plugin_table(self) -> None:
+        """
+        Tests the Tools > Loaded Plugins... table (exact checks, no tolerances):
+         - one row per plugin: on/off checkbox, name, path (a pyNastran
+           plugin's file, a user tool's file)
+         - a user tool with "enabled": false in the json is unchecked
+         - a failed user tool is checked, marked failed; unchecking it moves
+           it to off (no longer a load error)
+         - unchecking a pyNastran plugin unloads it (module, Tools menu
+           action) and writes <settings>_disabled_plugins.json; a new GUI
+           doesn't load it; checking it loads it again (action back, file empty)
+         - unchecking a user tool unloads it; Reload Tools keeps it off
+         - checking a json-disabled user tool sets "enabled": true and loads it
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tools_json = os.path.join(tmp_dir, 'pynastrangui_tools.json')
+            tool_py = os.path.join(tmp_dir, 'tmp_table_tool.py')
+            _write_tool(tool_py, 'tmp_table_action', 'Table Tool...')
+            write_user_tools({
+                'tmp_table': {'path': tool_py, 'class': 'MyTool'},
+                'tmp_table_off': {'path': tool_py, 'class': 'MyTool', 'enabled': False},
+                'tmp_table_broken': {'path': tool_py, 'class': 'Broken'},
+            }, tools_json)
+            settings_json = os.path.join(tmp_dir, 'pyNastranGUI.json')
+            disabled_json = os.path.join(tmp_dir, 'pyNastranGUI_disabled_plugins.json')
+            inputs = {
+                'debug': True, 'is_groups': True, 'is_gui': False, 'log': None,
+                'geomscript': None, 'postscript': None, 'format': None,
+                'user_points': None, 'user_geom': None,
+                'user_formats_filename': os.path.join(tmp_dir, 'pynastrangui_formats.json'),
+                'user_tools_filename': tools_json,
+                'settings_filename': settings_json,
+            }
+            modal_file = os.path.abspath(os.path.join(
+                PKG_PATH, 'gui', 'menus', 'modal_tables', 'modal_tables.py'))
+            try:
+                gui = MainWindow(inputs)
+                gui.is_gui = False
+                self.assertEqual(gui.disabled_plugins_filename, disabled_json)
+                window = gui.on_show_loaded_plugins()
+
+                def row_of(name: str) -> int:
+                    names = [window.table.item(irow, NAME_COLUMN).text()
+                             for irow in range(window.table.rowCount())]
+                    return names.index(name)
+
+                def is_checked(name: str) -> bool:
+                    item = window.table.item(row_of(name), ENABLED_COLUMN)
+                    return item.checkState() == Qt.Checked
+
+                def set_checked(name: str, checked: bool) -> None:
+                    item = window.table.item(row_of(name), ENABLED_COLUMN)
+                    item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+
+                self.assertEqual(window.table.rowCount(), len(window.rows))
+                self.assertEqual(window.table.item(row_of('modal_tables'), PATH_COLUMN).text(),
+                                 modal_file)
+                self.assertEqual(window.table.item(row_of('tmp_table'), PATH_COLUMN).text(),
+                                 os.path.abspath(tool_py))
+                self.assertTrue(is_checked('modal_tables'))
+                self.assertTrue(is_checked('tmp_table'))
+                self.assertFalse(is_checked('tmp_table_off'))
+                self.assertEqual(window.rows[row_of('tmp_table_off')].status, 'off')
+                self.assertTrue(is_checked('tmp_table_broken'))
+                self.assertEqual(window.rows[row_of('tmp_table_broken')].status, 'failed')
+                self.assertIn('\nTurned off\n  tmp_table_off  [user tool]', window.text)
+
+                # a failed plugin -> off
+                set_checked('tmp_table_broken', False)
+                self.assertFalse(is_checked('tmp_table_broken'))
+                self.assertEqual([error for error in gui.plugin_load_errors
+                                  if error[0] == 'tmp_table_broken'], [])
+
+                # pyNastran plugin off/on
+                self.assertIn('modal_tables', gui.actions)
+                set_checked('modal_tables', False)
+                self.assertNotIn('modal_tables', gui.modules)
+                self.assertNotIn('modal_tables', gui.actions)
+                self.assertFalse(is_checked('modal_tables'))
+                self.assertEqual(window.table.item(row_of('modal_tables'), PATH_COLUMN).text(),
+                                 modal_file)
+                with open(disabled_json, 'r') as json_file:
+                    self.assertEqual(json.load(json_file), ['modal_tables', 'tmp_table_broken'])
+                window.close()
+
+                gui2 = MainWindow(inputs)
+                gui2.is_gui = False
+                self.assertNotIn('modal_tables', gui2.modules)
+                self.assertFalse(gui2.is_plugin_enabled('modal_tables'))
+                self.assertNotIn('tmp_table_broken', [error[0] for error in gui2.plugin_load_errors])
+                window = gui2.on_show_loaded_plugins()
+                set_checked('modal_tables', True)
+                self.assertIn('modal_tables', gui2.modules)
+                self.assertIn('modal_tables', gui2.actions)
+                self.assertTrue(is_checked('modal_tables'))
+                with open(disabled_json, 'r') as json_file:
+                    self.assertEqual(json.load(json_file), ['tmp_table_broken'])
+
+                # user tool off; Reload Tools keeps it off
+                set_checked('tmp_table', False)
+                self.assertNotIn('tmp_table', gui2.modules)
+                self.assertNotIn('tmp_table_action', gui2.actions)
+                gui2.reload_tools()
+                self.assertNotIn('tmp_table', gui2.modules)
+                self.assertFalse(gui2.is_plugin_enabled('tmp_table'))
+                set_checked('tmp_table', True)
+                self.assertIn('tmp_table', gui2.modules)
+
+                # json-disabled user tool on
+                set_checked('tmp_table_off', True)
+                self.assertIn('tmp_table_off', gui2.modules)
+                self.assertTrue(read_user_tools(tools_json)['tmp_table_off']['enabled'])
+                self.assertTrue(is_checked('tmp_table_off'))
+                window.close()
+            finally:
+                for name in ('tmp_table', 'tmp_table_off', 'tmp_table_broken'):
+                    sys.modules.pop(f'pynastrangui_user_tool_{name}', None)
 
     def test_example_plugins(self) -> None:
         """

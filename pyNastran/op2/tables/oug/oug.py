@@ -558,8 +558,9 @@ class OUG:
             result_name = 'velocities_ROUGV1'
             assert op2.thermal == 0, op2.code_information()
         elif op2.table_name == b'OUPV1':
+            # thermal=0: NX 2022.1+ RSAPPLY (any RSPOPT METHOD) writes a plain table
             result_name0 = 'velocities'
-            assert op2.thermal in {2, 4, 8}, op2.code_information()
+            assert op2.thermal in {0, 2, 4, 8}, op2.code_information()
             prefix, postfix = get_shock_prefix_postfix(op2.thermal)
             result_name = prefix + result_name0 + postfix
         else:  # pragma: no cover
@@ -581,7 +582,7 @@ class OUG:
                                                    RealThermalVelocityVectorArray, None,
                                                    'node', random_code=op2.random_code)
 
-        elif op2.thermal == 2:
+        elif op2.thermal in {2, 4, 8}:  # ABS/SRSS/NRL scaled response spectra
             n = op2._read_table_vectorized(data, ndata, result_name, slot,
                                            RealVelocityArray, ComplexVelocityArray,
                                            'node', random_code=op2.random_code)
