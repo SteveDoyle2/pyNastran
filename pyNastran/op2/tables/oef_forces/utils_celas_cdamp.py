@@ -83,7 +83,7 @@ def oef_celas_cdamp(op2: OP2, data, ndata, dt, is_magnitude_phase,
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, obj_real)
         if auto_return:
-            return nelements * op2.num_wide * 4, None, None
+            return nelements * op2.num_wide * 4 * op2.factor, None, None
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:

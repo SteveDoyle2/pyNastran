@@ -2369,7 +2369,7 @@ class OP2Reader:
         print(f'*sdf ndata={ndata} nbytes={nbytes}')
         self.show_data(record, types='ifs', endian=None, force=False)
 
-        self.show_ndata(100, types='ifs', force=False, endian=None)
+        #self.show_ndata(100, types='ifs', force=False, endian=None)
 
         #markers1 = self.get_nmarkers4(1, rewind=True)
         #print('markers1', markers1)

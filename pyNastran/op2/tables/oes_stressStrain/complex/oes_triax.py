@@ -77,9 +77,9 @@ class ComplexTriaxArray(OES_Object):
                 self.ntimes, self.nelements, nnodes, self.nelements * nnodes, self.ntotal)
             raise RuntimeError(msg)
 
-        self.fiber_curvature = np.zeros(self.ntotal, 'float32')
+        self.fiber_curvature = np.zeros(self.ntotal, ('float64' if self.size == 8 else 'float32'))
         # [e_radial, e_azimuthal, e_axial, e_shear]
-        self.data = np.zeros((self.ntimes, self.ntotal, 4), 'complex64')
+        self.data = np.zeros((self.ntimes, self.ntotal, 4), ('complex128' if self.size == 8 else 'complex64'))
 
     @property
     def headers(self) -> list[str]:

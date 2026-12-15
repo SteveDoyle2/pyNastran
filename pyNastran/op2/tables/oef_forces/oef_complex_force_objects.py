@@ -1268,10 +1268,11 @@ class ComplexViscForceArray(ComplexForceObject):
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype='int32')
+        idtype, cfdtype = get_complex_times_dtype(self.size)
+        self.element = np.zeros(self.nelements, dtype=idtype)
 
         #[axial_force, torque]
-        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -3381,11 +3382,12 @@ class ComplexCBendForceArray(BaseElement):  # 69-CBEND
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element_node = np.zeros((self.nelements, 3), dtype='int32')
+        idtype, cfdtype = get_complex_times_dtype(self.size)
+        self.element_node = np.zeros((self.nelements, 3), dtype=idtype)
 
         #[bending_moment_1a, bending_moment_2a, shear_1a, shear_2a, axial_a, torque_a
         # bending_moment_1b, bending_moment_2b, shear_1b, shear_2b, axial_b, torque_b]
-        self.data = np.zeros((self.ntimes, self.nelements, 12), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.nelements, 12), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

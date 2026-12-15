@@ -1880,7 +1880,7 @@ class ComplexGridPointForcesArray(GridPointForces):
             self.node_element = np.zeros((self.ntotal, 2), dtype=idtype)
             self.element_names = np.empty(self.ntotal, dtype='U8')
         #[t1, t2, t3, r1, r2, r3]
-        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype=('complex128' if self.size == 8 else 'complex64'))
 
     def build_dataframe(self):
         """
@@ -2632,6 +2632,10 @@ def _check_element_names(element_names: np.ndarray) -> None:
         'GAP     ',
         'ELAS1   ', 'ELAS2   ', 'ELAS3   ', 'ELAS4   ',
         'DAMP1   ', 'DAMP2   ', 'DAMP3   ', 'DAMP4   ', 'VISC    ',  # NX 2412 SOL 112 dampers
+        # NX 2412 SOL 109 inertia forces of mass elements (verified:
+        # models/elements/time_mass_gpforce_nx); CONMi keep the C, CMASSi drop it.
+        # CMASS4 (MASS4?) wrote no rows there, so it is not listed
+        'CONM1   ', 'CONM2   ', 'MASS1   ', 'MASS2   ', 'MASS3   ',
         #-------
         'BAR     ', 'BEAM    ', 'BEND    ', 'BEAM3   ',
         #-------

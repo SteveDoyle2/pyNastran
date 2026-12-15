@@ -568,7 +568,7 @@ class EPT:
 
         """
         op2: OP2Geom = self.op2
-        # op2.show_data(data[n:], types='ifs')
+        #op2.show_data(data[n:], types='ifs')
         size = self.size
         ntotal = 10 * size  # 9*4
         struct1 = Struct(mapfmt(op2._endian + b'5i 4f i', size))
@@ -599,7 +599,7 @@ class EPT:
         TODO: not validated
         """
         op2: OP2Geom = self.op2
-        # op2.show_data(data[n:], types='if')
+        #op2.show_data(data[n:], types='if')
         size = self.size
 
         ntotal = 5 * size  # 6*4

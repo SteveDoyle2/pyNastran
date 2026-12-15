@@ -118,7 +118,7 @@ def oes_cshear_4(op2: OP2, data, ndata, dt, is_magnitude_phase,
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 3)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 3)
             itime = obj.itime
             obj._times[itime] = dt
             obj_set_element(op2, obj, itotal, itotal2, data, nelements)

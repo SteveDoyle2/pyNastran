@@ -29,11 +29,13 @@ class RealEigenvalues(BaseScalarObject):
             raise NotImplementedError(nmodes)
         self.mode = np.zeros(nmodes, dtype='int32')
         self.extraction_order = np.zeros(nmodes, dtype='int32')
-        self.eigenvalues = np.zeros(nmodes, dtype='float32')
-        self.radians = np.zeros(nmodes, dtype='float32')
-        self.cycles = np.zeros(nmodes, dtype='float32')
-        self.generalized_mass = np.zeros(nmodes, dtype='float32')
-        self.generalized_stiffness = np.zeros(nmodes, dtype='float32')
+        # float64 (one value per mode) keeps a 64-bit OP2's (NX PARAM,OP2FMT,64)
+        # frequencies; a float32 cycles shifts responses near resonance (~1e-6 of the peak)
+        self.eigenvalues = np.zeros(nmodes, dtype='float64')
+        self.radians = np.zeros(nmodes, dtype='float64')
+        self.cycles = np.zeros(nmodes, dtype='float64')
+        self.generalized_mass = np.zeros(nmodes, dtype='float64')
+        self.generalized_stiffness = np.zeros(nmodes, dtype='float64')
         self.data_frame = None
 
     def h5_table_dict(self) -> dict:
@@ -83,7 +85,7 @@ class RealEigenvalues(BaseScalarObject):
         eigenvalue_obj.cycles = freq[isort]
         eigenvalue_obj.mode = mode[isort]
         eigenvalue_obj.extraction_order = mode[isort]
-        eigenvalue_obj.generalized_mass = np.ones(nmodes, dtype='float32')
+        eigenvalue_obj.generalized_mass = np.ones(nmodes, dtype='float64')
         eigenvalue_obj.generalized_stiffness = eigns[isort]
         return eigenvalue_obj
 
@@ -443,9 +445,9 @@ class ComplexEigenvalues(BaseScalarObject):
 
         self.mode = np.zeros(nmodes, dtype='int32')
         self.extraction_order = np.zeros(nmodes, dtype='int32')
-        self.eigenvalues = np.zeros(nmodes, dtype='complex64')
-        self.cycles = np.zeros(nmodes, dtype='float32')
-        self.damping = np.zeros(nmodes, dtype='float32')
+        self.eigenvalues = np.zeros(nmodes, dtype='complex128')
+        self.cycles = np.zeros(nmodes, dtype='float64')
+        self.damping = np.zeros(nmodes, dtype='float64')
         self.data_frame = None
 
     def h5_table_dict(self) -> dict:
@@ -740,11 +742,11 @@ class BucklingEigenvalues(BaseScalarObject):
         self.table_name = table_name
         self.mode = np.zeros(nmodes, dtype='int32')
         self.extraction_order = np.zeros(nmodes, dtype='int32')
-        self.eigenvalues = np.zeros(nmodes, dtype='float32')
-        self.freqs = np.zeros(nmodes, dtype='float32')
-        self.omegas = np.zeros(nmodes, dtype='float32')
-        self.generalized_mass = np.zeros(nmodes, dtype='float32')
-        self.generalized_stiffness = np.zeros(nmodes, dtype='float32')
+        self.eigenvalues = np.zeros(nmodes, dtype='float64')
+        self.freqs = np.zeros(nmodes, dtype='float64')
+        self.omegas = np.zeros(nmodes, dtype='float64')
+        self.generalized_mass = np.zeros(nmodes, dtype='float64')
+        self.generalized_stiffness = np.zeros(nmodes, dtype='float64')
         self.data_frame = None
 
     def h5_table_dict(self) -> dict:

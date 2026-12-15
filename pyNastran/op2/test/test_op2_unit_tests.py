@@ -1480,12 +1480,32 @@ class TestNX(Tester):
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
+    def test_nx_gpforce_mass_names(self):
+        """
+        NX 2412 SOL 109 GPFORCE source names of mass elements (exact set):
+        CONM1/CONM2 keep the C, CMASS1/2/3 are written as MASS1/2/3
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'time_mass_gpforce_nx.op2'
+        model = read_op2(op2_filename, log=log)
+        gpforce = next(iter(model.grid_point_forces.values()))
+        names = {name.strip() for name in np.asarray(gpforce.element_names).ravel()}
+        assert {'CONM1', 'CONM2', 'MASS1', 'MASS2', 'MASS3'} <= names, names
+
     def test_nx_bolt(self):
-        """test NX 2020 version"""
+        """test NX 2020 version
+
+        SOL 402 writes a 64-bit OP2 (OP2FMT=0): grid tables keep float64 on read
+        (exact dtype check), and the 32-bit writer round trip still reads back.
+        """
         log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
+        model = read_op2(op2_filename, log=log)
+        for disp in model.displacements.values():
+            assert disp.size == 8, disp.size
+            assert disp.data.dtype == np.float64, disp.data.dtype
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,

@@ -102,7 +102,7 @@ def read_cmodext_helper(op2_reader: OP2Reader, marker_orig,
     marker = marker_orig
     #markers = op2_reader.read_nmarkers([marker, 1, 1]) # -3
     debug = False
-    if debug:
+    if debug:  # pragma: no cover
         op2.show_ndata(100)
     markers = op2_reader.get_nmarkers(3, rewind=False)
     assert markers == [marker_orig, 1, 1], markers
@@ -278,7 +278,7 @@ def read_cmodext_helper(op2_reader: OP2Reader, marker_orig,
     #marker = op2_reader.get_nmarkers(1, rewind=True, macro_rewind=False)[0]
     assert marker == (marker_orig - 1), f'marker={marker} marker_orig={marker_orig}'
 
-    if debug:
+    if debug:  # pragma: no cover
         op2.show_ndata(200)
     done = False
     return marker, done

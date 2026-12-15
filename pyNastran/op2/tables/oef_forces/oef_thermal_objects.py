@@ -794,7 +794,7 @@ class RealHeatFluxVUShellArray(BaseElement):
         return False
 
     def data_type(self) -> str:
-        return 'float32'
+        return 'float64' if self.size == 8 else 'float32'
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

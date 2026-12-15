@@ -150,6 +150,10 @@ def read_matrix_mat(op2_reader: OP2Reader) -> None:
                    table_name, matrix_num, form, mrows, ncols, tout, nvalues, g))
         log.warning(msg)
         raise RuntimeError(msg)
+    if size == 8:
+        # NX 64-bit OP2s (PARAM,OP2FMT,64) keep tout=1/3 in the trailer, but the
+        # values are 8-byte words (unpacked as doubles); don't truncate them
+        dtype = {'float32': 'float64', 'complex64': 'complex128'}.get(dtype, dtype)
 
     m = Matrix(utable_name, form=form)
     op2.matrices[utable_name] = m

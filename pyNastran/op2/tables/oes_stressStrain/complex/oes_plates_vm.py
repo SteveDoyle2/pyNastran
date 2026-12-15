@@ -123,7 +123,7 @@ class ComplexPlateVMArray(OES_Object):
                 #self.nelements * nnodes, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy, ovm]
         self.data = np.zeros((ntimes, nlayers, 4), dtype=cfdtype)

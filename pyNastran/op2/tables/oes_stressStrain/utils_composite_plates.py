@@ -108,7 +108,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             op2.binary_debug.write(f'  nelements={nelements:d}; nnodes=1 # centroid\n')
 
         if op2.use_vector and is_vectorized and sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             istart = obj.itotal
             iend = istart + nelements
             obj._times[obj.itime] = dt
@@ -275,7 +275,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, obj_vector_random)
         if auto_return:
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj = op2.obj
@@ -454,7 +454,7 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
         log = op2.log
         log.warning(f'OESRT: faking result; {op2.element_name}-{op2.element_type}')
         if op2.use_vector and is_vectorized and sort_method == 1 and 0:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             asdf
         else:
             log.warning(f'need to vectorize oes_shell_composite; {op2.element_name}-{op2.element_type} '
@@ -618,7 +618,7 @@ def oes_composite_shells_nx_random_7(op2: OP2, data: bytes,
                                      nelements: int, ntotal: int) -> int:
     n = 0
     size = op2.size
-    assert size == 4, size
+    assert size in (4, 8), size  # 64-bit verified on NX 2412 OP2FMT=64 (Dec 2026)
     fmt = mapfmt(op2._analysis_code_fmt + b'i5f', op2.size)
     struct1 = Struct(op2._endian + fmt)
     add_sort_x_7words = getattr(obj, f'add_sort{op2.sort_method}_7words')

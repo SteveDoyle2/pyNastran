@@ -29,18 +29,18 @@ def oef_cshear(op2: OP2, data, ndata, dt, is_magnitude_phase,
     n = 0
     factor = op2.factor
     if op2.format_code == 1 and op2.num_wide == 17:  # real
-        ntotal = 68  # 17*4
+        ntotal = 68 * factor  # 17*4
         nelements = ndata // ntotal
 
         obj_real = RealCShearForceArray
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, obj_real)
         if auto_return:
-            return nelements * op2.num_wide * 4, None, None
+            return nelements * ntotal, None, None
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * 4 * op2.num_wide
+            n = nelements * ntotal
             itotal = obj.ielement
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2
@@ -80,7 +80,7 @@ def oef_cshear(op2: OP2, data, ndata, dt, is_magnitude_phase,
         # op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2

@@ -402,7 +402,7 @@ class OEF:
         except UnboundLocalError:
             raise UnboundLocalError('element_name=%r' % op2.element_name)
         #assert ndata % ntotal == 0, '%s n=%s nwide=%s len=%s ntotal=%s' % (op2.element_name, ndata % ntotal, ndata % op2.num_wide, ndata, ntotal)
-        assert op2.num_wide * 4 == ntotal, 'numwide*4=%s ntotal=%s' % (op2.num_wide*4, ntotal)
+        assert op2.num_wide * 4 * op2.factor == ntotal, 'numwide*4*factor=%s ntotal=%s' % (op2.num_wide*4*op2.factor, ntotal)
         assert n > 0, 'n=%s element_type=%s element_name=%s numwide=%s' % (
             n, op2.element_type, op2.element_name, op2.num_wide)
         return n
@@ -448,7 +448,7 @@ class OEF:
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, obj_vector_real)
             if auto_return:
-                return nelements * op2.num_wide * 4, None, None
+                return nelements * ntotal, None, None
             obj = op2.obj
             #if op2.is_debug_file:
                 #op2.binary_debug.write('  [cap, element1, element2, ..., cap]\n')
@@ -457,7 +457,7 @@ class OEF:
                 #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * 4 * op2.num_wide
+                n = nelements * ntotal
                 itotal = obj.ielement
                 ielement2 = obj.itotal + nelements
                 itotal2 = ielement2
@@ -465,8 +465,7 @@ class OEF:
                 floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
                 obj._times[obj.itime] = dt
 
-                strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 9)
-                s = np.array([s1+s2 for s1, s2 in zip(strings[:, 1], strings[:, 2])])
+                s = _element_type_names(op2, data, nelements, 9)
                 #print(s)
                 #print('itime = ', obj.itime)
                 #print('---------')
@@ -486,12 +485,14 @@ class OEF:
                 if op2.size == 4:
                     s = Struct(op2._endian + op2._analysis_code_fmt + b'8s6f')
                 else:
-                    s = Struct(op2._endian + op2._analysis_code_fmt + b'16s6d')
+                    s = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + b'16s6d')
                 add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
                 for unused_i in range(nelements):
                     edata = data[n:n+ntotal]
                     out = s.unpack(edata)
                     (eid_device, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux) = out
+                    if op2.size == 8:  # each 4-character half is an 8-byte word
+                        etype = etype[:4] + etype[8:12]
                     eid, dt = get_eid_dt_from_eid_device(
                         eid_device, op2.nonlinear_factor, op2.sort_method)
                     add_sort_x(dt, eid, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux)
@@ -576,8 +577,7 @@ class OEF:
                 eids = ints[:, 0] // 10
                 assert eids.min() > 0, eids.min()
                 obj.element[itotal:itotal2] = eids
-                strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 9)
-                obj.element_data_type[itotal:itotal2] = np.array([s1+s2 for s1, s2 in zip(strings[:, 1], strings[:, 2])])
+                obj.element_data_type[itotal:itotal2] = _element_type_names(op2, data, nelements, 9)
 
                 #[etype, xgrad, ygrad, zgrad, xflux, yflux, zflux]
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:].copy()
@@ -596,6 +596,8 @@ class OEF:
                     n += ntotal
                     out = s.unpack(edata)
                     (eid_device, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux) = out
+                    if op2.size == 8:  # each 4-character half is an 8-byte word
+                        etype = etype[:4] + etype[8:12]
                     eid, dt = get_eid_dt_from_eid_device(
                         eid_device, op2.nonlinear_factor, op2.sort_method)
                     add_sort_x(dt, eid, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux)
@@ -623,21 +625,25 @@ class OEF:
                     eids = ints[:, 0] // 10
                     assert eids.min() > 0, eids.min()
                     obj.element[itotal:itotal2] = eids
-                    strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 10)
-                    obj.element_data_type[itotal:itotal2] = np.array([s1+s2 for s1, s2 in zip(strings[:, 1], strings[:, 2])])
+                    obj.element_data_type[itotal:itotal2] = _element_type_names(op2, data, nelements, 10)
 
                 #[etype, xgrad, ygrad, zgrad, xflux, yflux, zflux, zed]
                 obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:-1].copy()
                 obj.itotal = itotal2
                 obj.ielement = ielement2
             else:
-                s = Struct(op2._endian + op2._analysis_code_fmt + b'8s6fi')
+                if op2.size == 4:
+                    s = Struct(op2._endian + op2._analysis_code_fmt + b'8s6fi')
+                else:
+                    s = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + b'16s6dq')
                 add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
                 for unused_i in range(nelements):
                     edata = data[n:n+ntotal]
                     n += ntotal
                     out = s.unpack(edata)
                     (eid_device, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux, unused_zed) = out
+                    if op2.size == 8:  # each 4-character half is an 8-byte word
+                        etype = etype[:4] + etype[8:12]
                     eid, dt = get_eid_dt_from_eid_device(
                         eid_device, op2.nonlinear_factor, op2.sort_method)
                     add_sort_x(dt, eid, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux)
@@ -697,7 +703,7 @@ class OEF:
                 auto_return, is_vectorized = op2._create_oes_object4(
                     nelements, result_name, slot, obj_vector_real)
                 if auto_return:
-                    return nelements * op2.num_wide * 4, None, None
+                    return nelements * op2.num_wide * 4 * op2.factor, None, None
                 obj = op2.obj
                 #if op2.is_debug_file:
                     #op2.binary_debug.write('  [cap, element1, element2, ..., cap]\n')
@@ -1082,6 +1088,22 @@ class OEF:
         assert n is not None and n > 0, op2.code_information()
         return n
 
+
+
+def _element_type_names(op2: OP2, data: bytes, nelements: int, num_wide: int) -> np.ndarray:
+    """
+    Element type names (words 2-3) of a thermal flux table
+
+    Notes
+    -----
+    In a 64-bit OP2 (NX PARAM,OP2FMT,64), each 4-character half of the
+    8-character name is padded to an 8-byte word.
+    """
+    if op2.size == 4:
+        strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, num_wide)
+        return np.array([s1 + s2 for s1, s2 in zip(strings[:, 1], strings[:, 2])])
+    strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 2 * num_wide)
+    return np.array([s1 + s2 for s1, s2 in zip(strings[:, 2], strings[:, 4])])
 
 def shock_response_prefix(thermal: int) -> str:
     prefix = ''

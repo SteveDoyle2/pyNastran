@@ -2232,19 +2232,19 @@ class OES:
             auto_return = op2.read_mode == 1
             is_vectorized = False
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj = op2.obj
             if op2.use_vector and is_vectorized and op2.sort_method == 1 and 0:  # pragma: no cover
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 itotal = obj.ielement
                 itotali = obj.itotal + nelements
                 itotal2 = obj.itotal + nelements * nnodes_expected
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
                     # (eid_device, cid, abcd, nnodes)
-                    ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                     try:
                         ints1 = ints.reshape(nelements, numwide_real)
                     except ValueError:
@@ -2273,7 +2273,7 @@ class OES:
                     obj.element_cid[itotal:itotali, 0] = eids
                     obj.element_cid[itotal:itotali, 1] = cids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)[:, 4:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
                 # 1     9    15   2    10   16  3   11  17   8
                 #[oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
                 #isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
@@ -2448,19 +2448,19 @@ class OES:
             auto_return = op2.read_mode == 1
             is_vectorized = False
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj = op2.obj
             if op2.use_vector and is_vectorized and op2.sort_method == 1 and 0:  # pragma: no cover
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 itotal = obj.ielement
                 itotali = obj.itotal + nelements
                 itotal2 = obj.itotal + nelements * nnodes_expected
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
                     # (eid_device, cid, abcd, nnodes)
-                    ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                     try:
                         ints1 = ints.reshape(nelements, numwide_real)
                     except ValueError:
@@ -2489,7 +2489,7 @@ class OES:
                     obj.element_cid[itotal:itotali, 0] = eids
                     obj.element_cid[itotal:itotali, 1] = cids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)[:, 4:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
                 # 1     9    15   2    10   16  3   11  17   8
                 #[oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
                 #isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
@@ -2632,19 +2632,19 @@ class OES:
             auto_return = op2.read_mode == 1
             is_vectorized = False
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj = op2.obj
             if op2.use_vector and is_vectorized and op2.sort_method == 1 and 0:  # pragma: no cover
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 itotal = obj.ielement
                 itotali = obj.itotal + nelements
                 itotal2 = obj.itotal + nelements * nnodes_expected
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
                     # (eid_device, cid, abcd, nnodes)
-                    ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                     try:
                         ints1 = ints.reshape(nelements, numwide_real)
                     except ValueError:
@@ -2673,7 +2673,7 @@ class OES:
                     obj.element_cid[itotal:itotali, 0] = eids
                     obj.element_cid[itotal:itotali, 1] = cids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)[:, 4:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
                 # 1     9    15   2    10   16  3   11  17   8
                 #[oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
                 #isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
@@ -2826,19 +2826,19 @@ class OES:
             auto_return = op2.read_mode == 1
             is_vectorized = False
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj = op2.obj
             if op2.use_vector and is_vectorized and op2.sort_method == 1 and 0:  # pragma: no cover
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 itotal = obj.ielement
                 itotali = obj.itotal + nelements
                 itotal2 = obj.itotal + nelements * nnodes_expected
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
                     # (eid_device, cid, abcd, nnodes)
-                    ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                     try:
                         ints1 = ints.reshape(nelements, numwide_real)
                     except ValueError:
@@ -2867,7 +2867,7 @@ class OES:
                     obj.element_cid[itotal:itotali, 0] = eids
                     obj.element_cid[itotal:itotali, 1] = cids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)[:, 4:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
                 # 1     9    15   2    10   16  3   11  17   8
                 #[oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
                 #isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
@@ -3100,7 +3100,7 @@ class OES:
                 # self.itotal = 0
                 #self.ntimes = 0
                 #self.nelements = 0
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3143,7 +3143,7 @@ class OES:
                 # self.itotal = 0
                 #self.ntimes = 0
                 #self.nelements = 0
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3221,7 +3221,7 @@ class OES:
                 # self.itotal = 0
                 #self.ntimes = 0
                 #self.nelements = 0
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3263,7 +3263,7 @@ class OES:
                 # self.itotal = 0
                 #self.ntimes = 0
                 #self.nelements = 0
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3330,7 +3330,7 @@ class OES:
 
             obj = op2.obj
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3338,7 +3338,7 @@ class OES:
 
                 obj_set_element(op2, obj, ielement, ielement2, data, nelements)
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 13).copy()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 13).copy()
 
                 #[fiber_distance, oxx, oyy, ozz, txy, exx, eyy, ezz, exy, es, eps, ecs]
                 floats[:, 1] = 0
@@ -3377,7 +3377,7 @@ class OES:
             obj = op2.obj
             is_vectorized = False
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
@@ -3389,9 +3389,9 @@ class OES:
 
                 if obj.itime == 0:
                     try:
-                        ints = np.fromstring(data, dtype=op2.idtype).reshape(nelements, 25)
+                        ints = np.fromstring(data, dtype=op2.idtype8).reshape(nelements, 25)
                     except ValueError:
-                        unused_values = np.fromstring(data, dtype=op2.idtype)
+                        unused_values = np.fromstring(data, dtype=op2.idtype8)
 
                     eids = ints[:, 0] // 10
                     #eids2 = np.vstack([eids, eids]).T.ravel()
@@ -3399,7 +3399,7 @@ class OES:
                     obj.element[ielement:ielement2] = eids  # 150
                      #print(obj.element_node[:10, :])
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 25)[:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 25)[:, 1:]
 
                 #[fiber_distance, oxx, oyy, ozz, txy, exx, eyy, ezz, exy, es, eps, ecs]
                 #floats[:, 1] = 0
@@ -3468,7 +3468,7 @@ class OES:
                 #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
                 istart = obj.itotal
                 iend = istart + nelements
                 obj._times[obj.itime] = dt
@@ -3543,23 +3543,23 @@ class OES:
                 raise NotImplementedError('NonlinearSpringStrainArray') # undefined
 
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
             obj = op2.obj
 
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 unused_itotal = obj.ielement
                 ielement = obj.ielement
                 ielement2 = obj.ielement + nelements
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, numwide_real).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real).copy()
                     eids = ints[:, 0] // 10
                     assert eids.min() > 0, eids.min()
                     obj.element[ielement:ielement2] = eids
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
 
                 #[force, stress]
                 obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:].copy()
@@ -3614,7 +3614,7 @@ class OES:
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, RealNonlinearBushArray)
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj = op2.obj
@@ -3625,16 +3625,16 @@ class OES:
                 #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
             if op2.use_vector and is_vectorized and op2.sort_method == 1:
-                n = nelements * op2.num_wide * 4
+                n = nelements * op2.num_wide * 4 * op2.factor
                 istart = obj.itotal
                 iend = istart + nelements
                 obj._times[obj.itime] = dt
 
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 19).copy()
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 19).copy()
                     eids = ints[:, 0] // 10
                     obj.element[istart:iend] = eids
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 19)
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 19)
                 #[fx, fy, fz, otx, oty, otz, etx, ety, etz,
                 # mx, my, mz, orx, ory, orz, erx, ery, erz]
                 obj.data[obj.itime, istart:iend, :] = floats[:, 1:].copy()
@@ -3770,7 +3770,7 @@ class OES:
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, obj_vector_real)
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj: RealSolidCompositeStressArray = op2.obj
@@ -3784,7 +3784,7 @@ class OES:
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, obj_vector_real)
             if auto_return:
-                assert ntotal == op2.num_wide * 4
+                assert ntotal == op2.num_wide * 4 * op2.factor
                 return nelements * ntotal, None, None
 
             obj: RealSolidCompositeStressArray = op2.obj
@@ -3856,7 +3856,7 @@ class OES:
 
                 #if obj.itime == 0:
                 # 30 = 2 + 28 = 2 + 7*4
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 30).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 30).copy()
                 #strs = np.frombuffer(data, dtype=self.sdtype)
                 ints2 = ints[:, 2:].reshape(nelements * 4, 7)
 
@@ -3870,7 +3870,7 @@ class OES:
                 #obj.element[istart:iend] = eids
 
                 # dropping off eid and the string word (some kind of Type)
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 30)[:, 2:].copy()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 30)[:, 2:].copy()
                 floats2 = floats.reshape(nelements * 4, 7)
                 #[oxx, oyy, txy, angle, majorp, minorp]
                 obj.data[obj.itime, istart:iend, :] = floats2[:, 1:]
@@ -3971,7 +3971,7 @@ class OES:
             #obj._times[obj.itime] = dt
 
             #obj_set_element(op2, obj, istart, iend, data, nelements)
-            #floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)
+            #floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
             #results = floats[:, 1:].copy()
             ##print('results.shape', results.shape)
 
@@ -4052,13 +4052,13 @@ class OES:
             #obj._times[obj.itime] = dt
 
             #if obj.itime == 0:
-                #print(frombuffer(data, dtype=op2.idtype).size)
+                #print(frombuffer(data, dtype=op2.idtype8).size)
                 #print('nelements=%s numwide=%s' % (nelements, numwide_real))
-                #ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, numwide_real)
+                #ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
                 #eids = ints[:, 0] // 10
                 ##obj.element[istart:iend] = eids
 
-            #floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real).copy()
+            #floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real).copy()
             #print('floats[:, 2:].shape', floats[:, 2:].shape)
             #print('nnelements=%s nnodes=%s numwide//nodes=%s' % (nelements, nnodes, (numwide_real-2) / nnodes))
             #results = floats[:, 2:].reshape(nelements, nnodes * 6)
@@ -4436,7 +4436,7 @@ def oes_cgap_nonlinear(op2: OP2, data, ndata: int, dt,
             obj_set_element(op2, obj, ielement, ielement2, data, nelements)
 
             #if obj.itime == 0:
-                #ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 11).copy()
+                #ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11).copy()
                 #eids = ints[:, 0] // 10
                 #obj.element[ielement:ielement2] = eids
 

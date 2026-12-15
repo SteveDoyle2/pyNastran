@@ -262,7 +262,7 @@ def oes_csolid(oes: OES,
 
     elif op2.format_code == 1 and op2.num_wide == numwide_random:  # random
         op2.log.debug(f'numwide_random={numwide_random}')
-        ntotal = numwide_random * 4
+        ntotal = numwide_random * 4 * op2.factor
         nelements = ndata // ntotal
         assert ndata % ntotal == 0, ndata
         auto_return, is_vectorized = op2._create_oes_object4(
@@ -272,14 +272,14 @@ def oes_csolid(oes: OES,
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and 0:  # pragma: no cover
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             itotali = obj.itotal + nelements
             itotal2 = obj.itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
                 # (eid_device, cid, abcd, nnodes)
-                ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                 try:
                     ints1 = ints.reshape(nelements, numwide_real)
                 except ValueError:
@@ -308,7 +308,7 @@ def oes_csolid(oes: OES,
                 obj.element_cid[itotal:itotali, 0] = eids
                 obj.element_cid[itotal:itotali, 1] = cids
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)[:, 4:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
             # 1     9    15   2    10   16  3   11  17   8
             # [oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
             # isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
@@ -582,7 +582,7 @@ def oes_csolid(oes: OES,
         # 5 GRID      I External grid identification number (0=center)
         msg = f'skipping random {element_name}; numwide={numwide_random3}'
 
-        ntotal = op2.num_wide * 4
+        ntotal = op2.num_wide * 4 * op2.factor
         nelements = ndata // ntotal
         assert nelements > 0, nelements
         assert ndata % ntotal == 0, ndata
@@ -597,14 +597,14 @@ def oes_csolid(oes: OES,
         obj = op2.obj
         if op2.use_vector and is_vectorized:  # pragma: no cover
             is_finished = True
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             itotali = obj.itotal + nelements
             itotal2 = obj.itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
                 # (eid_device, cid, abcd, nnodes)
-                ints = np.frombuffer(data, dtype=op2.idtype).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).copy()
                 try:
                     ints1 = ints.reshape(nelements, numwide_random3)
                 except ValueError:
@@ -636,7 +636,7 @@ def oes_csolid(oes: OES,
                 obj.element_cid[itotal:itotali, 0] = eids
                 obj.element_cid[itotal:itotali, 1] = cids
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_random3)[:, 4:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_random3)[:, 4:]
 
             # (grid_device, oxx, oyy, ozz, txy, tyz, txz, von_mises)
             floats1 = floats.reshape(nelements * nnodes_expected, 8)[:, 1:]  # drop grid_device
@@ -809,8 +809,10 @@ def oes_csolid_random(op2: OP2, data: bytes,
                       element_name: str, nnodes_expected: int,
                       preline1: str, preline2: str) -> int:
     n = 0
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'i4si')
-    struct2 = Struct(op2._endian + b'i6f')
+    str_fmt = b'4s' if op2.size == 4 else b'8s'  # mapfmt doesn't map strings
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'i', op2.size) + str_fmt
+                     + mapfmt(b'i', op2.size))
+    struct2 = Struct(op2._endian + mapfmt(b'i6f', op2.size))
     if op2.is_debug_file and 0:
         msg = '%s-%s nelements=%s nnodes=%s; C=[sxx, sxy, s1, a1, a2, a3, pressure, svm,\n' % (
             op2.element_name, op2.element_type, nelements, nnodes_expected)

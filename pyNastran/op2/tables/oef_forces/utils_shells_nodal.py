@@ -78,7 +78,7 @@ def oef_shells_nodal(op2: OP2, data, ndata, dt, is_magnitude_phase,
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
             nlayers = nelements * nnodes_all
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
 
             istart = obj.itotal
             iend = istart + nlayers

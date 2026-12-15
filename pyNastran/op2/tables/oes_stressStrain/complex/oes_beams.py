@@ -267,7 +267,7 @@ class ComplexBeamArray(OES_Object):
         # ntotal is nelements
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element_node = np.zeros((ntotal, 2), idtype)
-        self.sd = np.zeros(ntotal, 'float32')
+        self.sd = np.zeros(ntotal, ('float64' if self.size == 8 else 'float32'))
 
         # the number is messed up because of the offset for the element's properties
         #if self.nelements * nnodes != self.ntotal:

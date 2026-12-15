@@ -162,11 +162,11 @@ class RandomPlateVMArray(OES_Object):
                 #self.ntimes, self.nelements, self.nelements * 2, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy]
         #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-        self.data = np.zeros((ntimes, nlayers, 3), 'float32')
+        self.data = np.zeros((ntimes, nlayers, 3), ('float64' if self.size == 8 else 'float32'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -665,11 +665,11 @@ class RandomPlateArray(OES_Object):
                 #self.ntimes, self.nelements, self.nelements * 2, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy]
         #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-        self.data = np.zeros((ntimes, nlayers, 3), 'float32')
+        self.data = np.zeros((ntimes, nlayers, 3), ('float64' if self.size == 8 else 'float32'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

@@ -37,25 +37,25 @@ def oes_ctriax6_53(op2: OP2, data, ndata, dt, is_magnitude_phase,
             nelements, result_name, slot, obj_vector_real)
         if auto_return:
             op2._data_factor = 4
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj = op2.obj
         nnodes_all = 4
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
 
             itotal = obj.itotal
             itotal2 = itotal + nelements * nnodes_all
             ielement = obj.ielement
             ielement2 = ielement + nelements
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 33)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 33)
             floats1 = floats[:, 1:].reshape(nelements * nnodes_all, 8).copy()
 
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 33).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 33).copy()
                 ints1 = ints[:, 1:].reshape(nelements * nnodes_all, 8)
                 eids = ints[:, 0] // 10
                 ints[:, 0] = 0
@@ -110,12 +110,12 @@ def oes_ctriax6_53(op2: OP2, data, ndata, dt, is_magnitude_phase,
             ielement2 = ielement + nelements
 
             numwide_imag = 37
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_imag)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_imag)
             floats1 = floats[:, 1:].reshape(nelements * nnodes_all, 9).copy()
 
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, numwide_imag)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_imag)
                 ints1 = ints[:, 1:].reshape(nelements * nnodes_all, 9).copy()
                 eids = ints[:, 0] // 10
                 ints[:, 0] = 0
@@ -152,8 +152,8 @@ def oes_ctriax6_real_33(op2: OP2, data: bytes,
     n = 0
     ntotal1 = 36 * op2.factor
     ntotal2 = 32 * op2.factor
-    s1 = Struct(op2._endian + b'2i7f')  # 36
-    s2 = Struct(op2._endian + b'i7f')
+    s1 = Struct(op2._endian + mapfmt(b'2i7f', op2.size))  # 36
+    s2 = Struct(op2._endian + mapfmt(b'i7f', op2.size))
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     for unused_i in range(nelements):
         out = s1.unpack(data[n:n + ntotal1])

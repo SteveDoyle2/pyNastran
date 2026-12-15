@@ -1208,7 +1208,8 @@ class RealTableArray(TableArray):
         return False
 
     def data_type(self) -> str:
-        return 'float32'
+        # a 64-bit OP2 (NX PARAM,OP2FMT,64) keeps double precision
+        return 'float64' if self.size == 8 else 'float32'
 
     def write_op2(self, op2_file, fascii, itable: int, new_result,
                   date, is_mag_phase: bool=False, endian: str='>'):
@@ -1975,7 +1976,8 @@ class ComplexTableArray(TableArray):
         return True
 
     def data_type(self) -> str:
-        return 'complex64'
+        # a 64-bit OP2 (NX PARAM,OP2FMT,64) keeps double precision
+        return 'complex128' if self.size == 8 else 'complex64'
 
     #def _write_f06_block(self, words, header, page_stamp, page_num, f06_file, is_mag_phase):
         #self._write_f06_transient_block(words, header, page_stamp, page_num, f06_file, is_mag_phase, is_sort1)

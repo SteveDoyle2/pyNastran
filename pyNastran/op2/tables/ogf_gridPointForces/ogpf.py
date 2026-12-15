@@ -130,7 +130,7 @@ class OGPF:
                     #obj.itotal = itotal2
                     if op2.is_debug_file:
                         if itime != 0:
-                            ints = np.frombuffer(data, dtype=op2.idtype).reshape(nnodes, 10)
+                            ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nnodes, 10)
                             strings = np.frombuffer(data, dtype=op2._uendian + 'S8').reshape(nnodes, 5)
 
                         for i in range(iend - istart):
@@ -148,14 +148,13 @@ class OGPF:
 
             elif op2.num_wide == 16:
                 # complex
-                ntotal = 64
+                ntotal = 64 * factor
                 nnodes = ndata // ntotal
-                assert op2.size == 4, op2.size
                 obj_vector_real = ComplexGridPointForcesArray
                 auto_return, is_vectorized = op2._op2_readers.reader_oes._create_ntotal_object(
                     nnodes, result_name, slot, obj_vector_real)
                 if auto_return:
-                    return nnodes * op2.num_wide * 4
+                    return nnodes * ntotal
 
                 obj = op2.obj
                 is_vectorized = False
@@ -165,14 +164,14 @@ class OGPF:
                     # self.itotal = 0
                     #self.ntimes = 0
                     #self.nelements = 0
-                    n = nnodes * op2.num_wide * 4
+                    n = nnodes * op2.num_wide * 4 * op2.factor
 
                     istart = obj.itotal
                     iend = istart + nnodes
                     obj._times[obj.itime] = dt
 
                     if obj.itime == 0:
-                        ints = np.frombuffer(data, dtype=op2.idtype).reshape(nnodes, 16)
+                        ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nnodes, 16)
                         nids = ints[:, 0] // 10
                         eids = ints[:, 1]
                         obj.node_element[istart:iend, 0] = nids
@@ -180,7 +179,7 @@ class OGPF:
                         strings = np.frombuffer(data, dtype=op2._uendian + 'S8').reshape(nnodes, 8)
                         obj.element_names[istart:iend] = strings[:, 1].copy()
 
-                    floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nnodes, 16)
+                    floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nnodes, 16)
                     #[f1, f2, f3, m1, m2, m3]
                     obj.data[obj.itime, istart:iend, :] = floats[:, 4:].copy()
                 else:
@@ -286,7 +285,11 @@ def complex_grid_point_forces(obj: ComplexGridPointForcesArray,
                               is_magnitude_phase: bool=False,
                               is_debug_file: bool=False, binary_debug=None):
     n = 0
-    s = Struct(endian + b'ii8s12f')
+    if size == 4:
+        s = Struct(endian + b'ii8s12f')
+    else:
+        # 64-bit: the 8-character name is two 8-byte words, 4 characters each
+        s = Struct(endian + b'qq16s12d')
 
     # if op2.is_debug_file:
     # op2.binary_debug.write('  GPFORCE\n')
@@ -302,6 +305,8 @@ def complex_grid_point_forces(obj: ComplexGridPointForcesArray,
          f1r, f2r, f3r, m1r, m2r, m3r,
          f1i, f2i, f3i, m1i, m2i, m3i) = out
         nid = nid_device // 10
+        if size == 8:
+            elem_name = elem_name[:4] + elem_name[8:12]
         elem_name = elem_name.strip()
         if is_debug_file:
             binary_debug.write('  nid=%s - %s\n' % (nid, str(out)))

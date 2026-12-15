@@ -709,7 +709,7 @@ class RealContactTractionAndPressureArray(ScalarObject):  # displacement style t
         return False
 
     def data_type(self) -> str:
-        return 'float32'
+        return 'float64' if self.size == 8 else 'float32'
 
     def write_op2(self, op2_file, fascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):

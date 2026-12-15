@@ -1028,7 +1028,7 @@ class GridPointStressesSurfaceDiscontinutiesArray(ScalarObject): # tCode=35
 
         self.node = np.zeros(self.ntotal, dtype='int32')
         #oxx, oyy, ozz, txy, pressure
-        self.data = np.zeros((self.ntimes, self.ntotal, 5), dtype='float32')
+        self.data = np.zeros((self.ntimes, self.ntotal, 5), dtype=('float64' if self.size == 8 else 'float32'))
         self.location = np.empty(self.ntotal, dtype='U8')
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
 

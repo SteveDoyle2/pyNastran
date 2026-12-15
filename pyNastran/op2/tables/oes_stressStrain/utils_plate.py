@@ -142,11 +142,11 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             ielement = obj.ielement
             ielement2 = ielement + nelements
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 15 * nnodes_all)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 15 * nnodes_all)
             floats1 = floats[:, 1:].reshape(nelements * nnodes_all * 2, 7).copy()
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 15 * nnodes_all).copy()
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 15 * nnodes_all).copy()
                 eids = ints[:, 0] // 10
                 ints[:, 0] = 0
                 ints1 = ints.reshape(nelements * nnodes_all, 15)
@@ -210,7 +210,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
 
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype)
+                    ints = np.frombuffer(data, dtype=op2.idtype8)
                     ints1 = ints.reshape(nelements, 9)
                     eids = ints1[:, 0] // 10
                     assert eids.min() > 0, eids.min()
@@ -223,7 +223,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                     # print(f'eids.shape={eids.shape} obj.element_node.shape={obj.element_node.shape}')
                     obj.element_node[itotal:itotal2, 0] = eids2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)[:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
                 # fd1, sx1, sy1, txy1, fd2, fx2, fy2, txy2
                 floats2 = floats.reshape(nelements * nnodes_expected, 8)
 
@@ -248,12 +248,12 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 obj.element_node[ie_lower, 0] = dt
                 # obj._times[obj.itime] = dt
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)  # [:, 1:]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)  # [:, 1:]
                 # itime is actually ielement
                 # we grab the element id from the ints for all times
                 if op2._analysis_code_fmt == b'i' and obj.itime == 0:
                     # print('analysis_code ', op2.analysis_code, op2._analysis_code_fmt)
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 9)
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
                     eids = ints[:, 0] // 10
                     # nids = np.zeros(len(eids), dtype='int32')
                     # print(eids)
@@ -333,7 +333,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             itotal2 = itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
+                ints = np.frombuffer(data, dtype=op2.idtype8)
                 ints1 = ints.reshape(nelements, 9)
                 eids = ints1[:, 0] // 10
                 print(eids)
@@ -344,7 +344,7 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 assert eids.min() > 0, eids.min()
                 obj.element[itotal:itotal2, 0] = eids
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 11)[:, 1:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)[:, 1:]
             # print(floats.shape)
             # fd, sx, sy, txy,
             floats1 = floats.reshape(nelements * nnodes_expected, 10)
@@ -643,7 +643,7 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
             obj._times[obj.itime] = dt
 
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, numwide_real)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
                 ints1 = ints[:, 2:].reshape(nlayers // 2, 17)[:, 0].reshape(nelements, nnodes_all).copy()
                 ints1[:, 0] = 0.
                 nids = ints1.ravel()
@@ -660,9 +660,9 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
                     obj.float_mask = float_mask1
 
             if obj.nonlinear_factor is not None:
-                results = np.frombuffer(data, dtype=op2.fdtype)[obj.float_mask].copy()
+                results = np.frombuffer(data, dtype=op2.fdtype8)[obj.float_mask].copy()
             else:
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, numwide_real)
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
                 floats1 = floats[:, 2:].reshape(nlayers // 2, 17)
                 results = floats1[:, 1:].reshape(nlayers, 8).copy()
 
@@ -1088,7 +1088,7 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             itotal2 = itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
+                ints = np.frombuffer(data, dtype=op2.idtype8)
                 ints1 = ints.reshape(nelements, 9)
                 eids = ints1[:, 0] // 10
                 # print(eids)
@@ -1099,7 +1099,7 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 assert eids.min() > 0, eids.min()
                 obj.element[itotal:itotal2, 0] = eids
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 11)[:, 1:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)[:, 1:]
             # print(floats.shape)
             # fd, sx, sy, txy,
             floats1 = floats.reshape(nelements * nnodes_expected, 10)
@@ -1147,7 +1147,7 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             itotal2 = itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype)
+                ints = np.frombuffer(data, dtype=op2.idtype8)
                 ints1 = ints.reshape(nelements, 9)
                 eids = ints1[:, 0] // 10
                 # print(eids)
@@ -1158,7 +1158,7 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 assert eids.min() > 0, eids.min()
                 obj.element[itotal:itotal2, 0] = eids
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 9)[:, 1:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)[:, 1:]
             # print(floats.shape)
             # fd, sx, sy, txy,
             floats1 = floats.reshape(nelements * nnodes_expected, 8)
@@ -1183,8 +1183,8 @@ def cquad4_real_vm_17b(op2: OP2, data: bytes,
     size = op2.size
     ntotal1 = 2 * size
     ntotal2 = 9 * size
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'4s')
-    struct2 = Struct(op2._endian + b'i 8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, size) + (b'4s' if op2.size == 4 else b'8s'))
+    struct2 = Struct(op2._endian + mapfmt(b'i 8f', size))
 
     for ieid in range(nelements):
         datai = data[n:n + ntotal1]
@@ -1276,7 +1276,7 @@ def cquad4_33_complex_15(op2: OP2,
     15 EXY2I RS Shear in xy at Z2
     """
     n = 0
-    s1 = Struct(op2._endian + op2._analysis_code_fmt + b'14f')
+    s1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'14f', op2.size))
     cen = 0  # 'CEN/4'
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
 
@@ -1320,9 +1320,8 @@ def cquad4_random_vm_57(op2: OP2,
         struct1 = Struct(op2._endian + b'i4si 10f')
         struct2 = Struct(op2._endian + b'i 10f')
     else:
-        # print('ntotal =', ntotal, 228*2)
-        struct1 = Struct(op2._endian + b'i4si 10f')
-        struct2 = Struct(op2._endian + b'i 10f')
+        struct1 = Struct(op2._endian + b'q8sq 10d')
+        struct2 = Struct(op2._endian + b'q 10d')
         # raise NotImplementedError('64-bit')
 
     nnodes_corners = nnodes - 1
@@ -1568,13 +1567,14 @@ def cquad4_complex_vm_17(op2: OP2, data: bytes,
         #self.show_data(edata1)
         n += ntotal1
 
-        fmt1 = mapfmt(op2._endian + op2._analysis_code_fmt + b'4s', op2.size)
+        fmt1 = op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + (b'4s' if op2.size == 4 else b'8s')
         #fmt2 = mapfmt(op2._endian + b'i 5f2if 5f2if', op2.size)
         fmt2 = mapfmt(op2._endian + b'i 16f', op2.size)
         s1 = Struct(fmt1)
         s2 = Struct(fmt2)
 
         eid_device, cen = s1.unpack(edata1)
+        cen = cen[:4]  # 64-bit: b'CEN/    '
         #self.show_data(data, types='ifs')
         assert cen == b'CEN/', (eid_device, cen)
 
@@ -1615,7 +1615,7 @@ def cquad4_33_random_9(op2: OP2, data: bytes,
     n = 0
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     #print('cquad33_9 - SORT1')
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'8f', op2.size))
     #cen = 0 # CEN/4
     for unused_i in range(nelements):
         edata = data[n:n+ntotal]
@@ -1772,7 +1772,7 @@ def ctria3_random_9(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2,) = out
     """
     n = 0
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'8f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'8f', op2.size))
     cen = 0 # CEN/4
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     #print('ctria3_9 - SORT1')
@@ -1806,7 +1806,7 @@ def cquad4_33_random_vm_11(op2: OP2, data: bytes,
      fd1, sx1, sy1, txy1, ovm1,
      fd2, sx2, sy2, txy2, ovm2,) = out
     """
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'10f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'10f', op2.size))
     cen = 0 # CEN/4
     n = 0
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
@@ -1842,7 +1842,7 @@ def ctria3_random_vm_11(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2, ovm2,) = out
     """
     n = 0
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'10f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'10f', op2.size))
 
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     cen = 0 # CEN/4
@@ -1956,8 +1956,10 @@ def cquad4_144_random(op2: OP2, data: bytes,
      fd2, sx2, sy2, txy2,) = out
     """
     n = 0
-    center_format = op2._endian + op2._analysis_code_fmt + b'4s i8f'
-    node_format = op2._endian + b'i8f'
+    # mapfmt doesn't map strings; 'CEN/' is one 8-byte word in a 64-bit OP2
+    str_fmt = b'4s' if op2.size == 4 else b'8s'
+    center_format = op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + str_fmt + mapfmt(b'i8f', op2.size)
+    node_format = op2._endian + mapfmt(b'i8f', op2.size)
     cs = Struct(center_format)
     ns = Struct(node_format)
 

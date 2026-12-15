@@ -192,12 +192,12 @@ def oes_cbeam_2(op2: OP2, data: bytes, ndata: int,
             nlayers, result_name, slot, obj_vector_random)
         if auto_return:
             op2._data_factor = 11
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
         obj = op2.obj
 
         nnodes = 10  # 11-1
-        ntotal = op2.num_wide * 4
+        ntotal = op2.num_wide * 4 * op2.factor
         nelements = ndata // ntotal
         if op2.use_vector and is_vectorized and 0:
             raise NotImplementedError('CBEAM-2-random not vectorized')
@@ -247,7 +247,7 @@ def oes_cbeam_2(op2: OP2, data: bytes, ndata: int,
 
         if auto_return:
             op2._data_factor = 11
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
         obj = op2.obj
         nnodes = 10  # 11-1
@@ -358,8 +358,8 @@ def oes_cbeam_random_67(op2: OP2, data: bytes,
     n = 0
     n1 = 28 * op2.factor
     n2 = 24 * op2.factor # 6*4
-    s1 = Struct(op2._endian + op2._analysis_code_fmt + b'i5f')
-    s2 = Struct(op2._endian + b'i5f')
+    s1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'i5f', op2.size))
+    s2 = Struct(op2._endian + mapfmt(b'i5f', op2.size))
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     add_eid_sort_x = getattr(obj, 'add_eid_sort' + str(op2.sort_method))
     for unused_i in range(nelements):

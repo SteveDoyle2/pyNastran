@@ -87,8 +87,8 @@ class OTEMP:
 
         #print(op2.obj)
         #print(op2.code_information())
-        floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nnodes, 2).copy()
-        ints = np.frombuffer(data, dtype=op2.idtype).reshape(nnodes, 2) // 10
+        floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nnodes, 2).copy()
+        ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nnodes, 2) // 10
         #print(op2.obj.get_stats())
         nids = ints[:, 0]
         temps = floats[:, 1]

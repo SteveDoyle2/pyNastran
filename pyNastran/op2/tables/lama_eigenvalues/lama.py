@@ -126,7 +126,7 @@ class LAMA:
         #assert self.title not in self.eigenvalues, f'table={self.table_name_str} title={self.title} optimization_count={self._count}'
         op2.eigenvalues[op2.title] = blama
         #self.eigenvalues[self.isubcase] = lama
-        structi = Struct(op2._endian + b'ii5f')
+        structi = Struct(op2._endian + mapfmt(b'ii5f', op2.size))
         for i in range(nmodes):
             edata = data[n:n+ntotal]
             out = structi.unpack(edata)

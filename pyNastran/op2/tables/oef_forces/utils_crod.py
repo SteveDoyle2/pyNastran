@@ -53,7 +53,7 @@ def oef_crod(op2: OP2,
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, obj_real)
         if auto_return:
-            return nelements * op2.num_wide * 4, None, None
+            return nelements * op2.num_wide * 4 * op2.factor, None, None
         obj = op2.obj
         if op2.is_debug_file:
             op2.binary_debug.write('  [cap, element1, element2, ..., cap]\n')
