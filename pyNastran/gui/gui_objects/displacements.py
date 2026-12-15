@@ -4,7 +4,7 @@ from typing import Optional, Any
 from numpy import zeros
 import numpy as np
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm
 
 
 class VectorTable(GuiResultCommon):
@@ -95,7 +95,7 @@ class VectorTable(GuiResultCommon):
             ntimes = 1
             self.default_mins = zeros(1, dtype=self.dxyz.dtype)
             self.default_maxs = zeros(1, dtype=self.dxyz.dtype)
-            normi = safe_norm(self.dxyz, axis=1)
+            normi = hypot_norm(self.dxyz, axis=1)
             self.default_mins[0] = normi.min().real
             self.default_maxs[0] = normi.max().real
         elif self.dim == 3:
@@ -103,7 +103,7 @@ class VectorTable(GuiResultCommon):
             self.default_mins = zeros(ntimes)
             self.default_maxs = zeros(ntimes)
             for itime in range(ntimes):
-                normi = safe_norm(self.dxyz[itime, :, :], axis=1)
+                normi = hypot_norm(self.dxyz[itime, :, :], axis=1)
                 self.default_mins[itime] = normi.min().real
                 self.default_maxs[itime] = normi.max().real
 
@@ -352,7 +352,7 @@ class VectorTable(GuiResultCommon):
             dxyz = self._get_complex_displacements(i, name)
 
         assert len(dxyz.shape) == 2, dxyz.shape
-        normi = safe_norm(dxyz, axis=1)
+        normi = hypot_norm(dxyz, axis=1)
         return normi, dxyz
 
     def get_force_vector_result(self, i: int, name: str,

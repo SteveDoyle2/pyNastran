@@ -32,6 +32,7 @@ from typing import TextIO, BinaryIO, Optional
 import numpy as np
 
 from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.femutils.utils import hypot_norm
 from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import (
     ScalarObject, get_sort_node_sizes, set_as_sort1,
@@ -1092,7 +1093,8 @@ class RealTableArray(TableArray):
             data = np.abs(data).max(axis=2)
             assert data.shape == (ntime, nnode), data.shape
         elif func_name == 'rss':
-            data = np.linalg.norm(data, axis=2)
+            # hypot_norm: no squares, so float32/complex64 don't underflow
+            data = hypot_norm(data, axis=2)
             assert data.shape == (ntime, nnode), data.shape
         else:
             data = max_min_func(data, axis=2)

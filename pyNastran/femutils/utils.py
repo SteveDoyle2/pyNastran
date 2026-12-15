@@ -408,32 +408,80 @@ def perpendicular_vector2d(v_array: np.ndarray) -> np.ndarray:
     return vout
 
 
-_dtype_map = {
-    'float32': 'float64',
-    'complex64': 'complex128',
-}
-
-
-def safe_norm(t123: np.ndarray,
-              ord=None,
-              axis: Optional[int]=None) -> np.ndarray:
+def hypot_norm(x: np.ndarray, axis: int) -> np.ndarray:
     """
-    float32s are apparently buggy in numpy if you have small numbers
-    see models/elements/loadstep_elememnts.op2
+    Euclidean (2-) norm along an axis that never squares the values.
 
+    Parameters
+    ----------
+    x : np.ndarray
+        real or complex values (e.g., (n, 3) translations)
+    axis : int
+        the axis to reduce (e.g., 1 for the xyz components)
+
+    Returns
+    -------
+    xnorm : np.ndarray
+        the norm; float32 for float32/complex64 input
+
+    Notes
+    -----
+    ``np.linalg.norm`` computes sqrt(sum(x**2)).  For float32 results, x**2
+    underflows when |x| < ~1e-19 (see models/elements/loadstep_elements.op2),
+    which raises under ``np.seterr(all='raise')`` and otherwise flushes small
+    norms to 0.  ``np.hypot.reduce`` avoids the squares, so there's no need to
+    upcast to float64.  It's about as fast as ``np.linalg.norm``.
+    ``np.abs`` of a complex value is also a hypot, so complex64 stays safe.
+    An empty ``axis`` raises a ValueError (hypot has no identity).
+
+    hypot(nan, tiny) sets a spurious underflow flag (numpy 2.5, float32) even
+    though the result (nan) is right, and a ~1e-38 result rounds to a
+    subnormal.  hypot never loses a value to underflow, so it's ignored.
     """
-    assert ord is None, ord
+    if np.iscomplexobj(x):
+        x = np.abs(x)
+    with np.errstate(under='ignore'):
+        xnorm = np.hypot.reduce(x, axis=axis)
+    return xnorm
 
-    try:
-        tnorm = np.linalg.norm(t123, axis=axis)
-    except FloatingPointError:
-        dtype_str = t123.dtype.name
-        if dtype_str not in _dtype_map:  # pragma: no cover
-            raise
-        dtype = _dtype_map[dtype_str]
-        t123 = t123.astype(dtype=dtype)
-        tnorm = np.linalg.norm(t123, axis=axis)
-    return tnorm
+
+def hypot_nanstd(x: np.ndarray, axis: Optional[int]=None) -> np.ndarray:
+    """
+    Population standard deviation (ddof=0) ignoring nans, like
+    ``np.nanstd``, but without squaring the deviations.
+
+    Parameters
+    ----------
+    x : np.ndarray
+        the values
+    axis : int; default=None
+        the axis to reduce; None reduces all the values
+
+    Returns
+    -------
+    std : np.ndarray
+        same dtype as x (float32 stays float32); nan for an all-nan slice
+
+    Notes
+    -----
+    ``np.nanstd`` squares the deviations from the mean, which underflows for
+    float32 deviations below ~1e-19 and raises under ``np.seterr(all='raise')``.
+    std = hypot(dev_1, ..., dev_n) / sqrt(n) has no squares, so no upcast
+    to float64 is needed.  The mean and the final division can round a ~1e-38
+    value to a subnormal, which is a correct result, so that underflow
+    is ignored (see ``hypot_norm`` for the nan/hypot underflow flag).
+    """
+    if axis is None:
+        x = x.ravel()
+        axis = 0
+    is_nan = np.isnan(x)
+    nvalid = (~is_nan).sum(axis=axis, keepdims=True).astype(x.dtype)
+    with np.errstate(under='ignore', invalid='ignore', divide='ignore'):
+        x0 = np.where(is_nan, 0., x)
+        mean = x0.sum(axis=axis, keepdims=True) / nvalid
+        dev = np.where(is_nan, 0., x - mean)
+        std = np.hypot.reduce(dev, axis=axis, keepdims=True) / np.sqrt(nvalid)
+    return np.squeeze(std, axis=axis)
 
 #def underflow_norm(x: np.ndarray,
                    #ord=None, axis=None,
@@ -470,20 +518,6 @@ def abs_nan_min_max(x: np.ndarray, axis: int) -> np.ndarray:
         min_values = np.nanmin(x, axis=axis)
         y = get_abs_max(min_values, max_values, dtype=x.dtype)
     return y
-
-
-def safe_nanstd(x: np.ndarray, axis: int) -> np.ndarray:
-    try:
-        out = np.nanstd(x, axis=axis)
-    except FloatingPointError:
-        # underflow
-        dtype_str = x.dtype.name
-        if dtype_str not in _dtype_map:  # pragma: no cover
-            raise
-        dtype = _dtype_map[dtype_str]
-        x2 = x.astype(dtype=dtype)
-        out = np.nanstd(x2, axis=axis)
-    return out
 
 
 class ElementRowMap:

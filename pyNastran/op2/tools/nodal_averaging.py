@@ -48,7 +48,7 @@ from typing import Callable, Optional, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.utils.mathematics import get_abs_max
-from pyNastran.femutils.utils import abs_nan_min_max, safe_nanstd
+from pyNastran.femutils.utils import abs_nan_min_max, hypot_nanstd
 from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d, max_shear, principal_2d
 from pyNastran.op2.tools.result_transforms import (
     PLATE_NCORNER_BY_ELEMENT_TYPE, COMPOSITE_NCORNER_BY_ELEMENT_TYPE,
@@ -76,7 +76,7 @@ DERIVATION_MAP: dict[str, Callable[[np.ndarray, int], np.ndarray]] = {
     'Max': np.nanmax,
     'Min': np.nanmin,
     'Difference': nan_difference,
-    'Std. Dev.': safe_nanstd,
+    'Std. Dev.': hypot_nanstd,
 }
 DERIVATION_METHODS = tuple(DERIVATION_MAP)
 NODAL_COMBINE_METHODS = DERIVATION_METHODS
@@ -216,17 +216,19 @@ def combine_at_nodes(node_id: np.ndarray, values: np.ndarray,
             else:
                 out = get_abs_max(mini, maxi, dtype=dtype)
         else:
-            # upcast to avoid float32 underflow/accuracy issues
-            vals64 = vals.astype('float64')
-            is_nan = np.isnan(vals64)
-            vals0 = np.where(is_nan, 0.0, vals64)
-            nvalid = np.add.reduceat(~is_nan, istart, axis=0)
-            mean = np.add.reduceat(vals0, istart, axis=0) / nvalid
-            if method == 'Mean':
-                out = mean
-            else:  # Std. Dev.
-                dev = np.where(is_nan, 0.0, vals64 - np.repeat(mean, counts, axis=0))
-                out = np.sqrt(np.add.reduceat(dev ** 2, istart, axis=0) / nvalid)
+            # stays in the input precision: std = hypot(dev) / sqrt(n) has no
+            # squares to underflow (see hypot_nanstd); the divisions can round
+            # a ~1e-38 value to a subnormal, which is a correct result
+            with np.errstate(under='ignore'):
+                is_nan = np.isnan(vals)
+                vals0 = np.where(is_nan, 0.0, vals)
+                nvalid = np.add.reduceat(~is_nan, istart, axis=0).astype(vals.dtype)
+                mean = np.add.reduceat(vals0, istart, axis=0) / nvalid
+                if method == 'Mean':
+                    out = mean
+                else:  # Std. Dev.
+                    dev = np.where(is_nan, 0.0, vals - np.repeat(mean, counts, axis=0))
+                    out = np.hypot.reduceat(dev, istart, axis=0) / np.sqrt(nvalid)
     return nids, out.astype(dtype, copy=False)
 
 

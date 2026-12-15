@@ -7,6 +7,13 @@ from pyNastran.op2.result_objects.table_object import RealTableArray, ComplexTab
 from pyNastran.f06.f06_formatting import write_floats_13e
 
 
+def _column_scale(phi: np.ndarray) -> np.ndarray:
+    """max |phi| per mode (column); 1.0 for an all-zero mode"""
+    scale = np.abs(phi).max(axis=0)
+    scale[scale == 0.] = 1.
+    return scale
+
+
 class ComplexEigenvectorArray(ComplexTableArray):
     def __init__(self, data_code, is_sort1: bool, isubcase: int, dt: int):
         ComplexTableArray.__init__(self, data_code, is_sort1, isubcase, dt)
@@ -180,10 +187,17 @@ class RealEigenvectorArray(RealTableArray):
         ndof1, nmodes1 = phi1.shape
         ndof2, nmodes2 = phi2.shape
         assert ndof1 == ndof2, (ndof1, ndof2)
-        cross = phi1.conj().T @ phi2  # (nmodes1, nmodes2)
-        norm1 = np.einsum('ij,ij->j', phi1.conj(), phi1).real  # |phi1_i|^2
-        norm2 = np.einsum('ij,ij->j', phi2.conj(), phi2).real
-        mac_matrix = np.abs(cross)**2 / np.outer(norm1, norm2)
+        # The MAC is scale invariant, so scale each mode to max|phi| = 1
+        # (stays float32).  Squaring tiny float32 components underflows; after
+        # scaling, any term that underflows is < ~1e-38 of the largest one
+        # and doesn't change the MAC, so the underflow is ignored.
+        with np.errstate(under='ignore'):
+            phi1 = phi1 / _column_scale(phi1)
+            phi2 = phi2 / _column_scale(phi2)
+            cross = phi1.conj().T @ phi2  # (nmodes1, nmodes2)
+            norm1 = np.einsum('ij,ij->j', phi1.conj(), phi1).real  # |phi1_i|^2
+            norm2 = np.einsum('ij,ij->j', phi2.conj(), phi2).real
+            mac_matrix = np.abs(cross)**2 / np.outer(norm1, norm2)
         return mac_matrix
 
     def write_f06(self, f06_file, header=None, page_stamp='PAGE %s',

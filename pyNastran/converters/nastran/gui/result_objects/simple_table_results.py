@@ -2,7 +2,6 @@ from copy import deepcopy
 from typing import Any, Optional
 import numpy as np
 
-from pyNastran.femutils.utils import safe_norm
 from pyNastran.gui.gui_objects.table import Table
 from pyNastran.op2.tools.result_transforms import (
     MATERIAL, ResultGeometry, get_transform_names, transform_name_to_cid,

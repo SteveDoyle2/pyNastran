@@ -96,7 +96,8 @@ class LayeredTableResults(Table):
     def get_magnitude(self, i, name) -> np.ndarray:
         scalar = self.get_fringe_result(i, name)  # TODO: update
         if scalar.dtype.name in ['complex64']:
-            mag = np.sqrt(scalar.real ** 2 + scalar.imag ** 2)
+            # np.abs (hypot) avoids the float32 underflow of real**2 + imag**2
+            mag = np.abs(scalar)
         else:
             mag = scalar
         return mag

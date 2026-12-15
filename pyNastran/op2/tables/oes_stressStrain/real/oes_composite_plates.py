@@ -5,7 +5,7 @@ import numpy as np
 from pyNastran.femutils.utils import pivot_table
 from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
-from pyNastran.op2.stress_reduction import von_mises_2d, max_shear
+from pyNastran.op2.stress_reduction import von_mises_2d, max_shear, principal_2d
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combination_inplace
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -610,18 +610,17 @@ class RealCompositePlateArray(OES_Object):
         if self.is_strain:
             # e12 is the engineering shear strain; the tensor shear is e12/2
             t12 = t12 / 2.
-        mid = (o11 + o22) / 2
         do11_22 = o11 - o22
-        radius = np.sqrt((do11_22 / 2)**2 + t12**2)
         theta2 = np.arctan2(2*t12, do11_22)
-        maxi = mid + radius
-        mini = mid - radius
+        # principal_2d upcasts float32 when the squares underflow
+        maxi, mini = principal_2d(o11, o22, t12, is_stress=True)
+        radius = (maxi - mini) / 2
 
         # checked against NX (static_solid_shell_bar.op2): the strain max
         # shear is the engineering shear (2*radius); the stress is radius
         if self.is_von_mises:
             # https://en.wikipedia.org/wiki/Von_Mises_yield_criterion
-            ovm = np.sqrt(maxi**2 + mini**2 - maxi*mini)
+            ovm = von_mises_2d(maxi, mini, np.zeros_like(maxi), is_stress=True)
             if self.is_strain:
                 # same 2/3 factor as the NX plate/solid von Mises strain
                 ovm *= 2. / 3.

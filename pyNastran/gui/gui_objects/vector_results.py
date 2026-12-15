@@ -6,7 +6,7 @@ import numpy as np
 from typing import DefaultDict, Optional, Any
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm
 #if TYPE_CHECKING:  # pragma: no cover
 from pyNastran.op2.result_objects.table_object import (
     RealTableArray, ComplexTableArray)
@@ -797,7 +797,7 @@ class DispForceVectorResults(VectorResultsCommon):
                 self.component_indices, vector_result_sparse,
                 self.is_real, self.is_complex)
         else:
-            fringe_result_sparse = safe_norm(vector_result_sparse, axis=1)
+            fringe_result_sparse = hypot_norm(vector_result_sparse, axis=1)
         #assert len(fringe_result_sparse) == nnodes
         assert len(fringe_result_sparse), fringe_result_sparse
         return fringe_result_sparse
@@ -846,7 +846,7 @@ class DispForceVectorResults(VectorResultsCommon):
                 self.component_indices, vector_result,
                 self.is_real, self.is_complex)
         else:
-            fringe_result = safe_norm(vector_result, axis=1)
+            fringe_result = hypot_norm(vector_result, axis=1)
 
         self._set_default_from_fringe(itime, case_flag, fringe_result,
                                       is_sparse=False)

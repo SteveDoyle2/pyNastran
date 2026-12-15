@@ -1180,7 +1180,8 @@ class FlutterResponse:
         #     abs_eigr = 1.0
         # if abs_eigi == 0.0:
         #     abs_eigi = 1.0
-        mag = np.sqrt(eigr**2 + eigi**2)
+        # hypot avoids the underflow/overflow of eigr**2 + eigi**2
+        mag = np.hypot(eigr, eigi)
         phase = np.arctan2(eigi, eigr)
         isort = np.argsort(mag)[::-1]
         # print(f'eigr = {eigr}')

@@ -52,7 +52,8 @@ def transform_Mohr(sxx: np.ndarray,
     sxy = np.asarray(sxy)
     theta_rad = np.asarray(theta_rad)
     scenter = (sxx + syy) / 2.
-    radius = np.sqrt((sxx - scenter)**2 + sxy**2)
+    # hypot avoids the float32 underflow of the squares
+    radius = np.hypot(sxx - scenter, sxy)
     theta_rad = np.arctan2(-sxy, sxx - scenter) + 2*theta_rad
     cos_theta = np.cos(theta_rad)
     sxx_theta = scenter + radius*cos_theta

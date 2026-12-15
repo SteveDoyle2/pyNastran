@@ -1002,7 +1002,7 @@ def _remove_neutrinos(response: FlutterResponse,
         #if gx.max() < -0.1:
             #results[imode, :, :] = np.nan
 
-    radius = np.sqrt(real ** 2 + imag ** 2)
+    radius = np.hypot(real, imag)
 
     # R sin(t) = i
     # R cos(t) = r

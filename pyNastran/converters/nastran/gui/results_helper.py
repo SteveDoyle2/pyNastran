@@ -7,7 +7,7 @@ from typing import Optional, Any, TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.femutils.utils import safe_norm, get_rows, ElementRowMap
+from pyNastran.femutils.utils import hypot_norm, get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.gui_result import GuiResult, GuiResultIDs
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
@@ -1584,7 +1584,7 @@ def _fill_nastran_temperatures(cases: Cases, model: OP2,
                                    case.pval_step)
 
             loads = case.data[itime, :, :]
-            nxyz = safe_norm(loads[:, :3], axis=1)
+            nxyz = hypot_norm(loads[:, :3], axis=1)
             assert len(nxyz) == nnodes, 'len(nxyz)=%s nnodes=%s' % (
                 len(nxyz), nnodes)
 
@@ -1678,7 +1678,7 @@ def get_tnorm_abs_max(case, t123: np.ndarray,
         # 7-pre-buckling
         # 8-post-buckling
         # 9-complex eigenvalues
-        tnorm_abs_max = safe_norm(t123[itime, :, :], axis=1).max()
+        tnorm_abs_max = hypot_norm(t123[itime, :, :], axis=1).max()
     else:
         raise NotImplementedError(f'analysis_code={case.analysis_code}\ncase:\n{case}')
     return tnorm_abs_max

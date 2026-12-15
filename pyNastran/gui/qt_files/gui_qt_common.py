@@ -25,7 +25,7 @@ from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCent
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkPolyData
 from pyNastran.utils.numpy_utils import integer_types
 
@@ -2535,13 +2535,13 @@ def _get_normalized_data(case: np.ndarray) -> np.ndarray:
         normi = case
     else:
         assert isinstance(case, np.ndarray), case
-        # safe_norm upcasts float32 when the squares underflow
-        normi = safe_norm(case, axis=1)
+        # hypot_norm: no squares, so float32 doesn't underflow
+        normi = hypot_norm(case, axis=1)
     return normi
 
 def normalize_forces(forces_array: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """normalizes the forces"""
-    mag = safe_norm(forces_array, axis=1)
+    mag = hypot_norm(forces_array, axis=1)
     #assert len(forces_array) == len(mag)
 
     mag_max = mag.max()
