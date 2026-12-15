@@ -27,8 +27,6 @@ from pyNastran.gui.menus.model_check.test_model_check_gui import *
 from pyNastran.gui.menus.contact_display.test_contact_display_gui import *
 from pyNastran.gui.menus.run_nastran.test_run_nastran_gui import *
 from pyNastran.gui.menus.load_combination.test_load_combination_gui import *
-from pyNastran.gui.menus.modal_tables.test_modal_tables_gui import *
-from pyNastran.gui.menus.dynamic_results.test_dynamic_results_gui import *
 from pyNastran.gui.menus.beam_diagrams.test_beam_diagrams_gui import *
 # if 'XVFB' in os.environ or sys.platform == 'win32':   # XVFB is for TravisCI and doesn't work
 

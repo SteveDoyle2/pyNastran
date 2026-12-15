@@ -16,6 +16,11 @@ followed.  Imports inside ``try``/``if`` blocks count as reached even if the
 condition is False at runtime (e.g., IS_H5PY).  Commented-out imports do not
 count.
 
+A traced import whose file doesn't exist (e.g., a renamed test file) is an
+error.  All errors are collected, then raised as one ``RuntimeError`` at the
+end (so CI stops).  An untracked ``.py`` file is only a warning.  Only the module part must exist; the names after ``import``
+may be functions, so they are skipped if unresolved.
+
 Files with no ``def test_`` (e.g., ``test_op4.py``, ``test_gui.py``) are
 command line runners, not unittest files; they are reported with a count of 0.
 
@@ -60,8 +65,33 @@ def _module_to_path(root: str, module: str) -> str | None:
     return None
 
 
-def _follow_imports(root: str, path: str, seen: set[str]) -> None:
-    """Recursively adds test/all_tests modules imported by ``path`` to ``seen``."""
+def _is_traced(module: str) -> bool:
+    """True if the last component of ``module`` starts with ``test`` or ``all_tests``."""
+    last = module.split('.')[-1]
+    return last.startswith('test') or last.startswith('all_tests')
+
+
+def _follow_imports(root: str, path: str, seen: set[str], errors: list[str]) -> None:
+    """
+    Recursively adds test/all_tests modules imported by ``path`` to ``seen``.
+
+    Parameters
+    ----------
+    root : str
+        the repository root (the folder containing the ``pyNastran`` package)
+    path : str
+        the file to parse
+    seen : set[str]
+        normalized paths already traced (updated in place)
+    errors : list[str]
+        traced imports that don't resolve to a file (appended in place)
+
+    Notes
+    -----
+    Only the module part of an import must exist: ``X`` in ``from X import ...``
+    and ``import X``.  The names after ``import`` (``from pkg import test_x``) may
+    be functions/classes, so an unresolved name is skipped, not an error.
+    """
     if path in seen:
         return
     seen.add(path)
@@ -71,25 +101,30 @@ def _follow_imports(root: str, path: str, seen: set[str]) -> None:
             warnings.simplefilter('ignore', SyntaxWarning)
             tree = ast.parse(file_obj.read())
 
+    rel_path = os.path.relpath(path, root).replace('\\', '/')
     for node in ast.walk(tree):
-        modules = []
+        # (module, must_exist)
+        modules: list[tuple[str, bool]] = []
         if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith('pyNastran'):
-            modules.append(node.module)
-            modules.extend(f'{node.module}.{alias.name}' for alias in node.names)
+            modules.append((node.module, True))
+            modules.extend((f'{node.module}.{alias.name}', False) for alias in node.names)
         elif isinstance(node, ast.Import):
-            modules.extend(alias.name for alias in node.names
+            modules.extend((alias.name, True) for alias in node.names
                            if alias.name.startswith('pyNastran'))
 
-        for module in modules:
-            last = module.split('.')[-1]
-            if not (last.startswith('test') or last.startswith('all_tests')):
+        for module, must_exist in modules:
+            if not _is_traced(module):
                 continue
             module_path = _module_to_path(root, module)
-            if module_path and module_path.endswith('.py'):
-                _follow_imports(root, os.path.normpath(module_path), seen)
+            if module_path is None:
+                if must_exist:
+                    errors.append(f'{rel_path}:{node.lineno}: {module} not found')
+                continue
+            if module_path.endswith('.py'):
+                _follow_imports(root, os.path.normpath(module_path), seen, errors)
 
 
-def find_orphan_tests(root: str = PKG_ROOT) -> list[tuple[str, int]]:
+def find_orphan_tests(root: str = PKG_ROOT) -> tuple[list[tuple[str, int]], list[str]]:
     """
     Finds test files that aren't imported by the all_tests chain.
 
@@ -102,11 +137,14 @@ def find_orphan_tests(root: str = PKG_ROOT) -> list[tuple[str, int]]:
     -------
     orphans : list[tuple[str, int]]
         (relative path, number of ``def test_`` occurrences), sorted by path
+    errors : list[str]
+        traced imports whose file doesn't exist ("file:line: module not found")
     """
     pkg = os.path.join(root, 'pyNastran')
     seen: set[str] = set()
+    errors: list[str] = []
     for top in TOP_LEVEL_TESTS:
-        _follow_imports(root, os.path.normpath(os.path.join(pkg, top)), seen)
+        _follow_imports(root, os.path.normpath(os.path.join(pkg, top)), seen, errors)
 
     orphans = []
     for dirpath, _dirnames, filenames in os.walk(pkg):
@@ -123,7 +161,7 @@ def find_orphan_tests(root: str = PKG_ROOT) -> list[tuple[str, int]]:
                 continue
             orphans.append((rel_path, ntests))
     orphans.sort()
-    return orphans
+    return orphans, errors
 
 
 def find_untracked_py_files(root: str = PKG_ROOT) -> list[str]:
@@ -155,17 +193,29 @@ def main() -> None:
                         help='repository root containing the pyNastran package')
     args = parser.parse_args()
 
-    orphans = find_orphan_tests(args.root)
-    for rel_path, ntests in orphans:
-        print(f'{ntests:4d}  {rel_path}')
-    print(f'{len(orphans)} orphan test files')
+    tops = ' / '.join(f'pyNastran/{top}' for top in TOP_LEVEL_TESTS)
+    orphans, errors = find_orphan_tests(args.root)
+    print(f'test_*.py files NOT imported by {tops} (directly or via a child all_tests):')
+    if orphans:
+        print('ntests  path')
+        for rel_path, ntests in orphans:
+            print(f'{ntests:6d}  {rel_path}')
+    print(f'{len(orphans)} test files not run by all_tests.py')
 
     untracked = find_untracked_py_files(args.root)
-    if untracked:
-        print('')
-        for rel_path in untracked:
-            print(f'      {rel_path}')
+    print('')
+    print('.py files NOT tracked by git (not git added):')
+    for rel_path in untracked:
+        print(f'        {rel_path}')
     print(f'{len(untracked)} untracked .py files')
+
+    if untracked:
+        print(f'\nWARNING: {len(untracked)} untracked .py file(s) '
+              '(git add, delete, or add to .gitignore)')
+    if errors:
+        raise RuntimeError(
+            f'{len(errors)} traced import(s) not found '
+            '(all_tests.py will raise ImportError):\n  ' + '\n  '.join(errors))
 
 
 if __name__ == '__main__':  # pragma: no cover
