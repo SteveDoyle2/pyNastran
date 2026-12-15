@@ -1,5 +1,4 @@
 """tests user tools in the MainWindow Tools menu and the User Tools menu (requires qtpy)"""
-import importlib.metadata
 import json
 import os
 import sys
@@ -13,7 +12,6 @@ import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui import ICON_PATH
 from pyNastran.gui.main_window import MainWindow
-from pyNastran.gui.plugins import PLUGIN_ENTRY_POINT_GROUP
 from pyNastran.gui.menus.loaded_plugins import (
     ENABLED_COLUMN, NAME_COLUMN, PATH_COLUMN, get_loaded_plugins_text)
 from pyNastran.gui.menus.user_tools.user_tools import UserToolsWindow
@@ -39,14 +37,41 @@ def _write_tool(filename: str, action_name: str, text: str) -> None:
             "        raise RuntimeError('broken tool')\n")
 
 
+def _entry_point_menus(gui: MainWindow) -> set[str]:
+    """
+    the top-level plugin menus (e.g., 'SOL 144') that only hold tools of
+    installed packages' entry point plugins (they depend on the environment)
+    """
+    entry_actions = set()
+    for name in gui.plugin_entry_points:  # includes plugin bundles
+        module = gui.modules.get(name)
+        if module is None:
+            continue
+        tools, unused_checkables = module.get_tools_checkables()
+        entry_actions.update(id(gui.actions[tool[0]]) for tool in tools if tool[0] in gui.actions)
+    titles = set()
+    for title, menu in gui.plugin_menus.items():
+        actions = [action for action in menu.actions() if not action.isSeparator()]
+        if actions and all(id(action) in entry_actions for action in actions):
+            titles.add(title)
+    return titles
+
+
+def _menubar_texts(gui: MainWindow) -> list[str]:
+    """the visible menubar titles without the entry point plugins' menus"""
+    entry_menus = _entry_point_menus(gui)
+    return [action.text() for action in gui.menubar.actions()
+            if action.isVisible() and action.text() not in entry_menus]
+
+
 def _menu_texts(gui: MainWindow) -> list[str]:
     """
     the Tools menu text ('' is a separator) without the tools of installed
     packages' entry point plugins (they depend on the environment)
     """
     entry_texts = set()
-    for entry_point in importlib.metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP):
-        module = gui.modules.get(entry_point.name)
+    for name in gui.plugin_entry_points:  # includes plugin bundles
+        module = gui.modules.get(name)
         if module is not None:
             tools, unused_checkables = module.get_tools_checkables()
             entry_texts.update(tool[1] for tool in tools)
@@ -429,8 +454,6 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(_menu_texts(gui),
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
                                   '', 'Run Nastran...', '', 'Test BDF...', '', 'Load Case Combination...',
-                                  '', 'Modal Tables...',
-                                  '', 'Dynamic Results...',
                                   '', 'Bar/Beam Force Diagrams...',
                                   '', 'Contact / Glue...',
                                   '', 'Any Tool', '',
@@ -490,7 +513,7 @@ class TestUserToolsMenu(UsesQApplication):
                 gui = MainWindow(inputs)
                 gui.is_gui = False
                 self.assertEqual(gui.plugin_sources['tmp_listed'], ('user tool', tool_py))
-                self.assertEqual(gui.plugin_sources['modal_tables'][0], 'pyNastran')
+                self.assertEqual(gui.plugin_sources['beam_diagrams'][0], 'pyNastran')
                 text = get_loaded_plugins_text(gui)
                 self.assertTrue(text.startswith(
                     f'Loaded plugins: {len(gui.modules)}  (loaded format: none)\n'))
@@ -505,7 +528,7 @@ class TestUserToolsMenu(UsesQApplication):
                     '  persistent:     yes',
                     '  description:    sums things for the plugin list test',
                 ])
-                self.assertIn('\nmodal_tables\n', text)
+                self.assertIn('\nbeam_diagrams\n', text)
                 self.assertIn('  script methods: (none)\n', text)
                 not_loaded = text.split('\nNot loaded\n')[1]
                 self.assertIn(f'  tmp_broken  [user tool]  {tool_py}\n'
@@ -566,8 +589,8 @@ class TestUserToolsMenu(UsesQApplication):
                 'user_tools_filename': tools_json,
                 'settings_filename': settings_json,
             }
-            modal_file = os.path.abspath(os.path.join(
-                PKG_PATH, 'gui', 'menus', 'modal_tables', 'modal_tables.py'))
+            beam_file = os.path.abspath(os.path.join(
+                PKG_PATH, 'gui', 'menus', 'beam_diagrams', 'beam_diagrams.py'))
             try:
                 gui = MainWindow(inputs)
                 gui.is_gui = False
@@ -588,11 +611,11 @@ class TestUserToolsMenu(UsesQApplication):
                     item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
 
                 self.assertEqual(window.table.rowCount(), len(window.rows))
-                self.assertEqual(window.table.item(row_of('modal_tables'), PATH_COLUMN).text(),
-                                 modal_file)
+                self.assertEqual(window.table.item(row_of('beam_diagrams'), PATH_COLUMN).text(),
+                                 beam_file)
                 self.assertEqual(window.table.item(row_of('tmp_table'), PATH_COLUMN).text(),
                                  os.path.abspath(tool_py))
-                self.assertTrue(is_checked('modal_tables'))
+                self.assertTrue(is_checked('beam_diagrams'))
                 self.assertTrue(is_checked('tmp_table'))
                 self.assertFalse(is_checked('tmp_table_off'))
                 self.assertEqual(window.rows[row_of('tmp_table_off')].status, 'off')
@@ -607,27 +630,27 @@ class TestUserToolsMenu(UsesQApplication):
                                   if error[0] == 'tmp_table_broken'], [])
 
                 # pyNastran plugin off/on
-                self.assertIn('modal_tables', gui.actions)
-                set_checked('modal_tables', False)
-                self.assertNotIn('modal_tables', gui.modules)
-                self.assertNotIn('modal_tables', gui.actions)
-                self.assertFalse(is_checked('modal_tables'))
-                self.assertEqual(window.table.item(row_of('modal_tables'), PATH_COLUMN).text(),
-                                 modal_file)
+                self.assertIn('beam_diagrams', gui.actions)
+                set_checked('beam_diagrams', False)
+                self.assertNotIn('beam_diagrams', gui.modules)
+                self.assertNotIn('beam_diagrams', gui.actions)
+                self.assertFalse(is_checked('beam_diagrams'))
+                self.assertEqual(window.table.item(row_of('beam_diagrams'), PATH_COLUMN).text(),
+                                 beam_file)
                 with open(disabled_json, 'r') as json_file:
-                    self.assertEqual(json.load(json_file), ['modal_tables', 'tmp_table_broken'])
+                    self.assertEqual(json.load(json_file), ['beam_diagrams', 'tmp_table_broken'])
                 window.close()
 
                 gui2 = MainWindow(inputs)
                 gui2.is_gui = False
-                self.assertNotIn('modal_tables', gui2.modules)
-                self.assertFalse(gui2.is_plugin_enabled('modal_tables'))
+                self.assertNotIn('beam_diagrams', gui2.modules)
+                self.assertFalse(gui2.is_plugin_enabled('beam_diagrams'))
                 self.assertNotIn('tmp_table_broken', [error[0] for error in gui2.plugin_load_errors])
                 window = gui2.on_show_loaded_plugins()
-                set_checked('modal_tables', True)
-                self.assertIn('modal_tables', gui2.modules)
-                self.assertIn('modal_tables', gui2.actions)
-                self.assertTrue(is_checked('modal_tables'))
+                set_checked('beam_diagrams', True)
+                self.assertIn('beam_diagrams', gui2.modules)
+                self.assertIn('beam_diagrams', gui2.actions)
+                self.assertTrue(is_checked('beam_diagrams'))
                 with open(disabled_json, 'r') as json_file:
                     self.assertEqual(json.load(json_file), ['tmp_table_broken'])
 
@@ -746,8 +769,7 @@ class TestUserToolsMenu(UsesQApplication):
                     self.assertEqual(view_actions.count(gui.actions['MenusExample.on_wireframe']), 1)
                     self.assertIn(gui.actions['MenusExample.on_surface'], gui.toolbar.actions())
                     self.assertNotIn(gui.actions['report_issue'], gui.menu_help.actions())
-                    menubar = [action.text() for action in gui.menubar.actions()
-                               if action.isVisible()]
+                    menubar = _menubar_texts(gui)
                     self.assertEqual(menubar, ['&File', 'Example 9', '&View', 'Tools', '&Window', '&Help'])
                     menu9 = gui.plugin_menus['Example 9']
                     self.assertEqual(menu9.actions(), [gui.actions['MenusExample.on_model_size']])
@@ -758,10 +780,10 @@ class TestUserToolsMenu(UsesQApplication):
                 # unload the examples: the built-in menus are back
                 write_user_tools({}, tools_json)
                 gui.load_user_tools()
-                self.assertEqual(gui.plugin_menus, {})
+                self.assertEqual(set(gui.plugin_menus) - _entry_point_menus(gui), set())
                 self.assertIs(gui.menu_view.actions()[0], gui.actions['set_preferences'])
                 self.assertIn(gui.actions['report_issue'], gui.menu_help.actions())
-                menubar = [action.text() for action in gui.menubar.actions() if action.isVisible()]
+                menubar = _menubar_texts(gui)
                 self.assertEqual(menubar, ['&File', '&View', 'Tools', '&Window', '&Help'])
                 self.assertNotIn('MenusExample.on_surface', gui.actions)
             finally:

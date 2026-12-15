@@ -39,7 +39,9 @@ from pyNastran import is_pynastrangui_exe
 from pyNastran.gui import SCRIPT_PATH, ICON_PATH
 from pyNastran.gui.utils.qt.qsettings import QSettingsLike2
 from pyNastran.gui.utils.version import check_for_newer_version
-from pyNastran.gui.plugins import plugin_name_to_path, PLUGIN_ENTRY_POINT_GROUP
+from pyNastran.gui.plugins import (
+    plugin_name_to_path, get_plugin_entry_points,
+    PLUGIN_ENTRY_POINT_GROUP, PLUGIN_BUNDLE_ENTRY_POINT_GROUP)
 from pyNastran.gui.formats import (
     FormatClassMap, is_format_enabled_by_default, reset_missing_formats)
 from pyNastran.gui.user_formats import (
@@ -437,7 +439,9 @@ class MainWindow(GuiCommon, NastranIO):
         self.plugin_sources[module_name] = ('pyNastran', os.path.abspath(plugin_file))
         return True
 
-    def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP) -> list[str]:
+    def _load_entry_point_plugins(self, group: str=PLUGIN_ENTRY_POINT_GROUP,
+                                  bundle_group: Optional[str]=PLUGIN_BUNDLE_ENTRY_POINT_GROUP,
+                                  ) -> list[str]:
         """
         Loads the plugins other packages register as Python entry points, so
         they show up in a plain ``pyNastranGUI``.
@@ -446,6 +450,12 @@ class MainWindow(GuiCommon, NastranIO):
 
             [project.entry-points."pynastran.gui.plugins"]
             my_plugin = "my_package.my_module:MyPlugin"
+
+        or, for a package with several plugins, one bundle that lists them
+        (see :func:`pyNastran.gui.plugins.get_plugin_entry_points`)::
+
+            [project.entry-points."pynastran.gui.plugin_bundles"]
+            my_package = "my_package.gui_plugins:get_plugins"
 
         ``MyPlugin`` is a :class:`pyNastran.gui.plugins.module.Module`
         (``MyPlugin(gui)``); its ``get_tools_checkables`` tools go in the
@@ -460,10 +470,13 @@ class MainWindow(GuiCommon, NastranIO):
         -----
         The entry points are read from the installed package metadata, so an
         editable install has to be reinstalled (``pip install -e .``) after
-        the entry point is added.
+        a ``group`` entry point is added.  A bundle's plugins are read at
+        startup, so adding one to the bundle doesn't need a reinstall.
         """
         names = []
-        for entry_point in importlib.metadata.entry_points(group=group):
+        entry_points, bundle_errors = get_plugin_entry_points(group, bundle_group, log=self.log)
+        self.plugin_load_errors.extend(bundle_errors)
+        for entry_point in entry_points:
             name = entry_point.name
             if name in self.modules:
                 self.log_warning(f'plugin {name!r} is already loaded; skipping {entry_point.value}')

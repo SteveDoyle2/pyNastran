@@ -203,5 +203,24 @@ Rules:
 my_plugin = "my_package.my_module:MyPlugin"
 ```
 
+An entry point is read from the installed package metadata, so adding one
+means reinstalling the package (`pip install -e .`).  A package with several
+plugins can register one bundle instead; its plugins are read when the GUI
+starts, so a new plugin only needs a line in `get_plugins`:
+
+```toml
+[project.entry-points."pynastran.gui.plugin_bundles"]
+my_package = "my_package.gui_plugins:get_plugins"
+```
+
+```python
+def get_plugins() -> dict[str, str]:
+    """name -> 'module:Class'; each plugin is imported when the GUI loads it"""
+    return {
+        'my_plugin': 'my_package.my_module:MyPlugin',
+        'my_other_plugin': 'my_package.my_other_module:MyOtherPlugin',
+    }
+```
+
 A plugin that fails to load doesn't stop the GUI from starting.  The error is
 logged and listed under "Not loaded" in Tools > Loaded Plugins...

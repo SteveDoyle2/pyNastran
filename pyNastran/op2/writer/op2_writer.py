@@ -694,8 +694,12 @@ def write_op2_header(model: OP2, op2_file, fop2_ascii,
         op2_file.write(struct_3i.pack(*[4, 3, 4,]))
         tape_code = b'NASTRAN FORT TAPE ID CODE - '
         if is_nx:
-            op2_file.write(pack(endian + b'7i 28s i', *[4, 1, 4,
-                                                        4, 7, 4,
+            # NX writes the (month, day, year-2000) date record like MSC; a
+            # 1-word record here breaks other readers (e.g., pyyeti)
+            month, day, year = model.date
+            op2_file.write(pack(endian + b'9i 28s i', *[12,
+                                                        month, day, year - 2000,
+                                                        12, 4, 7, 4,
                                                         28, tape_code, 28]))
             if nastran_revision in {None, ''}:
                 nastran_revision = '8.5'
@@ -703,9 +707,9 @@ def write_op2_header(model: OP2, op2_file, fop2_ascii,
             nastran_version = nastran_version_str.encode('utf8')
 
         elif is_msc or is_optistruct:
-            day, month, year = model.date
+            month, day, year = model.date
             op2_file.write(pack(endian + b'9i 28s i', *[12,
-                                                        day, month, year - 2000,
+                                                        month, day, year - 2000,
                                                         12, 4, 7, 4,
                                                         28, tape_code, 28]))
             nastran_version = b'XXXXXXXX'

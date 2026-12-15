@@ -28,6 +28,7 @@ from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
 
 PLUGIN_GROUP = 'pynastran.gui.test_plugins'
+BUNDLE_GROUP = 'pynastran.gui.test_plugin_bundles'
 
 
 def _plate_model() -> BDF:
@@ -80,7 +81,14 @@ def _write_plugin_package(tmp_dir: str) -> None:
             '        self.ran = True\n'
             'class Broken(Module):\n'
             '    def __init__(self, gui):\n'
-            "        raise RuntimeError('broken plugin')\n")
+            "        raise RuntimeError('broken plugin')\n"
+            'class BundledPlugin(Module):\n'
+            '    def get_tools_checkables(self):\n'
+            "        return [('tmp_bundle_tool', 'Tmp Bundle Tool', '', None, 'tip', None)], {}\n"
+            'def get_plugins():\n'
+            "    return {'bundled': 'tmp_gui_plugin:BundledPlugin', 'bundled_missing': 'tmp_gui_plugin:Missing'}\n"
+            'def get_bad_bundle():\n'
+            "    return ['not a dict']\n")
     dist_info = os.path.join(tmp_dir, 'tmp_gui_plugin-1.0.dist-info')
     os.makedirs(dist_info)
     with open(os.path.join(dist_info, 'METADATA'), 'w') as file_obj:
@@ -89,7 +97,10 @@ def _write_plugin_package(tmp_dir: str) -> None:
         file_obj.write(f'[{PLUGIN_GROUP}]\n'
                        'good = tmp_gui_plugin:Plugin\n'
                        'broken = tmp_gui_plugin:Broken\n'
-                       'missing = tmp_gui_plugin_missing:Plugin\n')
+                       'missing = tmp_gui_plugin_missing:Plugin\n'
+                       f'[{BUNDLE_GROUP}]\n'
+                       'tmp_bundle = tmp_gui_plugin:get_plugins\n'
+                       'bad_bundle = tmp_gui_plugin:get_bad_bundle\n')
 
 
 class TestGuiApi(unittest.TestCase):
@@ -366,6 +377,9 @@ class TestGuiInputs(unittest.TestCase):
          - entry-point plugins: the good plugin loads and its tool is in the
            Tools menu; broken / missing plugins are logged and skipped; a
            second load skips the already loaded plugin
+         - plugin bundles: a bundle's plugins load like entry points (in
+           PLUGIN_GROUP); a missing bundled class and a bundle that doesn't
+           return a dict are load errors
          - closing the window closes a parentless add_window plugin window
            (Module.on_close), so it can't outlive the GUI
         """
@@ -387,13 +401,21 @@ class TestGuiInputs(unittest.TestCase):
                 self.assertEqual(tuple(gui.settings.nan_color), (0.25, 0.5, 0.75))
                 self.assertEqual(gui.settings.nan_opacity, 0.5)
 
-                names = gui._load_entry_point_plugins(PLUGIN_GROUP)
-                self.assertEqual(names, ['good'])
+                names = gui._load_entry_point_plugins(PLUGIN_GROUP, BUNDLE_GROUP)
+                self.assertEqual(sorted(names), ['bundled', 'good'])
                 self.assertIn('good', gui.modules)
                 self.assertNotIn('broken', gui.modules)
-                self.assertEqual(gui._load_entry_point_plugins(PLUGIN_GROUP), [])
+                self.assertNotIn('bundled_missing', gui.modules)
+                # a bundle's plugins are entry points in PLUGIN_GROUP (so they
+                # can be turned off/on); a bad bundle is a load error
+                self.assertEqual(gui.plugin_entry_points['bundled'].group, PLUGIN_GROUP)
+                error_names = [error[0] for error in gui.plugin_load_errors]
+                self.assertIn('bad_bundle', error_names)
+                self.assertIn('bundled_missing', error_names)
+                self.assertEqual(gui._load_entry_point_plugins(PLUGIN_GROUP, BUNDLE_GROUP), [])
                 gui._add_plugin_menus()
                 self.assertIn('tmp_plugin_tool', gui.actions)
+                self.assertIn('tmp_bundle_tool', gui.actions)
                 self.assertTrue(gui.menu_tools.isEnabled())
                 gui.actions['tmp_plugin_tool'].trigger()
                 self.assertTrue(gui.modules['good'].ran)

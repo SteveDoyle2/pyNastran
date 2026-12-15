@@ -50,13 +50,15 @@ class TestUserTools(unittest.TestCase):
         self.assertEqual(read_user_tools(self.json_filename, log=self.log),
                          {'good': {'path': self.tool_filename, 'class': 'MyTool', 'enabled': True}})
 
+        # pre-3.12 f-strings can't reuse the outer quote inside {}
+        tmp_dirname = self.tmp_dir.name.replace(os.sep, '/')
         with open(self.json_filename, 'w') as json_file:
             json_file.write(
                 '# header\n'
                 '{\n'
                 '  "a": {"path": "C:/dir#1/a.py", "class": "A"},  # comment\n'
                 '  "off": {"path": "b.py", "class": "B", "enabled": false},\n'
-                f'  "dir": {{"path": "{self.tmp_dir.name.replace(os.sep, '/')}"}},\n'
+                f'  "dir": {{"path": "{tmp_dirname}"}},\n'
                 '  "bad_enabled": {"path": "b.py", "class": "B", "enabled": "no"},\n'
                 '  "no_path": {"class": "A"},\n'
                 '  "no_class": {"path": "a.py"},\n'

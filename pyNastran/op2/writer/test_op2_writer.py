@@ -29,6 +29,10 @@ from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
 from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+from pyNastran.f06.errors import FatalError
+from pyNastran.utils.scipy_sparse_utils import IS_SCIPY
+if IS_SCIPY:
+    import scipy.sparse
 
 #from pyNastran.op2.test.test_op2 import run_op2
 #from pyNastran.op2.writer.op2_writer import OP2Writer
@@ -816,8 +820,12 @@ class TestOP2StreamWriter(unittest.TestCase):
                     assert set(res_dict) == set(res_dict2), table_type
                     for key, res in res_dict.items():
                         data2 = res_dict2[key].data
-                        assert np.allclose(res.data, data2, rtol=1e-6, atol=1e-2,
-                                           equal_nan=True), table_type
+                        # other test modules call np.seterr(all='raise');
+                        # rtol*|tiny float32| underflows
+                        with np.errstate(under='ignore'):
+                            is_close = np.allclose(res.data, data2, rtol=1e-6, atol=1e-2,
+                                                   equal_nan=True)
+                        assert is_close, table_type
                         ntables += 1
                 assert ntables > 0, name
 
@@ -829,6 +837,104 @@ class TestOP2StreamWriter(unittest.TestCase):
                 assert not op2_file.closed
             out = read_op2(op2_filename_out, log=log)
             assert np.allclose(out.displacements[1].data, static_src.displacements[1].data)
+
+    @unittest.skipIf(not IS_SCIPY, 'scipy not installed')
+    def test_stream_writer_matrix(self):
+        """
+        Tests OP2StreamWriter.write_matrix.
+
+        Tests:
+         - the A, B, ATB, BTA, MYDOF matrices from a Nastran OUTPUT2 file are
+           rewritten byte-for-byte (exact)
+         - dense/sparse (CSC, CSR, unsorted CSC indices, explicit zeros),
+           float32/float64/complex64/complex128/int input, null columns,
+           and split row strings round-trip through read_op2 (exact)
+         - form (1 square, 2 rectangular, 6 symmetric) and tout are written
+         - a non-CSC sparse matrix (CSR) logs one copy warning; CSC/dense don't
+         - matrices can follow result tables
+         - bad form/shape and long names raise
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        op2_filename = MODEL_PATH / 'matrix' / 'mymatrix.op2'
+        names = ['A', 'B', 'ATB', 'BTA', 'MYDOF']
+        src = OP2(log=log)
+        src.set_additional_matrices_to_read({name: True for name in names})
+        try:
+            src.read_op2(op2_filename)
+        except FatalError:
+            # the OP2 doesn't have a trailing zero marker
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            op2_filename_out = Path(tmp_dir) / 'stream_matrix.op2'
+            with open(op2_filename_out, 'wb') as op2_file:
+                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                    nheader = op2_file.tell()
+                    for name in names:
+                        writer.write_matrix(name, src.matrices[name])
+                    nend = op2_file.tell()
+            with open(op2_filename_out, 'rb') as op2_file:
+                op2_file.seek(nheader)
+                matrix_bytes = op2_file.read(nend - nheader)
+            with open(op2_filename, 'rb') as op2_file:
+                assert matrix_bytes == op2_file.read(), 'matrix bytes differ from Nastran'
+
+            # dense/sparse/complex variations, after a result table
+            rng = np.random.default_rng(42)
+            a = np.zeros((6, 6))
+            a[[0, 1, 3, 5], 0] = [1., 2., 3., 4.]  # 2 row strings
+            a[:, 2] = 5.                          # column 1 is null
+            sym = a + a.T
+            rect = rng.standard_normal((4, 7)).astype('float32')
+            rect[:, 3] = 0.
+            cplx = (rng.standard_normal((5, 3)) + 1j * rng.standard_normal((5, 3)))
+            csc_unsorted = scipy.sparse.csc_matrix(
+                (np.array([1., 0., 2.]), np.array([4, 2, 0]), np.array([0, 0, 3])),
+                shape=(5, 2))  # null column, unsorted rows, explicit zero
+            matrices = [
+                # name, matrix, form, expected_form, tout, expected
+                ('DENSE', a, None, 1, 2, a),
+                ('SYM', scipy.sparse.csr_matrix(sym), 6, 6, 2, sym),
+                ('RECT', rect, None, 2, 1, rect),
+                ('RECTD', rect, None, 2, None, rect),
+                ('CPLX64', cplx.astype('complex64'), None, 2, 3, cplx.astype('complex64')),
+                ('CPLX128', scipy.sparse.csc_matrix(cplx), None, 2, 4, cplx),
+                ('CSCUNSRT', csc_unsorted, None, 2, 2, csc_unsorted.toarray()),
+                ('INT', np.eye(3, dtype='int32'), None, 1, 2, np.eye(3)),
+            ]
+            static = read_op2(MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+                              log=log)
+            op2_filename_out = Path(tmp_dir) / 'stream_matrix2.op2'
+            writer_log, msgs = capture_log(level='warning')
+            with OP2StreamWriter(op2_filename_out, mode='msc', log=writer_log) as writer:
+                writer.write_results(list(static.displacements.values()))
+                for name, matrix, form, unused_form, tout, unused_expected in matrices:
+                    if name == 'RECTD':
+                        writer.write_matrix(name, matrix, tout=2)
+                    else:
+                        writer.write_matrix(name, matrix, form=form)
+                with self.assertRaises(ValueError):
+                    writer.write_matrix('BAD', rect, form=6)
+                with self.assertRaises(NotImplementedError):
+                    writer.write_matrix('BAD', a, form=3)
+                with self.assertRaises(AssertionError):
+                    writer.write_matrix('NAMETOOLONG', a)
+            # only the CSR matrix is copied; CSC and dense inputs aren't
+            convert_msgs = [msg for msg in msgs if 'to CSC' in msg]
+            assert len(convert_msgs) == 1 and 'SYM: converting a CSR' in convert_msgs[0], msgs
+            out = read_op2(op2_filename_out, log=log)
+            assert np.allclose(out.displacements[1].data, static.displacements[1].data)
+            for name, matrix, unused_form, expected_form, tout, expected in matrices:
+                out_matrix = out.matrices[name]
+                actual = out_matrix.data.toarray()
+                assert out_matrix.form == expected_form, (name, out_matrix.form)
+                if name == 'RECTD':
+                    assert actual.dtype == np.float64, (name, actual.dtype)
+                elif tout is not None:
+                    expected_dtype = {1: 'float32', 2: 'float64',
+                                      3: 'complex64', 4: 'complex128'}[tout]
+                    assert actual.dtype == expected_dtype, (name, actual.dtype)
+                assert np.array_equal(actual, expected), name
 
 
 if __name__ == '__main__':   # pragma: no cover
