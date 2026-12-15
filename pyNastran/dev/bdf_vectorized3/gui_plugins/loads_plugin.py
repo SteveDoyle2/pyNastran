@@ -265,8 +265,11 @@ class LoadsPlugin(Module):
         ]
         return tools, {}
 
-    def set_menu(self) -> LoadsWindow:
-        """shows the dialog for the loaded model"""
+    def set_menu(self) -> Optional[LoadsWindow]:
+        """shows the dialog for the loaded model (None if no model is loaded)"""
+        if 'main' not in getattr(self.gui.load_actions, 'model_objs', {}):
+            self.gui.log_error('Show Loads: no model is loaded')
+            return None
         if self.window is None:
             self.window = self.add_window(LoadsWindow(self.gui))
         self.window.update_load_sets()

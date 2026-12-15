@@ -875,7 +875,8 @@ class MouseActions:
             world_position = picker.GetPickPosition()
 
             ncases = len(gui.result_cases)
-            for icase in range(ncases):
+            # deleted cases leave holes in the keys, so loop over the keys
+            for icase in list(gui.result_cases):
                 gui.cycle_results(icase, update=False)
                 key = icase
                 location = gui.get_case_location(key)

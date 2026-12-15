@@ -133,6 +133,9 @@ class AboutWindow(PyDialog):
         self.website_button.setFrameShape(QFrame.HLine)
         self.website_button.setFrameStyle(QFrame.NoFrame)
         self.website_button.setPixmap(im_resized)
+        # the dialog is wider than the logo (the tabs set the width);
+        # QLabel left-aligns by default, leaving dead space on the right
+        self.website_button.setAlignment(Qt.AlignCenter)
         self.website_button.setCursor(Qt.PointingHandCursor)
         self.website_button.setToolTip('Open the pyNastran website')
         #self.website_button.setIcon(im_resized)

@@ -77,9 +77,12 @@ class VisibilityActions:
         Returns
         -------
         icells : (n, ) int ndarray
-            sorted; every cell when nothing is hidden
+            sorted; every cell when nothing is hidden; empty when no
+            model is loaded
         """
         gui = self.gui
+        if gui.element_ids is None:
+            return np.zeros(0, dtype='int64')
         nelements = len(gui.element_ids)
         mask_key = (id(gui.grid), gui.nelements)
         if (gui._mask_ids is None or gui._mask_key != mask_key or
@@ -135,6 +138,9 @@ class VisibilityActions:
     def show_all_elements(self) -> None:
         """shows every element (except the CFD Regions/Clipping hidden ones)"""
         gui = self.gui
+        if gui.element_ids is None:
+            gui.log_error('Show All Elements: no model is loaded')
+            return
         self.show_cells(np.arange(len(gui.element_ids)))
         if 'main' in gui.groups:
             gui.group_active = 'main'

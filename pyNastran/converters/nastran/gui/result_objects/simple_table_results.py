@@ -85,7 +85,8 @@ class SimpleTableResults(Table):
         scalar, unused_vector = self.get_fringe_vector_result(i, name)  # TODO: update
         mag = scalar
         if mag.dtype.name in ['complex64']:
-            mag = np.sqrt(scalar.real ** 2 + scalar.imag ** 2)
+            # np.abs (hypot) avoids the float32 underflow of real**2 + imag**2
+            mag = np.abs(scalar)
         return mag
 
     def get_imin_imax(self, i: int, name: str) -> tuple[None, None]:

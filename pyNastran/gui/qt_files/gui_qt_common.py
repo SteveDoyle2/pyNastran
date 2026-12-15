@@ -25,6 +25,7 @@ from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCent
 from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
+from pyNastran.femutils.utils import safe_norm
 from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkPolyData
 from pyNastran.utils.numpy_utils import integer_types
 
@@ -387,6 +388,11 @@ class GuiQtCommon(GuiAttributes):
         #================================================
         # flips sign to make colors go from blue -> red
         norm_value = float(max_value - min_value)
+
+        if scale is not None and scale != 1.0:
+            # animation: scale the fringe, but keep the legend at the unscaled
+            # min/max, so the colors change from frame to frame
+            fringe = _scale_fringe(fringe, scale)
 
         vector_size = 1
         name_tuple = (vector_size, subcase_id, legend_title, label,
@@ -958,6 +964,108 @@ class GuiQtCommon(GuiAttributes):
             res_widget.update_icase(icase_old)
         res_widget.set_case_keys(self.case_keys)
         self.log_command(f'self.delete_cases(icases_to_delete={icases_to_delete}, ask={ask})')
+
+    def replace_cases(self, icase_map: dict[int, int]) -> None:
+        """
+        Moves result cases onto existing case ids, so a reloaded result
+        (e.g., a re-solved mode shape) keeps its case ids instead of growing
+        them
+
+        Parameters
+        ----------
+        icase_map : dict[int, int]
+            {icase_from: icase_to}; icase_to must exist and its result is
+            replaced; icase_from is removed
+
+        Notes
+        -----
+        The sidebar form isn't changed: the caller points its nodes at
+        icase_to and renames them (``update_form_names``).
+        If a shown case is replaced, the results are cleared (the caller
+        shows the case again).
+        The vtk arrays are cached by (subcase, title, label), not by case id,
+        so the new result must have a different subcase or label than the
+        one it replaces, or the old cached array is shown.
+
+        """
+        for icase_from, icase_to in icase_map.items():
+            if icase_from not in self.result_cases:
+                raise KeyError(f'icase_from={icase_from} is not a case')
+            if icase_to not in self.result_cases:
+                raise KeyError(f'icase_to={icase_to} is not a case')
+        active_cases = {self.icase, self.icase_fringe,
+                        self.icase_disp, self.icase_vector}
+        if active_cases.intersection(set(icase_map) | set(icase_map.values())):
+            # clear before replacing; on_clear_results needs the active case
+            self.on_clear_results(show_msg=False)
+            self.icase = -1
+
+        for icase_from, icase_to in icase_map.items():
+            self.result_cases[icase_to] = self.result_cases.pop(icase_from)
+            if icase_from in self.case_keys:
+                self.case_keys.remove(icase_from)
+        self.res_widget.set_case_keys(self.case_keys)
+        self.log_command(f'self.replace_cases(icase_map={icase_map})')
+
+    def get_sidebar_state(self) -> dict[str, Any]:
+        """
+        Gets the Results sidebar view state (expanded rows, current row,
+        scroll) by row path (see ``set_sidebar_state``)
+        """
+        return self.res_widget.result_case_window.get_state()
+
+    def set_sidebar_state(self, state: dict[str, Any]) -> None:
+        """
+        Puts back a ``get_sidebar_state`` view state (e.g., after
+        ``set_form`` rebuilt the tree, which collapses it)
+        """
+        self.res_widget.result_case_window.set_state(state)
+
+    def update_form_names(self, names: dict[int | tuple[int, ...], str]) -> int:
+        """
+        Renames sidebar entries without changing anything else (order,
+        expanded rows, current row, scroll)
+
+        Parameters
+        ----------
+        names : dict[int | tuple[int, ...], str]
+            {key: new name}; key is a result case id (int) or a row path
+            in the form (tuple; e.g., (5, 0) is form[5]'s first child),
+            which is how folders (icase=None) are renamed
+
+        Returns
+        -------
+        nrenamed : int
+            the number of renamed sidebar entries
+
+        Notes
+        -----
+        Form nodes are (name, icase, children) tuples, so the renamed nodes
+        and their parents are new tuples; the form list is changed in place.
+
+        """
+        nrenamed = 0
+
+        def _rename(nodes: list[Any], path: tuple[int, ...]) -> list[Any]:
+            nonlocal nrenamed
+            out = []
+            for row, (name, icase, children) in enumerate(nodes):
+                pathi = path + (row,)
+                if pathi in names:
+                    name = names[pathi]
+                    nrenamed += 1
+                elif icase is not None and icase in names:
+                    name = names[icase]
+                    nrenamed += 1
+                out.append((name, icase, _rename(children, pathi)))
+            return out
+
+        state = self.get_sidebar_state()
+        form = self.get_form()
+        form[:] = _rename(form, ())  # in place: callers may hold the list
+        self.set_form(form)
+        self.set_sidebar_state(state)
+        return nrenamed
 
     def _get_sidebar_data(self, unused_name: str) -> list[Any]:
         """
@@ -2427,12 +2535,13 @@ def _get_normalized_data(case: np.ndarray) -> np.ndarray:
         normi = case
     else:
         assert isinstance(case, np.ndarray), case
-        normi = norm(case, axis=1)
+        # safe_norm upcasts float32 when the squares underflow
+        normi = safe_norm(case, axis=1)
     return normi
 
 def normalize_forces(forces_array: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """normalizes the forces"""
-    mag = np.linalg.norm(forces_array, axis=1)
+    mag = safe_norm(forces_array, axis=1)
     #assert len(forces_array) == len(mag)
 
     mag_max = mag.max()
@@ -2452,3 +2561,18 @@ def remove_keys_from_dict(adict: dict[str, Any], names: list[str]) -> None:
     for name in names:
         if name in adict:
             del adict[name]
+
+
+def _scale_fringe(fringe: np.ndarray, scale: float) -> np.ndarray:
+    """
+    Scales a fringe for an Animate Scale frame
+
+    Notes
+    -----
+    A linear result goes through zero with the scale (e.g., -1 to 1), but a
+    result that's never negative (e.g., von Mises, a magnitude) can't change
+    sign, so it uses abs(scale).
+    """
+    if np.nanmin(fringe) >= 0.:
+        scale = abs(scale)
+    return fringe * scale

@@ -1,5 +1,6 @@
 from typing import Optional, Any
 from qtpy import QtGui
+from qtpy.QtCore import QModelIndex
 from qtpy.QtWidgets import QWidget, QVBoxLayout, QAbstractItemView
 #from qtpy.QtCore import QAbstractView
 from pyNastran.gui.utils.qt.qtreeview2 import ClickTreeView, ClickCallback
@@ -116,6 +117,63 @@ class ResultsWindow(QWidget):
         #layout = QVBoxLayout()
         #layout.addWidget(self.tree_view)
         #self.setLayout(layout)
+
+    def get_state(self) -> dict[str, Any]:
+        """
+        Gets the tree's view state (expanded rows, current row, scroll) by
+        row path, so it can be put back on a rebuilt tree of the same shape
+        (``set_state``)
+        """
+        model = self.model
+        tree_view = self.tree_view
+        expanded = []
+
+        def _walk(parent: QModelIndex, path: tuple[int, ...]) -> None:
+            for row in range(model.rowCount(parent)):
+                index = model.index(row, 0, parent)
+                pathi = path + (row,)
+                if tree_view.isExpanded(index):
+                    expanded.append(pathi)
+                _walk(index, pathi)
+
+        _walk(QModelIndex(), ())
+        current = []
+        index = tree_view.currentIndex()
+        while index.isValid():
+            current.insert(0, index.row())
+            index = index.parent()
+        state = {
+            'expanded': expanded,
+            'current': tuple(current),
+            'scroll': tree_view.verticalScrollBar().value(),
+        }
+        return state
+
+    def set_state(self, state: dict[str, Any]) -> None:
+        """
+        Puts back a ``get_state`` view state; row paths that no longer
+        exist are skipped
+        """
+        model = self.model
+        tree_view = self.tree_view
+
+        def _index(path: tuple[int, ...]) -> QModelIndex:
+            index = QModelIndex()
+            for row in path:
+                index = model.index(row, 0, index)
+                if not index.isValid():
+                    break
+            return index
+
+        for path in state['expanded']:
+            index = _index(path)
+            if index.isValid():
+                tree_view.setExpanded(index, True)
+        if state['current']:
+            index = _index(state['current'])
+            if index.isValid():
+                tree_view.setCurrentIndex(index)
+        tree_view.verticalScrollBar().setValue(state['scroll'])
 
     def clear_data(self):
         self.model.clear()

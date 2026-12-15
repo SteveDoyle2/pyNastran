@@ -154,6 +154,7 @@ class TestCalculatorGui(unittest.TestCase):
          - Preview doesn't add a result; Apply adds it to the Calculator
            folder and the tree (exact values)
          - closing the window tells the object
+         - the Calculator is in the Tools menu (not View)
         """
         gui = create_headless_gui(200, 150, default_settings=True)
         load_model(gui, _two_plates())
@@ -272,6 +273,10 @@ class TestCalculatorGui(unittest.TestCase):
         win.on_close()
         self.assertFalse(calc._calculator_window_shown)
         self.assertIsNone(calc._calculator_window)
+
+        layout = gui.get_menu_layout()
+        self.assertIn('calculator', layout['tools'])
+        self.assertNotIn('calculator', layout['view'])
 
     def test_calculator_settings(self):
         """

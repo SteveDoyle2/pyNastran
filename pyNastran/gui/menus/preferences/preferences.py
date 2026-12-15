@@ -20,7 +20,7 @@ from qtpy import QtGui
 from qtpy.QtWidgets import (
     QLabel, QPushButton, QGridLayout, QApplication, QHBoxLayout, QVBoxLayout,
     QSpinBox, QDoubleSpinBox, QColorDialog, QLineEdit, QCheckBox,
-    QTabWidget, QWidget, QComboBox,
+    QTabWidget, QWidget, QComboBox, QGroupBox,
 )
 
 from pyNastran.bdf.patran_utils.colon_syntax import write_patran_syntax, parse_patran_syntax
@@ -53,7 +53,9 @@ from pyNastran.gui.gui_objects.settings import (
     COORD_TEXT_SCALE_MIN, COORD_TEXT_SCALE_MAX,
     CORNER_TEXT_SIZE_MIN, CORNER_TEXT_SIZE_MAX,
 
-    COORD_SCALE_MIN, COORD_SCALE_MAX,
+    COORD_SCALE_MIN, COORD_SCALE_MAX, COORD_LINEWIDTH,
+    ABOVE_RANGE_COLOR, BELOW_RANGE_COLOR,
+    ANIMATION_TIME, ANIMATION_FRAME_RATE,
     MAGNIFY_MIN, MAGNIFY_MAX,
     ANNOTATION_SIZE_MIN, ANNOTATION_SIZE_MAX,
     NASTRAN_VERSIONS,
@@ -80,6 +82,20 @@ AREA_UNITS = [f'{unit}^2' for unit in LENGTH_UNITS]
 DISPLAMCENT_UNITS = LENGTH_UNITS
 VELOCITY_UNITS = [f'{unit}/s' for unit in LENGTH_UNITS]
 ACCELERATION_UNITS = [f'{unit}/s^2' for unit in LENGTH_UNITS] + ['g']
+# Stress/Strain/Force -> the element type checkboxes they enable
+NASTRAN_ELEMENT_TYPE_KEYS: dict[str, list[str]] = {
+    'nastran_stress': ['nastran_spring_stress', 'nastran_rod_stress',
+                       'nastran_bar_stress', 'nastran_beam_stress',
+                       'nastran_plate_stress', 'nastran_composite_plate_stress',
+                       'nastran_solid_stress'],
+    'nastran_strain': ['nastran_spring_strain', 'nastran_rod_strain',
+                       'nastran_bar_strain', 'nastran_beam_strain',
+                       'nastran_plate_strain', 'nastran_composite_plate_strain',
+                       'nastran_solid_strain'],
+    'nastran_force': ['nastran_spring_force', 'nastran_cbush_force',
+                      'nastran_gap_force', 'nastran_bar_force',
+                      'nastran_beam_force', 'nastran_plate_force'],
+}
 
 # Nastran tab checkboxes: settings key -> (label, tooltip)
 # the checkbox is self.<key>_checkbox and toggles nastran_settings.<key without 'nastran_'>
@@ -109,9 +125,30 @@ NASTRAN_CHECKBOXES: dict[str, tuple[str, str]] = {
     'nastran_applied_load': ('Applied Load', ''),
     'nastran_temperature': ('Temperature', ''),
     'nastran_heat_flux': ('Heat Flux', ''),
-    'nastran_stress': ('Stress', ''),
-    'nastran_strain': ('Strain', ''),
-    'nastran_force': ('Force', ''),
+    'nastran_stress': ('Stress', 'Load stresses (the element types are below)'),
+    'nastran_strain': ('Strain', 'Load strains (the element types are below)'),
+    'nastran_force': ('Force', 'Load element forces (the element types are below)'),
+    # per element type; only used when Stress/Strain/Force is checked
+    'nastran_spring_stress': ('Spring', ''),
+    'nastran_rod_stress': ('Rod', ''),
+    'nastran_bar_stress': ('Bar', ''),
+    'nastran_beam_stress': ('Beam', ''),
+    'nastran_plate_stress': ('Plate', ''),
+    'nastran_composite_plate_stress': ('Composite', ''),
+    'nastran_solid_stress': ('Solid', ''),
+    'nastran_spring_strain': ('Spring', ''),
+    'nastran_rod_strain': ('Rod', ''),
+    'nastran_bar_strain': ('Bar', ''),
+    'nastran_beam_strain': ('Beam', ''),
+    'nastran_plate_strain': ('Plate', ''),
+    'nastran_composite_plate_strain': ('Composite', ''),
+    'nastran_solid_strain': ('Solid', ''),
+    'nastran_spring_force': ('Spring', ''),
+    'nastran_cbush_force': ('CBUSH', ''),
+    'nastran_gap_force': ('Gap', ''),
+    'nastran_bar_force': ('Bar', ''),
+    'nastran_beam_force': ('Beam', ''),
+    'nastran_plate_force': ('Plate', ''),
     'nastran_strain_energy': ('Strain Energy', ''),
     'nastran_grid_point_force': ('Grid Point Force', ''),
 }
@@ -189,6 +226,20 @@ class PreferencesWindow(PyDialog):
         self._is_discrete_colors = data.get('is_discrete_colors', IS_DISCRETE_COLORS)
         self._legend_text_size = data.get('legend_text_size', LEGEND_TEXT_SIZE)
         self._colormap = data.get('colormap', DEFAULT_COLORMAP)
+        self._is_horizontal_scalar_bar = data.get('is_horizontal_scalar_bar', False)
+        self._use_above_range_color = data.get('use_above_range_color', False)
+        self._use_below_range_color = data.get('use_below_range_color', False)
+        self.above_range_color_float, self.above_range_color_int = check_color(
+            data.get('above_range_color', ABOVE_RANGE_COLOR))
+        self.below_range_color_float, self.below_range_color_int = check_color(
+            data.get('below_range_color', BELOW_RANGE_COLOR))
+        self._is_min_visible = data.get('is_min_visible', True)
+        self._is_max_visible = data.get('is_max_visible', True)
+        self._is_edges_visible = data.get('is_edges_visible', True)
+        self._is_edges_black = data.get('is_edges_black', True)
+        self._animation_time = data.get('animation_time', ANIMATION_TIME)
+        self._animation_frame_rate = data.get('animation_frame_rate', ANIMATION_FRAME_RATE)
+        self._coord_linewidth = data.get('coord_linewidth', COORD_LINEWIDTH)
         self._use_gradient_background = data['use_gradient_background']  # bool
         self._show_corner_coord = data['show_corner_coord']
         self._annotation_size = data['annotation_size']  # int
@@ -273,18 +324,18 @@ class PreferencesWindow(PyDialog):
 
         #-----------------------------------------------------------------------
         # Highlight Color
-        self.highlight_opacity_label = QLabel("Highlight Opacity:")
+        self.highlight_opacity_label = QLabel("Opacity:")
         self.highlight_opacity_edit = create_opacity_edit(self, self._highlight_opacity)
         self.highlight_opacity_edit.setToolTip('Sets the highlight opacity (0=invisible, 1=solid)')
         self.highlight_opacity_button = QPushButton("Default")
 
-        self.highlight_point_size_label = QLabel("Highlight Point Size:")
+        self.highlight_point_size_label = QLabel("Point Size:")
         self.highlight_point_size_edit = create_point_size_edit(self, self._highlight_point_size)
         self.highlight_point_size_edit.setToolTip('Sets the highlight node size')
         self.highlight_point_size_button = QPushButton("Default")
 
         # Text Color
-        self.highlight_color_label = QLabel("Highlight Color:")
+        self.highlight_color_label = QLabel("Color:")
         self.highlight_color_edit = QPushButtonColor(self.highlight_color_int)
         self.highlight_color_edit.setToolTip('Sets the highlight color')
 
@@ -334,16 +385,16 @@ class PreferencesWindow(PyDialog):
 
         #-----------------------------------------------------------------------
         # Background Color
-        self.background_color_label = QLabel("Btm Background Color:")
+        self.background_color_label = QLabel("Bottom Color:")
         self.background_color_edit = QPushButtonColor(self.background_color_int)
         self.background_color_edit.setToolTip('Sets the lower background color')
 
         # Background Color2
-        self.gradient_scale_label = QLabel("Gradient Background:")
+        self.gradient_scale_label = QLabel("Gradient:")
         self.gradient_scale_checkbox = QCheckBox()
         self.gradient_scale_checkbox.setChecked(self._use_gradient_background)
 
-        self.background_color2_label = QLabel("Top Background Color:")
+        self.background_color2_label = QLabel("Top Color:")
         self.background_color2_edit = QPushButtonColor(self.background_color2_int)
         self.background_color2_edit.setToolTip('Sets the upper background color')
 
@@ -439,7 +490,7 @@ class PreferencesWindow(PyDialog):
         self.clipping_max_button = QPushButton('Default')
 
         #-----------------------------------------------------------------------
-        self.coord_scale_label = QLabel('Coordinate System Scale:')
+        self.coord_scale_label = QLabel('Scale:')
         self.coord_scale_button = QPushButton("Default")
 
         self.coord_scale_edit = QDoubleSpinBox(self)
@@ -449,7 +500,7 @@ class PreferencesWindow(PyDialog):
         self.coord_scale_edit.setValue(self._coord_scale)
         self.coord_scale_edit.setToolTip('Increase/decrease the coordinate system size (% of the view height; constant while zooming)')
 
-        self.coord_text_scale_label = QLabel('Coordinate System Text Scale:')
+        self.coord_text_scale_label = QLabel('Text Scale:')
         self.coord_text_scale_button = QPushButton("Default")
 
         self.coord_text_scale_edit = QDoubleSpinBox(self)
@@ -460,9 +511,79 @@ class PreferencesWindow(PyDialog):
         self.coord_text_scale_edit.setToolTip('Increase/decrease the coordinate system text size (100% = 28 pixels)')
 
         # Show corner coord
-        self.corner_coord_label = QLabel('Show Corner Coordinate System:')
+        self.corner_coord_label = QLabel('Show Corner Triad:')
         self.corner_coord_checkbox = QCheckBox()
         self.corner_coord_checkbox.setChecked(self._show_corner_coord)
+
+        self.coord_linewidth_label = QLabel('Line Width:')
+        self.coord_linewidth_edit = create_line_width_edit(self, self._coord_linewidth)
+        self.coord_linewidth_edit.setRange(0.5, 20.)
+        self.coord_linewidth_edit.setDecimals(1)
+        self.coord_linewidth_edit.setSingleStep(0.5)
+        self.coord_linewidth_edit.setValue(self._coord_linewidth)
+        self.coord_linewidth_edit.setToolTip('Sets the axis line width of the model '
+                                             'coordinate systems (not the corner one)')
+        self.coord_linewidth_button = QPushButton('Default')
+
+        #-----------------------------------------------------------------------
+        # legend
+        self.horizontal_legend_label = QLabel('Horizontal Legend:')
+        self.horizontal_legend_checkbox = QCheckBox()
+        self.horizontal_legend_checkbox.setChecked(self._is_horizontal_scalar_bar)
+        self.horizontal_legend_checkbox.setToolTip(
+            'Checked: the legend is along the top; Unchecked: along the right side (default)')
+
+        self.above_range_checkbox = QCheckBox('Above Max Color:')
+        self.above_range_checkbox.setChecked(self._use_above_range_color)
+        self.above_range_checkbox.setToolTip(
+            'Checked: values above the legend max get this color\n'
+            'Unchecked: they get the top color of the color map (default)')
+        self.above_range_color_edit = QPushButtonColor(self.above_range_color_int)
+
+        self.below_range_checkbox = QCheckBox('Below Min Color:')
+        self.below_range_checkbox.setChecked(self._use_below_range_color)
+        self.below_range_checkbox.setToolTip(
+            'Checked: values below the legend min get this color\n'
+            'Unchecked: they get the bottom color of the color map (default)')
+        self.below_range_color_edit = QPushButtonColor(self.below_range_color_int)
+
+        self.min_visible_label = QLabel('Show Min Label:')
+        self.min_visible_checkbox = QCheckBox()
+        self.min_visible_checkbox.setChecked(self._is_min_visible)
+        self.min_visible_checkbox.setToolTip('Shows the min value annotation on the model')
+        self.max_visible_label = QLabel('Show Max Label:')
+        self.max_visible_checkbox = QCheckBox()
+        self.max_visible_checkbox.setChecked(self._is_max_visible)
+        self.max_visible_checkbox.setToolTip('Shows the max value annotation on the model')
+
+        #-----------------------------------------------------------------------
+        # edges
+        self.edges_visible_label = QLabel('Show Edges:')
+        self.edges_visible_checkbox = QCheckBox()
+        self.edges_visible_checkbox.setChecked(self._is_edges_visible)
+        self.edges_black_label = QLabel('Black Edges:')
+        self.edges_black_checkbox = QCheckBox()
+        self.edges_black_checkbox.setChecked(self._is_edges_black)
+        self.edges_black_checkbox.setToolTip(
+            'Checked: black edges (fast; default)\n'
+            'Unchecked: the edges get the fringe color (slow)')
+
+        #-----------------------------------------------------------------------
+        # animation defaults (the Legend menu's Animate)
+        self.animation_time_label = QLabel('Time (sec):')
+        self.animation_time_edit = QDoubleSpinBox(self)
+        self.animation_time_edit.setRange(0.1, 5. * 60.)
+        self.animation_time_edit.setDecimals(2)
+        self.animation_time_edit.setValue(self._animation_time)
+        self.animation_time_edit.setToolTip('The default animation length')
+        self.animation_time_button = QPushButton('Default')
+        self.animation_frame_rate_label = QLabel('Frames/Second:')
+        self.animation_frame_rate_edit = QSpinBox(self)
+        self.animation_frame_rate_edit.setRange(1, 240)
+        self.animation_frame_rate_edit.setValue(int(self._animation_frame_rate))
+        self.animation_frame_rate_edit.setToolTip(
+            'The default animation frame rate; higher is smoother, but makes bigger gifs')
+        self.animation_frame_rate_button = QPushButton('Default')
 
         #-----------------------------------------------------------------------
         self.magnify_label = QLabel('Screenshot Magnify:')
@@ -656,124 +777,7 @@ class PreferencesWindow(PyDialog):
         #return grid2
 
     def create_layout(self):
-        grid = QGridLayout()
-
-        irow = 0
-        grid.addWidget(self.font_size_label, irow, 0)
-        grid.addWidget(self.font_size_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.gradient_scale_label, irow, 0)
-        grid.addWidget(self.gradient_scale_checkbox, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.background_color2_label, irow, 0)
-        grid.addWidget(self.background_color2_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.background_color_label, irow, 0)
-        grid.addWidget(self.background_color_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.highlight_color_label, irow, 0)
-        grid.addWidget(self.highlight_color_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.highlight_opacity_label, irow, 0)
-        grid.addWidget(self.highlight_opacity_edit, irow, 1)
-        grid.addWidget(self.highlight_opacity_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.nan_color_label, irow, 0)
-        grid.addWidget(self.nan_color_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.nan_opacity_label, irow, 0)
-        grid.addWidget(self.nan_opacity_edit, irow, 1)
-        grid.addWidget(self.nan_opacity_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.highlight_point_size_label, irow, 0)
-        grid.addWidget(self.highlight_point_size_edit, irow, 1)
-        grid.addWidget(self.highlight_point_size_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.corner_text_color_label, irow, 0)
-        grid.addWidget(self.corner_text_color_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.corner_text_size_label, irow, 0)
-        grid.addWidget(self.corner_text_size_edit, irow, 1)
-        grid.addWidget(self.corner_text_size_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.annotation_color_label, irow, 0)
-        grid.addWidget(self.annotation_color_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.annotation_size_label, irow, 0)
-        grid.addWidget(self.annotation_size_edit, irow, 1)
-        grid.addWidget(self.annotation_size_button, irow, 2)
-        irow += 1
-
-        #grid.addWidget(self.clipping_min_label, irow, 0)
-        #grid.addWidget(self.clipping_min_edit, irow, 1)
-        #grid.addWidget(self.clipping_min_button, irow, 2)
-        #irow += 1
-
-        #grid.addWidget(self.clipping_max_label, irow, 0)
-        #grid.addWidget(self.clipping_max_edit, irow, 1)
-        #grid.addWidget(self.clipping_max_button, irow, 2)
-        #irow += 1
-
-        grid.addWidget(self.corner_coord_label, irow, 0)
-        grid.addWidget(self.corner_coord_checkbox, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.coord_scale_label, irow, 0)
-        grid.addWidget(self.coord_scale_edit, irow, 1)
-        grid.addWidget(self.coord_scale_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.coord_text_scale_label, irow, 0)
-        grid.addWidget(self.coord_text_scale_edit, irow, 1)
-        grid.addWidget(self.coord_text_scale_button, irow, 2)
-        irow += 1
-
-        #-----------------------------------------------
-        grid.addWidget(self.magnify_label, irow, 0)
-        grid.addWidget(self.magnify_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.picker_size_label, irow, 0)
-        grid.addWidget(self.picker_size_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.parallel_projection_label, irow, 0)
-        grid.addWidget(self.parallel_projection_checkbox, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.trackball_camera_label, irow, 0)
-        grid.addWidget(self.trackball_camera_checkbox, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.lighting_label, irow, 0)
-        grid.addWidget(self.lighting_pulldown, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.discrete_colors_label, irow, 0)
-        grid.addWidget(self.discrete_colors_checkbox, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.colormap_label, irow, 0)
-        grid.addWidget(self.colormap_pulldown, irow, 1)
-        irow += 1
-
-        grid.addWidget(self.legend_text_size_label, irow, 0)
-        grid.addWidget(self.legend_text_size_edit, irow, 1)
-        irow += 1
-
-        #--------------------------------------------------
+        grid = self._get_general_layout()
 
         out = self._get_nastran_vboxes()
         vbox_nastran, vbox_nastran_results, vbox_nastran_actors = out
@@ -835,6 +839,93 @@ class PreferencesWindow(PyDialog):
         vbox.addWidget(self.reset_defaults_button)
         vbox.addLayout(ok_cancel_box)
         self.setLayout(vbox)
+
+    def _get_general_layout(self) -> QHBoxLayout:
+        """
+        General tab: titled groups in two columns
+
+        Window           Camera
+        Background       Fringe
+        Highlight        Legend
+        Text             Coordinate Systems
+        Edges
+        Animation
+        """
+        window = _make_group_box('Window', [
+            (self.font_size_label, self.font_size_edit),
+            (self.magnify_label, self.magnify_edit),
+        ])
+        background = _make_group_box('Background', [
+            (self.gradient_scale_label, self.gradient_scale_checkbox),
+            (self.background_color2_label, self.background_color2_edit),
+            (self.background_color_label, self.background_color_edit),
+        ])
+        highlight = _make_group_box('Highlight', [
+            (self.highlight_color_label, self.highlight_color_edit),
+            (self.highlight_opacity_label, self.highlight_opacity_edit,
+             self.highlight_opacity_button),
+            (self.highlight_point_size_label, self.highlight_point_size_edit,
+             self.highlight_point_size_button),
+        ])
+        text = _make_group_box('Text', [
+            (self.corner_text_color_label, self.corner_text_color_edit),
+            (self.corner_text_size_label, self.corner_text_size_edit,
+             self.corner_text_size_button),
+            (self.annotation_color_label, self.annotation_color_edit),
+            (self.annotation_size_label, self.annotation_size_edit,
+             self.annotation_size_button),
+        ])
+        camera = _make_group_box('Camera', [
+            (self.parallel_projection_label, self.parallel_projection_checkbox),
+            (self.trackball_camera_label, self.trackball_camera_checkbox),
+            (self.lighting_label, self.lighting_pulldown),
+            (self.picker_size_label, self.picker_size_edit),
+        ])
+        fringe = _make_group_box('Fringe', [
+            (self.colormap_label, self.colormap_pulldown),
+            (self.discrete_colors_label, self.discrete_colors_checkbox),
+            (self.nan_color_label, self.nan_color_edit),
+            (self.nan_opacity_label, self.nan_opacity_edit, self.nan_opacity_button),
+            (self.min_visible_label, self.min_visible_checkbox),
+            (self.max_visible_label, self.max_visible_checkbox),
+        ])
+        legend = _make_group_box('Legend', [
+            (self.horizontal_legend_label, self.horizontal_legend_checkbox),
+            (self.legend_text_size_label, self.legend_text_size_edit),
+            (self.above_range_checkbox, self.above_range_color_edit),
+            (self.below_range_checkbox, self.below_range_color_edit),
+        ])
+        coords = _make_group_box('Coordinate Systems', [
+            (self.corner_coord_label, self.corner_coord_checkbox),
+            (self.coord_scale_label, self.coord_scale_edit, self.coord_scale_button),
+            (self.coord_text_scale_label, self.coord_text_scale_edit,
+             self.coord_text_scale_button),
+            (self.coord_linewidth_label, self.coord_linewidth_edit,
+             self.coord_linewidth_button),
+        ])
+        edges = _make_group_box('Edges', [
+            (self.edges_visible_label, self.edges_visible_checkbox),
+            (self.edges_black_label, self.edges_black_checkbox),
+        ])
+        animation = _make_group_box('Animation', [
+            (self.animation_time_label, self.animation_time_edit,
+             self.animation_time_button),
+            (self.animation_frame_rate_label, self.animation_frame_rate_edit,
+             self.animation_frame_rate_button),
+        ])
+        # clipping min/max widgets exist, but aren't shown
+
+        self._general_group_columns = [
+            [window, background, highlight, text, edges, animation],
+            [camera, fringe, legend, coords],
+        ]
+        left, right = [_stack_group_boxes(groups)
+                       for groups in self._general_group_columns]
+
+        hbox = QHBoxLayout()
+        hbox.addLayout(left)
+        hbox.addLayout(right)
+        return hbox
 
     def _create_format_widgets(self) -> None:
         """one checkbox per format; nastran can't be disabled"""
@@ -1102,15 +1193,21 @@ class PreferencesWindow(PyDialog):
         grid_nastran.addWidget(self.nastran_heat_flux_checkbox, irow, 1)
         irow += 1
 
-        # ------------------------
-        grid_nastran.addWidget(self.nastran_stress_checkbox, irow, 0)
-        grid_nastran.addWidget(self.nastran_strain_checkbox, irow, 1)
-        grid_nastran.addWidget(self.nastran_force_checkbox, irow, 2)
-        irow += 1
-
         grid_nastran.addWidget(self.nastran_strain_energy_checkbox, irow, 0)
         grid_nastran.addWidget(self.nastran_grid_point_force_checkbox, irow, 1)
         irow += 1
+
+        # ------------------------
+        # Stress/Strain/Force with their element types indented below
+        for icol, key in enumerate(NASTRAN_ELEMENT_TYPE_KEYS):
+            grid_nastran.addWidget(getattr(self, f'{key}_checkbox'), irow, icol)
+            vbox_types = QVBoxLayout()
+            vbox_types.setContentsMargins(20, 0, 0, 0)
+            for type_key in NASTRAN_ELEMENT_TYPE_KEYS[key]:
+                vbox_types.addWidget(getattr(self, f'{type_key}_checkbox'))
+            vbox_types.addStretch()
+            grid_nastran.addLayout(vbox_types, irow + 1, icol)
+        irow += 2
 
         if IS_SMT:
             grid_nastran.addWidget(self.shear_moment_torque_label, irow, 0)
@@ -1162,6 +1259,13 @@ class PreferencesWindow(PyDialog):
         #self.cart3d_fluent_regions_include
         self.length_pulldown.currentIndexChanged.connect(self.on_length_units)
 
+    def update_nastran_element_types(self) -> None:
+        """greys out the element types when Stress/Strain/Force is unchecked"""
+        for key, type_keys in NASTRAN_ELEMENT_TYPE_KEYS.items():
+            is_enabled = getattr(self, f'{key}_checkbox').isChecked()
+            for type_key in type_keys:
+                getattr(self, f'{type_key}_checkbox').setEnabled(is_enabled)
+
     def _set_nastran_connections(self):
         # format-specific
         self.nastran_version_pulldown.currentIndexChanged.connect(self.on_nastran_version)
@@ -1169,6 +1273,7 @@ class PreferencesWindow(PyDialog):
             # nastran_displacement -> displacement
             checkbox: QCheckBox = getattr(self, f'{key}_checkbox')
             checkbox.clicked.connect(partial(on_nastran, self, key.split('_', 1)[1]))
+        self.update_nastran_element_types()
 
         # --------------------------
         # colors
@@ -1220,6 +1325,28 @@ class PreferencesWindow(PyDialog):
         self.coord_text_scale_edit.editingFinished.connect(self.on_coord_text_scale)
         self.coord_text_scale_button.clicked.connect(self.on_default_coord_text_scale)
 
+        self.coord_linewidth_edit.valueChanged.connect(self.on_coord_linewidth)
+        self.coord_linewidth_button.clicked.connect(
+            lambda: self.coord_linewidth_edit.setValue(COORD_LINEWIDTH))
+
+        self.horizontal_legend_checkbox.clicked.connect(self.on_horizontal_legend)
+        self.above_range_checkbox.clicked.connect(self.on_out_of_range_colors)
+        self.below_range_checkbox.clicked.connect(self.on_out_of_range_colors)
+        self.above_range_color_edit.clicked.connect(self.on_above_range_color)
+        self.below_range_color_edit.clicked.connect(self.on_below_range_color)
+        self.min_visible_checkbox.clicked.connect(self.on_min_max_visible)
+        self.max_visible_checkbox.clicked.connect(self.on_min_max_visible)
+
+        self.edges_visible_checkbox.clicked.connect(self.on_edges_visible)
+        self.edges_black_checkbox.clicked.connect(self.on_edges_black)
+
+        self.animation_time_edit.valueChanged.connect(self.on_animation)
+        self.animation_frame_rate_edit.valueChanged.connect(self.on_animation)
+        self.animation_time_button.clicked.connect(
+            lambda: self.animation_time_edit.setValue(ANIMATION_TIME))
+        self.animation_frame_rate_button.clicked.connect(
+            lambda: self.animation_frame_rate_edit.setValue(ANIMATION_FRAME_RATE))
+
         self.magnify_edit.valueChanged.connect(self.on_magnify)
         self.magnify_edit.editingFinished.connect(self.on_magnify)
 
@@ -1263,6 +1390,19 @@ class PreferencesWindow(PyDialog):
         self.on_discrete_colors()
         self.legend_text_size_edit.setValue(LEGEND_TEXT_SIZE)
         self.colormap_pulldown.setCurrentText(DEFAULT_COLORMAP)
+        self.coord_linewidth_edit.setValue(COORD_LINEWIDTH)
+        self.animation_time_edit.setValue(ANIMATION_TIME)
+        self.animation_frame_rate_edit.setValue(ANIMATION_FRAME_RATE)
+        for checkbox in (self.min_visible_checkbox, self.max_visible_checkbox,
+                         self.edges_visible_checkbox, self.edges_black_checkbox):
+            checkbox.setChecked(True)
+        for checkbox in (self.horizontal_legend_checkbox,
+                         self.above_range_checkbox, self.below_range_checkbox):
+            checkbox.setChecked(False)
+        self.above_range_color_float, self.above_range_color_int = check_color(ABOVE_RANGE_COLOR)
+        self.below_range_color_float, self.below_range_color_int = check_color(BELOW_RANGE_COLOR)
+        set_pushbutton_color(self.above_range_color_edit, self.above_range_color_int)
+        set_pushbutton_color(self.below_range_color_edit, self.below_range_color_int)
         #self.highlight_line_width_edit.setValue(HIGHLIGHT_LINE_WIDTH)
 
         self.background_color1_float = BACKGROUND_COLOR
@@ -1297,6 +1437,7 @@ class PreferencesWindow(PyDialog):
         # all the nastran flags default to True
         for key in NASTRAN_CHECKBOXES:
             getattr(self, f'{key}_checkbox').setChecked(True)
+        self.update_nastran_element_types()
         self.nastran_version_pulldown.setCurrentIndex(0)  # Guess
         self.nastran_real_modes_to_include_edit.setText(modes_to_str(None))
         self.nastran_complex_modes_to_include_edit.setText(modes_to_str(None))
@@ -1309,20 +1450,18 @@ class PreferencesWindow(PyDialog):
 
         if self.win_parent is not None:
             settings: Settings = self.settings
-            # these aren't on the preferences menu, so keep the current values
-            is_min = settings.is_min_visible
-            is_max = settings.is_max_visible
-            is_edges_black = settings.is_edges_black
-            is_edges_visible = settings.is_edges_visible
             settings.reset_settings(resize=False, reset_dim_max=False)
-            settings.is_min_visible = is_min
-            settings.is_max_visible = is_max
             if hasattr(self.win_parent, 'reset_window_visibility'):
                 # Application Log, Python Console, Results sidebar, toolbars
                 self.win_parent.reset_window_visibility()
 
-            self.win_parent.on_set_edge_visibility(is_edges_visible, render=False)
-            self.win_parent.on_set_edge_color(is_edges_black, render=False)
+            # push the reset values to the actors
+            self.win_parent.on_set_edge_visibility(settings.is_edges_visible, render=False)
+            self.win_parent.on_set_edge_color(settings.is_edges_black, render=False)
+            self.on_min_max_visible()
+            self.on_horizontal_legend()
+            self.on_out_of_range_colors()
+            settings.set_coord_linewidth(settings.coord_linewidth, render=False)
 
             settings.set_highlight_color(self.highlight_color_float, render=False)
             settings.set_nan_color(NAN_COLOR, NAN_OPACITY, render=False)
@@ -1389,6 +1528,8 @@ class PreferencesWindow(PyDialog):
             bold_labels.append(self.shear_moment_torque_label)
         for label in bold_labels:
             label.setFont(bold_font)
+        for groups in self._general_group_columns:
+            _align_group_boxes(groups)
 
     def on_annotation_size(self, value=None) -> None:
         """update the annotation size"""
@@ -1655,6 +1796,87 @@ class PreferencesWindow(PyDialog):
         if self.win_parent is not None:
             self.settings.set_coord_scale(value / 100.)
 
+    def on_coord_linewidth(self, value: Optional[float]=None) -> None:
+        """sets the axis line width of the model coordinate systems"""
+        if value is None:
+            value = self.coord_linewidth_edit.value()
+        self._coord_linewidth = value
+        if self.win_parent is not None:
+            self.settings.set_coord_linewidth(value)
+
+    def on_horizontal_legend(self) -> None:
+        """puts the legend along the top (checked) or the right side"""
+        is_horizontal = self.horizontal_legend_checkbox.isChecked()
+        self._is_horizontal_scalar_bar = is_horizontal
+        if self.win_parent is not None:
+            self.settings.is_horizontal_scalar_bar = is_horizontal
+            self.win_parent.scalar_bar.update_position(is_horizontal=is_horizontal)
+            self.win_parent.vtk_interactor.Render()
+
+    def on_above_range_color(self) -> None:
+        """picks the color for values above the legend max"""
+        passed, color_int, color_float = self.on_color(
+            self.above_range_color_edit, self.above_range_color_int, 'Choose an above max color')
+        if passed:
+            self.above_range_color_int = color_int
+            self.above_range_color_float = color_float
+            self.on_out_of_range_colors()
+
+    def on_below_range_color(self) -> None:
+        """picks the color for values below the legend min"""
+        passed, color_int, color_float = self.on_color(
+            self.below_range_color_edit, self.below_range_color_int, 'Choose a below min color')
+        if passed:
+            self.below_range_color_int = color_int
+            self.below_range_color_float = color_float
+            self.on_out_of_range_colors()
+
+    def on_out_of_range_colors(self) -> None:
+        """applies the above max/below min legend colors"""
+        self._use_above_range_color = self.above_range_checkbox.isChecked()
+        self._use_below_range_color = self.below_range_checkbox.isChecked()
+        if self.win_parent is not None:
+            self.settings.set_out_of_range_colors(
+                self._use_above_range_color, self.above_range_color_float,
+                self._use_below_range_color, self.below_range_color_float)
+
+    def on_min_max_visible(self) -> None:
+        """shows/hides the min/max value labels"""
+        self._is_min_visible = self.min_visible_checkbox.isChecked()
+        self._is_max_visible = self.max_visible_checkbox.isChecked()
+        if self.win_parent is None:
+            return
+        settings = self.settings
+        settings.is_min_visible = self._is_min_visible
+        settings.is_max_visible = self._is_max_visible
+        # the labels only exist (and are only shown) when a fringe is plotted
+        if self.win_parent.min_max_actors and self.win_parent.icase_fringe is not None:
+            for actor, is_visible in zip(self.win_parent.min_max_actors,
+                                         (self._is_min_visible, self._is_max_visible)):
+                actor.SetVisibility(is_visible)
+                actor.Modified()
+            self.win_parent.vtk_interactor.Render()
+
+    def on_edges_visible(self) -> None:
+        """shows/hides the model edges"""
+        self._is_edges_visible = self.edges_visible_checkbox.isChecked()
+        if self.win_parent is not None:
+            self.win_parent.on_set_edge_visibility(self._is_edges_visible)
+
+    def on_edges_black(self) -> None:
+        """sets the edges to black (checked) or the fringe color"""
+        self._is_edges_black = self.edges_black_checkbox.isChecked()
+        if self.win_parent is not None:
+            self.win_parent.on_set_edge_color(self._is_edges_black)
+
+    def on_animation(self) -> None:
+        """sets the default animation time and frame rate"""
+        self._animation_time = self.animation_time_edit.value()
+        self._animation_frame_rate = self.animation_frame_rate_edit.value()
+        if self.win_parent is not None:
+            self.settings.animation_time = self._animation_time
+            self.settings.animation_frame_rate = self._animation_frame_rate
+
     def on_default_coord_scale(self) -> None:
         self.coord_scale_edit.setValue(self._default_coord_scale)
         self.on_coord_scale(self._default_coord_scale)
@@ -1770,6 +1992,60 @@ class PreferencesWindow(PyDialog):
     def on_cancel(self):
         self.out_data['close'] = True
         self.close()
+
+
+def _make_group_box(title: str, rows: list[tuple[QWidget, ...]]) -> QGroupBox:
+    """
+    Makes a titled box with one (label, edit[, default_button]) row per tuple
+
+    Notes
+    -----
+    Use _stack_group_boxes to line up the columns of several boxes.
+    """
+    grid = QGridLayout()
+    for irow, widgets in enumerate(rows):
+        for icol, widget in enumerate(widgets):
+            grid.addWidget(widget, irow, icol)
+    # an empty last column soaks up the spare width, so the labels
+    # don't grow and the edits stay lined up from box to box
+    grid.setColumnStretch(3, 1)
+    group = QGroupBox(title)
+    group.setLayout(grid)
+    return group
+
+
+def _stack_group_boxes(groups: list[QGroupBox]) -> QVBoxLayout:
+    """stacks group boxes vertically and lines up their columns"""
+    vbox = QVBoxLayout()
+    for group in groups:
+        vbox.addWidget(group)
+    vbox.addStretch()
+    _align_group_boxes(groups)
+    return vbox
+
+
+def _align_group_boxes(groups: list[QGroupBox]) -> None:
+    """
+    Gives the group boxes shared label/edit/button column widths,
+    so the edits line up from box to box
+
+    Notes
+    -----
+    Call it again after a font change; the widths come from the sizeHints.
+    The Default button column is reserved even in boxes without a button.
+    """
+    col_widths = [0, 0, 0]
+    for group in groups:
+        grid = group.layout()
+        for irow in range(grid.rowCount()):
+            for icol in range(3):
+                item = grid.itemAtPosition(irow, icol)
+                if item is not None:
+                    col_widths[icol] = max(col_widths[icol],
+                                           item.widget().sizeHint().width())
+    for group in groups:
+        for icol, width in enumerate(col_widths):
+            group.layout().setColumnMinimumWidth(icol, width)
 
 
 def create_shear_moment_torque_edits(
@@ -1918,6 +2194,7 @@ def on_nastran(self: PreferencesWindow,
     #self.nastran_displacement_checkbox,
     checkbox: QCheckBox = getattr(self, f'nastran_{result_name}_checkbox')
     is_checked = checkbox.isChecked()
+    self.update_nastran_element_types()
     if self.win_parent is not None:
         assert hasattr(self.nastran_settings, result_name), result_name
         setattr(self.nastran_settings, result_name, is_checked)

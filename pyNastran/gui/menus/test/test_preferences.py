@@ -11,9 +11,11 @@ from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.menus.preferences import preferences as preferences_module
 from pyNastran.gui.menus.preferences.preferences import (
-    PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
+    PreferencesWindow, NASTRAN_CHECKBOXES, NASTRAN_ELEMENT_TYPE_KEYS,
+    modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
-    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY)
+    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY,
+    COORD_LINEWIDTH, ANIMATION_TIME, ANIMATION_FRAME_RATE)
 
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
@@ -222,7 +224,7 @@ class TestPreferences(UsesQApplication):
         """
         Tests Reset Defaults (exact checks):
          - font, magnify, highlight opacity, NaN color/opacity, nastran flags/version/modes/colors reset
-         - edge visibility/color and min/max visibility (not on the menu) are kept
+         - edge visibility/color and min/max visibility reset to shown/black
          - the windows return to their default shown state: Results sidebar,
            Application Log, toolbar, Nastran toolbar shown; Python Console hidden
         """
@@ -273,10 +275,90 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.nan_opacity, NAN_OPACITY)
         self.assertEqual(window.nan_opacity_edit.value(), NAN_OPACITY)
 
+        self.assertTrue(settings.is_edges_visible)
+        self.assertTrue(settings.is_edges_black)
+        self.assertTrue(settings.is_min_visible)
+        self.assertTrue(settings.is_max_visible)
+        self.assertTrue(window.edges_visible_checkbox.isChecked())
+        self.assertTrue(window.min_visible_checkbox.isChecked())
+
+    def test_general_tab_display_settings(self) -> None:
+        """
+        Tests the edges, min/max label, legend, animation and coordinate system
+        line width controls (exact checks):
+         - each control sets its settings value live
+         - the coordinate system axis shafts get the new line width
+         - Reset Defaults puts them all back
+        """
+        gui = self.gui
+        settings = gui.settings
+        window = _make_window(gui)
+
+        window.edges_visible_checkbox.click()
+        window.edges_black_checkbox.click()
+        window.min_visible_checkbox.click()
+        window.max_visible_checkbox.click()
+        window.horizontal_legend_checkbox.click()
+        window.above_range_checkbox.click()
+        window.below_range_checkbox.click()
+        window.animation_time_edit.setValue(4.5)
+        window.animation_frame_rate_edit.setValue(12)
+
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        gui.on_load_geometry(infile_name=bdf_filename, geometry_format='nastran',
+                             stop_on_failure=True)
+        window.coord_linewidth_edit.setValue(5.)
+
         self.assertFalse(settings.is_edges_visible)
         self.assertFalse(settings.is_edges_black)
         self.assertFalse(settings.is_min_visible)
         self.assertFalse(settings.is_max_visible)
+        self.assertTrue(settings.is_horizontal_scalar_bar)
+        self.assertTrue(settings.use_above_range_color)
+        self.assertTrue(settings.use_below_range_color)
+        self.assertEqual(settings.animation_time, 4.5)
+        self.assertEqual(settings.animation_frame_rate, 12)
+        self.assertEqual(settings.coord_linewidth, 5.)
+        self.assertGreater(len(gui.axes), 0)
+        for axes in gui.axes.values():
+            self.assertEqual(axes.GetXAxisShaftProperty().GetLineWidth(), 5.)
+        self.assertTrue(window.on_apply())
+
+        window.on_reset_defaults()
+        self.assertTrue(settings.is_edges_visible)
+        self.assertTrue(settings.is_edges_black)
+        self.assertTrue(settings.is_min_visible)
+        self.assertTrue(settings.is_max_visible)
+        self.assertFalse(settings.is_horizontal_scalar_bar)
+        self.assertFalse(settings.use_above_range_color)
+        self.assertFalse(settings.use_below_range_color)
+        self.assertEqual(settings.animation_time, ANIMATION_TIME)
+        self.assertEqual(settings.animation_frame_rate, ANIMATION_FRAME_RATE)
+        self.assertEqual(settings.coord_linewidth, COORD_LINEWIDTH)
+        self.assertEqual(window.coord_linewidth_edit.value(), COORD_LINEWIDTH)
+
+    def test_nastran_element_types(self) -> None:
+        """
+        Tests the Nastran Stress/Strain/Force element type checkboxes (exact checks):
+         - each one toggles its own nastran_settings flag
+         - unchecking Stress/Strain/Force greys out its element types
+        """
+        gui = self.gui
+        nastran_settings = gui.settings.nastran_settings
+        window = _make_window(gui)
+        for key, type_keys in NASTRAN_ELEMENT_TYPE_KEYS.items():
+            parent = getattr(window, f'{key}_checkbox')
+            for type_key in type_keys:
+                checkbox = getattr(window, f'{type_key}_checkbox')
+                self.assertTrue(checkbox.isEnabled(), type_key)
+                checkbox.click()
+                self.assertFalse(getattr(nastran_settings, type_key.split('_', 1)[1]), type_key)
+            parent.click()
+            for type_key in type_keys:
+                self.assertFalse(getattr(window, f'{type_key}_checkbox').isEnabled(), type_key)
+            parent.click()
+            for type_key in type_keys:
+                self.assertTrue(getattr(window, f'{type_key}_checkbox').isEnabled(), type_key)
 
     def test_preferences_object(self) -> None:
         """

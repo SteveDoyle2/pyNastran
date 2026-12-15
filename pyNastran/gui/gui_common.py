@@ -449,7 +449,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('about',            'About pyNastran GUI...',          'tabout.png', 'About pyNastran GUI and help on shortcuts', self.about_dialog, is_visible),
 
                 # camera
-                ('view',         'Camera View',       'view.png',     'Load the camera menu', self.camera_obj.set_camera_menu, is_visible),
+                ('view',         'Camera Views...',   'view.png',     'Save and restore camera views', self.camera_obj.set_camera_menu, is_visible),
                 ('camera_reset', 'Reset Camera View', 'trefresh.png', 'Reset the camera view to default', self.on_reset_camera, is_visible),
 
                 # results
@@ -618,8 +618,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             'camera_reset', '',
             'wireframe', 'surface', 'edges', 'edges_black', '',
             'label_clear', 'label_reset', '',
-            'legend', 'animation', 'calculator', 'geo_properties',
-            '', 'model_browser', 'goto_id', 'show_all_elements', 'model_check', '',
+            'legend', 'animation', 'geo_properties',
+            '', 'model_browser', 'goto_id', 'show_all_elements', '',
             #['Anti-Aliasing', 'anti_alias_0', 'anti_alias_1', 'anti_alias_2',
             #'anti_alias_4', 'anti_alias_8',],
         ]
@@ -718,7 +718,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             self.base_menu_items[key] = (menu, list(items))
             self.applied_menu_layout[key] = clean_separators(list(items))
             if key == 'view' and hasattr(self, 'menu_tools'):
-                self.base_menu_items['tools'] = (self.menu_tools, [])
+                # built-in tools (not view related); plugins' tools go after
+                self.base_menu_items['tools'] = (self.menu_tools, ['calculator', 'model_check'])
 
         settings: Settings = self.settings
         self.actions['show_info'].setChecked(settings.show_info)
@@ -1824,7 +1825,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                  make_images: bool=True, delete_images: bool=False,
                  make_gif: bool=True,
                  stop_animation: bool=False, animate_in_gui: bool=True,
-                 stop_animation_after_cycle: bool=True) -> bool:
+                 stop_animation_after_cycle: bool=True,
+                 animate_trajectory: bool=False) -> bool:
         """
         Makes an animated gif
 
@@ -1896,6 +1898,11 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             cleanup the png files at the end
         make_gif : bool; default=True
             actually make the gif at the end
+        animate_trajectory : bool; default=False
+            flies the model along ``self.trajectory_obj`` (load it first);
+            time/fps set the number of frames.  The fringe/disp/vector
+            cases are fixed, or step through the icase_*_start/end/delta
+            cases (if given) over the flight.  See ``_make_trajectory_gif``.
 
         For one sided data
         ------------------
@@ -1926,6 +1933,21 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         if stop_animation:
             self.stop_animation()
             return False
+
+        if animate_trajectory:
+            return self._make_trajectory_gif(
+                gif_filename, scale, istep=istep,
+                icase_fringe=icase_fringe, icase_disp=icase_disp, icase_vector=icase_vector,
+                animate_disp=animate_disp, animate_vector=animate_vector,
+                icase_fringe_start=icase_fringe_start, icase_fringe_end=icase_fringe_end,
+                icase_fringe_delta=icase_fringe_delta,
+                icase_disp_start=icase_disp_start, icase_disp_end=icase_disp_end,
+                icase_disp_delta=icase_disp_delta,
+                time=time, fps=fps, nrepeat=nrepeat, magnify=magnify,
+                make_images=make_images, delete_images=delete_images, make_gif=make_gif,
+                animate_in_gui=animate_in_gui,
+                stop_animation_after_cycle=stop_animation_after_cycle,
+                min_value=min_value, max_value=max_value)
 
         is_failed = True
         if not(animate_fringe or animate_disp or animate_vector):
@@ -2026,18 +2048,120 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             print('returning animate_in_gui')
         return is_failed
 
+    def _make_trajectory_gif(self, gif_filename: Optional[str], scale: float,
+                             istep: Optional[int]=None,
+                             icase_fringe: Optional[int]=None,
+                             icase_disp: Optional[int]=None,
+                             icase_vector: Optional[int]=None,
+                             animate_disp: bool=True, animate_vector: bool=False,
+                             icase_fringe_start=None, icase_fringe_end=None, icase_fringe_delta=None,
+                             icase_disp_start=None, icase_disp_end=None, icase_disp_delta=None,
+                             time: float=2.0, fps: int=30, nrepeat: int=0, magnify: int=1,
+                             make_images: bool=True, delete_images: bool=False,
+                             make_gif: bool=True, animate_in_gui: bool=True,
+                             stop_animation_after_cycle: bool=True,
+                             min_value=None, max_value=None) -> bool:
+        """
+        Flies the model along ``self.trajectory_obj`` (see ``make_gif``)
+
+        There are time * fps frames spread evenly over the trajectory (or
+        its tstart/tend).  The results are either fixed (icase_fringe,
+        icase_disp * scale) or step through the icase_*_start/end/delta
+        cases over the flight (case = floor(iframe * ncases / nframes)).
+
+        Notes
+        -----
+        The flight plays once (no back and forth like Animate Scale).
+        Stop (or the end of a gif) puts the model and camera back.
+        """
+        is_failed = True
+        traj_obj = self.trajectory_obj
+        self.stop_animation(show_msg=False)
+        if traj_obj.trajectory is None:
+            self.log_error('Animate Trajectory: load a trajectory first')
+            return is_failed
+
+        nframes = max(2, int(round(time * fps)))
+        try:
+            icases_fringe = _trajectory_cases(icase_fringe, icase_fringe_start,
+                                              icase_fringe_end, icase_fringe_delta, nframes)
+            if not animate_disp:
+                icases_disp = [None] * nframes
+            else:
+                icases_disp = _trajectory_cases(icase_disp, icase_disp_start,
+                                                icase_disp_end, icase_disp_delta, nframes)
+            traj_obj.setup(nframes)
+        except (ValueError, RuntimeError) as error:
+            self.log_error(f'Animate Trajectory: {error}')
+            traj_obj.reset()
+            return is_failed
+
+        iframes = np.arange(nframes)
+        icases_vector = [icase_vector if animate_vector else None] * nframes
+        if icase_fringe is None and icase_fringe_start is None and icases_disp[0] is not None:
+            icases_fringe = icases_disp
+        scales = np.full(nframes, scale if animate_disp else 1.0)
+        phases = np.zeros(nframes)
+
+        self.log_command(
+            f'self.make_gif({gif_filename!r}, scale={scale}, istep={istep},\n'
+            f'    animate_trajectory=True, icase_fringe={icase_fringe}, icase_disp={icase_disp},\n'
+            f'    icase_vector={icase_vector}, animate_disp={animate_disp}, animate_vector={animate_vector},\n'
+            f'    icase_fringe_start={icase_fringe_start}, icase_fringe_end={icase_fringe_end}, '
+            f'icase_fringe_delta={icase_fringe_delta},\n'
+            f'    icase_disp_start={icase_disp_start}, icase_disp_end={icase_disp_end}, '
+            f'icase_disp_delta={icase_disp_delta},\n'
+            f'    time={time}, fps={fps}, nrepeat={nrepeat}, magnify={magnify},\n'
+            f'    make_images={make_images}, delete_images={delete_images}, make_gif={make_gif},\n'
+            f'    animate_in_gui={animate_in_gui}, stop_animation_after_cycle={stop_animation_after_cycle})')
+
+        if istep is not None:
+            # Step: one frame; the model stays there until Stop/Wipe
+            i = istep % nframes
+            is_valid = self.animation_update(
+                -1, -1, -1, icases_fringe[i], icases_disp[i], icases_vector[i],
+                scales[i], phases[i], False, animate_vector, 1.0, min_value, max_value)
+            traj_obj.update_frame(i)
+            self.vtk_interactor.Render()
+            return not is_valid
+
+        if (make_images or make_gif) and gif_filename is not None:
+            is_failed = self.make_gif_helper(
+                gif_filename, icases_fringe, icases_disp, icases_vector, scales,
+                phases=phases, isteps=iframes,
+                animate_fringe=False, animate_vector=animate_vector,
+                max_value=max_value, min_value=min_value,
+                time=time, analysis_time=time, fps=fps, magnify=magnify,
+                onesided=True, nrepeat=nrepeat,
+                make_images=make_images, delete_images=delete_images, make_gif=make_gif,
+                animate_trajectory=True)
+            if stop_animation_after_cycle or not animate_in_gui:
+                # write_gif returns True when the gif was made (same as make_gif)
+                self.stop_animation()
+                return False
+
+        if animate_in_gui:
+            self._animate_in_gui(
+                min_value, max_value, scales, phases,
+                np.array(icases_fringe), np.array(icases_disp), np.array(icases_vector),
+                False, animate_vector, fps, animate_trajectory=True)
+        is_failed = False
+        return is_failed
+
     def _animate_in_gui(self, min_value: float, max_value: float,
                         scales: list[float], phases: list[float],
                         icases_fringe: int, icases_disp: int, icases_vector: int,
                         animate_fringe: bool, animate_vector: bool,
-                        fps: int):
+                        fps: int, animate_trajectory: bool=False):
         """helper method for ``make_gif``"""
         if hasattr(self, '_animation_timer_id'):
-            self.stop_animation(show_msg=False)
+            # the trajectory was just set up for this animation
+            self.stop_animation(show_msg=False, reset_trajectory=not animate_trajectory)
         callback = AnimationCallback(self, scales, phases,
                                      icases_fringe, icases_disp, icases_vector,
                                      animate_fringe, animate_vector,
-                                     min_value, max_value)
+                                     min_value, max_value,
+                                     animate_trajectory=animate_trajectory)
 
         # Sign up to receive TimerEvent
         observer_name = self.vtk_interactor.AddObserver('TimerEvent', callback.execute)
@@ -2057,9 +2181,16 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         self._animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
         # animation_timer_id = self.vtk_interactor.CreateRepeatingTimer(delay)
 
-    def stop_animation(self, show_msg: bool=True):
-        """removes the animation timer"""
+    def stop_animation(self, show_msg: bool=True, reset_trajectory: bool=True):
+        """
+        removes the animation timer
+
+        reset_trajectory : bool; default=True
+            puts a model that was flown along a trajectory back (and its camera)
+        """
         is_failed = False
+        if reset_trajectory and self.trajectory_obj.is_active:
+            self.trajectory_obj.reset()
         if DEBUG_ANIMATION and show_msg:
             print('  gui.stop_animation')
             print(self.observers)
@@ -2086,7 +2217,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         arrow_scale = None  # self.glyph_scale_factor * scale
         #icase_vector = None
         is_legend_shown = self.scalar_bar.is_shown
-        if icase_disp != icase_disp0:
+        # None: no deflection (cycle_results_explicit(None) would go to the next case)
+        if icase_disp is not None and icase_disp != icase_disp0:
             # apply the fringe
             #
             # min/max value is used only for the time plot
@@ -2197,7 +2329,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                         fps: int=30, magnify: int=1,
                         onesided: bool=True, nrepeat: int=0,
                         make_images: bool=True, delete_images: bool=False,
-                        make_gif: bool=True) -> bool:
+                        make_gif: bool=True, animate_trajectory: bool=False) -> bool:
         """
         Makes an animated gif
 
@@ -2250,6 +2382,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             actually make the gif at the end
         magnify : int; default=1
             magnification factor to increase the resolution
+        animate_trajectory : bool; default=False
+            moves the model to the istep-th frame of ``self.trajectory_obj``
 
         For one sided data
         ------------------
@@ -2303,6 +2437,8 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                     min_value, max_value)
                 if not is_valid:
                     return is_failed
+                if animate_trajectory:
+                    self.trajectory_obj.update_frame(istep)
                 # same as AnimationCallback; don't reload the case every frame
                 icase_fringe0 = icase_fringe
                 icase_disp0 = icase_disp
@@ -2740,6 +2876,22 @@ def tools_to_shortcut_tools(tools) -> list[Tool]:
         else:
             tools2.append(tooli)
     return tools2
+
+def _trajectory_cases(icase: Optional[int],
+                      icase_start: Optional[int], icase_end: Optional[int],
+                      icase_delta: Optional[int], nframes: int) -> list[Optional[int]]:
+    """
+    The result case of each trajectory frame: fixed (icase) or spread
+    over the frames (icase_start:icase_end+1:icase_delta)
+    """
+    if icase_start is None:
+        return [icase] * nframes
+    icases = np.arange(icase_start, icase_end + 1, icase_delta or 1)
+    if len(icases) == 0:
+        raise ValueError(f'no cases from icase_start={icase_start} to icase_end={icase_end}')
+    index = (np.arange(nframes) * len(icases)) // nframes
+    return [int(icase) for icase in icases[index]]
+
 
 def _animation_icase_msg(animate_time: bool,
                          icase_fringe_start, icase_fringe_end, icase_fringe_delta,

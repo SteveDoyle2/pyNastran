@@ -350,6 +350,13 @@ class ModelCheckObject:
             return self.node_ids
         return np.asarray(self.gui.node_ids)
 
+    def _is_model_loaded(self) -> bool:
+        """logs an error when no model is loaded"""
+        if self.gui.element_ids is None:
+            self.gui.log_error('Model Check: no model is loaded')
+            return False
+        return True
+
     def find_parts(self, add_fringe: bool=True) -> list[PartInfo]:
         """
         Labels the connected parts of the shown elements
@@ -361,6 +368,8 @@ class ModelCheckObject:
             and highlights the unconstrained parts
         """
         gui = self.gui
+        if not self._is_model_loaded():
+            return []
         icells = gui.visibility_actions.get_shown_cells()
         cell_part, parts = label_parts(
             gui.grid, icells, self._get_node_ids(), np.asarray(gui.element_ids),
@@ -399,6 +408,8 @@ class ModelCheckObject:
         gui = self.gui
         if tol < 0.0:
             raise ValueError(f'tol={tol} must be >= 0')
+        if not self._is_model_loaded():
+            return []
         icells = gui.visibility_actions.get_shown_cells()
         node_ids = self._get_node_ids()
         cells = gui.grid.GetCells()
@@ -432,6 +443,8 @@ class ModelCheckObject:
             highlights/labels the free nodes
         """
         gui = self.gui
+        if not self._is_model_loaded():
+            return np.zeros(0, dtype='int64')
         free_node_ids = find_free_node_ids(gui.grid, self._get_node_ids(), self.node_links)
         self.free_node_ids = free_node_ids
         gui.log_info(f'model check: {len(free_node_ids)} free nodes')

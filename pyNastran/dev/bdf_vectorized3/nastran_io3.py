@@ -143,7 +143,8 @@ class Nastran3:
         gui: MainWindow = self.gui
         cases: Cases = gui.result_cases
         form: Form = gui.get_form()
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
         icase = self._load_results_from_model(
             model,
             form, cases, icase,

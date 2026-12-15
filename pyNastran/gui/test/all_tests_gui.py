@@ -21,9 +21,12 @@ from pyNastran.gui.menus.edit_geometry_properties.test_edit_geometry_properties 
 from pyNastran.gui.menus.legend.test_animation import *
 from pyNastran.gui.qt_files.test_mark_labels_gui import *
 from pyNastran.gui.menus.calculator.test_calculator_gui import *
+from pyNastran.gui.menus.camera.test_camera_gui import *
+from pyNastran.gui.menus.trajectory.test_trajectory_gui import *
 from pyNastran.gui.menus.highlight.test_highlight_labels_gui import *
 from pyNastran.gui.menus.model_browser.test_model_browser_gui import *
 from pyNastran.gui.menus.model_check.test_model_check_gui import *
+from pyNastran.gui.menus.test.test_menus_no_model_gui import *
 from pyNastran.gui.menus.contact_display.test_contact_display_gui import *
 from pyNastran.gui.menus.run_nastran.test_run_nastran_gui import *
 from pyNastran.gui.menus.load_combination.test_load_combination_gui import *

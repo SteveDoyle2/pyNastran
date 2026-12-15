@@ -57,6 +57,7 @@ if IS_MATPLOTLIB and DEV:
 from pyNastran.gui.menus.clipping.clipping_object import ClippingObject
 from pyNastran.gui.menus.calculator.calculator_object import CalculatorObject
 from pyNastran.gui.menus.camera.camera_object import CameraObject
+from pyNastran.gui.menus.trajectory.trajectory_object import TrajectoryObject
 from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
     EditGeometryPropertiesObject)
 
@@ -146,6 +147,7 @@ class GuiAttributes:
 
         self.legend_obj = LegendObject(self)
         self.camera_obj = CameraObject(self)
+        self.trajectory_obj = TrajectoryObject(self)
         self.clipping_obj = ClippingObject(self)
         self.calculator_obj = CalculatorObject(self)
         self.highlight_obj = HighlightObject(self)

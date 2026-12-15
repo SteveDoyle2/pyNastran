@@ -119,6 +119,7 @@ CORNER_TEXT_COLOR = BLACK_FLOAT
 COORD_SCALE = 0.05  # fraction of the view height (constant on screen)
 COORD_SCALE_MIN = 0.1  # percent (Preferences)
 COORD_SCALE_MAX = 1000.  # percent (Preferences)
+COORD_LINEWIDTH = 2.0  # pixels; the axis shafts of the model coordinate systems
 
 MAGNIFY = 5
 MAGNIFY_MIN = 1
@@ -126,6 +127,8 @@ MAGNIFY_MAX = 10
 
 ANIMATION_FRAME_RATE = 30
 ANIMATION_TIME = 2.0
+TRAJECTORY_VEHICLE_AXES = 'x aft, y right, z up'
+TRAJECTORY_CAMERA_MODE = 'Fixed'
 
 PLOTEL_COLOR = RED_FLOAT
 CAERO_COLOR = YELLOW_FLOAT
@@ -679,10 +682,14 @@ class Settings:
         # float
         self.coord_scale = COORD_SCALE            # float
         self.coord_text_scale = COORD_TEXT_SCALE  # float
-        self.coord_linewidth = 2.0
+        self.coord_linewidth = COORD_LINEWIDTH
 
         self.animation_frame_rate = ANIMATION_FRAME_RATE
         self.animation_time = ANIMATION_TIME
+        # Animate Trajectory menu options
+        self.trajectory_vehicle_axes = TRAJECTORY_VEHICLE_AXES
+        self.trajectory_camera_mode = TRAJECTORY_CAMERA_MODE
+        self.trajectory_show_path = True
 
         # string
         self.colormap = 'jet'  # 'viridis'
@@ -751,6 +758,9 @@ class Settings:
             'displacement_model_scale': self.displacement_model_scale,
             'animation_time': self.animation_time,
             'animation_frame_rate': self.animation_frame_rate,
+            'trajectory_vehicle_axes': self.trajectory_vehicle_axes,
+            'trajectory_camera_mode': self.trajectory_camera_mode,
+            'trajectory_show_path': self.trajectory_show_path,
 
             # logging
             'show_info': self.show_info,
@@ -904,6 +914,10 @@ class Settings:
                      default=COORD_SCALE, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['coord_text_scale'],
                      default=COORD_TEXT_SCALE, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['coord_linewidth'],
+                     default=COORD_LINEWIDTH, save=True, auto_type=float)
+        self.coord_linewidth = force_ranged(
+            self.coord_linewidth, min_value=LINE_WIDTH_MIN, max_value=LINE_WIDTH_MAX)
         # the *_MIN/*_MAX limits are percents (the Preferences spin boxes)
         self.coord_scale = force_ranged(
             self.coord_scale,
@@ -995,6 +1009,12 @@ class Settings:
                      default=ANIMATION_TIME, save=True, auto_type=float)
         _set_setting(self, settings, setting_keys, ['animation_frame_rate'],
                      default=ANIMATION_FRAME_RATE, save=True, auto_type=int)
+        _set_setting(self, settings, setting_keys, ['trajectory_vehicle_axes'],
+                     default=TRAJECTORY_VEHICLE_AXES, save=True, auto_type=str)
+        _set_setting(self, settings, setting_keys, ['trajectory_camera_mode'],
+                     default=TRAJECTORY_CAMERA_MODE, save=True, auto_type=str)
+        _set_setting(self, settings, setting_keys, ['trajectory_show_path'],
+                     default=True, save=True, auto_type=bool)
 
         # displacement_model_scale - unused
         _set_setting(self, settings, setting_keys, ['displacement_model_scale'],
@@ -1237,6 +1257,25 @@ class Settings:
         """sets the coordinate system size"""
         self.coord_scale = coord_scale
         self.update_coord_scale(coord_scale, render=render)
+
+    def set_coord_linewidth(self, linewidth: float, render: bool=True) -> None:
+        """
+        Sets the axis line width of the model coordinate systems
+
+        Notes
+        -----
+        The corner coordinate system (lower left) isn't changed.
+        """
+        self.coord_linewidth = linewidth
+        for axes in self.parent.axes.values():
+            for prop in (axes.GetXAxisShaftProperty(),
+                         axes.GetYAxisShaftProperty(),
+                         axes.GetZAxisShaftProperty()):
+                prop.SetLineWidth(linewidth)
+            axes.Modified()
+        if render:
+            self.parent.vtk_interactor.Render()
+            self.parent.log_command(f'self.settings.set_coord_linewidth({linewidth})')
 
     def set_coord_text_scale(self, coord_text_scale: float,
                              render: bool=True) -> None:

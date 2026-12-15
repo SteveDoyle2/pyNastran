@@ -67,9 +67,13 @@ def _menubar_texts(gui: MainWindow) -> list[str]:
 def _menu_texts(gui: MainWindow) -> list[str]:
     """
     the Tools menu text ('' is a separator) without the tools of installed
-    packages' entry point plugins (they depend on the environment)
+    packages' entry point plugins (they depend on the environment) and
+    without the built-in tools (Result Calculator, Model Check; tested in
+    their own menus)
     """
     entry_texts = set()
+    builtin_names = gui.base_menu_items['tools'][1]
+    builtin_texts = {gui.actions[name].text() for name in builtin_names if name}
     for name in gui.plugin_entry_points:  # includes plugin bundles
         module = gui.modules.get(name)
         if module is not None:
@@ -78,6 +82,10 @@ def _menu_texts(gui: MainWindow) -> list[str]:
     texts = []
     for action in gui.menu_tools.actions():
         text = action.text()
+        if text in builtin_texts:
+            continue
+        if text == '' and not texts:
+            continue  # the separator after the built-in tools
         if text in entry_texts:
             if texts and texts[-1] == '':
                 texts.pop()  # the plugin's separator

@@ -500,7 +500,8 @@ class ToolActions:
         is_failed = True
         gui = self.gui
         grid = gui.grid
-        if grid is None:
+        if grid is None or gui.infile_name is None:
+            gui.log_error('Export VTK: no model is loaded')
             return is_failed
 
         if vtk_filename in {None, False}:

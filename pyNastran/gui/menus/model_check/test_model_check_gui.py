@@ -62,6 +62,27 @@ class TestModelCheck(unittest.TestCase):
         self.assertEqual([group.tolist() for group in groups], [[40, 50]])
         self.assertEqual(find_coincident_node_groups(xyz[:1], node_ids[:1], 1.0), [])
 
+    def test_model_check_no_model_gui(self):
+        """
+        Tests the Model Check dialog with no model loaded (exact)
+
+         - Find Parts/Coincident/Free Nodes log an error and find nothing
+           (no crash on the None element_ids)
+         - Model Check is in the Tools menu (not View) and Tools is enabled
+        """
+        gui = create_headless_gui(400, 300, default_settings=True)
+        self.assertIsNone(gui.element_ids)
+        self.assertEqual(len(gui.visibility_actions.get_shown_cells()), 0)
+        window = gui.model_check_obj.show_menu()
+        self.assertEqual(window.on_find_parts(), [])
+        self.assertEqual(window.on_find_coincident(), [])
+        self.assertEqual(len(window.on_find_free()), 0)
+        window.close()
+
+        layout = gui.get_menu_layout()
+        self.assertIn('model_check', layout['tools'])
+        self.assertNotIn('model_check', layout['view'])
+
     def test_free_nodes_equivalence_gui(self):
         """
         Tests Find Free Nodes and Equivalence -> New Deck (nastran, nastran3; exact)

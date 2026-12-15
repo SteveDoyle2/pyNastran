@@ -289,7 +289,7 @@ class ADB_Reader:
             self.show_data(data, types='s')
             # print('----------------')
 
-            self.show_ndata(300, types='ifs')
+            #self.show_ndata(300, types='ifs')
         return
 
     def show_data(self, data, types='ifs', endian=None):  # pragma: no cover

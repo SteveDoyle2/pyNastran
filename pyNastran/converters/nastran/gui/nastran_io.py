@@ -3069,7 +3069,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             self.model_results = model
         cases = gui.result_cases
         form = gui.get_form()
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
 
         if is_early_return_aero(self, model):
             load_nastran_results_aero(

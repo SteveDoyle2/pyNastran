@@ -3,20 +3,31 @@ defines:
  - CameraObject
 
 """
-from copy import deepcopy
+import json
 from typing import Any
 
 from pyNastran.gui.qt_files.base_gui import BaseGui
 from pyNastran.gui.menus.camera.camera import CameraWindow
 
+REQUIRED_KEYS = ('position', 'focal_point', 'view_up')
+
 
 class CameraObject(BaseGui):
-    """defines CameraObject"""
+    """
+    The saved camera views (View > Camera View...)
+
+    Scripting::
+
+        self.camera_obj.save_camera('top')       # the current camera
+        self.camera_obj.on_set_camera('top')
+        self.camera_obj.export_cameras('cameras.json')
+        self.camera_obj.import_cameras('cameras.json')
+    """
     def __init__(self, gui):
         """creates CameraObject"""
         super().__init__(gui)
-        #self.gui = gui
-        self.cameras = {}
+        # name -> camera_data (see on_set_camera_data); in menu order
+        self.cameras: dict[str, dict[str, Any]] = {}
         self._camera_window_shown = False
         self._camera_window = None
 
@@ -25,29 +36,102 @@ class CameraObject(BaseGui):
         if self._camera_window_shown:
             self._camera_window.set_font_size(font_size)
 
-    def set_camera_menu(self):
-        """loads the camera window"""
-        #camera = self.gui.rend.GetActiveCamera()
-        #position = camera.GetPosition()
-        #clip_range = camera.GetClippingRange()
-        #focal_point = camera.GetFocalPoint()
+    def set_camera_menu(self) -> None:
+        """shows the (non-modal) Camera Views menu"""
+        if self._camera_window_shown and self._camera_window is not None:
+            self._camera_window.update_table()
+            self._camera_window.activateWindow()
+            self._camera_window.raise_()
+            return
+        self._camera_window = CameraWindow({}, self, win_parent=self.gui)
+        self._camera_window.set_font_size(self.gui.settings.font_size)
+        self._camera_window.show()
+        self._camera_window_shown = True
 
-        data = {'cameras': self.cameras}
-        window = CameraWindow(data, win_parent=self.gui)
-        window.show()
-        window.exec_()
+    def on_camera_window_closed(self) -> None:
+        """the window was closed"""
+        self._camera_window_shown = False
+        self._camera_window = None
 
-        if data['clicked_ok']:
-            self.cameras = deepcopy(data['cameras'])
-            #self._apply_camera(data)
-        #self.log_info('position = %s' % str(position))
-        #self.log_info('clip_range = %s' % str(clip_range))
-        #self.log_info('focal_point = %s' % str(focal_point))
+    def next_name(self) -> str:
+        """the first unused 'Camera N'"""
+        i = len(self.cameras) + 1
+        while f'Camera {i}' in self.cameras:
+            i += 1
+        return f'Camera {i}'
 
-    #def _apply_camera(self, data):
-        #name = data['name']
-        #self.cameras = deepcopy(data['cameras'])
-        #self.on_set_camera(name)
+    def save_camera(self, name: str, show_log: bool=True) -> None:
+        """saves (or overwrites) a view with the current camera"""
+        name = name.strip()
+        if not name:
+            raise ValueError('the camera name is blank')
+        self.cameras[name] = self.get_camera_data()
+        if show_log:
+            self.gui.log_command(f'self.camera_obj.save_camera({name!r})')
+
+    def delete_camera(self, name: str) -> None:
+        """deletes a view"""
+        del self.cameras[name]
+
+    def rename_camera(self, old_name: str, new_name: str) -> None:
+        """renames a view (keeping its place in the menu)"""
+        new_name = new_name.strip()
+        if old_name not in self.cameras:
+            raise KeyError(f'{old_name!r} is not a camera; names={list(self.cameras)}')
+        if new_name == old_name:
+            return
+        if not new_name:
+            raise ValueError('the camera name is blank')
+        if new_name in self.cameras:
+            raise ValueError(f'{new_name!r} already exists')
+        self.cameras = {(new_name if name == old_name else name): data
+                        for name, data in self.cameras.items()}
+
+    def move_camera(self, name: str, direction: int) -> None:
+        """moves a view up (-1) or down (+1) in the menu (clipped at the ends)"""
+        names = list(self.cameras)
+        i = names.index(name)
+        j = min(max(i + direction, 0), len(names) - 1)
+        names.insert(j, names.pop(i))
+        self.cameras = {namei: self.cameras[namei] for namei in names}
+
+    def export_cameras(self, json_filename: str) -> None:
+        """writes the views to a json file ({'cameras': {name: camera_data}})"""
+        cameras = {name: {key: (list(value) if isinstance(value, (tuple, list)) else value)
+                          for key, value in data.items()}
+                   for name, data in self.cameras.items()}
+        with open(json_filename, 'w') as json_file:
+            json.dump({'cameras': cameras}, json_file, indent=2)
+
+    def import_cameras(self, json_filename: str) -> list[str]:
+        """
+        Loads views from a json file (written by ``export_cameras``)
+
+        Returns
+        -------
+        names : list[str]
+            the views that were loaded; an existing name is overwritten
+
+        Notes
+        -----
+        A bare {name: camera_data} dict (no 'cameras' key) is also read.
+        Every view is checked before any is added, so a bad file changes
+        nothing.
+        """
+        with open(json_filename, 'r') as json_file:
+            data = json.load(json_file)
+        cameras = data.get('cameras', data) if isinstance(data, dict) else None
+        if not isinstance(cameras, dict):
+            raise ValueError(f'{json_filename!r} does not have a dict of cameras')
+        for name, camera_data in cameras.items():
+            if not isinstance(camera_data, dict):
+                raise ValueError(f'camera {name!r} is not a dict')
+            missing = [key for key in REQUIRED_KEYS if key not in camera_data]
+            if missing:
+                raise KeyError(f'camera {name!r} is missing {missing}')
+        self.cameras.update(cameras)
+        self.gui.log_command(f'self.camera_obj.import_cameras({json_filename!r})')
+        return list(cameras)
 
     def get_camera_data(self) -> dict[str, Any]:
         """see ``on_set_camera_data`` for the keys"""
@@ -102,8 +186,7 @@ class CameraObject(BaseGui):
         GetParralelProjection), so it always stored prallel_proj=None and
         a parallel-projection camera came back as perspective.
         """
-        missing = [key for key in ('position', 'focal_point', 'view_up')
-                   if key not in camera_data]
+        missing = [key for key in REQUIRED_KEYS if key not in camera_data]
         if missing:
             raise KeyError(f'camera_data is missing {missing}; keys={list(camera_data)}')
         camera = self.gui.rend.GetActiveCamera()
@@ -133,7 +216,9 @@ class CameraObject(BaseGui):
         if show_log:
             self.gui.log_command(f'self.on_set_camera_data({camera_data})')
 
-    def on_set_camera(self, name, show_log=True):
-        """see ``set_camera_data`` for arguments"""
+    def on_set_camera(self, name: str, show_log: bool=True) -> None:
+        """sets the camera to a saved view (see ``on_set_camera_data``)"""
         camera_data = self.cameras[name]
-        self.on_set_camera_data(camera_data, show_log=show_log)
+        self.on_set_camera_data(camera_data, show_log=False)
+        if show_log:
+            self.gui.log_command(f'self.on_set_camera({name!r})')
