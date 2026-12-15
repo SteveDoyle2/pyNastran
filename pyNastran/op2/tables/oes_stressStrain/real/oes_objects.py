@@ -1,7 +1,7 @@
 from typing import BinaryIO, TextIO, Any
 import numpy as np
 from pyNastran.utils.numpy_utils import float_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import write_caller, pack_markers, pack_record
 from pyNastran.op2.result_objects.op2_objects import BaseElement, set_as_sort1
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
@@ -98,7 +98,7 @@ class OES_Object(BaseElement):
         raise NotImplementedError(f'overwrite this in {self.class_name}')
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO, new_result,
-                       itable: int, itime: int): #, itable=-3, itime=0):
+                       itable: int, itime: int, size: int=4): #, itable=-3, itime=0):
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -115,7 +115,10 @@ class OES_Object(BaseElement):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *header))
         #else:
@@ -239,7 +242,10 @@ class OES_Object(BaseElement):
         fmt = b'i' + ftable3 + b'i'
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
 
 class StressObject(OES_Object):

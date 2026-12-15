@@ -1316,10 +1316,10 @@ class OES:
         #----------------------------------------------------------------
 
         elif table_name_bytes in [b'OESPSD1', b'OSTRPSD1']:
-            #op2.format_code = 1
-            op2.sort_bits[0] = 0  # real
+            # like OESPSD2/OESNO1: without result_type=2, a table whose header has
+            # format_code=2 (e.g., CROD) is dispatched as complex
+            self._set_as_random()
             op2.sort_bits[1] = 0  # sort1
-            op2.sort_bits[2] = 1  # random
             prefix = 'psd.'
         elif table_name_bytes in [b'OESPSD2', b'OSTRPSD2',
                                   b'OESPSD2C', b'OSTPSD2C']:

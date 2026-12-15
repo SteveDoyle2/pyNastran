@@ -3463,13 +3463,14 @@ class AddAcoustic:
                    real: int | float,
                    imag: int | float,
                    cid1: int, xyz: list[float],
-                   cid2: int, nxyz: list[float], comment: str='') -> None:
+                   cid2: int, nxyz: list[float], comment: str='') -> ACPLNW:
         #acoustic
         acplnw = ACPLNW(sid, form, scale,
                         real, imag,
                         cid1, xyz,
                         cid2, nxyz, comment=comment)
         self._add_methods.add_acplnw_object(acplnw)
+        return acplnw
 
     def add_amlreg(self, rid: int, sid: int, name: str,
                    infid: list[int],
@@ -7723,6 +7724,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
         """
         darea = DAREA(sid, nid, component, scale, comment=comment)
         self._add_methods.add_darea_object(darea)
+        return darea
 
     def add_tload1(self, sid: int, excite_id: int, tid: int | float,
                    delay: int | float=0, Type: str='LOAD',
@@ -10198,6 +10200,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
         rcross = RCROSS(sid, rtype1, id1, comp1, rtype2, id2, comp2,
                         curid=curid, comment=comment)
         self._add_methods.add_rcross_object(rcross)
+        return rcross
         return rcross
 
     def add_rcrossc(self, sid: int, rtype1: str | None, id1: int, comp1: int,

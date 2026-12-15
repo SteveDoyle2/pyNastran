@@ -373,6 +373,67 @@ class TestOP2Writer(unittest.TestCase):
                              stop_on_failure=True, debug=False)
         os.remove(op2_filename_debug_out)
 
+    def test_write_solid_shell_bar_static_64bit(self):
+        """64-bit (size=8) OP2 writing of results (no geometry/PARAMs).
+
+        Tested:
+         - the file is 64-bit (first marker is [8, 3, 8])
+         - all 30 result tables (displacement, SPC/MPC/load, grid point forces,
+           rod/bar/beam/plate/bilinear-quad forces, solid/rod/bar/beam/plate/
+           composite stress & strain) read back as float64
+         - ids, element names, title/subtitle/label: exact
+         - data: exact (float32 -> float64) except the solid principal
+           stresses/strains, which the writer/reader recompute in float64;
+           atol = 1e-6 * max(abs(data))
+         - float64 data isn't downcast: float64 displacements (that float32
+           can't hold) are exact at size=8 and float32 at size=4
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
+        op2 = read_op2(op2_filename, log=log)
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'static_solid_shell_bar_64.op2'
+            op2.write_op2(op2_filename_out, size=8)
+            with open(op2_filename_out, 'rb') as op2_file:
+                assert np.frombuffer(op2_file.read(16), dtype='<i4')[[0, 1, 3]].tolist() == [8, 3, 8]
+            op2b = read_op2(op2_filename_out, log=log)
+
+        nresults = 0
+        for table_type in op2.get_table_types():
+            results_a = op2.get_result(table_type)
+            if table_type == 'params' or not isinstance(results_a, dict) or not results_a:
+                # PARAMs aren't written for size=8
+                continue
+            results_b = op2b.get_result(table_type)
+            for key, res_a in results_a.items():
+                res_b = results_b[key]
+                assert res_b.data.dtype == np.float64, (table_type, res_b.data.dtype)
+                is_solid = res_a.class_name.startswith(('RealSolidStress', 'RealSolidStrain'))
+                atol = 1e-6 * np.abs(res_a.data).max() if is_solid else 0.
+                np.testing.assert_allclose(res_b.data, res_a.data, rtol=0., atol=atol,
+                                           err_msg=table_type)
+                for name in ('element_node', 'element_layer', 'element',
+                             'node_gridtype', 'node_element', 'element_names'):
+                    if hasattr(res_a, name):
+                        np.testing.assert_array_equal(getattr(res_a, name), getattr(res_b, name),
+                                                      err_msg=f'{table_type}.{name}')
+                assert (res_a.title, res_a.subtitle, res_a.label) == (
+                    res_b.title, res_b.subtitle, res_b.label), table_type
+                nresults += 1
+        assert nresults == 30, nresults
+
+        # mixed precision: float64 displacements, float32 stresses
+        disp = op2.displacements[1]
+        disp.data = disp.data.astype('float64') * (1. + 1e-12)
+        with tempfile.TemporaryDirectory() as dirname:
+            for size, dtype in [(4, np.float32), (8, np.float64)]:
+                op2_filename_out = Path(dirname) / f'static_solid_shell_bar_{size}.op2'
+                op2.write_op2(op2_filename_out, size=size)
+                op2c = read_op2(op2_filename_out, log=log)
+                disp_c = op2c.displacements[1].data
+                assert disp_c.dtype == dtype, (size, disp_c.dtype)
+                np.testing.assert_array_equal(disp_c, disp.data.astype(dtype), err_msg=f'size={size}')
+
     def test_write_modal(self):
         """
         tests basic op2 writing
@@ -615,6 +676,62 @@ class TestOP2Writer(unittest.TestCase):
                              skip_results=['params', ],
                              stop_on_failure=True, debug=False)
         os.remove(op2_filename_debug_out)
+
+    def test_write_random_stress_strain(self):
+        """Random (PSD/CRM/RMS/NO) tables round trip through write_op2.
+
+        Tested (exact: same float32 words read back):
+         - centroidal and center+corner plates (CQUAD4/CTRIA3, CQUAD8/CTRIA6)
+           stress/strain PSD/CRM, von Mises RMS/NO (OESXRMS1/OESXNO1)
+         - CBAR and CROD random stress/strain (CROD OESPSD1: random flag of SORT1 PSD)
+         - SORT2 random forces/OPG/OQG tables (written as SORT1) keep all frequencies
+        Strain energy is excluded (not a random table).
+        """
+        log = SimpleLogger(level='warning', encoding='utf-8')
+        op2_filenames = [
+            MODEL_PATH / 'elements' / 'modal_random_elements_nx.op2',
+            MODEL_PATH / 'random' / 'rms_tri_oesrmx1.op2',
+            MODEL_PATH / 'random' / 'random_test_bar_plus_tri.op2',
+            MODEL_PATH / 'random' / 'random_bar_rod_nx.op2',  # NX 2412 SORT1 CROD/CBAR
+        ]
+        class_names = set()
+        with tempfile.TemporaryDirectory() as dirname:
+            for op2_filename in op2_filenames:
+                op2 = read_op2(op2_filename, log=log, build_dataframe=False,
+                               exclude_results=['*strain_energy'])
+                op2_filename_out = Path(dirname) / 'random_out.op2'
+                op2.write_op2(op2_filename_out)
+                op2b = read_op2(op2_filename_out, log=log, build_dataframe=False)
+                ncompare = 0
+                for stat in ('psd', 'crm', 'rms', 'no'):
+                    group_a = getattr(op2.op2_results, stat)
+                    group_b = getattr(op2b.op2_results, stat)
+                    for name, results_a in vars(group_a).items():
+                        if not isinstance(results_a, dict) or not results_a:
+                            continue
+                        # the NX file has tuple keys; the rewritten file has subcase keys
+                        results_b = {(key[0] if isinstance(key, tuple) else key): res
+                                     for key, res in getattr(group_b, name).items()}
+                        for key, res_a in results_a.items():
+                            isubcase = key[0] if isinstance(key, tuple) else key
+                            msg = f'{op2_filename.name} {stat}.{name} {isubcase}'
+                            self.assertIn(isubcase, results_b, msg)
+                            res_b = results_b[isubcase]
+                            np.testing.assert_array_equal(res_a.data, res_b.data, err_msg=msg)
+                            np.testing.assert_array_equal(res_a._times, res_b._times, err_msg=msg)
+                            for ids in ('element_node', 'element', 'node_gridtype'):
+                                if hasattr(res_a, ids):
+                                    np.testing.assert_array_equal(
+                                        getattr(res_a, ids), getattr(res_b, ids), err_msg=msg)
+                                    break
+                            class_names.add(res_a.class_name)
+                            ncompare += 1
+                assert ncompare > 0, op2_filename
+        for class_name in ['RandomPlateStressArray', 'RandomPlateStrainArray',
+                           'RandomPlateVMStressArray', 'RandomBarStressArray',
+                           'RandomBarStrainArray', 'RandomRodStressArray',
+                           'RandomRodStrainArray', 'RealPlateForceArray']:
+            self.assertIn(class_name, class_names)
 
     def test_write_elements_modes_complex(self):
         """tests basic op2 writing"""

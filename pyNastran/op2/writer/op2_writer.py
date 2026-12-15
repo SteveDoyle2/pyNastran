@@ -1,6 +1,7 @@
 #pylint: disable=W0201,C0301,C0111
 from __future__ import annotations
 import datetime
+import inspect
 import socket
 from collections import defaultdict
 from struct import pack, Struct
@@ -9,7 +10,8 @@ from cpylog import get_logger, SimpleLogger
 
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
-from pyNastran.op2.op2_interface.write_utils import TrashWriter, _write_markers
+from pyNastran.op2.op2_interface.write_utils import (
+    TrashWriter, _write_markers, pack_markers, pack_record)
 #from pyNastran.op2.errors import FatalError
 from .case_writer import write_casecc
 from .geom1_writer import write_geom1
@@ -93,7 +95,8 @@ class OP2Writer(OP2_F06_Common):
                   includes: Optional[list[str]]=None,
                   skips: Optional[list[str]]=None,
                   nastran_format: Optional[str]=None,
-                  nastran_revision: Optional[str]=None) -> int:
+                  nastran_revision: Optional[str]=None,
+                  size: int=4) -> int:
         """
         Writes an OP2 file based on the data we have stored in the object
 
@@ -115,6 +118,15 @@ class OP2Writer(OP2_F06_Common):
         nastran_revision : str; default=None -> self._nastran_revision or 'XXXXXXXX'
             FEMAP won't read in specific results if your OP2 version is too old.
             Lagely this is automatic, but it might be needed.
+        size : int; default=4
+            4: 32-bit OP2
+            8: 64-bit NX OP2 (int64/float64; float64 data isn't downcast);
+               little endian, post=-1, results only. Supported results have
+               a ``size`` argument in their write_op2 (currently the real
+               SORT1 node, grid point force, rod/bar/beam/plate force and
+               rod/bar/beam/plate/composite/solid stress/strain tables);
+               others raise NotImplementedError before the file is opened.
+               TODO: PARAMs, geometry, eigenvalues, complex/random results
         #is_mag_phase : bool; default=False
             #should complex data be written using Magnitude/Phase
             #instead of Real/Imaginary (default=False; Real/Imag)
@@ -135,6 +147,12 @@ class OP2Writer(OP2_F06_Common):
             'RBAR': {'include_tref': False,},
         }
         op2_flags = apply_default_keys(op2_flags, op2_flags_default)
+
+        if size == 8:
+            # raise before the file is opened
+            _check_size8(self, skips, endian)
+        else:
+            assert size == 4, size
 
         #print('writing %s' % op2_outname)
 
@@ -165,6 +183,7 @@ class OP2Writer(OP2_F06_Common):
                 post=post, endian=endian,
                 nastran_format=nastran_format,
                 nastran_revision=self._nastran_revision,
+                size=size,
             )
         except Exception:  # NotImplementedError
             if close:
@@ -175,6 +194,59 @@ class OP2Writer(OP2_F06_Common):
         assert len(table_names) > 0, table_names
         # print(f'table_names = {table_names}')
         return total_case_count
+
+
+#: op2_results that aren't written
+SKIP_RESULTS = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm'}
+GEOM_TABLES = {'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'DYNAMIC',
+               'EDT', 'EDOM', 'DIT'}
+
+
+def _check_size8(model: OP2Writer, skips: set[str], endian: bytes) -> None:
+    """checks the 64-bit (size=8) writing limitations"""
+    if endian != b'<':
+        raise NotImplementedError('64-bit OP2 writing only supports little endian')
+    if not model.is_nx:
+        # MSC 64-bit strings aren't interlaced (see reshape_bytes_block)
+        raise NotImplementedError('64-bit OP2 writing only supports NX')
+    geom_tables = GEOM_TABLES - skips
+    if not str(type(model)).endswith("OP2'>") and geom_tables:
+        # TODO: 64-bit geometry tables
+        raise NotImplementedError(
+            f'64-bit OP2 geometry writing is not supported; skip {sorted(geom_tables)}')
+
+    # results without a size argument in write_op2 are 32-bit only
+    unsupported = set()
+    if 'grid_point_weight' not in skips and model.grid_point_weight:
+        unsupported.add('grid_point_weight')
+    for key in ('eigenvalues', 'eigenvalues_fluid'):
+        if key not in skips and getattr(model, key):
+            unsupported.add(key)
+    if hasattr(model, 'op2_results'):
+        trim = model.op2_results.trim
+        for key, results in [('aero_pressure', trim.aero_pressure),
+                             ('aero_force', trim.aero_force),
+                             ('trim_variables', trim.variables),
+                             ('control_surface_position_hinge_moment',
+                              trim.control_surface_position_hinge_moment),
+                             ('trim_derivatives', trim.derivatives),
+                             ('hinge_moment_derivatives', trim.hinge_moment_derivatives)]:
+            if key not in skips and results:
+                unsupported.add(f'trim.{key}')
+    for table_type in model.get_table_types():
+        if table_type in SKIP_RESULTS or table_type in skips or table_type.startswith(('responses.', 'trim.')):
+            continue
+        res_dict = model.get_result(table_type)
+        if not isinstance(res_dict, dict):
+            continue
+        for res in res_dict.values():
+            if hasattr(res, 'table_name_str') and res.table_name_str in {'LAMA'}:
+                unsupported.add(table_type)
+            elif not hasattr(res, 'write_op2') or 'size' not in inspect.signature(res.write_op2).parameters:
+                unsupported.add(f'{table_type} ({res.__class__.__name__})')
+    if unsupported:
+        raise NotImplementedError(
+            f'64-bit OP2 writing is not supported for {sorted(unsupported)}; use skips')
 
 
 def _set_skips(model: OP2Writer,
@@ -238,16 +310,16 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
                op2_flags: dict[str, dict[str, bool]],
                post: int=-1, endian: bytes=b'<',
                nastran_format: str='nx',
-               nastran_revision: str='') -> tuple[int, list[str]]:
+               nastran_revision: str='',
+               size: int=4) -> tuple[int, list[str]]:
     """actually writes the op2"""
     date = obj.date
-    size = 4
     #op2_ascii.write('writing [3, 7, 0] header\n')
 
     struct_3i = Struct(endian + b'3i')
     write_op2_header(obj, op2_file, fop2_ascii, struct_3i,
                      nastran_revision=nastran_revision,
-                     post=post, endian=endian)
+                     post=post, endian=endian, size=size)
     #if 'CASECC' not in skips:
         #write_casecc(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
     obj.log.debug(f'nastran_format={nastran_format}')
@@ -255,7 +327,8 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # <class 'pyNastran.op2.op2.OP2'>
     obj_type = str(type(obj))
 
-    if hasattr(obj, 'params'):
+    if size == 4 and hasattr(obj, 'params'):
+        # TODO: PARAMs for 64-bit (size=8)
         write_params(op2_file, fop2_ascii, obj, obj.params,
                      endian=endian, size=size)
 
@@ -286,7 +359,7 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
             op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian)
 
     case_count, table_names = _write_result_tables(
-        obj, op2_file, fop2_ascii, struct_3i, endian, skips)
+        obj, op2_file, fop2_ascii, struct_3i, endian, skips, size=size)
     case_count += naero
     table_names = aero_table_names + table_names
     return case_count, table_names
@@ -321,7 +394,7 @@ def write_geom(skips: set[str],
 
 def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                          struct_3i,
-                         endian, skips: set[str]) -> tuple[int, list[str]]:
+                         endian, skips: set[str], size: int=4) -> tuple[int, list[str]]:
     """writes the op2 result tables"""
     table_names_found = []
     date = obj.date
@@ -430,13 +503,12 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'RAGCONS', 'RAGEATC',
         'RANCONS', 'RANEATC',
     ]
-    skip_results = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm'}
 
     sort_subcases = True
     subcases_set = set([])
     res_categories2 = defaultdict(list)
     for table_type in obj.get_table_types():
-        if table_type in skip_results or table_type in skips or table_type.startswith(('responses.', 'trim.')):  # trim: write_trim_tables
+        if table_type in SKIP_RESULTS or table_type in skips or table_type.startswith(('responses.', 'trim.')):  # trim: write_trim_tables
             continue
 
         res_dict = obj.get_result(table_type)
@@ -523,7 +595,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     ]
 
     footer = [4, 0, 4]
-    footer_bytes = struct_3i.pack(*footer)
+    footer_bytes = struct_3i.pack(*footer) if size == 4 else pack_markers([0], size)
 
     struct_9i = Struct(endian + b'9i')
     # print(res_categories2)
@@ -542,7 +614,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                     op2_file, fop2_ascii,
                     table_name, results,
                     table_names_found, endian, log,
-                    struct_9i, date)
+                    struct_9i, date, size=size)
                 #print(f'op2_writer close? case_count={case_count} table_name={table_name}')
                 if case_count:
                     #print(f'closing table_name={table_name}')
@@ -567,7 +639,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                 op2_file, fop2_ascii,
                 table_name, results,
                 table_names_found, endian, log,
-                struct_9i, date)
+                struct_9i, date, size=size)
             # print(f'op2_writer close? case_count={case_count} table_name={table_name}')
             if case_count:
                 # print(f'closing table_name={table_name}')
@@ -595,7 +667,8 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
                              table_names_found: list[str],
                              endian: bytes, log: SimpleLogger,
                              struct_9i,
-                             date: tuple[int, int, int]) -> int:
+                             date: tuple[int, int, int],
+                             size: int=4) -> int:
     # print(f'op2_writer: nresults = {len(results)}')
     itable = -1
     case_count = 0
@@ -626,8 +699,11 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
                 #print(' %-6s - %s - isubcase=%s%s; itable=%s %s' % (
                     #table_name, result.__class__.__name__,
                     #isubcase, element_name, itable, new_result))
+                # size is only passed for 64-bit, so 32-bit-only writers still work
+                size_kwargs = {} if size == 4 else {'size': size}
                 itable = result.write_op2(op2_file, fop2_ascii, itable, new_result,
-                                          date, is_mag_phase=False, endian=endian)
+                                          date, is_mag_phase=False, endian=endian,
+                                          **size_kwargs)
             except Exception:
                 print(f' {result.__class__.__name__} - isubcase={isubcase}{element_name}')
                 raise
@@ -649,7 +725,10 @@ def _write_results_for_table(op2_file: BinaryIO, fop2_ascii: TextIO,
         ]
         #print('writing itable=%s' % itable)
         assert itable is not None, '%s itable is None' % result.__class__.__name__
-        op2_file.write(struct_9i.pack(*header))
+        if size == 4:
+            op2_file.write(struct_9i.pack(*header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fop2_ascii.write('footer2 = %s\n' % header)
         new_result = False
 
@@ -680,7 +759,7 @@ def _fix_subcase_id(key: int | tuple[Any], res: Any) -> int:
 def write_op2_header(model: OP2, op2_file, fop2_ascii,
                      struct_3i: Struct,
                      nastran_revision: str='',
-                     post: int=-1, endian: bytes=b'<'):
+                     post: int=-1, endian: bytes=b'<', size: int=4):
     """writes the op2 header"""
     is_nx = model.is_nx
     is_msc = model.is_msc
@@ -688,6 +767,10 @@ def write_op2_header(model: OP2, op2_file, fop2_ascii,
     if model.date == (1, 1, 2000):  # (7, 24, 2020)
         today = datetime.datetime.today()
         model.date = (today.month, today.day, today.year)
+
+    if size == 8:
+        _write_op2_header8(model, op2_file, nastran_revision, post)
+        return
 
     if post == -1:
         #_write_markers(op2_file, op2_ascii, [3, 0, 7])
@@ -727,6 +810,27 @@ def write_op2_header(model: OP2, op2_file, fop2_ascii,
         _write_markers(op2_file, fop2_ascii, [2, 4])
     else:  # pragma: no cover
         raise RuntimeError(f'post = {post:d}; use -1 or -2')
+
+def _write_op2_header8(model: OP2, op2_file: BinaryIO,
+                       nastran_revision: str, post: int) -> None:
+    """writes the 64-bit (size=8) NX op2 header"""
+    assert model.is_nx, 'only NX supports 64-bit OP2 writing'
+    if post != -1:
+        raise NotImplementedError(f'64-bit OP2 writing requires post=-1; post={post}')
+    if nastran_revision in {None, ''}:
+        nastran_revision = '8.5'
+    nastran_version = f'NX{nastran_revision:6s}'.encode('utf8')
+    month, day, year = model.date
+    op2_file.write(b''.join([
+        pack_markers([3], 8),
+        pack_record(b'3i', [month, day, year - 2000], 8),
+        pack_markers([7], 8),
+        pack_record(b'28s', [b'NASTRAN FORT TAPE ID CODE - '], 8),
+        pack_markers([2], 8),
+        pack_record(b'8s', [nastran_version], 8),
+        pack_markers([-1, 0], 8),
+    ]))
+
 
 def write_params(op2_file: BinaryIO,
                  op2_ascii,

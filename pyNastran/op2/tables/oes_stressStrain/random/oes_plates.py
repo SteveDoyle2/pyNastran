@@ -8,6 +8,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_float_13e, _eigenvalue_header
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import plate_fiber_values, write_random_rows
 
 #BASIC_TABLES = {
     #'OESATO1', 'OESCRM1', 'OESPSD1', 'OESRMS1', 'OESNO1',
@@ -974,6 +975,14 @@ class RandomPlateArray(OES_Object):
                 f06_file.write('   %-13s  %6s   %-13s  %-13s  %s\n' % (
                     '', sfd, soxx, soyy, stxy))
             ilayer0 = not ilayer0
+
+    def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                  is_mag_phase=False, endian='>'):
+        """writes an OP2 (centroidal CQUAD4 / CTRIA3: [eid_device, fd1, c1..., fd2, c2...])"""
+        eids, values = plate_fiber_values(self)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values)
+
 
 def _get_plate_msg(self, is_mag_phase=True, is_sort1=True, has_von_mises: bool=False):
     #if self.is_von_mises:

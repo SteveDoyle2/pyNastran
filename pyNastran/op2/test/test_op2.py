@@ -2,8 +2,9 @@
 import os
 import sys
 import time
+import argparse
 from traceback import print_exc
-from typing import TextIO, TypedDict, Optional, Any
+from typing import TextIO, Optional, Any
 
 import numpy as np
 
@@ -17,6 +18,7 @@ from pyNastran.op2.op2 import (
 
 from pyNastran.op2.op2_geom import OP2Geom, DuplicateIDsError
 from pyNastran.utils import is_binary_file, PathLike
+from pyNastran.utils.arg_handling import update_message
 
 np.set_printoptions(precision=3, threshold=20)
 
@@ -553,183 +555,15 @@ def write_op2_as_bdf(op2, op2_bdf, bdf_filename: str,
                 raise
     #os.remove(bdf_filename)
 
-class TestOp2Args(TypedDict):
-   is_nx: bool
-   is_msc: bool
-   is_optistruct: bool
-   geometry: bool
-   nocombine: bool
-   load_hdf5: bool
-   write_bdf: bool
-   write_f06: bool
-   write_op2: bool
-   is_mag_phase: bool
-   pandas: bool
-   subcase: bool
-   include: str
-   exclude: str
-   debug: bool
-   binarydebug: bool
-   is_sort2: bool
-   disablecompare: bool
-   quiet: bool
-   safe: bool
-   post: bool
-   test: bool
-   # is_nx = data['nx'],
-   # is_optistruct = data['optistruct'],
-   # is_autodesk = data['autodesk'],
+def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
+    """
+    Parses the test_op2 arguments
 
-
-def get_test_op2_data0(argv=None) -> TestOp2Args:
-    if argv is None:
-        argv = sys.argv[1:]  # same as argparse
-        #print('get_inputs; argv was None -> %s' % argv)
-    else:
-        # drop the pyNastranGUI; same as argparse
-        argv = argv[1:]
-
-    #encoding = sys.getdefaultencoding()
-    ver = str(pyNastran.__version__)
-    is_dev = 'dev' in ver
-    import argparse
-    parent_parser = argparse.ArgumentParser()
-    parent_parser.add_argument('OP2_FILENAME', help='path to OP2 file', type=str)
-    parent_parser.add_argument('-v', '--version', action='version',
-                               version=pyNastran.__version__)
-
-    format_group = parent_parser.add_mutually_exclusive_group()
-    format_group.add_argument('--msc', action='store_false', default=True, help='selects MSC Nastran')
-    format_group.add_argument('--autodesk', action='store_false', default=False, help='selects Autodesk Nastran')
-    format_group.add_argument('--nx', action='store_false', default=False, help='selects Simcenter/NX Nastran')
-
-    parent_parser.add_argument('--post', default=-2, type=int, help='sets the PARAM,POST,x flag')
-
-    parent_parser.add_argument('-b', '--binarydebug', action='store_true', help='Dumps the OP2 as a readable text file')
-    parent_parser.add_argument('-c', '--disablecompare', action='store_true', help="Doesn't do a validation of the vectorized result")
-    parent_parser.add_argument('-q', '--quiet', action='store_true', help="Suppresses debug messages")
-    parent_parser.add_argument('-t', '--short_stats', action='store_true', help="Short get_op2_stats printout")
-
-    parent_parser.add_argument('-g', '--geometry', action='store_true', help="Reads the OP2 for geometry, which can be written out")
-    parent_parser.add_argument('-n', '--write_bdf', action='store_true', help="Writes the bdf to fem.test_op2.bdf")
-    parent_parser.add_argument('-f', '--write_f06', action='store_true', help="Writes the f06 to fem.test_op2.f06")
-    parent_parser.add_argument('-d', '--write_hdf5', action='store_true', help="Writes the h5 to fem.test_op2.h5")
-    parent_parser.add_argument('-o', '--write_op2', action='store_true', help="Writes the op2 to fem.test_op2.op2")
-    parent_parser.add_argument('--node', help="Limits the results based on nodes (e.g., displacement)")
-    parent_parser.add_argument('--element', help="Limits the results based on elements (e.g., stress)")
-
-    parent_parser.add_argument('-z', '--is_mag_phase', action='store_true', help="F06 Writer writes Magnitude/Phase instead of Real/Imaginary (still stores Real/Imag)")
-    parent_parser.add_argument('--load_hdf5', action='store_true', help='loads the data into an HDF5 file')
-    parent_parser.add_argument('-p', '--pandas', action='store_true', help="Enables pandas dataframe building")
-
-    parent_parser.add_argument('-s', '--subcase', type=str, default='', help="Specify one or more subcases to parse; (e.g. 2_5)")
-    parent_parser.add_argument('-w', '--is_sort2',  action='store_true', default=False, help="Sets the F06 transient to SORT2")
-    parent_parser.add_argument('-x', '--exclude', type=str, default=None, help="Exclude specific results")
-
-    parent_parser.add_argument('--safe', action='store_true', help="Safe cross-references BDF")
-    if is_dev:
-        parent_parser.add_argument('--profile', action='store_true', help="Profiles the code")
-        parent_parser.add_argument('--nocombine', action='store_true', help="Disables case combination")
-        parent_parser.add_argument('--test', action='store_true', help="Adds additional table checks")
-        parent_parser.add_argument('--stop_on_skip', action='store_true', help="Crash on result skipping")
-
-    version = '[--nx|--autodesk]'
-    pre_options = '[-p] [-d] [-z] [-w] [-t] [-s <sub>] [--node NIDFILE] [--element EIDFILE]'
-    #options = f'{pre_options} [-x <arg>]... {version} [--safe] [--post POST] [--load_hdf5]'
-    options = f'{pre_options} [[-x <arg>]... | [-i <arg>]...] {version} [--safe] [--post POST] [--load_hdf5]'
-
-    dev_options = '[--profile] [--test] [--stop_on_skip][--nocombine] ' if is_dev else ''
-    line1 = f"test_op2 [-q] [-b] [-c] [-g] [-n] [-f] [-o] {dev_options}{options} OP2_FILENAME\n"
-
-    while '  ' in line1:
-        line1 = line1.replace('  ', ' ')
-
-    usage = (
-        f"Tests to see if an OP2 will work with pyNastran {ver}.\n"
-        "Usage:  " +
-        line1 +
-        "        test_op2 -h | --help\n"
-        "        test_op2 -v | --version\n"
-        "\n"
-    )
-    args = (
-        "\n"
-        "Positional Arguments:\n"
-        "  OP2_FILENAME         Path to OP2 file\n"
-        "\n"
-        "Options:\n"
-        "  -b, --binarydebug      Dumps the OP2 as a readable text file\n"
-        "  -c, --disablecompare   Doesn't do a validation of the vectorized result\n"
-        "  -q, --quiet            Suppresses debug messages [default: False]\n"
-        "  -t, --short_stats      Short get_op2_stats printout\n"
-        #if not is_release:
-        "  -g, --geometry         Reads the OP2 for geometry, which can be written out\n"
-        # n is for NAS
-        "  -n, --write_bdf        Writes the bdf to fem.test_op2.bdf (default=False)\n"
-        "  -f, --write_f06        Writes the f06 to fem.test_op2.f06\n"
-        "  -d, --write_hdf5       Writes the h5 to fem.test_op2.h5\n"
-        "  -o, --write_op2        Writes the op2 to fem.test_op2.op2\n"
-        "  -z, --is_mag_phase     F06 Writer writes Magnitude/Phase instead of\n"
-        "                         Real/Imaginary (still stores Real/Imag); [default: False]\n"
-        "  --load_hdf5            Load as HDF5 (default=False)\n"
-        "  -p, --pandas           Enables pandas dataframe building; [default: False]\n"
-    )
-    if is_dev:
-        args += "  --nocombine            Disables case combination\n"
-    args += (
-        "  -s <sub>, --subcase    Specify one or more subcases to parse; (e.g. 2_5)\n"
-        "  -w, --is_sort2         Sets the F06 transient to SORT2\n"
-        "  -x <arg>, --exclude    Exclude specific results\n"
-        "  --nx                   Assume NX Nastran\n"
-        "  --autodesk             Assume Autodesk Nastran\n"
-        "  --post POST            Set the PARAM,POST flag\n"
-        "  --safe                 Safe cross-references BDF (default=False)\n"
-    )
-    if is_dev:
-        args += (
-            "\n"
-            "Developer:\n"
-            '  --profile         Profiles the code (default=False)\n'
-            '  --test            Adds additional table checks (default=False)\n'
-            '  --stop_on_skip    Crash on result skipping (default=True)\n'
-        )
-
-    args += (
-        "\n"
-        "Info:\n"
-        "  -h, --help     Show this help message and exit\n"
-        "  -v, --version  Show program's version number and exit\n"
-    )
-    #examples = ''
-    #if len(argv) == 1:
-        #msg = usage + args + examples
-        #print(argv)
-        #sys.exit(msg)
-
-    from pyNastran.utils.arg_handling import argparse_to_dict, update_message # swap_key
-    #update_message(parent_parser, usage, args, examples)
-
-    #try:
-        #args = parent_parser.parse_args(args=argv)
-    #except SystemExit:
-        #fobj = StringIO()
-        ##args = parent_parser.format_usage()
-        #parent_parser.print_usage(file=fobj)
-        #args = fobj.getvalue()
-        #raise
-    args = parent_parser.parse_args(args=argv)
-
-    args2 = argparse_to_dict(args)
-    #_set_version(args2)
-
-    data = _update_data(args2, is_dev)
-
-    assert 'stop_on_skip' in data, list(data)
-    return data
-
-def get_test_op2_data(argv) -> dict[str, Any]:
-    """defines the docopt interface"""
-    from docopt import docopt
+    Notes
+    -----
+    The help message is the hand-written ``msg`` below, not the argparse
+    default, and the returned keys are the same as the old docopt interface.
+    """
     ver = str(pyNastran.__version__)
     is_dev = 'dev' in ver
 
@@ -806,29 +640,58 @@ def get_test_op2_data(argv) -> dict[str, Any]:
     if len(argv) == 1:
         sys.exit(msg)
 
-    data = docopt(msg, version=ver, argv=argv[1:])
-    print('data', data)
+    parser = argparse.ArgumentParser(prog='test_op2')
+    parser.add_argument('OP2_FILENAME', help='Path to OP2 file')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    parser.add_argument('-b', '--binarydebug', action='store_true')
+    parser.add_argument('-c', '--disablecompare', action='store_true')
+    parser.add_argument('-q', '--quiet', action='store_true')
+    parser.add_argument('-t', '--short_stats', action='store_true')
+    parser.add_argument('-g', '--geometry', action='store_true')
+    parser.add_argument('-n', '--write_bdf', action='store_true')
+    parser.add_argument('-f', '--write_f06', action='store_true')
+    parser.add_argument('-d', '--write_hdf5', action='store_true')
+    parser.add_argument('-o', '--write_op2', action='store_true')
+    parser.add_argument('-z', '--is_mag_phase', action='store_true')
+    parser.add_argument('--load_hdf5', action='store_true')
+    parser.add_argument('-p', '--pandas', action='store_true')
+    parser.add_argument('--node', default=None)
+    parser.add_argument('--element', default=None)
+    parser.add_argument('--debug', action='store_true')
+    parser.add_argument('-s', '--subcase', default=None)
+    parser.add_argument('-w', '--is_sort2', action='store_true')
+    results_group = parser.add_mutually_exclusive_group()
+    results_group.add_argument('-x', '--exclude', action='append', default=[])
+    results_group.add_argument('-i', '--include', action='append', default=[])
+    # string (not int) to match the old docopt interface
+    parser.add_argument('--post', default=None)
+    parser.add_argument('--safe', action='store_true')
+    version_group = parser.add_mutually_exclusive_group()
+    version_group.add_argument('--nx', action='store_true')
+    version_group.add_argument('--optistruct', action='store_true')
+    version_group.add_argument('--autodesk', action='store_true')
+    if is_dev:
+        parser.add_argument('--nocombine', action='store_true')
+        parser.add_argument('--profile', action='store_true')
+        parser.add_argument('--test', action='store_true')
+        parser.add_argument('--stop_on_skip', action='store_true')
+
+    # print the docopt-style message for -h/--help
+    iargs = msg.index('Positional Arguments:')
+    update_message(parser, msg[:iargs], msg[iargs:], '')
+    args = parser.parse_args(argv[1:])
+
+    # same keys/values as the old docopt interface
+    data = {'--' + key: value for key, value in vars(args).items()
+            if key != 'OP2_FILENAME'}
+    data['OP2_FILENAME'] = args.OP2_FILENAME
+    data['--help'] = False
+    data['--version'] = False
+    data_str = ',\n '.join(f'{key!r}: {value!r}' for key, value in sorted(data.items()))
+    print('data', '{' + data_str + '}')
     data2 = _update_data2(data, is_dev)
     assert 'stop_on_skip' in data2, list(data2)
     return data2
-
-def _update_data(data, is_dev: bool):
-    if not is_dev:
-        # just set the defaults for these so we don't need special code later
-        data['profile'] = False
-        data['write_xlsx'] = False
-        data['nocombine'] = False
-        data['stop_on_skip'] = False
-
-    if 'geometry' not in data:
-        data['geometry'] = False
-    if 'write_bdf' not in data:
-        data['write_bdf'] = False
-    #data['is_sort2'] = bool(data['is_sort2'])
-
-    if data['subcase'] == '':
-        data['subcase'] = None
-    return data
 
 def _update_data2(data: dict[str, Any], is_dev: bool):
     if not is_dev:
@@ -837,6 +700,7 @@ def _update_data2(data: dict[str, Any], is_dev: bool):
         data['--write_xlsx'] = False
         data['--nocombine'] = False
         data['--test'] = False
+        data['--stop_on_skip'] = False
 
     if '--geometry' not in data:
         data['--geometry'] = False

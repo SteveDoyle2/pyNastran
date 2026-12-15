@@ -4016,6 +4016,20 @@ class TestOP2Main(Tester):
         op2.write_f06(f06_filename)
         os.remove(f06_filename)
 
+    def test_set_results_prefixed(self):
+        """A prefixed result (psd.cquad4_stress) also saves its container, so only that
+        table is read (the OES reader skips a 'psd.' table unless 'psd' is saved)."""
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'modal_random_elements_nx.op2'
+        op2 = OP2(debug=False, log=log)
+        op2.set_results(['psd.cquad4_stress'])
+        self.assertIn('psd', op2._results.saved)
+        op2.read_op2(op2_filename, build_dataframe=False)
+        self.assertEqual(len(op2.op2_results.psd.cquad4_stress), 1)
+        self.assertEqual(len(op2.op2_results.psd.ctria3_stress), 0)
+        self.assertEqual(len(op2.op2_results.rms.cquad4_stress), 0)
+        self.assertEqual(len(op2.op2_results.psd.displacements), 0)
+
     def test_op2_solid_bending_skip(self):
         log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'

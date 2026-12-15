@@ -8,6 +8,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header #, get_key0
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
 
 
 class RandomRodArray(OES_Object):
@@ -270,6 +271,12 @@ class RandomRodArray(OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                  is_mag_phase=False, endian='>'):
+        """writes an OP2 (one record per element: [eid_device, columns...])"""
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, self.data)
 
 
 class RandomBushStressArray(RandomRodArray, StressObject):
