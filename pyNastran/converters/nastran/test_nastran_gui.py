@@ -574,13 +574,17 @@ class TestNastranGUI(unittest.TestCase):
 
     def test_solid_shell_bar_obj(self):
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
-        obj_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.obj')
         model = BDF()
         model.read_bdf(bdf_filename)
-        model.save(obj_filename, unxref=True)
 
-        test = NastranGUI()
-        test.load_nastran_geometry(obj_filename)
+        # written to a temp dir: a shared .obj next to the .bdf is
+        # deleted/rewritten by other tests (test order dependence)
+        with tempfile.TemporaryDirectory() as dirname:
+            obj_filename = os.path.join(dirname, 'tmp_static_solid_shell_bar.obj')
+            model.save(obj_filename, unxref=True)
+
+            test = NastranGUI()
+            test.load_nastran_geometry(obj_filename)
         if USE_OLD_TERMS:
             assert len(test.result_cases) == 56, len(test.result_cases)
         else:

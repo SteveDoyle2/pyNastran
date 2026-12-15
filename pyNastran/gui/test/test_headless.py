@@ -687,13 +687,19 @@ class TestHeadless(unittest.TestCase):
         """
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
-        obj_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.obj')
         msc_h5_filename = os.path.join(MODEL_PATH, 'elements', 'static_elements.h5')
         wavefront_filename = os.path.join(PKG_PATH, 'converters', 'dev', 'obj', 'shuttle.obj')
         with tempfile.TemporaryDirectory() as dirname:
             bdf_h5_filename = os.path.join(dirname, 'tmp_model.h5')
             op2_h5_filename = os.path.join(dirname, 'tmp_model_op2.h5')
-            read_bdf(bdf_filename, debug=None).export_hdf5_filename(bdf_h5_filename)
+
+            # the pickled .obj is written here, not next to the .bdf:
+            # other tests write/delete MODEL_PATH/.../static_solid_shell_bar.obj,
+            # so a shared copy makes this test depend on test order
+            obj_filename = os.path.join(dirname, 'tmp_model.obj')
+            model = read_bdf(bdf_filename, debug=None)
+            model.export_hdf5_filename(bdf_h5_filename)
+            model.save(obj_filename, unxref=True)
             read_op2(op2_filename, debug=None).export_hdf5_filename(op2_h5_filename)
 
             # (name, input_format, geometry, results)
