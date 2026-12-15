@@ -562,7 +562,7 @@ def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
     Notes
     -----
     The help message is the hand-written ``msg`` below, not the argparse
-    default, and the returned keys are the same as the old docopt interface.
+    default, and the returned keys are the same as the interface
     """
     ver = str(pyNastran.__version__)
     is_dev = 'dev' in ver
@@ -663,7 +663,7 @@ def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
     results_group = parser.add_mutually_exclusive_group()
     results_group.add_argument('-x', '--exclude', action='append', default=[])
     results_group.add_argument('-i', '--include', action='append', default=[])
-    # string (not int) to match the old docopt interface
+    # string (not int) to match the interface
     parser.add_argument('--post', default=None)
     parser.add_argument('--safe', action='store_true')
     version_group = parser.add_mutually_exclusive_group()
@@ -676,12 +676,12 @@ def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
         parser.add_argument('--test', action='store_true')
         parser.add_argument('--stop_on_skip', action='store_true')
 
-    # print the docopt-style message for -h/--help
+    # print -h/--help
     iargs = msg.index('Positional Arguments:')
     update_message(parser, msg[:iargs], msg[iargs:], '')
     args = parser.parse_args(argv[1:])
 
-    # same keys/values as the old docopt interface
+    # same keys/values as the interface
     data = {'--' + key: value for key, value in vars(args).items()
             if key != 'OP2_FILENAME'}
     data['OP2_FILENAME'] = args.OP2_FILENAME

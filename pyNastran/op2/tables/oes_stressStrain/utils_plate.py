@@ -390,8 +390,25 @@ def oes_cquad4_33(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         # -0.5, -0.8152692317962646, 0.0, -1.321874737739563, 0.0, -3.1585168838500977, 0.0, 5.591334342956543,
         # 0.5,   1.7285730838775635, 0.0, -7.103837490081787, 0.0,  2.8560397624969482, 0.0, 9.497518539428711)
         obj = op2.obj
-        if is_vectorized and op2.use_vector and op2.sort_method == 1 and 0:  # pragma: no cover
-            raise NotImplementedError(op2.table_name_str)
+        if is_vectorized and op2.use_vector and op2.sort_method == 1:
+            # per layer: [fd, sxr, sxi, syr, syi, txyr, txyi, ovm]; ovm is real
+            n = nelements * ntotal
+            itotal = obj.itotal
+            itotal2 = itotal + nlayers
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 17)
+            floats1 = floats[:, 1:].reshape(nlayers, 8)
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 17)
+                eids = ints[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 2)
+                obj.element_node[itotal:itotal2, 1] = 0  # center
+                obj.fiber_distance[itotal:itotal2] = floats1[:, 0]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+            obj.data[obj.itime, itotal:itotal2, :3] = real_imag
+            obj.data[obj.itime, itotal:itotal2, 3] = floats1[:, 7]
+            obj.itotal = itotal2
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CQUAD4-33 complex '

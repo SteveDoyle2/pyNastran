@@ -289,7 +289,7 @@ class DYNAMICS(GeomCommon):
             assert b > 0, b
             if dphase == 0:
                 dphase = dphase_float
-            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=0)
+            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=tc)
             n += ntotal
             loads.append(acsrce)
         return n, loads
@@ -303,7 +303,7 @@ class DYNAMICS(GeomCommon):
         2 DAREA  I DAREA Bulk Data entry identification number
         3 DPHASE I DPHASE Bulk Data entry identification number
         4 DELAY  I DELAY Bulk Data entry identification number
-        5 TC     I TABLEDi Bulk Data entry identification number for C(f)
+        5 TC     I TABLEDi Bulk Data entry identification number for the power, P(f)
         6 RHO     RS Density of the fluid
         7 B       RS Bulk modulus of the fluid
         8 DELAYR  RS If DELAYI  = 0, constant value for delay
@@ -331,7 +331,7 @@ class DYNAMICS(GeomCommon):
                 delay = delay_float
             if tc == 0:
                 tc = tc_float
-            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=0)
+            acsrce = ACSRCE(sid, excite_id, rho, b, delay=delay, dphase=dphase, power=tc)
             n += ntotal
             loads.append(acsrce)
         return n, loads
@@ -545,7 +545,8 @@ class DYNAMICS(GeomCommon):
             #print('out = %s' % str(out))
             method = method.strip().decode('latin1')
             norm = norm.strip().decode('latin1')
-            eigb = EIGB(sid, method, L1, L2, nep, ndp, ndn, norm, g, c)
+            # G/C are 0 when blank (NORM=MAX)
+            eigb = EIGB(sid, method, L1, L2, nep, ndp, ndn, norm, g or None, c or None)
             op2._add_methods.add_method_object(eigb)
             n += ntotal
         return n
@@ -742,16 +743,26 @@ class DYNAMICS(GeomCommon):
         ntotal = 16
         nentries = (len(data) - n) // ntotal
         op2.increase_card_count('EIGP', nentries)
-        struct1 = Struct('i2fi')
+        struct1 = Struct(op2._endian + b'i2fi')
+        # each pole is an entry; an EIGP with 2 poles is 2 entries with the same SID
+        poles_by_sid: dict[int, list[tuple[float, float, int]]] = {}
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             sid, alpha, omega, m = out
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGP=%s\n' % str(out))
-            #print('out = %s' % str(out))
-            op2.add_eigp(sid, alpha, omega, m, alpha2=None, omega2=None, m2=None)
+            poles_by_sid.setdefault(sid, []).append((alpha, omega, m))
             n += ntotal
+
+        for sid, poles in poles_by_sid.items():
+            for ipole in range(0, len(poles), 2):
+                alpha1, omega1, m1 = poles[ipole]
+                alpha2, omega2, m2 = (None, None, None)
+                if ipole + 1 < len(poles):
+                    alpha2, omega2, m2 = poles[ipole + 1]
+                op2.add_eigp(sid, alpha1, omega1, m1,
+                             alpha2=alpha2, omega2=omega2, m2=m2)
         return n
 
     def read_eigr(self, data: bytes, n: int) -> int:
@@ -1058,8 +1069,8 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data, dtype='int32').copy()
-        floats = np.frombuffer(data, dtype='float32').copy()
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).copy()
         i_minus_1s = np.where(ints == -1)[0]
         nentries = len(i_minus_1s)
 
@@ -2499,10 +2510,10 @@ class DYNAMICS(GeomCommon):
 
         i = 0
         #nentries = 0
-        ntimes = []
-        dt = []
-        no = []
         while i < nfields:
+            ntimes = []
+            dt = []
+            no = []
             sid = ints[i]
             ntimesi = ints[i + 1]
             dti = ints[i + 1]

@@ -2458,7 +2458,7 @@ class EDOM(GeomCommon):
             assert isinstance(deltab, float), deltab
             label = label_bytes.decode('latin1').rstrip()
             vids = [vid]
-            op2.add_dvar(bid, label, vids, deltab=deltab)
+            op2.add_dvar(bid, label, vids, delta_b=deltab)
             n += ntotal
         return n
 

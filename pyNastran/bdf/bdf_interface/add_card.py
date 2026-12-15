@@ -10201,7 +10201,6 @@ class AddCards(AddCoords, AddContact, AddBolts,
                         curid=curid, comment=comment)
         self._add_methods.add_rcross_object(rcross)
         return rcross
-        return rcross
 
     def add_rcrossc(self, sid: int, rtype1: str | None, id1: int, comp1: int,
                     ply1: int | None, rtype2: str | None, id2: int, comp2: int,
