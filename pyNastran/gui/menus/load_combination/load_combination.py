@@ -3,6 +3,7 @@ Linear load case combination of static subcases (nastran and nastran3).
 
 defines:
  - get_results_filenames(gui)
+ - get_results_filename(gui)
  - get_file_labels(filenames)
  - read_static_subcases(op2_filename, log)
  - default_title(factors, nfiles)
@@ -103,6 +104,12 @@ def get_results_filenames(gui: MainWindow) -> list[str]:
             abs_filenames.add(abs_filename)
             filenames.append(filename)
     return filenames
+
+
+def get_results_filename(gui: MainWindow) -> Optional[str]:
+    """the latest loaded OP2 (the last results file, else an OP2 geometry file)"""
+    filenames = get_results_filenames(gui)
+    return filenames[-1] if filenames else None
 
 
 def get_file_labels(filenames: list[str]) -> dict[str, str]:
