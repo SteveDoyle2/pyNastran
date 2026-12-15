@@ -4030,6 +4030,37 @@ class TestOP2Main(Tester):
         self.assertEqual(len(op2.op2_results.rms.cquad4_stress), 0)
         self.assertEqual(len(op2.op2_results.psd.displacements), 0)
 
+    def test_complex_plate_vm_vectorized(self):
+        """The vectorized OESVM1/OSTRVM1 CQUAD4-33 (numwide 17) SORT1 reader equals the
+        scalar reader exactly (data, element_node, fiber_distance, times) for 32- and
+        64-bit OP2s."""
+        log = get_logger(level=LOG_LEVEL)
+        filenames = [
+            MODEL_PATH / 'elements' / 'freq_elements2.op2',
+            MODEL_PATH / 'op2fmt64' / 'freq_elements.op2',
+        ]
+        for op2_filename in filenames:
+            if not op2_filename.exists():
+                continue
+            models = []
+            for use_vector in (True, False):
+                op2 = OP2(debug=False, log=log)
+                op2.use_vector = use_vector
+                op2.set_results(['modal_contribution.cquad4_stress',
+                                 'modal_contribution.cquad4_strain'])
+                op2.read_op2(op2_filename, build_dataframe=False)
+                models.append(op2.op2_results.modal_contribution)
+            for name in ('cquad4_stress', 'cquad4_strain'):
+                vec, scalar = getattr(models[0], name), getattr(models[1], name)
+                self.assertEqual(list(vec), list(scalar), msg=name)
+                self.assertGreater(len(vec), 0, msg=name)
+                for key, obj in vec.items():
+                    obj2 = scalar[key]
+                    for attr in ('data', 'element_node', 'fiber_distance', '_times'):
+                        np.testing.assert_array_equal(
+                            getattr(obj, attr), getattr(obj2, attr),
+                            err_msg=f'{op2_filename.name} {name} {attr}')
+
     def test_op2_solid_bending_skip(self):
         log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'

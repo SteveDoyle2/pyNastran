@@ -616,7 +616,7 @@ def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
         parser.add_argument('--test', action='store_true')
         parser.add_argument('--nocombine', action='store_true')
 
-    # print the docopt-style message for -h/--help
+    # print the message for -h/--help
     iargs = msg.index('\nPositional Arguments:')
     update_message(parser, msg[:iargs], msg[iargs:], '')
     args = parser.parse_args(argv[1:])

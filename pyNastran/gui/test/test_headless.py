@@ -44,7 +44,8 @@ from pyNastran.gui.utils.vtk.point_scaling import (
     validate_scale, GLYPH_SCALE_ARRAY, ID_ARRAY, POINT_SIZE_TO_SIZE, VALUE_ARRAY)
 from pyNastran.gui.utils.colormaps import colormap_dict
 from pyNastran.gui.qt_files.scalar_bar import (
-    fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS)
+    fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS,
+    get_contrast_text_color)
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -1175,6 +1176,15 @@ class TestHeadless(unittest.TestCase):
         self.assertEqual(get_nlabels_ncolors(0., 1., '%g', 6, 7, True), ('%g', 6, 7))
         self.assertEqual(get_nlabels_ncolors(1., 9., '%i', None, None, True), ('%.0f', 9, 9))
         self.assertEqual(get_nlabels_ncolors(0., 1., '%g', 500, 500, True), ('%g', 100, 100))
+        # one label per integer (no repeats), one label for a constant result
+        self.assertEqual(get_nlabels_ncolors(1., 3., '%i', None, None, False), ('%.0f', 3, 3))
+        self.assertEqual(get_nlabels_ncolors(2., 2., '%i', None, None, False), ('%.0f', 1, 1))
+        self.assertEqual(get_nlabels_ncolors(2., 2., '%g', None, None, True), ('%g', 1, 1))
+        self.assertEqual(get_nlabels_ncolors(0., 100., '%i', None, None, False), ('%.0f', 11, 11))
+        # legend text contrast: black on light, white on dark, a gradient is averaged
+        self.assertEqual(get_contrast_text_color([(1., 1., 1.)]), (0., 0., 0.))
+        self.assertEqual(get_contrast_text_color([(0.2, 0.2, 0.2)]), (1., 1., 1.))
+        self.assertEqual(get_contrast_text_color([(0.8, 0.8, 0.8), (0., 0., 0.)]), (1., 1., 1.))
 
     def test_headless_discrete_legend_text(self):
         """

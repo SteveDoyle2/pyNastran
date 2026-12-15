@@ -2,8 +2,7 @@
 # minimums match pyproject.toml (first releases with Python 3.11 wheels)
 numpy>1.25,<3
 scipy>=1.9.2,<2
-docopt-ng>=0.9.0
-vtk>=9.2.4,<9.8
+vtk>=9.3,<9.8
 pillow>=9.2.0
 pywin32             # installs a DLL (I forget which)
 setuptools>=65.5.1  # note that 19.3-19.6.2 don't work; it'll cause:

@@ -29,6 +29,15 @@ from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
 from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+from pyNastran.op2.writer.dit_writer import DIT_MAP
+from pyNastran.op2.writer.dynamic_writer import DYNAMIC_MAP
+from pyNastran.op2.writer.edom_writer import EDOM_MAP
+from pyNastran.op2.writer.edt_writer import EDT_MAP
+from pyNastran.op2.writer.ept_writer import EPT_MAP
+from pyNastran.op2.writer.geom2_writer import GEOM2_MAP
+from pyNastran.op2.writer.geom3_writer import LOAD_MAP
+from pyNastran.op2.writer.mpt_writer import MATERIAL_MAP
+from pyNastran.op2.writer.skipped_cards import SKIPPED_CARDS
 from pyNastran.f06.errors import FatalError
 from pyNastran.utils.scipy_sparse_utils import IS_SCIPY
 if IS_SCIPY:
@@ -46,6 +55,16 @@ except ImportError:
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = Path(os.path.abspath(PKG_PATH / '..' / 'models'))
+
+
+def _cards_to_str(cards_dict: dict) -> str:
+    """sorted, writeable string of a {key: card | list[card]} model dict"""
+    lines = []
+    for unused_key, cards in sorted(cards_dict.items()):
+        if not isinstance(cards, list):
+            cards = [cards]
+        lines.extend(sorted(str(card) for card in cards))
+    return ''.join(lines)
 
 
 class TestOP2Writer(unittest.TestCase):
@@ -296,6 +315,118 @@ class TestOP2Writer(unittest.TestCase):
 
         new_model = read_op2_geom(op2_filename_out, validate=False, log=log)
         op2_filename_out.unlink()
+
+    def test_write_dynamic_edom_cards(self):
+        """
+        Round trips the DYNAMIC and EDOM cards through write_op2/read_op2_geom.
+
+        Tests
+        -----
+        - every card is written and read back
+        - str(card) matches before/after (8-field BDF format)
+
+        Tolerances
+        ----------
+        Exact string match; the values are chosen to be exact in float32.
+        Fields with no OP2 slot (see skipped_cards.PARTIALLY_WRITTEN_CARDS)
+        are left at their defaults.
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        folder = MODEL_PATH / 'solid_bending'
+        model = read_op2_geom(folder / 'solid_bending.op2',
+                              include_results='displacements', log=log)
+        # DYNAMIC
+        model.add_darea(10, [1, 2], [3, 4], [1.5, 2.5])
+        model.add_dload(5, 1.5, [1.5, 2.5], [10, 11])
+        model.add_tload1(10, 10, 3, delay=0.5, Type='LOAD')
+        model.add_tload1(11, 10, 3, delay=7, Type='DISP')
+        model.add_tload2(12, 10, delay=2, Type='VELO', T1=0.25, T2=1.5,
+                         frequency=3.5, phase=4.5, c=5.5, b=6.5)
+        model.add_rload2(13, 10, delay=0.5, dphase=2, tb=3, tp=1.5, Type='LOAD')
+        model.add_acsrce(14, 10, 1.25, 3.5, delay=0.5, dphase=2, power=3)
+        model.add_randt1(15, 5, 0.5, 1.5)
+        model.add_eigb(20, 'INV', 0.5, 1.5, 2, 3, 4, 'MAX', None, None)
+        model.add_eigc(21, 'HESS', 1e-6, 10)
+        model.add_eigc(22, 'INV', 0.125, 4, norm='MAX',
+                       alphaAjs=[0.5], omegaAjs=[1.5], alphaBjs=[2.5], omegaBjs=[3.5],
+                       LJs=[1.25], NEJs=[3], NDJs=[2])
+        model.add_eigp(23, 1.5, 2.5, 3, 4.5, 5.5, 6)
+        model.add_eigr(24, 'AHOU', 1.5, 100., 5, 10, norm='MASS')
+        model.add_freq(30, [1.5, 2.5])
+        model.add_freq2(31, 1.5, 10., 5)
+        model.add_freq3(32, 1.5, 10., 'LOG', 4, 1.5)
+        model.add_freq4(33, 1.5, 10., 0.125, 3)
+        model.add_freq5(34, [0.5, 1.5], 1.5, 10.)
+        model.add_tf(40, 1, 2, 1.5, 2.5, 3.5, [3, 4], [1, 2],
+                     [[1.5, 2.5, 3.5], [4.5, 5.5, 6.5]])
+        model.add_tic(41, [1, 2], [1, 3], u0=[1.5, 2.5], v0=[3.5, 4.5])
+        model.add_tstep(42, [10, 20], [0.125, 0.25], [1, 2])
+        model.add_tstep(43, [5], [0.5], [1])
+        model.add_epoint([100001, 100002])
+        model.add_rcross(44, 'DISP', 1, 2, 'STRESS', 3, 4, 5)
+        model.add_acplnw(45, 'REAL', 1.5, 2.5, 3, 1, [0.5, 1.5, 2.5], 2, [1., 0., 0.])
+
+        # EDOM
+        model.add_dconadd(50, [10, 20])
+        model.add_dlink(51, 3, [4, 5], [1.5, 2.5], c0=0.5, cmult=2.5)
+        model.add_dvtrel1(52, 'LBL', 9, state='FROZEN', dsv_flag=0, dvid1=10)
+        model.add_dmncon(53, 'SYMP', xyz=[0.5, 1.5, 2.5], normal=[1., 0., 0.])
+        model.add_dmncon(54, 'SYMC', xyz=[0., 0., 0.], normal=[1., 0., 0.],
+                         m=[0., 1., 0.], nsections=4)
+        model.add_dmncon(55, 'MAXS', size=2.5)
+        model.add_dmncon(56, 'CHBC', off_flag=-1.)
+        model.add_doptprm({'DESMAX': 30, 'DELP': 0.5, 'DOBJ2': 0.25, 'DX2': 0.5})
+
+        cards = {
+            'darea': model.dareas, 'dload': model.dloads, 'dload_entries': model.dload_entries,
+            'methods': model.methods, 'cmethods': model.cMethods,
+            'frequencies': model.frequencies, 'tf': model.transfer_functions,
+            'tic': model.tics, 'tstep': model.tsteps, 'epoint': model.epoints,
+            'rcross': model.rcrosses, 'acplnw': model.acplnw,
+            'dlink': model.dlinks, 'dvtrel': model.dvtrels, 'dmncon': model.dmncon,
+        }
+        expected = {name: _cards_to_str(cards_dict) for name, cards_dict in cards.items()}
+        dconadd_expected = str(model.dconstrs[50][0])
+        doptprm_expected = model.doptprm.params
+
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'dynamic_edom.op2'
+            model.write_op2(op2_filename_out, nastran_format='nx')
+            model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+
+        cards2 = {
+            'darea': model2.dareas, 'dload': model2.dloads, 'dload_entries': model2.dload_entries,
+            'methods': model2.methods, 'cmethods': model2.cMethods,
+            'frequencies': model2.frequencies, 'tf': model2.transfer_functions,
+            'tic': model2.tics, 'tstep': model2.tsteps, 'epoint': model2.epoints,
+            'rcross': model2.rcrosses, 'acplnw': model2.acplnw,
+            'dlink': model2.dlinks, 'dvtrel': model2.dvtrels, 'dmncon': model2.dmncon,
+        }
+        for name, cards_dict in cards2.items():
+            actual = _cards_to_str(cards_dict)
+            assert actual == expected[name], f'{name}:\nexpected:\n{expected[name]}\nactual:\n{actual}'
+        assert str(model2.dconstrs[50][0]) == dconadd_expected, str(model2.dconstrs[50][0])
+        for key, value in doptprm_expected.items():
+            assert model2.doptprm.params[key] == value, (key, model2.doptprm.params)
+
+    def test_skipped_cards(self):
+        """
+        Checks that the cards listed in skipped_cards.SKIPPED_CARDS have no writer.
+
+        Tests
+        -----
+        - no skipped card is in the writer map for its table
+        - every table in SKIPPED_CARDS is a known table
+        """
+        writer_maps = {
+            'GEOM2': GEOM2_MAP, 'GEOM3': LOAD_MAP, 'GEOM4': {},
+            'EPT': EPT_MAP, 'MPT': MATERIAL_MAP, 'DIT': DIT_MAP,
+            'DYNAMIC': DYNAMIC_MAP, 'EDT': EDT_MAP, 'EDOM': EDOM_MAP, 'CONTACT': {},
+        }
+        assert set(SKIPPED_CARDS) == set(writer_maps), sorted(set(SKIPPED_CARDS) ^ set(writer_maps))
+        for table, skipped in SKIPPED_CARDS.items():
+            written = set(skipped) & set(writer_maps[table])
+            assert not written, f'{table}: {sorted(written)} have a writer; remove them from SKIPPED_CARDS'
 
     def _test_write_solid_shell_bar_static_basic(self):  # pragma: no cover
         """tests basic op2 writing"""

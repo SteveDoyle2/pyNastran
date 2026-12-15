@@ -239,25 +239,6 @@ def _turn_on_nastran_results(nastran_settings: Any) -> None:
         setattr(nastran_settings, name, True)
 
 
-def _set_legend_text_contrast(gui: MainWindow) -> None:
-    """
-    Makes the legend text black on light backgrounds and white on dark ones.
-
-    Notes
-    -----
-    The GUI legend text is always white (with a shadow), so it's unreadable
-    on a white background.  For a gradient, the bottom color is used.
-    """
-    red, green, blue = gui.rend.GetBackground()
-    luminance = 0.299 * red + 0.587 * green + 0.114 * blue
-    is_light = luminance > 0.5
-    color = (0., 0., 0.) if is_light else (1., 1., 1.)
-    scalar_bar = gui.scalar_bar_actor
-    for prop in (scalar_bar.GetTitleTextProperty(), scalar_bar.GetLabelTextProperty()):
-        prop.SetColor(*color)
-        prop.SetShadow(not is_light)
-
-
 def load_model(gui: MainWindow, input_filename: str | Any,
                output_filename: Optional[str]=None,
                input_format: Optional[str]=None) -> str:
@@ -833,7 +814,8 @@ def save_views(gui: MainWindow,
     if background is not None:
         gui.settings.set_gradient_background(use_gradient_background=False, render=False)
         gui.settings.set_background_color(tuple(background), render=False, quiet=True)
-    _set_legend_text_contrast(gui)
+    # the legend text color follows the background (Settings.legend_text_color_auto)
+    gui.scalar_bar.set_style()
 
     # resets the deflection/arrows of an earlier call
     gui.on_clear_results(show_msg=False)

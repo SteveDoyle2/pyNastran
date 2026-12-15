@@ -993,8 +993,8 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
             [0,0,-1], [1,0,-1], [0,1,-1],
             [0,0,+1], [1,0,+1], [0,1,+1],
         ], dtype=float)
-        # Midside: bottom edges (0-1,1-2,2-0), top edges (3-4,4-5,5-3), vertical (0-3,1-4,2-5)
-        edge_pairs = [(0,1),(1,2),(2,0),(3,4),(4,5),(5,3),(0,3),(1,4),(2,5)]
+        # Nastran order: bottom edges (0-1,1-2,2-0), vertical (0-3,1-4,2-5), top edges (3-4,4-5,5-3)
+        edge_pairs = [(0,1),(1,2),(2,0),(0,3),(1,4),(2,5),(3,4),(4,5),(5,3)]
         mids = np.array([(corners[i]+corners[j])/2 for i, j in edge_pairs])
         all_nodes = np.vstack([corners, mids])[np.newaxis, :, :]
 
@@ -1017,8 +1017,8 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
             [0,0,0], [1,0,0], [1,1,0], [0,1,0],
             [0,0,1], [1,0,1], [1,1,1], [0,1,1],
         ], dtype=float)
-        # 12 edges in Nastran order: 1-2,2-3,3-4,4-1, 5-6,6-7,7-8,8-5, 1-5,2-6,3-7,4-8
-        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
+        # 12 edges in Nastran order: 1-2,2-3,3-4,4-1, 1-5,2-6,3-7,4-8, 5-6,6-7,7-8,8-5
+        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(0,4),(1,5),(2,6),(3,7),(4,5),(5,6),(6,7),(7,4)]
         mids = np.array([(corners[i]+corners[j])/2 for i, j in edge_pairs])
         all_nodes = np.vstack([corners, mids])[np.newaxis, :, :]
 
@@ -1038,7 +1038,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
             [0,0,0], [1,0,0], [1,1,0], [0,1,0],
             [0,0,1], [1,0,1], [1,1,1], [0,1,1],
         ], dtype=float)
-        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
+        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(0,4),(1,5),(2,6),(3,7),(4,5),(5,6),(6,7),(7,4)]
         mids = np.array([(corners[i]+corners[j])/2 for i, j in edge_pairs])
         center = np.array([0.5, 0.5, 0.5])
         for k in range(12):
@@ -1078,7 +1078,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
             [0,0,0], [1,0,0], [1,1,0], [0,1,0],
             [0,0,1], [1,0,1], [1,1,1], [0,1,1],
         ], dtype=float)
-        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
+        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(0,4),(1,5),(2,6),(3,7),(4,5),(5,6),(6,7),(7,4)]
         mids = np.array([(corners[i]+corners[j])/2 for i, j in edge_pairs])
         single = np.vstack([corners, mids])[np.newaxis, :, :]
         batch = np.concatenate([single]*5, axis=0)
@@ -1120,7 +1120,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
         ]
         for i, xyz in enumerate(corners_xyz, start=1):
             model.add_grid(i, xyz)
-        edge_pairs = [(1,2),(2,3),(3,4),(4,1),(5,6),(6,7),(7,8),(8,5),(1,5),(2,6),(3,7),(4,8)]
+        edge_pairs = [(1,2),(2,3),(3,4),(4,1),(1,5),(2,6),(3,7),(4,8),(5,6),(6,7),(7,8),(8,5)]
         mid_nids = []
         for k, (i, j) in enumerate(edge_pairs, start=9):
             xyz = (np.array(corners_xyz[i-1]) + np.array(corners_xyz[j-1])) / 2.
@@ -1228,7 +1228,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
             [0,0,0],[1,0,0],[1,1,0],[0,1,0],
             [0,0,1],[1,0,1],[1,1,1],[0,1,1],
         ], dtype=float)
-        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(4,5),(5,6),(6,7),(7,4),(0,4),(1,5),(2,6),(3,7)]
+        edge_pairs = [(0,1),(1,2),(2,3),(3,0),(0,4),(1,5),(2,6),(3,7),(4,5),(5,6),(6,7),(7,4)]
         mids = np.array([(corners[i]+corners[j])/2 for i, j in edge_pairs])
         rho = np.array([7.8])
 

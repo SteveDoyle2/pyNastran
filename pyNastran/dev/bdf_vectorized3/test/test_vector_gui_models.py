@@ -425,6 +425,7 @@ class TestGuiModels(unittest.TestCase):
          - per-element results are on the right rows with the CBARs first:
            Total Thickness, MID1, 12/t^3, ts/t, E (MAT1), ElementDim,
            NormalZ, Area (shell area, bar A), Min Edge Length (bar length),
+           Jacobian Ratio (nan for bars),
            Offset/OffsetZ (midsurface offset * normal: PSHELL ZOFFS,
            PCOMP ZOFFS + Z0 + t/2), MaterialTheta, is_bar/is_BOX
            (rtol=1e-6 for the float32 geometry results)
@@ -479,6 +480,8 @@ class TestGuiModels(unittest.TestCase):
             'NormalZ': [nan, nan, 1., 1., 1.],
             'Area': [0.5, model.pbarl.area()[0], 1., 1.5, 1.5],
             'Min Edge Length': [1., np.sqrt(2.), 1., 1., 1.],
+            # trapezoids: corner det J = 0.25 and 0.5 -> 0.5
+            'Jacobian Ratio': [nan, nan, 1., 0.5, 0.5],
             'Offset': [nan, nan, 0.25, 0., 0.05],
             'OffsetZ': [nan, nan, 0.25, 0., 0.05],
             'MaterialTheta': [nan, nan, 30., 0., 0.],

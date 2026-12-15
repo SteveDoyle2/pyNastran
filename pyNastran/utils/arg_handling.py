@@ -45,7 +45,7 @@ def update_message(parser, usage: str, arg_msg: str, examples: str):
     -----
     -h/--help prints ``usage + arg_msg + examples``.  On a parse error,
     argparse calls ``print_usage`` and then prints ``prog: error: ...``,
-    so only ``usage`` and the error are printed (like docopt).
+    so only ``usage`` and the error are printed
     """
     def _print_usage(file=None):
         """prints the short usage on an error"""

@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from qtpy import QtGui
+from qtpy.QtCore import QSettings
 
 import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
@@ -15,7 +16,9 @@ from pyNastran.gui.menus.preferences.preferences import (
     modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
     FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY,
-    COORD_LINEWIDTH, ANIMATION_TIME, ANIMATION_FRAME_RATE)
+    COORD_LINEWIDTH, ANIMATION_TIME, ANIMATION_FRAME_RATE,
+    LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW, LEGEND_LENGTH, LEGEND_BAR_RATIO,
+    USE_LEGEND_BACKGROUND, LEGEND_BACKGROUND_COLOR)
 
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
@@ -336,6 +339,95 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.animation_frame_rate, ANIMATION_FRAME_RATE)
         self.assertEqual(settings.coord_linewidth, COORD_LINEWIDTH)
         self.assertEqual(window.coord_linewidth_edit.value(), COORD_LINEWIDTH)
+
+    def test_legend_style(self) -> None:
+        """
+        Tests the Preferences > Legend style controls (exact checks unless noted):
+         - text color/shadow, length, bar width, and background reach the
+           settings and the vtkScalarBarActor
+         - Auto text color: black/no shadow on a white background, white on
+           black, follows background changes; greys out the color button
+         - the length sizes the vertical (height) and horizontal (width) legend
+         - set_legend_style rejects out-of-range values
+         - the style round trips through QSettings
+         - Reset Defaults puts them all back
+        Tolerance: 1e-12 on the round-tripped floats.
+        """
+        gui = self.gui
+        settings = gui.settings
+        actor = gui.scalar_bar.scalar_bar
+        window = _make_window(gui)
+
+        # auto (default): the text follows the background
+        self.assertTrue(window.legend_text_color_auto_checkbox.isChecked())
+        self.assertFalse(window.legend_text_color_edit.isEnabled())
+        settings.set_background_color((1., 1., 1.), render=False, quiet=True)
+        self.assertEqual(actor.GetLabelTextProperty().GetColor(), (0., 0., 0.))
+        self.assertFalse(actor.GetLabelTextProperty().GetShadow())
+        settings.set_background_color((0., 0., 0.), render=False, quiet=True)
+        self.assertEqual(actor.GetTitleTextProperty().GetColor(), (1., 1., 1.))
+        self.assertTrue(actor.GetTitleTextProperty().GetShadow())
+        window.legend_text_color_auto_checkbox.click()
+        self.assertFalse(settings.legend_text_color_auto)
+        self.assertTrue(window.legend_text_color_edit.isEnabled())
+
+        window.legend_text_color_float = (1., 1., 0.)
+        window.legend_background_color_float = (0., 0., 1.)
+        window.legend_text_shadow_checkbox.click()
+        window.legend_background_checkbox.click()
+        window.legend_length_edit.setValue(60.)
+        window.legend_bar_ratio_edit.setValue(50.)
+        self.assertEqual(settings.legend_text_color, (1., 1., 0.))
+        self.assertFalse(settings.legend_text_shadow)
+        self.assertEqual(settings.legend_length, 0.6)
+        self.assertEqual(settings.legend_bar_ratio, 0.5)
+        self.assertTrue(settings.use_legend_background)
+        self.assertEqual(settings.legend_background_color, (0., 0., 1.))
+
+        for prop in (actor.GetTitleTextProperty(), actor.GetLabelTextProperty()):
+            self.assertEqual(prop.GetColor(), (1., 1., 0.))
+            self.assertFalse(prop.GetShadow())
+        self.assertEqual(actor.GetBarRatio(), 0.5)
+        self.assertTrue(actor.GetDrawBackground())
+        self.assertEqual(actor.GetBackgroundProperty().GetColor(), (0., 0., 1.))
+        self.assertAlmostEqual(actor.GetHeight(), 0.6)
+
+        window.horizontal_legend_checkbox.click()
+        self.assertAlmostEqual(actor.GetWidth(), 0.6)
+        window.horizontal_legend_checkbox.click()
+
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(length=1.5)
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(bar_ratio=0.)
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(text_color=(2., 0., 0.))
+
+        with tempfile.TemporaryDirectory() as dirname:
+            qsettings = QSettings(os.path.join(dirname, 'settings.ini'), QSettings.IniFormat)
+            settings.save(qsettings, is_testing=True)
+            settings.reset_settings(resize=False, reset_dim_max=False)
+            self.assertEqual(settings.legend_length, LEGEND_LENGTH)
+            settings.load(qsettings)
+            del qsettings
+        self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(settings.legend_text_color, (1., 1., 0.))))
+        self.assertFalse(settings.legend_text_shadow)
+        self.assertAlmostEqual(settings.legend_length, 0.6, delta=1e-12)
+        self.assertAlmostEqual(settings.legend_bar_ratio, 0.5, delta=1e-12)
+        self.assertTrue(settings.use_legend_background)
+
+        window.on_reset_defaults()
+        self.assertEqual(settings.legend_text_color, LEGEND_TEXT_COLOR)
+        self.assertEqual(settings.legend_text_color_auto, LEGEND_TEXT_COLOR_AUTO)
+        self.assertTrue(window.legend_text_color_auto_checkbox.isChecked())
+        self.assertEqual(settings.legend_text_shadow, LEGEND_TEXT_SHADOW)
+        self.assertEqual(settings.legend_length, LEGEND_LENGTH)
+        self.assertEqual(settings.legend_bar_ratio, LEGEND_BAR_RATIO)
+        self.assertEqual(settings.use_legend_background, USE_LEGEND_BACKGROUND)
+        self.assertEqual(settings.legend_background_color, LEGEND_BACKGROUND_COLOR)
+        self.assertEqual(window.legend_length_edit.value(), LEGEND_LENGTH * 100.)
+        self.assertEqual(actor.GetBarRatio(), LEGEND_BAR_RATIO)
+        self.assertFalse(actor.GetDrawBackground())
 
     def test_nastran_element_types(self) -> None:
         """

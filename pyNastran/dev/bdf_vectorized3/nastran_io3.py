@@ -1276,6 +1276,10 @@ def _set_quality(icase: int, cases: dict[int, Any],
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Skew', nastran_skew)
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Taper', nastran_taper)
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Warp', nastran_warp)
+
+    element_id_jacobian, jacobian_ratio = model.jacobian_ratio(cards_to_read=cards_to_read)
+    assert np.array_equal(element_id_jacobian, element_id_quality)
+    icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'Jacobian Ratio', jacobian_ratio)
     #icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'icard_type', icard_type[is_valid_element])
 
     return mean_edge_length, icase, quality_form

@@ -19,6 +19,8 @@ NCOLORS_DEFAULT = 11
 NCOLORS_CONTINUOUS = 256
 # the legend title is this much bigger than the labels (fixed text size)
 TITLE_TO_LABEL_SIZE = 1.25
+# the opacity of the (optional) legend background
+BACKGROUND_OPACITY = 0.6
 
 class ScalarBar:
     """defines the ScalarBar at the side of the vtk panel"""
@@ -108,17 +110,7 @@ class ScalarBar:
 
         # put the scalar bar at the right side
         self.scalar_bar.SetOrientationToVertical()
-        width = 0.2
-        height = 0.9
-        x = 1 - 0.01 - width
-        y = (1 - height) / 2.
-        self.scalar_bar.SetPosition(x, y)
-
-        # the width is set first
-        # after the width is set, this is adjusted
-        self.scalar_bar.SetHeight(height)
-        self.scalar_bar.SetWidth(width)
-        self.scalar_bar.SetPosition(x, y)
+        self._set_geometry()
 
         prop_title = vtkTextProperty()
         prop_title.SetFontFamilyToArial()
@@ -194,23 +186,80 @@ class ScalarBar:
         if is_horizontal:
             # put the scalar bar at the top
             self.scalar_bar.SetOrientationToHorizontal()
-            width = 0.95
+        else:
+            # put the scalar bar at the right side
+            self.scalar_bar.SetOrientationToVertical()
+
+        self.is_horizontal = is_horizontal
+        self.settings.is_horizontal_scalar_bar = is_horizontal
+        self._set_geometry()
+
+    def _set_geometry(self) -> None:
+        """
+        Sizes/places the legend from the orientation and settings.legend_length
+
+        Notes
+        -----
+        The length is the fraction of the window the legend spans (height
+        when vertical, width when horizontal); it's centered on that side.
+        The width is set first; VTK adjusts the position after it.
+        """
+        length = self.settings.legend_length
+        if self.is_horizontal:
+            width = length
             height = 0.15
             x = (1 - width) / 2.
             y = 1 - 0.02 - height
         else:
-            # put the scalar bar at the right side
-            self.scalar_bar.SetOrientationToVertical()
             width = 0.2
-            height = 0.9
+            height = length
             x = 1 - 0.01 - width
             y = (1 - height) / 2.
-
-        self.is_horizontal = is_horizontal
-        self.settings.is_horizontal_scalar_bar = is_horizontal
         self.scalar_bar.SetHeight(height)
         self.scalar_bar.SetWidth(width)
         self.scalar_bar.SetPosition(x, y)
+        self.scalar_bar.Modified()
+
+    def set_style(self) -> None:
+        """
+        Applies the Preferences legend style: text color/shadow, length,
+        bar thickness, and background
+
+        Notes
+        -----
+        The title uses a unicode font file, so bold/italic don't apply, but
+        the color and shadow do.  The background is drawn behind the whole
+        legend (title, bar and labels) with BACKGROUND_OPACITY.
+
+        With settings.legend_text_color_auto, the text is black on a light
+        background and white on a dark one (see ``get_contrast_text_color``);
+        a shadow is only drawn on a dark background (it smears black text).
+        Call it again when the background changes.
+        """
+        settings = self.settings
+        scalar_bar = self.scalar_bar
+        text_color = settings.legend_text_color
+        text_shadow = bool(settings.legend_text_shadow)
+        if settings.legend_text_color_auto:
+            if settings.use_legend_background:
+                backgrounds = [settings.legend_background_color]
+            elif settings.use_gradient_background:
+                backgrounds = [settings.background_color, settings.background_color2]
+            else:
+                backgrounds = [settings.background_color]
+            text_color = get_contrast_text_color(backgrounds)
+            text_shadow = text_shadow and text_color == (1., 1., 1.)
+        for prop in (scalar_bar.GetTitleTextProperty(),
+                     scalar_bar.GetLabelTextProperty(),
+                     scalar_bar.GetAnnotationTextProperty()):
+            prop.SetColor(*text_color)
+            prop.SetShadow(text_shadow)
+        scalar_bar.SetBarRatio(settings.legend_bar_ratio)
+        scalar_bar.SetDrawBackground(bool(settings.use_legend_background))
+        background = scalar_bar.GetBackgroundProperty()
+        background.SetColor(*settings.legend_background_color)
+        background.SetOpacity(BACKGROUND_OPACITY)
+        self._set_geometry()
 
     def update_title(self, title: str) -> None:
         """Updates the title.  Pads the text so text isn't huge."""
@@ -604,6 +653,25 @@ def discretize_color_function(color_function: vtkColorTransferFunction,
     return color_function
 
 
+def get_contrast_text_color(backgrounds: list[tuple[float, float, float]],
+                            ) -> tuple[float, float, float]:
+    """
+    Black text on a light background, white on a dark one
+
+    Parameters
+    ----------
+    backgrounds : list[(r, g, b)] floats in [0, 1]
+        the background color(s); a gradient's two colors are averaged
+
+    Notes
+    -----
+    Uses the Rec. 601 luma (0.299 R + 0.587 G + 0.114 B) with a 0.5 cutoff.
+    """
+    luminance = float(np.mean([0.299 * red + 0.587 * green + 0.114 * blue
+                               for red, green, blue in backgrounds]))
+    return (0., 0., 0.) if luminance > 0.5 else (1., 1., 1.)
+
+
 def get_nlabels_ncolors(min_value: float, max_value: float,
                         data_format: str,
                         nlabels: Optional[int], ncolors: Optional[int],
@@ -616,25 +684,30 @@ def get_nlabels_ncolors(min_value: float, max_value: float,
     data_format_display : str
         the label format ('%i' -> '%.0f')
     nvalues : int
-        the number of labels (2-100)
+        the number of labels (1-100)
     ncolors : int
-        the number of colors/bands (2-100)
+        the number of colors/bands (1-100)
 
     Notes
     -----
     A discrete float fringe defaults to nlabels-1 bands, so the labels sit
-    on the band edges.  An integer ('%i') result keeps one band per label.
+    on the band edges.  An integer ('%i') result keeps one band per label
+    (one label per integer, up to 30).  A constant result (min=max) gets
+    one label.
     """
     data_format_display = data_format
     if nlabels is None:
         nvalues = NCOLORS_DEFAULT
         if data_format == '%i':
             data_format_display = '%.0f'
+            # one label per integer, so none repeat (a padded count, e.g.
+            # 7 labels for 1-3, printed '3 3 2 2 2 1 1')
             nvalues = int(max_value - min_value) + 1
-            if nvalues < 7:
-                nvalues = 7
-            elif nvalues > 30:
+            if nvalues > 30:
                 nvalues = 11
+        if not max_value > min_value:
+            # a constant result: one label, not nvalues copies of it
+            nvalues = 1
     else:
         if data_format == '%i':
             data_format_display = '%.0f'
@@ -650,6 +723,8 @@ def get_nlabels_ncolors(min_value: float, max_value: float,
     ncolors = min(ncolors, 100)
     if ncolors < 2 and (max_value - min_value) > 0:
         ncolors = 2
+    # a constant discrete result has nlabels-1 = 0 bands
+    ncolors = max(ncolors, 1)
     assert data_format_display is not None, f'data_format is invalid = {data_format_display!r}'
     return data_format_display, nvalues, ncolors
 

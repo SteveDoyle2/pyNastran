@@ -1958,6 +1958,43 @@ class BDFAttributes:
         )
         return out
 
+    def jacobian_ratio(self, cards_to_read: Optional[set[str]]=None) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets the Jacobian ratio, min(det J) / max(|det J|) sampled at the
+        corner nodes, for every element
+
+        Parameters
+        ----------
+        cards_to_read : set[str]; default=None -> all
+            cards to include; same ordering as ``quality``
+
+        Returns
+        -------
+        element_id : (nelements,) np.ndarray
+            the element ids
+        jacobian_ratio : (nelements,) np.ndarray
+            1.0 is ideal; <= 0 is degenerate/inverted; nan for elements
+            without a Jacobian (springs, bars, masses, ...)
+
+        Notes
+        -----
+        See ``cards/elements/jacobian_ratio.py`` for the definition.
+
+        """
+        cards = [card for card in self.element_cards if card.n > 0 and
+                 (cards_to_read is None or card.type in cards_to_read)]
+        nelements = sum(card.n for card in cards)
+        element_id = np.full(nelements, -1, dtype=self.idtype)
+        jacobian_ratio = np.full(nelements, np.nan, dtype='float64')
+        i0 = 0
+        for card in cards:
+            n = card.n
+            element_id[i0:i0+n] = card.element_id
+            if hasattr(card, 'jacobian_ratio'):
+                jacobian_ratio[i0:i0+n] = card.jacobian_ratio()
+            i0 += n
+        return element_id, jacobian_ratio
+
     def get_mklist(self) -> np.ndarray:
         """gets the MKLIST vector from MKAERO1/MKAERO2"""
         mklist = []

@@ -23,6 +23,8 @@ from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
 from .utils import get_density_from_material, get_density_from_property, basic_mass_material_id
 
 from .solid_quality import chexa_quality, tetra_quality, penta_quality, pyram_quality, Quality
+from .jacobian_ratio import (
+    tetra_jacobian_ratio, penta_jacobian_ratio, pyram_jacobian_ratio, hexa_jacobian_ratio)
 from .solid_utils import chexa_centroid
 from .solid_volume import (
     volume_ctetra, volume_cpenta, volume_cpyram, volume_chexa,
@@ -402,6 +404,10 @@ class CTETRA(SolidElement):
         out = tetra_quality(self)
         return out
 
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return tetra_jacobian_ratio(self.model.grid, self.nodes)
+
 CTETRA_FACE_MAPPER: dict[tuple[int, int], tuple[int, int, int]] = {
 }
 CPENTA_FACE_MAPPER = {
@@ -672,6 +678,10 @@ class SolidPenta(SolidElement):
         out = penta_quality(self)
         return out
 
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return penta_jacobian_ratio(self.model.grid, self.nodes)
+
 
 class CPYRAM(SolidElement):
     nnode = 13
@@ -832,6 +842,10 @@ class CPYRAM(SolidElement):
     def quality(self) -> Quality:
         out = pyram_quality(self)
         return out
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return pyram_jacobian_ratio(self.model.grid, self.nodes)
 
 
 class SolidHex(SolidElement):
@@ -1028,6 +1042,10 @@ class SolidHex(SolidElement):
     def quality(self) -> Quality:
         out = chexa_quality(self)
         return out
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return hexa_jacobian_ratio(self.model.grid, self.nodes)
 
 class CPENTCZ(SolidPenta):
     """NX cohesive zone"""

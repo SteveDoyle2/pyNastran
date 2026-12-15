@@ -70,6 +70,21 @@ LEGEND_TEXT_SIZE_MAX = 72
 # legend colors for values outside min/max (off by default)
 ABOVE_RANGE_COLOR = HOT_PINK_FLOAT
 BELOW_RANGE_COLOR = (0.3, 0.3, 0.3)  # dark grey; NaN is white
+# legend style (Preferences > Legend)
+LEGEND_TEXT_COLOR = WHITE_FLOAT
+# True: black text on a light background, white on a dark one
+LEGEND_TEXT_COLOR_AUTO = True
+LEGEND_TEXT_SHADOW = True
+# fraction of the window the legend spans (height: vertical; width: horizontal)
+LEGEND_LENGTH = 0.9
+LEGEND_LENGTH_MIN = 0.2
+LEGEND_LENGTH_MAX = 0.98
+# fraction of the legend width taken by the color bar (VTK BarRatio)
+LEGEND_BAR_RATIO = 0.375
+LEGEND_BAR_RATIO_MIN = 0.05
+LEGEND_BAR_RATIO_MAX = 1.0
+USE_LEGEND_BACKGROUND = False
+LEGEND_BACKGROUND_COLOR = BLACK_FLOAT
 HIGHLIGHT_OPACITY = 0.9
 # fringe color of cells/nodes without a value (NaN); opacity 0 hides them
 NAN_COLOR = (1., 1., 1.)  # white
@@ -700,6 +715,15 @@ class Settings:
         self.use_below_range_color = False
         self.below_range_color = BELOW_RANGE_COLOR  # rgb floats
 
+        # legend style
+        self.legend_text_color = LEGEND_TEXT_COLOR    # rgb floats
+        self.legend_text_color_auto = LEGEND_TEXT_COLOR_AUTO  # bool
+        self.legend_text_shadow = LEGEND_TEXT_SHADOW  # bool
+        self.legend_length = LEGEND_LENGTH            # float; window fraction
+        self.legend_bar_ratio = LEGEND_BAR_RATIO      # float; legend width fraction
+        self.use_legend_background = USE_LEGEND_BACKGROUND  # bool
+        self.legend_background_color = LEGEND_BACKGROUND_COLOR  # rgb floats
+
         # format name -> is_enabled; only formats that differ from
         # the default (see formats.is_format_enabled_by_default) are stored,
         # so the DEV formats follow the DEV flag unless the user changes them
@@ -720,6 +744,7 @@ class Settings:
         self.set_background_color2(self.background_color2, render=False, quiet=True)
         if hasattr(self.parent, 'scalar_bar'):
             self.parent.scalar_bar.set_text_size(self.legend_text_size)
+            self.parent.scalar_bar.set_style()
         self.set_gradient_background(self.use_gradient_background, render=True, quiet=True)
 
     def add_settings_to_dict(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -794,6 +819,13 @@ class Settings:
             'above_range_color': self.above_range_color,
             'use_below_range_color': self.use_below_range_color,
             'below_range_color': self.below_range_color,
+            'legend_text_color': self.legend_text_color,
+            'legend_text_color_auto': self.legend_text_color_auto,
+            'legend_text_shadow': self.legend_text_shadow,
+            'legend_length': self.legend_length,
+            'legend_bar_ratio': self.legend_bar_ratio,
+            'use_legend_background': self.use_legend_background,
+            'legend_background_color': self.legend_background_color,
 
             'font_size': self.font_size,
             'annotation_size': self.annotation_size,  # int
@@ -804,6 +836,9 @@ class Settings:
 
             'dim_max': self.dim_max,
         }
+        if hasattr(self.parent, 'camera_obj'):
+            # View > Camera Views (stored on camera_obj, not here)
+            data2['camera_views'] = self.parent.camera_obj.get_cameras_json()
         data.update(data2)
         self.nastran_settings.add_settings_to_dict(data)
         self.other_settings.add_settings_to_dict(data)
@@ -1047,6 +1082,29 @@ class Settings:
                      default=BELOW_RANGE_COLOR, save=True, auto_type=float)
         self.above_range_color = force_color_ranged(self.above_range_color, ABOVE_RANGE_COLOR)
         self.below_range_color = force_color_ranged(self.below_range_color, BELOW_RANGE_COLOR)
+        # legend style
+        _set_setting(self, settings, setting_keys, ['legend_text_color'],
+                     default=LEGEND_TEXT_COLOR, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['legend_text_color_auto'],
+                     default=LEGEND_TEXT_COLOR_AUTO, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['legend_text_shadow'],
+                     default=LEGEND_TEXT_SHADOW, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['legend_length'],
+                     default=LEGEND_LENGTH, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['legend_bar_ratio'],
+                     default=LEGEND_BAR_RATIO, save=True, auto_type=float)
+        _set_setting(self, settings, setting_keys, ['use_legend_background'],
+                     default=USE_LEGEND_BACKGROUND, save=True, auto_type=bool)
+        _set_setting(self, settings, setting_keys, ['legend_background_color'],
+                     default=LEGEND_BACKGROUND_COLOR, save=True, auto_type=float)
+        self.legend_text_color = force_color_ranged(self.legend_text_color, LEGEND_TEXT_COLOR)
+        self.legend_background_color = force_color_ranged(
+            self.legend_background_color, LEGEND_BACKGROUND_COLOR)
+        self.legend_length = force_ranged(
+            self.legend_length, min_value=LEGEND_LENGTH_MIN, max_value=LEGEND_LENGTH_MAX)
+        self.legend_bar_ratio = force_ranged(
+            self.legend_bar_ratio, min_value=LEGEND_BAR_RATIO_MIN,
+            max_value=LEGEND_BAR_RATIO_MAX)
         # general gui sizing
         screen_shape = _set_setting(self, settings, setting_keys, ['screen_shape'],
                                     default=screen_shape_default, save=False, auto_type=int)
@@ -1080,6 +1138,9 @@ class Settings:
 
         self.recent_files = filter_recent_files(self.recent_files)
         self.format_enabled = _load_format_enabled(settings, setting_keys)
+        if 'camera_views' in setting_keys and hasattr(self.parent, 'camera_obj'):
+            self.parent.camera_obj.set_cameras_from_settings(
+                settings.value('camera_views', {}))
         for key in object_attributes(self, keys_to_skip='nastran_settings'):
             assert 'nastran' not in key, f'v1: key={key!r}'
         self.nastran_settings.load_settings(settings, setting_keys)
@@ -1372,6 +1433,7 @@ class Settings:
         """enables/disables the gradient background"""
         self.use_gradient_background = use_gradient_background
         self.parent.rend.SetGradientBackground(self.use_gradient_background)
+        self._update_legend_style()
         if render:
             self.parent.vtk_interactor.Render()
 
@@ -1387,6 +1449,7 @@ class Settings:
         """
         self.background_color = color
         self.parent.rend.SetBackground(*color)
+        self._update_legend_style()
         if render:
             self.parent.vtk_interactor.Render()
         if not quiet:
@@ -1404,6 +1467,7 @@ class Settings:
         """
         self.background_color2 = color
         self.parent.rend.SetBackground2(*color)
+        self._update_legend_style()
         if render:
             self.parent.vtk_interactor.Render()
         if not quiet:
@@ -1642,6 +1706,86 @@ class Settings:
         self.parent.log_command(f'self.settings.set_legend_text_size({text_size})')
         if render:
             self.parent.vtk_interactor.Render()
+
+    def set_legend_style(self,
+                         text_color: Optional[ColorFloat]=None,
+                         text_color_auto: Optional[bool]=None,
+                         text_shadow: Optional[bool]=None,
+                         length: Optional[float]=None,
+                         bar_ratio: Optional[float]=None,
+                         use_background: Optional[bool]=None,
+                         background_color: Optional[ColorFloat]=None,
+                         render: bool=True, quiet: bool=False) -> None:
+        """
+        Sets the legend style; None keeps the current value
+
+        Parameters
+        ----------
+        text_color : (r, g, b) floats in [0, 1]
+            the title/label color when text_color_auto is off (default=white)
+        text_color_auto : bool
+            black text on a light background, white on a dark one; a shadow
+            is only drawn on a dark background (default=True)
+        text_shadow : bool
+            draw a shadow behind the text (default=True)
+        length : float in [LEGEND_LENGTH_MIN, LEGEND_LENGTH_MAX]
+            the fraction of the window the legend spans (the height when
+            vertical, the width when horizontal); default=0.9
+        bar_ratio : float in [LEGEND_BAR_RATIO_MIN, LEGEND_BAR_RATIO_MAX]
+            the fraction of the legend width the color bar takes up (the
+            rest is the labels); default=0.375
+        use_background : bool
+            draw a translucent box behind the legend (default=False)
+        background_color : (r, g, b) floats in [0, 1]
+            the legend box color (default=black)
+        render : bool; default=True
+            rerender
+        quiet : bool; default=False
+            don't log the command
+        """
+        for name, color in (('text_color', text_color),
+                            ('background_color', background_color)):
+            if color is None:
+                continue
+            if len(color) != 3 or min(color) < 0. or max(color) > 1.:
+                raise ValueError(f'{name}={color!r} must be 3 floats in [0, 1]')
+        if length is not None and not LEGEND_LENGTH_MIN <= length <= LEGEND_LENGTH_MAX:
+            raise ValueError(f'length={length} not in [{LEGEND_LENGTH_MIN}, {LEGEND_LENGTH_MAX}]')
+        if bar_ratio is not None and not LEGEND_BAR_RATIO_MIN <= bar_ratio <= LEGEND_BAR_RATIO_MAX:
+            raise ValueError(f'bar_ratio={bar_ratio} not in '
+                             f'[{LEGEND_BAR_RATIO_MIN}, {LEGEND_BAR_RATIO_MAX}]')
+
+        if text_color is not None:
+            self.legend_text_color = tuple(float(value) for value in text_color)
+        if text_color_auto is not None:
+            self.legend_text_color_auto = bool(text_color_auto)
+        if text_shadow is not None:
+            self.legend_text_shadow = bool(text_shadow)
+        if length is not None:
+            self.legend_length = float(length)
+        if bar_ratio is not None:
+            self.legend_bar_ratio = float(bar_ratio)
+        if use_background is not None:
+            self.use_legend_background = bool(use_background)
+        if background_color is not None:
+            self.legend_background_color = tuple(float(value) for value in background_color)
+
+        self._update_legend_style()
+        if render:
+            self.parent.vtk_interactor.Render()
+        if not quiet:
+            self.parent.log_command(
+                f'self.settings.set_legend_style(text_color={self.legend_text_color}, '
+                f'text_color_auto={self.legend_text_color_auto}, '
+                f'text_shadow={self.legend_text_shadow}, length={self.legend_length}, '
+                f'bar_ratio={self.legend_bar_ratio}, '
+                f'use_background={self.use_legend_background}, '
+                f'background_color={self.legend_background_color})')
+
+    def _update_legend_style(self) -> None:
+        """reapplies the legend style (e.g., the auto text color after a background change)"""
+        if hasattr(self.parent, 'scalar_bar'):
+            self.parent.scalar_bar.set_style()
 
     def set_colormap(self, colormap: str, render: bool=True) -> None:
         """

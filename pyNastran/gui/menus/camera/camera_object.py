@@ -22,6 +22,9 @@ class CameraObject(BaseGui):
         self.camera_obj.on_set_camera('top')
         self.camera_obj.export_cameras('cameras.json')
         self.camera_obj.import_cameras('cameras.json')
+
+    The views are also saved in the settings file (``camera_views``), so
+    they're kept across sessions.
     """
     def __init__(self, gui):
         """creates CameraObject"""
@@ -95,11 +98,16 @@ class CameraObject(BaseGui):
         names.insert(j, names.pop(i))
         self.cameras = {namei: self.cameras[namei] for namei in names}
 
-    def export_cameras(self, json_filename: str) -> None:
-        """writes the views to a json file ({'cameras': {name: camera_data}})"""
+    def get_cameras_json(self) -> dict[str, dict[str, Any]]:
+        """the views with tuples as lists (for ``export_cameras`` and the settings file)"""
         cameras = {name: {key: (list(value) if isinstance(value, (tuple, list)) else value)
                           for key, value in data.items()}
                    for name, data in self.cameras.items()}
+        return cameras
+
+    def export_cameras(self, json_filename: str) -> None:
+        """writes the views to a json file ({'cameras': {name: camera_data}})"""
+        cameras = self.get_cameras_json()
         with open(json_filename, 'w') as json_file:
             json.dump({'cameras': cameras}, json_file, indent=2)
 
@@ -121,17 +129,28 @@ class CameraObject(BaseGui):
         with open(json_filename, 'r') as json_file:
             data = json.load(json_file)
         cameras = data.get('cameras', data) if isinstance(data, dict) else None
-        if not isinstance(cameras, dict):
-            raise ValueError(f'{json_filename!r} does not have a dict of cameras')
-        for name, camera_data in cameras.items():
-            if not isinstance(camera_data, dict):
-                raise ValueError(f'camera {name!r} is not a dict')
-            missing = [key for key in REQUIRED_KEYS if key not in camera_data]
-            if missing:
-                raise KeyError(f'camera {name!r} is missing {missing}')
+        check_cameras(cameras, json_filename)
         self.cameras.update(cameras)
         self.gui.log_command(f'self.camera_obj.import_cameras({json_filename!r})')
         return list(cameras)
+
+    def set_cameras_from_settings(self, cameras: Any) -> bool:
+        """
+        Sets the views saved in the settings file (``camera_views``)
+
+        Returns
+        -------
+        is_loaded : bool
+            False if the views are invalid (they're skipped with a warning,
+            so a bad settings file doesn't stop the GUI from starting)
+        """
+        try:
+            check_cameras(cameras, 'camera_views')
+        except (ValueError, KeyError) as error:
+            self.gui.log_warning(f'skipping the saved camera views: {error}')
+            return False
+        self.cameras = dict(cameras)
+        return True
 
     def get_camera_data(self) -> dict[str, Any]:
         """see ``on_set_camera_data`` for the keys"""
@@ -222,3 +241,31 @@ class CameraObject(BaseGui):
         self.on_set_camera_data(camera_data, show_log=False)
         if show_log:
             self.gui.log_command(f'self.on_set_camera({name!r})')
+
+
+def check_cameras(cameras: Any, source: str) -> None:
+    """
+    Checks a {name: camera_data} dict of views (see ``on_set_camera_data``)
+
+    Parameters
+    ----------
+    cameras : Any
+        the views to check
+    source : str
+        where the views came from (for the error message)
+
+    Raises
+    ------
+    ValueError
+        cameras is not a dict or a view is not a dict
+    KeyError
+        a view is missing position, focal_point, or view_up
+    """
+    if not isinstance(cameras, dict):
+        raise ValueError(f'{source!r} does not have a dict of cameras')
+    for name, camera_data in cameras.items():
+        if not isinstance(camera_data, dict):
+            raise ValueError(f'camera {name!r} is not a dict')
+        missing = [key for key in REQUIRED_KEYS if key not in camera_data]
+        if missing:
+            raise KeyError(f'camera {name!r} is missing {missing}')

@@ -55,6 +55,10 @@ from pyNastran.gui.gui_objects.settings import (
 
     COORD_SCALE_MIN, COORD_SCALE_MAX, COORD_LINEWIDTH,
     ABOVE_RANGE_COLOR, BELOW_RANGE_COLOR,
+    LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW,
+    LEGEND_LENGTH, LEGEND_LENGTH_MIN, LEGEND_LENGTH_MAX,
+    LEGEND_BAR_RATIO, LEGEND_BAR_RATIO_MIN, LEGEND_BAR_RATIO_MAX,
+    USE_LEGEND_BACKGROUND, LEGEND_BACKGROUND_COLOR,
     ANIMATION_TIME, ANIMATION_FRAME_RATE,
     MAGNIFY_MIN, MAGNIFY_MAX,
     ANNOTATION_SIZE_MIN, ANNOTATION_SIZE_MAX,
@@ -233,6 +237,15 @@ class PreferencesWindow(PyDialog):
             data.get('above_range_color', ABOVE_RANGE_COLOR))
         self.below_range_color_float, self.below_range_color_int = check_color(
             data.get('below_range_color', BELOW_RANGE_COLOR))
+        self.legend_text_color_float, self.legend_text_color_int = check_color(
+            data.get('legend_text_color', LEGEND_TEXT_COLOR))
+        self._legend_text_color_auto = data.get('legend_text_color_auto', LEGEND_TEXT_COLOR_AUTO)
+        self._legend_text_shadow = data.get('legend_text_shadow', LEGEND_TEXT_SHADOW)
+        self._legend_length = data.get('legend_length', LEGEND_LENGTH)
+        self._legend_bar_ratio = data.get('legend_bar_ratio', LEGEND_BAR_RATIO)
+        self._use_legend_background = data.get('use_legend_background', USE_LEGEND_BACKGROUND)
+        self.legend_background_color_float, self.legend_background_color_int = check_color(
+            data.get('legend_background_color', LEGEND_BACKGROUND_COLOR))
         self._is_min_visible = data.get('is_min_visible', True)
         self._is_max_visible = data.get('is_max_visible', True)
         self._is_edges_visible = data.get('is_edges_visible', True)
@@ -546,6 +559,52 @@ class PreferencesWindow(PyDialog):
             'Checked: values below the legend min get this color\n'
             'Unchecked: they get the bottom color of the color map (default)')
         self.below_range_color_edit = QPushButtonColor(self.below_range_color_int)
+
+        self.legend_text_color_label = QLabel('Text Color:')
+        self.legend_text_color_edit = QPushButtonColor(self.legend_text_color_int)
+        self.legend_text_color_edit.setToolTip('The legend title and label color (when Auto is off)')
+        self.legend_text_color_edit.setEnabled(not self._legend_text_color_auto)
+        self.legend_text_color_auto_checkbox = QCheckBox('Auto')
+        self.legend_text_color_auto_checkbox.setChecked(self._legend_text_color_auto)
+        self.legend_text_color_auto_checkbox.setToolTip(
+            'Checked: black text on a light background, white on a dark one (default)\n'
+            'Unchecked: use the Text Color')
+
+        self.legend_text_shadow_label = QLabel('Text Shadow:')
+        self.legend_text_shadow_checkbox = QCheckBox()
+        self.legend_text_shadow_checkbox.setChecked(self._legend_text_shadow)
+        self.legend_text_shadow_checkbox.setToolTip(
+            'Checked: draw a shadow behind the legend text (default)')
+
+        self.legend_length_label = QLabel('Length (%):')
+        self.legend_length_edit = QDoubleSpinBox(self)
+        self.legend_length_edit.setRange(LEGEND_LENGTH_MIN * 100., LEGEND_LENGTH_MAX * 100.)
+        self.legend_length_edit.setDecimals(0)
+        self.legend_length_edit.setSingleStep(5.)
+        self.legend_length_edit.setValue(self._legend_length * 100.)
+        self.legend_length_edit.setToolTip(
+            'The percent of the window the legend spans\n'
+            '(the height when vertical, the width when horizontal); default=90')
+        self.legend_length_button = QPushButton('Default')
+
+        self.legend_bar_ratio_label = QLabel('Bar Width (%):')
+        self.legend_bar_ratio_edit = QDoubleSpinBox(self)
+        self.legend_bar_ratio_edit.setRange(LEGEND_BAR_RATIO_MIN * 100., LEGEND_BAR_RATIO_MAX * 100.)
+        self.legend_bar_ratio_edit.setDecimals(1)
+        self.legend_bar_ratio_edit.setSingleStep(2.5)
+        self.legend_bar_ratio_edit.setValue(self._legend_bar_ratio * 100.)
+        self.legend_bar_ratio_edit.setToolTip(
+            'The percent of the legend width the color bar takes up\n'
+            '(the rest is for the labels); default=37.5')
+        self.legend_bar_ratio_button = QPushButton('Default')
+
+        self.legend_background_checkbox = QCheckBox('Background:')
+        self.legend_background_checkbox.setChecked(self._use_legend_background)
+        self.legend_background_checkbox.setToolTip(
+            'Checked: draw a translucent box behind the legend\n'
+            '(easier to read on busy backgrounds)\n'
+            'Unchecked: no box (default)')
+        self.legend_background_color_edit = QPushButtonColor(self.legend_background_color_int)
 
         self.min_visible_label = QLabel('Show Min Label:')
         self.min_visible_checkbox = QCheckBox()
@@ -894,6 +953,13 @@ class PreferencesWindow(PyDialog):
             (self.legend_text_size_label, self.legend_text_size_edit),
             (self.above_range_checkbox, self.above_range_color_edit),
             (self.below_range_checkbox, self.below_range_color_edit),
+            (self.legend_text_color_label, self.legend_text_color_edit,
+             self.legend_text_color_auto_checkbox),
+            (self.legend_text_shadow_label, self.legend_text_shadow_checkbox),
+            (self.legend_length_label, self.legend_length_edit, self.legend_length_button),
+            (self.legend_bar_ratio_label, self.legend_bar_ratio_edit,
+             self.legend_bar_ratio_button),
+            (self.legend_background_checkbox, self.legend_background_color_edit),
         ])
         coords = _make_group_box('Coordinate Systems', [
             (self.corner_coord_label, self.corner_coord_checkbox),
@@ -1334,6 +1400,17 @@ class PreferencesWindow(PyDialog):
         self.below_range_checkbox.clicked.connect(self.on_out_of_range_colors)
         self.above_range_color_edit.clicked.connect(self.on_above_range_color)
         self.below_range_color_edit.clicked.connect(self.on_below_range_color)
+        self.legend_text_color_edit.clicked.connect(self.on_legend_text_color)
+        self.legend_background_color_edit.clicked.connect(self.on_legend_background_color)
+        self.legend_text_color_auto_checkbox.clicked.connect(self.on_legend_style)
+        self.legend_text_shadow_checkbox.clicked.connect(self.on_legend_style)
+        self.legend_background_checkbox.clicked.connect(self.on_legend_style)
+        self.legend_length_edit.valueChanged.connect(self.on_legend_style)
+        self.legend_bar_ratio_edit.valueChanged.connect(self.on_legend_style)
+        self.legend_length_button.clicked.connect(
+            lambda: self.legend_length_edit.setValue(LEGEND_LENGTH * 100.))
+        self.legend_bar_ratio_button.clicked.connect(
+            lambda: self.legend_bar_ratio_edit.setValue(LEGEND_BAR_RATIO * 100.))
         self.min_visible_checkbox.clicked.connect(self.on_min_max_visible)
         self.max_visible_checkbox.clicked.connect(self.on_min_max_visible)
 
@@ -1403,6 +1480,23 @@ class PreferencesWindow(PyDialog):
         self.below_range_color_float, self.below_range_color_int = check_color(BELOW_RANGE_COLOR)
         set_pushbutton_color(self.above_range_color_edit, self.above_range_color_int)
         set_pushbutton_color(self.below_range_color_edit, self.below_range_color_int)
+        # legend style; pushed to the settings by on_legend_style below
+        self.legend_text_color_float, self.legend_text_color_int = check_color(LEGEND_TEXT_COLOR)
+        self.legend_background_color_float, self.legend_background_color_int = check_color(
+            LEGEND_BACKGROUND_COLOR)
+        set_pushbutton_color(self.legend_text_color_edit, self.legend_text_color_int)
+        set_pushbutton_color(self.legend_background_color_edit, self.legend_background_color_int)
+        for widget, value in ((self.legend_text_color_auto_checkbox, LEGEND_TEXT_COLOR_AUTO),
+                              (self.legend_text_shadow_checkbox, LEGEND_TEXT_SHADOW),
+                              (self.legend_background_checkbox, USE_LEGEND_BACKGROUND)):
+            widget.blockSignals(True)
+            widget.setChecked(value)
+            widget.blockSignals(False)
+        for widget, value in ((self.legend_length_edit, LEGEND_LENGTH * 100.),
+                              (self.legend_bar_ratio_edit, LEGEND_BAR_RATIO * 100.)):
+            widget.blockSignals(True)
+            widget.setValue(value)
+            widget.blockSignals(False)
         #self.highlight_line_width_edit.setValue(HIGHLIGHT_LINE_WIDTH)
 
         self.background_color1_float = BACKGROUND_COLOR
@@ -1461,6 +1555,7 @@ class PreferencesWindow(PyDialog):
             self.on_min_max_visible()
             self.on_horizontal_legend()
             self.on_out_of_range_colors()
+            self.on_legend_style()
             settings.set_coord_linewidth(settings.coord_linewidth, render=False)
 
             settings.set_highlight_color(self.highlight_color_float, render=False)
@@ -1839,6 +1934,43 @@ class PreferencesWindow(PyDialog):
             self.settings.set_out_of_range_colors(
                 self._use_above_range_color, self.above_range_color_float,
                 self._use_below_range_color, self.below_range_color_float)
+
+    def on_legend_text_color(self) -> None:
+        """picks the legend title/label color"""
+        passed, color_int, color_float = self.on_color(
+            self.legend_text_color_edit, self.legend_text_color_int, 'Choose a legend text color')
+        if passed:
+            self.legend_text_color_int = color_int
+            self.legend_text_color_float = color_float
+            self.on_legend_style()
+
+    def on_legend_background_color(self) -> None:
+        """picks the legend background box color"""
+        passed, color_int, color_float = self.on_color(
+            self.legend_background_color_edit, self.legend_background_color_int,
+            'Choose a legend background color')
+        if passed:
+            self.legend_background_color_int = color_int
+            self.legend_background_color_float = color_float
+            self.on_legend_style()
+
+    def on_legend_style(self, *unused_args) -> None:
+        """applies the legend text color/shadow, length, bar width, and background"""
+        self._legend_text_color_auto = self.legend_text_color_auto_checkbox.isChecked()
+        self.legend_text_color_edit.setEnabled(not self._legend_text_color_auto)
+        self._legend_text_shadow = self.legend_text_shadow_checkbox.isChecked()
+        self._use_legend_background = self.legend_background_checkbox.isChecked()
+        self._legend_length = self.legend_length_edit.value() / 100.
+        self._legend_bar_ratio = self.legend_bar_ratio_edit.value() / 100.
+        if self.win_parent is not None:
+            self.settings.set_legend_style(
+                text_color=self.legend_text_color_float,
+                text_color_auto=self._legend_text_color_auto,
+                text_shadow=self._legend_text_shadow,
+                length=self._legend_length,
+                bar_ratio=self._legend_bar_ratio,
+                use_background=self._use_legend_background,
+                background_color=self.legend_background_color_float)
 
     def on_min_max_visible(self) -> None:
         """shows/hides the min/max value labels"""
@@ -2236,6 +2368,13 @@ def main():  # pragma: no cover
         'lighting': 'shaded',
         'is_discrete_colors': False,
         'legend_text_size': 14,
+        'legend_text_color': (1., 1., 0.),  # yellow
+        'legend_text_color_auto': False,
+        'legend_text_shadow': False,
+        'legend_length': 0.7,
+        'legend_bar_ratio': 0.5,
+        'use_legend_background': True,
+        'legend_background_color': (0., 0., 0.),
         'colormap': 'jet',
         'annotation_color': (1., 0., 0.),  # red
         'annotation_size': 11,

@@ -140,7 +140,7 @@ def run_argparse(argv: Optional[list[str]]=None) -> tuple:
     if isdir and args.OUTPUT_FILENAME is not None:
         parser.error('OUTPUT_FILENAME is not supported when testing a directory')
 
-    # the rest of the function uses the original docopt-style keys
+    # the rest of the function uses the original keys
     data = {
         'INPUT_DIRECTORY': args.INPUT if isdir else None,
         'INPUT_FILENAME': None if isdir else args.INPUT,

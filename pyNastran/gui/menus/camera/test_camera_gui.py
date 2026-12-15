@@ -9,6 +9,7 @@ import numpy as np
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import create_headless_gui, load_model
 from pyNastran.gui.menus.camera.camera import CameraWindow
+from pyNastran.gui.utils.qt.qsettings import QSettingsLike2
 
 
 def _plate() -> BDF:
@@ -79,6 +80,43 @@ class TestCameraGui(unittest.TestCase):
             with self.assertRaises(KeyError):
                 cam.import_cameras(bad_filename)
             self.assertNotIn('ok', cam.cameras)
+
+    def test_camera_settings(self):
+        """
+        Tests the views are kept across sessions (the pyNastranGUI.json file):
+         - Settings.save -> save_json -> load_json -> Settings.load round trips
+           the names, order, and positions (exact to 1e-12)
+         - a bad camera_views entry is skipped (the old views are kept)
+        """
+        gui = create_headless_gui(200, 150, default_settings=True)
+        load_model(gui, _plate())
+        cam = gui.camera_obj
+        gui.view_actions.update_camera('+z')
+        cam.save_camera('top')
+        gui.view_actions.update_camera('+x')
+        cam.save_camera('back')
+        saved = dict(cam.cameras)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            json_filename = os.path.join(tmp_dir, 'pyNastranGUI.json')
+            qsettings = QSettingsLike2(json_filename)
+            gui.settings.save(qsettings, is_testing=True)
+            qsettings.save_json()
+
+            cam.cameras = {}
+            qsettings = QSettingsLike2(json_filename)
+            qsettings.load_json()
+            gui.settings.load(qsettings)
+            self.assertEqual(list(cam.cameras), ['top', 'back'])
+            for name, camera_data in saved.items():
+                np.testing.assert_allclose(cam.cameras[name]['position'],
+                                           camera_data['position'], atol=1e-12)
+            cam.on_set_camera('back')
+
+            qsettings.setValue('camera_views', {'bad': {'position': [0., 0., 1.]}})
+            self.assertFalse(cam.set_cameras_from_settings(qsettings.value('camera_views')))
+            gui.settings.load(qsettings)
+            self.assertEqual(list(cam.cameras), ['top', 'back'])
 
     def test_camera_window(self):
         """
