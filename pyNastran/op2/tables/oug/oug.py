@@ -1036,14 +1036,14 @@ class OUG:
                 result_name = 'ato.displacements'
                 obj = RealDisplacementArray
                 assert op2.table_name in [b'OUGATO1', b'OUGATO2'], 'op2.table_name=%r' % op2.table_name
-            elif op2.table_code == 10:
+            elif op2.table_code in {10, 710}:
                 result_name = 'ato.velocities'
                 obj = RealVelocityArray
-                assert op2.table_name in [b'OVGATO1', b'OVGATO2'], 'op2.table_name=%r' % op2.table_name
-            elif op2.table_code == 11:
+                assert op2.table_name in [b'OUGATO1', b'OUGATO2', b'OVGATO1', b'OVGATO2'], 'op2.table_name=%r' % op2.table_name
+            elif op2.table_code in {11, 711}:
                 result_name = 'ato.accelerations'
                 obj = RealAccelerationArray
-                assert op2.table_name in [b'OAGATO1', b'OAGATO2'], 'op2.table_name=%r' % op2.table_name
+                assert op2.table_name in [b'OUGATO1', b'OUGATO2', b'OAGATO1', b'OAGATO2'], 'op2.table_name=%r' % op2.table_name
             else:
                 n = op2._not_implemented_or_skip(data, ndata, op2.code_information())
                 return n

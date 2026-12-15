@@ -34,6 +34,21 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/ruff-action@v4.1.0
 
+  # Separate job (not a build step): a failing check skips every later step
+  # in its job, so as a build step it skipped all the tests. No 'needs', so
+  # it runs alongside build and never blocks it.
+  test_files:
+    name: Find orphan/untracked test files
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Find test files not in all_tests and untracked .py files
+        run: python dev/find_test_files.py
+
   build:
     needs: lint
     name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}
@@ -130,9 +145,6 @@ jobs:
 
       - name: List dependencies
         run: python -m pip list
-
-      - name: Find test files not in all_tests and untracked .py files
-        run: python dev/find_test_files.py
 
       - name: Run no-SciPy tests
         if: matrix.mode == 'no_scipy'

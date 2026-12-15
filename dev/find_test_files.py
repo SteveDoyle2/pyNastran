@@ -34,10 +34,10 @@ import os
 import subprocess
 import warnings
 
-import pyNastran
-
-# the folder containing the pyNastran package (e.g., C:/work/code/pyNastran)
-PKG_ROOT = os.path.dirname(pyNastran.__path__[0])
+# the folder containing the pyNastran package (e.g., C:/work/code/pyNastran);
+# taken from this file's location (dev/..), not ``import pyNastran``, so CI can
+# run the check without installing pyNastran
+PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP_LEVEL_TESTS = ('all_tests.py', 'all_tests_no_scipy.py')
 
 # command line runners (no unittest tests) that are intentionally not imported
