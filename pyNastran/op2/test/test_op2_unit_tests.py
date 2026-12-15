@@ -56,6 +56,7 @@ from pyNastran.op2.test.test_op2 import run_op2, main as test_op2
 from pyNastran.op2.result_objects.contact_traction_and_pressure import (
     RealContactTractionAndPressureArray)
 from pyNastran.op2.result_objects.glue_force import GlueForceArray
+from pyNastran.op4.op4 import read_op4
 
 from pyNastran.bdf.test.test_bdf_unit_tests import Tester
 from pyNastran.bdf.cards.test.utils import save_load_deck
@@ -5421,15 +5422,77 @@ class TestOP2Main(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_xsop2dir(self):
-        """test NX 2019 XSOP2DIR"""
-        log = get_logger(level=LOG_LEVEL)
-        #bdf_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
-        #model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
-        #bdf_filename_out = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        #model.write_bdf(bdf_filename_out)
-        #os.remove(bdf_filename_out)
+        """
+        Tests EXTSEOUT(DMIGOP2) OP2s (XSOP2DIR + EXTDB tables) against the
+        MATOP4 (.op4 + .pch) output of the same superelement (extse04c).
 
+        OP2s:
+         - other/extse04c_cnv2_0.op2: NX 2019, 32-bit, SPOINT columns
+           written with component 1
+         - superelements/extse04c_xsop2dir.op2: NX 2412, 64-bit
+
+        Tests:
+         - MUG1/MES1 OTMs, MATK/MATM/MATV vs the .op4 (KXX/MXX/VX are in
+           the same sorted a-set order); rel tol 1e-12
+         - MATK/MATM labels are the a-set (4 grids x 6 + 4 SPOINTs)
+         - TUG1/TES1 DTIs == the .pch DTIs (abs tol 1e-6 on reals)
+         - geometry: 169 GRIDs, 500 SPOINTs
+         - read_op2 (no geometry) still reads the matrices
+         - NX 2412 PVT0 string params (SLOSHXY, WTMASALL, ...) are read
+        """
+        log = get_logger(level=LOG_LEVEL)
+        se_path = MODEL_PATH / 'superelements'
+        op4 = read_op4(se_path / 'extse04c_matop4.op4', log=log)
+        # pyNastran rejects the BEGIN SUPER line in a .pch
+        with open(se_path / 'extse04c_matop4.pch', 'r') as pch_file:
+            lines = [line for line in pch_file if not line.startswith('BEGIN SUPER')]
+        pch = read_bdf(StringIO(''.join(lines)), punch=True, xref=False, log=log)
+
+        aset = [(nid, comp) for nid in (1, 2, 3, 4) for comp in range(1, 7)]
+        aset += [(nid, 0) for nid in (100001, 100002, 100003, 100004)]
+        op2_filenames = [
+            MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2',
+            se_path / 'extse04c_xsop2dir.op2',
+        ]
+        for op2_filename in op2_filenames:
+            model = read_op2_geom(op2_filename, xref=False, log=log)
+            assert len(model.nodes) == 169, len(model.nodes)
+            assert len(model.spoints) == 500, len(model.spoints)
+            for name, op4_name in [('MUG1', 'MUG1'), ('MES1', 'MES1'),
+                                   ('MATK', 'KXX'), ('MATM', 'MXX'), ('MATV', 'VX')]:
+                actual = model.matrices[name].data.toarray()
+                expected = op4[op4_name].data
+                expected = expected.toarray() if hasattr(expected, 'toarray') else expected
+                assert actual.shape == expected.shape, (name, actual.shape, expected.shape)
+                assert np.allclose(actual, expected, rtol=1e-12,
+                                   atol=1e-12 * np.abs(expected).max()), name
+
+            for name in ['MATK', 'MATM']:
+                matrix = model.matrices[name]
+                labels = sorted(set(zip(matrix.row_nid.tolist(), matrix.row_dof.tolist())) |
+                                set(zip(matrix.col_nid.tolist(), matrix.col_dof.tolist())))
+                assert labels == aset, (name, labels)
+
+            for name in ['TUG1', 'TES1']:
+                expected_fields = pch.dti[name].fields
+                actual_fields = model.dti[name].fields
+                assert sorted(actual_fields) == sorted(expected_fields), name
+                for irecord, expected in expected_fields.items():
+                    actual = actual_fields[irecord]
+                    assert len(actual) == len(expected), (name, irecord)
+                    for value, expected_value in zip(actual, expected):
+                        if isinstance(expected_value, float):
+                            assert abs(value - expected_value) < 1e-6, (name, irecord)
+                        else:
+                            assert value == expected_value, (name, irecord, value, expected_value)
+
+            model2 = read_op2(op2_filename, log=log)
+            assert sorted(model2.matrices) == ['MATK', 'MATM', 'MATV', 'MES1', 'MUG1'], list(model2.matrices)
+        # NX 2412 PVT0 string parameters
+        assert model2.params['SLOSHXY'].values == ['RBM'], model2.params['SLOSHXY']
+        assert model2.params['WTMASALL'].values == ['YES'], model2.params['WTMASALL']
+
+        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False, write_f06=True,
             write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,

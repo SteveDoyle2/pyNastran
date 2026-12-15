@@ -728,8 +728,12 @@ def oes_cquad4_144(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bo
         # self.show_data(data)
         # print(ndata, ntotal)
         obj = op2.obj
-        n = cquad4_complex_vm_17(op2, data, obj, nelements, nnodes_all,
-                                 is_magnitude_phase)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = complex_vm_17_vectorized(op2, data, obj, nelements, 2, nnodes_all,
+                                         dt, is_magnitude_phase)
+        else:
+            n = cquad4_complex_vm_17(op2, data, obj, nelements, nnodes_all,
+                                     is_magnitude_phase)
 
         # if result_type == 1 and num_wide in [70, 87]:
         # 70 - CTRIA6-75
@@ -1043,8 +1047,12 @@ def oes_ctria3_74(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         #    ID.        DISTANCE              NORMAL-X                       NORMAL-Y                      SHEAR-XY               VON MISES
         # 0       1  -4.359080E+00  -1.391918E+00 /  2.474756E-03  -1.423926E+00 /  2.530494E-03   2.655153E-02 / -5.158625E-05   1.408948E+00
         #            4.359080E+00   1.391918E+00 / -2.474756E-03   1.423926E+00 / -2.530494E-03  -2.655153E-02 /  5.158625E-05   1.408948E+00
-        n = ctria3_complex_vm_17(op2, data, obj, nelements, ntotal, dt,
-                                 is_magnitude_phase)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = complex_vm_17_vectorized(op2, data, obj, nelements, 0, 1,
+                                         dt, is_magnitude_phase)
+        else:
+            n = ctria3_complex_vm_17(op2, data, obj, nelements, ntotal, dt,
+                                     is_magnitude_phase)
         assert n is not None, n
 
     elif op2.format_code in [1, 2, 3] and num_wide == 11:  # random; CTRIA3
@@ -1430,6 +1438,71 @@ def cquad4_144_complex_77(op2: OP2,
             add_sort_x(dt, eid, grid,
                        fd1, sx1, sy1, txy1,
                        fd2, sx2, sy2, txy2)
+    return n
+
+
+def complex_vm_17_vectorized(op2: OP2, data: bytes,
+                             obj: ComplexPlateVMStressArray | ComplexPlateVMStrainArray,
+                             nelements: int, nheader: int, nnodes: int,
+                             dt: Any, is_magnitude_phase: bool) -> int:
+    """
+    Vectorized SORT1 reader for complex plate stress/strain with von Mises
+    (the 17-word layer pair block).
+
+    Each element is ``nheader`` words followed by ``nnodes`` blocks of::
+
+        [nid, fd1, oxx1r, oxx1i, oyy1r, oyy1i, txy1r, txy1i, ovm1,
+              fd2, oxx2r, oxx2i, oyy2r, oyy2i, txy2r, txy2i, ovm2]
+
+    Parameters
+    ----------
+    nheader : int
+        0 for CTRIA3 (the 1st word of the block is eid_device)
+        2 for CQUAD4-144/CQUADR/CTRIA6... ([eid_device, 'CEN/'])
+    nnodes : int
+        1 (centroid) or 1 + number of corner nodes
+
+    Notes
+    -----
+    The node id of the 1st block is the centroid, which is stored as 0
+    (same as cquad4_complex_vm_17/ctria3_complex_vm_17).
+    The von Mises terms are real, but are stored in the complex array.
+
+    """
+    num_wide = nheader + 17 * nnodes
+    ntotal = num_wide * 4 * op2.factor
+    n = nelements * ntotal
+    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+    floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, num_wide)
+    eids = ints[:, 0] // 10
+    assert eids.min() > 0, eids.min()
+    if nheader == 2:
+        if op2.size == 4:
+            cen = np.frombuffer(data, dtype='S4').reshape(nelements, num_wide)[:, 1]
+        else:
+            cen = np.frombuffer(data, dtype='S8').reshape(nelements, num_wide)[:, 1]
+        assert np.char.startswith(cen, b'CEN/').all(), np.unique(cen)
+
+    nids = ints[:, nheader:].reshape(nelements, nnodes, 17)[:, :, 0].copy()
+    nids[:, 0] = 0  # centroid
+
+    # (nelements * nnodes * 2, 8): [fd, oxxr, oxxi, oyyr, oyyi, txyr, txyi, ovm]
+    nlayers = nelements * nnodes * 2
+    layers = floats[:, nheader:].reshape(nelements, nnodes, 17)[:, :, 1:].reshape(nlayers, 8)
+
+    itime = obj.itime
+    itotal = obj.itotal
+    itotal2 = itotal + nlayers
+    obj._times[itime] = dt
+    obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes * 2)
+    obj.element_node[itotal:itotal2, 1] = np.repeat(nids.ravel(), 2)
+    obj.fiber_distance[itotal:itotal2] = layers[:, 0]
+    # [oxx, oyy, txy, ovm]
+    obj.data[itime, itotal:itotal2, :3] = apply_mag_phase(
+        layers, is_magnitude_phase, [1, 3, 5], [2, 4, 6])
+    obj.data[itime, itotal:itotal2, 3] = layers[:, 7]
+    obj.itotal = itotal2
+    obj.ielement += nelements
     return n
 
 

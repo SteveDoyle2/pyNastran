@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import (
-    mapfmt, reshape_bytes_block, real_imag_from_list)
+    mapfmt, reshape_bytes_block, real_imag_from_list, apply_mag_phase)
 from pyNastran.op2.op2_helper import polar_to_real_imag
 from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
 from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import (
@@ -157,31 +157,37 @@ class OGPF:
                     return nnodes * ntotal
 
                 obj = op2.obj
-                is_vectorized = False
-                if op2.use_vector and is_vectorized:
-                    # self.itime = 0
-                    # self.ielement = 0
-                    # self.itotal = 0
-                    #self.ntimes = 0
-                    #self.nelements = 0
-                    n = nnodes * op2.num_wide * 4 * op2.factor
-
+                if op2.use_vector and is_vectorized and not op2.is_debug_file:
+                    n = nnodes * ntotal
                     istart = obj.itotal
                     iend = istart + nnodes
-                    obj._times[obj.itime] = dt
+                    itime = obj.itime
+                    obj._times[itime] = dt
 
-                    if obj.itime == 0:
-                        ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nnodes, 16)
-                        nids = ints[:, 0] // 10
-                        eids = ints[:, 1]
-                        obj.node_element[istart:iend, 0] = nids
-                        obj.node_element[istart:iend, 1] = eids
-                        strings = np.frombuffer(data, dtype=op2._uendian + 'S8').reshape(nnodes, 8)
-                        obj.element_names[istart:iend] = strings[:, 1].copy()
+                    # [nid_device, eid, elem_name, f1r, f2r, f3r, m1r, m2r, m3r,
+                    #                              f1i, f2i, f3i, m1i, m2i, m3i]
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nnodes, 16)
+                    if op2.size == 4:
+                        strings = np.frombuffer(data, dtype='S8').reshape(nnodes, 8)
+                        names = strings[:, 1]
+                    else:
+                        # 64-bit: the 8-character name is two 8-byte words,
+                        # 4 characters each
+                        strings = np.frombuffer(data, dtype='S4').reshape(nnodes, 32)
+                        names = np.char.add(strings[:, 4], strings[:, 6])
+
+                    # build() always sets is_unique=True for the complex class,
+                    # so the node/element ids are stored for every frequency
+                    assert obj.is_unique, obj.is_unique
+                    obj.node_element[itime, istart:iend, 0] = ints[:, 0] // 10
+                    obj.node_element[itime, istart:iend, 1] = ints[:, 1]
+                    obj.element_names[itime, istart:iend] = np.char.strip(names)
 
                     floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nnodes, 16)
                     #[f1, f2, f3, m1, m2, m3]
-                    obj.data[obj.itime, istart:iend, :] = floats[:, 4:].copy()
+                    obj.data[itime, istart:iend, :] = apply_mag_phase(
+                        floats, is_magnitude_phase, slice(4, 10), slice(10, 16))
+                    obj.itotal = iend
                 else:
                     n = complex_grid_point_forces(
                         op2.obj, dt, data, nnodes, ntotal,

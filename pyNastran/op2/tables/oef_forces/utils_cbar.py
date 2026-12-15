@@ -3,7 +3,7 @@ from struct import Struct
 from typing import Any, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list
+from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
@@ -96,7 +96,6 @@ def oef_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
         else:
             n = oef_cbar_real_9(op2, data, obj, nelements, ntotal)
     elif result_type == 1 and op2.num_wide == 17:  # imag
-        # TODO: vectorize
         ntotal = 68 * factor  # 17*4
         nelements = ndata // ntotal
         assert ndata % ntotal == 0
@@ -107,7 +106,28 @@ def oef_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        n = oef_cbar_imag_17(op2, data, obj, nelements, ntotal, is_magnitude_phase)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = nelements * ntotal
+            itotal = obj.ielement
+            ielement2 = obj.itotal + nelements
+            itotal2 = ielement2
+
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 17)
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 17)
+                eids = ints[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                obj.element[itotal:itotal2] = eids
+
+            # [bm1a, bm2a, bm1b, bm2b, ts1, ts2, af, trq]
+            real_imag = apply_mag_phase(floats, is_magnitude_phase,
+                                        slice(1, 9), slice(9, 17))
+            obj.data[obj.itime, itotal:itotal2, :] = real_imag
+            obj.itotal = itotal2
+            obj.ielement = ielement2
+        else:
+            n = oef_cbar_imag_17(op2, data, obj, nelements, ntotal, is_magnitude_phase)
     else:
         raise RuntimeError(op2.code_information())
         # print(op2.table_name)

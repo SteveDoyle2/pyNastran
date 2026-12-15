@@ -368,6 +368,33 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'POSTEXT', b'PRTMAXIM', b'AUTOSPC', b'OGEOM', b'PRGPST',
     b'RESVEC', b'RESVINER', b'RVMASS', b'RVMTV', b'ALTRED', b'OGPS', b'OIBULK',
     b'OMACHPR',
+    # NX 2412 (superelements/extse04c_xsop2dir.op2); default in ()
+    #  - ADTOQDLD (NO): SOL 401; YES adds the extensional force of PSHEAR /
+    #    PSHLPNL shear panels (F1-F4 effectiveness factors) to the axial force
+    #    output of the CBAR/CBEAM/CROD elements on the panel edges
+    #  - STABAO (NO): FEMAO (adaptive order) acoustics; YES stabilizes the Gauss
+    #    points of order=1 elements (not CPYRAM) to reduce high-frequency
+    #    dispersion error (pollution effect); FEMAO version of STABFEM
+    #  - TIREAPP (NO): SOL 111 of a rotating structure in the rotating frame;
+    #    YES includes Coriolis, spin softening and (if any) preceding-static
+    #    differential stiffness; NO with a ROTORD runs legacy rotor dynamics
+    #  - WTMASALL (YES): incompressible fluid, defined fluid mass method;
+    #    YES scales the fluid mass by WTMASS, NO scales it by WTMASSFL
+    #  The next 3 are not in the QRG; meanings are from the DMAP source
+    #  (param.ddl and the subDMAPs that use them):
+    #  - SLOSHXY (RBM): incompressible fluid slosh surfaces (incmpfl2, incmpfli,
+    #    dmmodes); RBM finds the structure rigid-body modes (AUTOSUPX) and
+    #    drives the slosh-surface X/Y DOFs with that rigid-body motion;
+    #    YES or MPC removes the fluid coupling in the slosh-surface X/Y
+    #    directions
+    #  - VCONSTRS (YES): incompressible fluid volume constraints in statics
+    #    (semodes, semfreq, semtran); NO removes them from KGG/KAA (INCMPNOV)
+    #    when there are fluid surface areas (NSAREA > 0)
+    #  - WMODALFL (NO): fluid version of WMODAL (gma, ccdamp0/1); YES zeroes
+    #    W3FL/W4FL when fluid modes (LAMAF) exist, so fluid structural damping
+    #    is converted to viscous damping per mode instead of with W3FL/W4FL
+    b'ADTOQDLD', b'SLOSHXY', b'STABAO', b'TIREAPP', b'VCONSTRS', b'WMODALFL',
+    b'WTMASALL',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',

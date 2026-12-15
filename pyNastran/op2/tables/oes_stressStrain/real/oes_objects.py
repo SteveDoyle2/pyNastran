@@ -14,8 +14,10 @@ TABLE_NAME_TO_TABLE_CODE = {
     'OES1X': 5,
     'OES1X1': 5,
     'OES2': 5,
+    'OESVM1': 5,  # NX complex with von Mises
 
     # strain
+    'OSTRVM1': 5,
     'OSTR1': 5,
     'OSTR1X': 5,
     'OSTR2': 5,

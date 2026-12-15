@@ -1,5 +1,5 @@
 from __future__ import annotations
-from struct import unpack
+from struct import Struct, unpack
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -8,6 +8,7 @@ from pyNastran.utils.scipy_sparse_utils import coo_matrix
 
 #from pyNastran.utils.numpy_utils import integer_types
 
+from pyNastran.op2.errors import FortranMarkerError
 from pyNastran.op2.op2_interface.read_matrix_matpool import read_matrix_matpool
 from pyNastran.op2.result_objects.matrix import Matrix
 #from pyNastran.op2.result_objects.matrix_dict import MatrixDict
@@ -34,7 +35,7 @@ DENSE_MATRICES = [
     b'QHJL', b'QHJA', b'QHJ',
     b'QHHL', b'QHHA',
 ]
-def read_matrix_mat(op2_reader: OP2Reader) -> None:
+def read_matrix_mat(op2_reader: OP2Reader, matrix_name: str | None=None) -> None:
     """
     Reads a matrix in "standard" form.  The forms are::
         standard:
@@ -93,6 +94,15 @@ def read_matrix_mat(op2_reader: OP2Reader) -> None:
     |  4   | Complex, double precision |
     +------+---------------------------+
 
+    Parameters
+    ----------
+    op2_reader : OP2Reader
+        the reader positioned at the start of the table
+    matrix_name : str; default=None
+        the key in op2.matrices; None uses the table name.
+        EXTDB tables (EXTSEOUT DMIGOP2) store every matrix under the table
+        name EXTDB, so the name comes from the XSOP2DIR directory instead.
+
     """
     op2: OP2 = op2_reader.op2
     log: SimpleLogger = op2_reader.log
@@ -113,7 +123,7 @@ def read_matrix_mat(op2_reader: OP2Reader) -> None:
     matrix_num, ncols, mrows, form, tout, nvalues, g = unpack(fmt1, data)
     #print('g =', g)
 
-    utable_name = table_name.decode('utf-8')
+    utable_name = table_name.decode('utf-8') if matrix_name is None else matrix_name
 
     # matrix_num is a counter (101, 102, 103, ...)
     # 101 will be the first matrix 'A' (matrix_num=101),
@@ -205,81 +215,18 @@ def read_matrix_mat(op2_reader: OP2Reader) -> None:
     else:
         raise RuntimeError(size)
 
-    itable = -3
-    unused_j = None
+    GCi, GCj, reals = _read_matrix_strings(op2_reader, tout, store=True)
+    matrix = _cast_matrix_mat(GCi, GCj, mrows, ncols, reals, tout, dtype, log)
+    if table_name in DENSE_MATRICES:
+        matrix = matrix.toarray()
+    m.data = matrix
+    if matrix is not None:
+        op2.matrices[utable_name] = m
 
-    niter = 0
-    niter_max = 100000000
-
-    GCi = []
-    GCj = []
-    reals = []
-    jj = 1
-    while niter < niter_max:
-        #nvalues = op2_reader.get_marker1(rewind=True)
-        op2_reader.read_markers([itable, 1])
-        one = op2_reader.get_marker1(rewind=False)
-
-        if one:  # if keep going
-            nvalues = op2_reader.get_marker1(rewind=True)
-
-            while nvalues >= 0:
-                nvalues = op2_reader.get_marker1(rewind=False)
-                fmt, unused_nfloats, nterms = _get_matrix_row_fmt_nterms_nfloats(
-                    nvalues, tout, endian)
-                GCjj = [jj] * nterms
-                GCj += GCjj
-
-                #-----------
-                data = op2_reader._read_block()
-                if size == 8:
-                    #op2_reader.log.warning('skipping matrix')
-                    #op2_reader.show_data(data, types='ifqd')
-                    fmt = mapfmt(fmt, size)
-                    #op2_reader.log.warning(fmt)
-                    #print('***itable=%s nvalues=%s fmt=%r' % (itable, nvalues, fmt))
-                    #continue
-                out = unpack(fmt, data)
-                #print(out)
-                ii = out[0]
-                values = out[1:]
-
-                #list(range(2, 10))
-                #[2, 3, 4, 5, 6, 7, 8, 9]
-                GCii = list(range(ii, ii + nterms))
-                GCi += GCii
-                reals += values
-                nvalues = op2_reader.get_marker1(rewind=True)
-                if op2_reader.debug_file:
-                    op2_reader.binary_debug.write('  GCi = %s\n' % GCii)
-                    op2_reader.binary_debug.write('  GCj = %s\n' % GCjj)
-                    op2_reader.binary_debug.write('  reals/imags = %s\n' % str(values))
-            assert len(GCi) == len(GCj), 'nGCi=%s nGCj=%s' % (len(GCi), len(GCj))
-            if size == 4:
-                if tout in [1, 2]:
-                    assert len(GCi) == len(reals), 'tout=%s nGCi=%s nreals=%s' % (tout, len(GCi), len(reals))
-                else:
-                    assert len(GCi)*2 == len(reals), 'tout=%s nGCi=%s nreals=%s' % (tout, len(GCi)*2, len(reals))
-            jj += 1
-        else:
-            nvalues = op2_reader.get_marker1(rewind=False)
-            assert nvalues == 0, nvalues
-
-            matrix = _cast_matrix_mat(GCi, GCj, mrows, ncols, reals, tout, dtype, log)
-            if table_name in DENSE_MATRICES:
-                matrix = matrix.toarray()
-            m.data = matrix
-            if matrix is not None:
-                op2.matrices[table_name.decode('utf-8')] = m
-            #nvalues = op2_reader.get_marker1(rewind=True)
-            return
-        itable -= 1
-        niter += 1
-    raise RuntimeError('MaxIteration: this should never happen; n=%s' % niter_max)
 
 def _skip_matrix_mat(op2_reader: OP2Reader) -> None:
     """
-    Reads a matrix in "standard" form.
+    Skips a matrix in "standard" form.
 
     Notes
     -----
@@ -288,40 +235,164 @@ def _skip_matrix_mat(op2_reader: OP2Reader) -> None:
     """
     unused_table_name = op2_reader._read_table_name(rewind=False, stop_on_failure=True)
     op2_reader.read_markers([-1])
-    unused_data = op2_reader._skip_record()
+    data = op2_reader._read_record()
+    fmt1 = mapfmt(op2_reader._endian + b'7i', op2_reader.size)
+    tout = unpack(fmt1, data)[4]
 
     op2_reader.read_3_markers([-2, 1, 0])
     unused_data = op2_reader._skip_record()
+    _read_matrix_strings(op2_reader, tout, store=False)
 
+
+def _read_matrix_strings(op2_reader: OP2Reader, tout: int,
+                         store: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Reads the column records of a "standard" form matrix (records -3, -4, ...).
+
+    Each column is a record of "strings": a run of consecutive nonzero
+    terms stored as ``[irow_start, value1, value2, ...]``.
+
+    Parameters
+    ----------
+    op2_reader : OP2Reader
+        the reader positioned at the first column record (marker -3)
+    tout : int
+        matrix precision (1=float32, 2=float64, 3=complex64, 4=complex128)
+    store : bool
+        False: walk the strings without keeping the data (skip)
+
+    Returns
+    -------
+    GCi / GCj : (nterms, ) int ndarray
+        1-based row/column of each term (empty if store=False)
+    reals : (nterms, ) or (2*nterms, ) float ndarray
+        values; complex matrices are interleaved real/imag pairs
+
+    Notes
+    -----
+    This is the hot loop for large matrices (e.g., a 52k-DOF KAA has ~600k
+    strings), so it doesn't go through ``read_block``/``get_marker1``:
+     - each string is read with 2 file reads; the trailing block length and
+       the next marker are read with the data, so there are no peek/seek calls
+     - values are kept as raw bytes and converted once with np.frombuffer
+     - the column/row indices are built with np.repeat after the loop
+    The negative marker that ends a column is "un-read" with a single seek.
+
+    """
+    op2: OP2 = op2_reader.op2
+    f = op2.f
+    size = op2_reader.size
+    endian = op2_reader._endian
+    is_debug = bool(op2_reader.debug_file)
+
+    # a marker is the block [4, value, 4] (size=4) or [8, value, 8] (size=8);
+    # the block length prefix is always a 4-byte int
+    marker_struct = Struct(endian + (b'i' if size == 4 else b'q'))
+    nmarker = 4 + size + 4
+    nbyte_struct = Struct(endian + b'i')
+    int_struct = marker_struct
+    markers3_struct = Struct(endian + (b'3i 3i 3i' if size == 4 else b'iqi iqi iqi'))
+
+    # bytes per term: size=8 promotes float32 (tout=1/3) to float64
+    nbytes_per_term = {
+        4: {1: 4, 2: 8, 3: 8, 4: 16},
+        8: {1: 8, 2: 8, 3: 16, 4: 16},
+    }[size][tout]
+    nterms_per_nvalue = {1: 1, 2: 2, 3: 2, 4: 4}[tout]  # nterms = nvalues // x
+    value_dtype = np.dtype((endian.decode('latin1') +
+                            ('f8' if (size == 8 or tout in {2, 4}) else 'f4')))
+    nvalues_per_term = 2 if tout in {3, 4} else 1
+
+    istarts = []
+    nterms_list = []
+    columns = []
+    chunks = []
     itable = -3
-    niter = 0
-    niter_max = 100000000
+    jj = 1
+    while True:
+        # [itable, 1, one]
+        data = f.read(3 * nmarker)
+        markers = markers3_struct.unpack(data)
+        imarker, one_marker, one = markers[1], markers[4], markers[7]
+        if imarker != itable or one_marker != 1:
+            raise FortranMarkerError(
+                f'expected markers=[{itable}, 1]; actual=[{imarker}, {one_marker}]; '
+                f'table_name={op2.table_name!r}; iloc={f.tell()}')
+        if is_debug:
+            op2_reader.binary_debug.write(f'  read_markers -> [{itable}, 1]; one={one}\n')
 
-    #jj = 1
-    while niter < niter_max:
-        #nvalues = op2_reader.get_marker1(rewind=True)
-        #print('nvalues4a =', nvalues)
-        op2_reader.read_markers([itable, 1])
-        one = op2_reader.get_marker1(rewind=False)
-
-        if one:  # if keep going
-            nvalues = op2_reader.get_marker1(rewind=True)
-            while nvalues >= 0:
-                nvalues = op2_reader.get_marker1(rewind=False)
-                unused_data = op2_reader._skip_block()
-                nvalues = op2_reader.get_marker1(rewind=True)
-            #jj += 1
-        else:
-            nvalues = op2_reader.get_marker1(rewind=False)
+        if not one:
+            data = f.read(nmarker)
+            nvalues = marker_struct.unpack_from(data, 4)[0]
             assert nvalues == 0, nvalues
-            return
-        itable -= 1
-        niter += 1
-    raise RuntimeError('this should never happen; n=%s' % niter_max)
+            break
 
-def read_matrix(op2_reader, table_name: bytes) -> None:
+        data = f.read(nmarker)
+        nvalues = marker_struct.unpack_from(data, 4)[0]
+        while nvalues >= 0:
+            ndata = nbyte_struct.unpack(f.read(4))[0]
+            nread = ndata + 4 + nmarker
+            block = f.read(nread)  # data + trailing length + next marker
+            if len(block) != nread:
+                raise FortranMarkerError(
+                    f'unexpected end of file; table_name={op2.table_name!r}')
+
+            nterms = nvalues // nterms_per_nvalue
+            if ndata != size + nterms * nbytes_per_term:
+                raise FortranMarkerError(
+                    f'nvalues={nvalues} tout={tout} implies {nterms} terms, but '
+                    f'ndata={ndata}; table_name={op2.table_name!r}')
+            if store:
+                istart = int_struct.unpack_from(block, 0)[0]
+                istarts.append(istart)
+                nterms_list.append(nterms)
+                columns.append(jj)
+                chunks.append(block[size:ndata])
+                if is_debug:
+                    values = np.frombuffer(block[size:ndata], dtype=value_dtype).tolist()
+                    op2_reader.binary_debug.write(
+                        f'  GCi = {list(range(istart, istart + nterms))}\n')
+                    op2_reader.binary_debug.write(f'  GCj = {[jj] * nterms}\n')
+                    op2_reader.binary_debug.write(f'  reals/imags = {values}\n')
+            nvalues = marker_struct.unpack_from(block, ndata + 4 + 4)[0]
+
+        # the negative marker is the start of the next column record
+        f.seek(-nmarker, 1)
+        jj += 1
+        itable -= 1
+    op2.n = f.tell()
+
+    if not store:
+        empty = np.zeros(0, dtype='int32')
+        return empty, empty, np.zeros(0, dtype=value_dtype)
+
+    nterms_array = np.array(nterms_list, dtype='int64')
+    nterms_total = int(nterms_array.sum())
+    # offset of each term within its string: 0, 1, ..., nterms-1
+    string_offsets = np.repeat(np.cumsum(nterms_array) - nterms_array, nterms_array)
+    GCi = (np.repeat(np.array(istarts, dtype='int64'), nterms_array) +
+           np.arange(nterms_total, dtype='int64') - string_offsets)
+    GCj = np.repeat(np.array(columns, dtype='int64'), nterms_array)
+    reals = np.frombuffer(b''.join(chunks), dtype=value_dtype)
+    assert len(GCi) == len(GCj), f'nGCi={len(GCi)} nGCj={len(GCj)}'
+    assert len(GCi) * nvalues_per_term == len(reals), (
+        f'tout={tout} nGCi*{nvalues_per_term}={len(GCi) * nvalues_per_term} '
+        f'nreals={len(reals)}')
+    return GCi, GCj, reals
+
+def read_matrix(op2_reader: OP2Reader, table_name: bytes,
+                matrix_name: str | None=None) -> None:
     """
     General method for reading matrices and MATPOOL matrices
+
+    Parameters
+    ----------
+    op2_reader : OP2Reader
+        the reader positioned at the start of the table
+    table_name : bytes
+        the table name
+    matrix_name : str; default=None
+        the key in op2.matrices for a "standard" matrix (see read_matrix_mat)
 
     Note
     ----
@@ -339,9 +410,18 @@ def read_matrix(op2_reader, table_name: bytes) -> None:
     # if we skip on read_mode=1, we don't get debugging
     # if we just use read_mode=2, some tests fail
     #
+    op2: OP2 = op2_reader.op2
     mat_type = _check_matrix_type(op2_reader)
     if mat_type == 'matrix':
-        read_matrix_mat(op2_reader)
+        # read_mode=1 already stored the matrix (op2.matrices isn't reset
+        # between passes), so read_mode=2 jumps to the end of the table
+        key = (op2.op2_filename, op2.f.tell())
+        table_end = op2_reader.matrix_table_ends.get(key)
+        if op2.read_mode == 2 and table_end is not None:
+            op2_reader._goto(table_end)
+        else:
+            read_matrix_mat(op2_reader, matrix_name=matrix_name)
+            op2_reader.matrix_table_ends[key] = op2.f.tell()
     else:
         read_matrix_matpool(op2_reader)
 
@@ -456,38 +536,3 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
 
             matrix = real_array
     return matrix
-
-
-def _get_matrix_row_fmt_nterms_nfloats(nvalues: int,
-                                       tout: int,
-                                       endian: bytes) -> tuple[bytes, int, int]:
-    """
-    +------+---------------------------+
-    | Type | Meaning                   |
-    +------+---------------------------+
-    |  1   | Real, single precision    |
-    |  2   | Real, double precision    |
-    |  3   | Complex, single precision |
-    |  4   | Complex, double precision |
-    +------+---------------------------+
-
-    """
-    if tout == 1:
-        nfloats = nvalues
-        nterms = nvalues
-        fmt = endian + b'i %if' % nfloats
-    elif tout == 2:
-        nfloats = nvalues // 2
-        nterms = nvalues // 2
-        fmt = endian + b'i %id' % nfloats
-    elif tout == 3:
-        nfloats = nvalues
-        nterms = nvalues // 2
-        fmt = endian + b'i %if' % nfloats
-    elif tout == 4:
-        nfloats = nvalues // 2
-        nterms = nvalues // 4
-        fmt = endian + b'i %id' % nfloats
-    else:
-        raise RuntimeError(f'tout = {tout}')
-    return fmt, nfloats, nterms

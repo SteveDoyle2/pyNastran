@@ -25,7 +25,7 @@ from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 from pyNastran.op2.writer.utils import fix_table3_types
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
-    set_static_case, set_transient_case,
+    set_static_case, set_transient_case, set_freq_case,
     # set_modal_case, set_freq_case, set_complex_modes_case,
 )
 
@@ -2033,6 +2033,53 @@ class ComplexGridPointForcesArray(GridPointForces):
             self.data_frame.columns.names = column_names
             self.data_frame.index.names = ['NodeID', 'ElementID', 'Item']
 
+    @classmethod
+    def add_freq_case(cls,
+                      table_name: str,
+                      node_element: np.ndarray,
+                      element_names: np.ndarray,
+                      data: np.ndarray,
+                      isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False,
+                      is_msc: bool=True,
+                      random_code: int=0, title: str='',
+                      subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response grid point force result
+
+        Parameters
+        ----------
+        node_element : (nrows, 2) int ndarray
+            the [node_id, element_id] of each row (same for every frequency)
+        element_names : (nrows, ) U8 ndarray
+            the element name of each row (e.g., 'CQUAD4', '*TOTALS*')
+        data : (nfreqs, nrows, 6) complex ndarray
+            [f1, f2, f3, m1, m2, m3]
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        assert isinstance(element_names[0], str), element_names
+        assert isinstance(node_element[0, 0], integer_types), node_element
+        assert data.ndim == 3, data.shape
+        nfreqs = len(freqs)
+        assert data.shape[0] == nfreqs, (data.shape, nfreqs)
+        data_code = ogpf_data_code(table_name,
+                                   is_complex=True,
+                                   is_sort1=is_sort1, is_random=is_random,
+                                   random_code=random_code,
+                                   title=title, subtitle=subtitle, label=label,
+                                   is_msc=is_msc)
+        # set_real_table stacks one (1, nrows, 6) block per frequency;
+        # it doesn't depend on the data being real
+        obj = set_freq_case(
+            cls, is_sort1, isubcase, data_code,
+            set_real_table, ([node_element] * nfreqs, [element_names] * nfreqs,
+                             [data[[ifreq], :, :] for ifreq in range(nfreqs)]),
+            freqs)
+        return obj
+
     def __eq__(self, table):  # pragma: no cover
         self._eq_header(table)
         assert self.is_sort1 == table.is_sort1
@@ -2527,10 +2574,12 @@ def ogpf_data_code(table_name: str,
         #7 : "Print, Plot, and Punch",
     #}
 
+    # [nid_device, eid, elem_name(2 words), f1, f2, f3, m1, m2, m3];
+    # complex has the 6 imaginary/phase terms after the real/magnitude terms
     if is_real:
-        num_wide = 8
+        num_wide = 10
     elif is_complex:
-        num_wide = 14
+        num_wide = 16
     else:  # pragma: no cover
         raise NotImplementedError((is_real, is_complex))
 

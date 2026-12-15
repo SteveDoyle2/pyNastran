@@ -34,7 +34,6 @@ Defines various tables that don't fit in other sections:
     - _print_month(self, month, day, year, zero, one)
     - read_results_table(self)
   - functions
-    - _get_matrix_row_fmt_nterms_nfloats(nvalues, tout, endian)
 
 """
 from __future__ import annotations
@@ -132,6 +131,10 @@ class OP2Reader:
         # We could write it correctly, but there's a chance the
         # deck could crash.
         self._dump_deck = False
+
+        #: (op2_filename, table start) -> table end for "standard" matrices
+        #: read on read_mode=1, so read_mode=2 can jump over them
+        self.matrix_table_ends: dict[tuple[str, int], int] = {}
 
         self.op2: OP2 = op2
 
@@ -567,19 +570,25 @@ class OP2Reader:
         #op2.show(100, 'ifsqd')
         #aa
 
-    def read_xsop2dir(self):
-        """
-        Matrix datablocks are named with the matrix name, and they contain
-        only the matrices with no row and column DOF information.
+    def read_xsop2dir(self) -> None:
+        r"""
+        Reads the XSOP2DIR table (directory of an EXTSEOUT DMIGOP2 file)
 
-        External superelements are written to the OP2 in the XSOP2DIR datablock
-        which contains the directory of matrices, and multiple EXTDB datablocks
-        that contain these matrices.  The information in XSOP2DIR can be used
-        to rename the EXTDB datablocks to their corresponding matrix name.
+        An external superelement written with ``EXTSEOUT(...,DMIGOP2=unit)``
+        is an OP2 that starts with XSOP2DIR, followed by PVT0 and one EXTDB
+        table per remaining entry.  Every EXTDB table has the table name
+        ``EXTDB``, so XSOP2DIR is the only way to know what each one holds::
 
-        The MATPOOL datablock contains matrices of several different formats.
-        MATPOOL matrices are DMIG-formatted matrices. Matrices from all of
-        these sources can be stored as structured array.
+          XSOP2DIR PVT0 GEOM1EX GEOM2EX GEOM4EX GEOM1EXA GEOM2EXA GEOM4EXA
+          MATK MATM MATV TUG1 MUG1 TES1 MES1
+
+        Sets ``self.xsop2dir_names`` (XSOP2DIR and PVT* removed), so the
+        i-th EXTDB table (1-based) is ``xsop2dir_names[i-1]``.
+
+        Notes
+        -----
+        The names are needed in both read modes (matrices are read on
+        read_mode=1) and without geometry, so this is never skipped.
 
         """
         # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\extse04c_cnv1_0.op2
@@ -587,12 +596,6 @@ class OP2Reader:
         # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\atv005mat.op2
         op2: OP2 = self.op2
         self.xsop2dir_names = []
-        if op2.read_mode == 1 or op2.make_geom is False:
-            table_name = self._read_table_name(rewind=True)
-            self._skip_table(table_name, warn=False)
-            return
-
-        #op2: OP2 = self.op2
         unused_table_name = self._read_table_name(rewind=False)
 
         self.read_markers([-1])
@@ -611,7 +614,8 @@ class OP2Reader:
         self.read_3_markers([itable, 1, 0])
         #marker = self.get_marker1(rewind=True, macro_rewind=False)
 
-        skip_tables = {'PVT', 'PVT0'}
+        # the directory lists itself and the PVT0 parameter table
+        skip_tables = {'XSOP2DIR', 'PVT', 'PVT0'}
         if self.size == 4:
             #self.show(1000, types='ifs', endian=None, force=False)
             struct_8s = Struct(self._endian + b'8s')
@@ -627,9 +631,7 @@ class OP2Reader:
                 self.read_3_markers4([itable, 1, 0])
                 #marker = self.get_marker1_4(rewind=True, macro_rewind=False)
                 if name in skip_tables:
-                    self.log.warning(f'skipping {name}')
                     continue
-                self.log.warning(f'{len(self.xsop2dir_names)} {name}')
                 self.xsop2dir_names.append(name)
         else:
             struct_16s = Struct(self._endian + b'16s')
@@ -641,11 +643,10 @@ class OP2Reader:
                 self.read_3_markers([itable, 1, 0])
                 #marker = self.get_marker1_8(rewind=True, macro_rewind=False)
                 if name in skip_tables:
-                    self.log.warning(f'skipping {name}')
                     continue
-                self.log.warning(f'{len(self.xsop2dir_names)} {name}')
                 self.xsop2dir_names.append(name)
         self.read_markers([0])
+        self.log.debug(f'XSOP2DIR: {self.xsop2dir_names}')
         #self.log.warning(f'XSOP2DIR itable={itable}')
         # (101, 14, 0, 0, 0, 0, 0)
         #b'XSOP2DIR',

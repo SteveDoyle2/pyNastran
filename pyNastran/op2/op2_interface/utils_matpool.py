@@ -326,8 +326,10 @@ def read_matpool_dmig_4(op2: OP2, data: bytes,
                 #  int, x, x] -> get int
                 irow = np.arange(2, nints, step=3, dtype='int32')
             elif dtype == 'float64':
-                # [long, double]  -> get double
-                real = floats[1::2]
+                # [gj, cj, (gi, ci, double), ...]; as float64 words:
+                # [(gj, cj), (gi, ci), double, (gi, ci), double, ...]
+                # validated against the DMIGPCH punch of an EXTSEOUT run
+                real = floats[2::2]
 
                 # [int, x, x, x
                 #  int, x, x, x] -> get int
@@ -839,7 +841,6 @@ def read_matpool_dmig(op2: OP2, data: bytes,
             col_nids_array = np.hstack(col_nids)
             col_dofs_array = np.hstack(col_dofs)
             real_array = np.hstack(reals)
-            print(real_array)
         ioffset = kstop[-1] + 4
 
         if is_complex:
@@ -983,11 +984,11 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
     # kstart : the start of the columns
     # kstop  : the end of the columns
     assert len(kstarts) > 0, kstarts
-    log.info(f'  outs = {outs}')
-    log.info(f'  istarts = {istarts}')
-    log.info(f'  istops  = {istops}')
-    log.info(f'  kstarts = {kstarts}')
-    log.info(f'  kstops  = {kstops}')
+    log.debug(f'  outs = {outs}')
+    log.debug(f'  istarts = {istarts}')
+    log.debug(f'  istops  = {istops}')
+    log.debug(f'  kstarts = {kstarts}')
+    log.debug(f'  kstops  = {kstops}')
     nmatrices = len(outs)
     for i, istart, istop, out, kstart, kstop in zip(count(), istarts, istops, outs, kstarts, kstops):
         # istop : the end of the matrix(s)
@@ -995,7 +996,7 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
         #
         # kstart : the start of the columns
         # kstop  : the end of the columns
-        log.info(f'-------------------------------')
+        log.debug(f'-------------------------------')
         log.debug(f'n={n} istart={istart} istopi={istop} kstart={kstart} kstop={kstop}')
         kstart0 = kstart[0]
         kstop0 = kstop[0]
@@ -1026,11 +1027,13 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
             #tout = 2
         out_dtype, out_fdtype = get_dtype_fdtype_from_tout(op2, tout)
         in_dtype, in_fdtype = get_dtype_fdtype_from_tout(op2, tin)
-        dtype, fdtype = in_dtype, in_fdtype
+        # 64-bit OP2s keep tin=1/3 (single), but the values are 8-byte words
+        dtype = {'float32': 'float64', 'complex64': 'complex128'}.get(in_dtype, in_dtype)
+        fdtype = in_fdtype
 
         is_symmetric = matrix_shape == 6
         is_phase_flag = is_phase > 0
-        log.info(f'matrix_name={matrix_name} junk1={junk1} matrix_shape={matrix_shape} '
+        log.debug(f'matrix_name={matrix_name} junk1={junk1} matrix_shape={matrix_shape} '
                  f'tin={tin} ({in_dtype} {in_fdtype}) tout={tout} ({out_dtype} {out_fdtype}) \n    '
                  f'is_phase={is_phase_flag} junk2={junk2} ncols_gset={ncols_gset}')
 
@@ -1054,10 +1057,10 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
         #op2_reader.show_data(data[kstart*4:kstop*4])
         #kfirst = ioffset
         #klast = kstop[-1]
-        log.info(f'kstart = {kstart}')
-        log.info(f'kstop  = {kstop}')
+        log.debug(f'kstart = {kstart}')
+        log.debug(f'kstop  = {kstop}')
         #----------------------------------------
-        log.info('casting floats')
+        log.debug('casting floats')
         #nheader = ioffset * size
         #nend = istop * op2_reader.size
         #floats = get_floats(datai[nheader:nend], fdtype, op2, tout, op2_reader.size)
@@ -1150,30 +1153,19 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
             assert nend_float2 - nstart2 > 1, nend_float2 - nstart2
             dataii = datai[nstart2:nend_float2]
 
-            log.debug('showing data')
-            op2.show_data(datai[:16], types='s', endian=None, force=False)
-            op2.show_data(datai[16:], types='ifqd', endian=None, force=False)
-
             ints2 = np.frombuffer(dataii, dtype='int64').copy()
             floats = np.frombuffer(dataii, dtype='float64').copy()
-            #doubles = np.frombuffer(dataii, dtype='float64').copy()
-            #print('floats', floats)
-            #print('doubles', doubles)
             nints = len(ints2)
             log.debug(f'  dtype={dtype}')
-            if dtype == 'float32':  # it's a float64 for 64 bit :(
-                #0   1   2     3   4    5
+            if dtype == 'float64':  # float32 (tin=1) is a float64 for 64 bit
+                #0   1   2   3   4
                 # g1, c1,  (gi, ci, ri), ...
                 # (g, c,  # 0, 1
                 #  g, c, r, # 2, 3, 4
                 #  )
+                # validated against the DMIGPCH punch of an EXTSEOUT run (NX 2412)
                 irow = np.arange(2, nints, step=3, dtype='int64')
-                #real = floats[irow + 4]  # nope...
-                #real = floats[irow + 2]  # ???
-                real = floats[3::3]
-                #print(real_old, real)
-                print(real, real.dtype)
-                #sss
+                real = floats[irow + 2]
             #elif dtype == 'float64':
                 #print(ints)
                 #irow = np.arange(2, nints, step=4, dtype='int64')
@@ -1226,7 +1218,6 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
             col_nids_array = np.hstack(col_nids)
             col_dofs_array = np.hstack(col_dofs)
             real_array = np.hstack(reals)
-            print(real_array)
         ioffset = kstop[-1] + 4
 
         if is_complex:
@@ -1256,6 +1247,40 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
         #break
     return
 
+def _merge_scalar_point_components(col_nids: np.ndarray, col_dofs: np.ndarray,
+                                   row_nids: np.ndarray, row_dofs: np.ndarray,
+                                   ) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Writes scalar point components as 0, so (spoint, 0) and (spoint, 1)
+    are the same DOF
+
+    Returns
+    -------
+    col_dofs, row_dofs : np.ndarray
+        the components; copies if any were changed
+
+    Notes
+    -----
+    NX 2019 EXTSEOUT(DMIGOP2) writes the q-set SPOINT *columns* of
+    MATK/MATM with component 1 and the rows with component 0, which splits
+    each SPOINT into 2 DOFs (32x32 instead of 28x28).  A node that has
+    component 0 anywhere is a scalar point, so component 1 on that node is
+    the same DOF.
+    """
+    scalar_nids = np.union1d(col_nids[col_dofs == 0], row_nids[row_dofs == 0])
+    if len(scalar_nids) == 0:
+        return col_dofs, row_dofs
+    icol = (col_dofs == 1) & np.isin(col_nids, scalar_nids)
+    irow = (row_dofs == 1) & np.isin(row_nids, scalar_nids)
+    if icol.any():
+        col_dofs = col_dofs.copy()
+        col_dofs[icol] = 0
+    if irow.any():
+        row_dofs = row_dofs.copy()
+        row_dofs[irow] = 0
+    return col_dofs, row_dofs
+
+
 def _cast_matrix_matpool(table_name: str,
                          real_imag_array,
                          col_nids_array, col_dofs_array,
@@ -1269,6 +1294,9 @@ def _cast_matrix_matpool(table_name: str,
     # matrix_shape is the integer form from the op2 (6=symmetric), so a
     # comparison against the string 'symmetric' was never True
     make_matrix_symmetric = apply_symmetry and matrix_shape in {6, 'symmetric'}
+
+    col_dofs_array, row_dofs_array = _merge_scalar_point_components(
+        col_nids_array, col_dofs_array, row_nids_array, row_dofs_array)
 
     # TODO: this is way slower than it should be
     #       because we didn't preallocate the data and the

@@ -42,6 +42,13 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CTUBE': 3,
 
     'CSHEAR': 4,
+
+    'CBAR': 34,
+    'CWELDC': 117,
+    'CWELDP': 118,
+    'CBUSH': 102,
+    'CFAST': 126,  # MSC
+    'CBEAR': 280,
 }
 
 
@@ -2572,6 +2579,43 @@ class ComplexCBarWeldForceArray(ComplexForceObject):
         #self.data_frame.index.names = ['ElementID', 'Item']
         self.data_frame = data_frame
 
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response CBAR/CWELD force result
+
+        Parameters
+        ----------
+        element : (nelements, ) int ndarray
+            the element ids
+        data : (nfreqs, nelements, 8) complex ndarray
+            the forces
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        num_wide = 17
+        assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[element_name.upper()]
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = element_type
+
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        return obj
+
     def __eq__(self, table):  # pragma: no cover
         assert self.is_sort1 == table.is_sort1
         self._eq_header(table)
@@ -4059,6 +4103,43 @@ class ComplexForceMomentArray(ComplexForceObject):
         self.data_frame = build_pandas_transient_elements(
             self, column_values, column_names,
             headers, self.element, self.data)
+
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response CBUSH/CFAST/CBEAR force result
+
+        Parameters
+        ----------
+        element : (nelements, ) int ndarray
+            the element ids
+        data : (nfreqs, nelements, 6) complex ndarray
+            the forces
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        num_wide = 13
+        assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[element_name.upper()]
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = element_type
+
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        return obj
 
     def __eq__(self, table):  # pragma: no cover
         self._eq_header(table)
