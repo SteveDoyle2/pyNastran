@@ -28,6 +28,7 @@ import pyNastran
 from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
+from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
 
 #from pyNastran.op2.test.test_op2 import run_op2
 #from pyNastran.op2.writer.op2_writer import OP2Writer
@@ -744,6 +745,91 @@ class TestOP2Writer(unittest.TestCase):
         #op2.assert_op2_equal(op2b,
                              #skip_results=['params', ],
                              #stop_on_failure=True, debug=False)
+
+class TestOP2StreamWriter(unittest.TestCase):
+    def test_stream_writer_round_trip(self):
+        """
+        Streams static (with geometry) and modal results one subcase at a
+        time with OP2StreamWriter, then reads the file back.
+
+        Tests:
+         - every result table round-trips (same subcases, allclose
+           rtol=1e-6, atol=1e-2; float32 storage, CHEXA stress at ~1e3)
+         - LAMA eigenvalues round-trip and are written before the eigenvectors
+         - geometry (GRID ids, element ids) round-trips
+         - an open file handle is written to but not closed
+         - writing after close and geometry after results raise
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        folder = MODEL_PATH / 'sol_101_elements'
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for name, include_geometry in [('static_solid_shell_bar', True),
+                                           ('mode_solid_shell_bar', False)]:
+                src = read_op2_geom(folder / f'{name}.op2', log=log)
+                op2_filename_out = Path(tmp_dir) / f'{name}_stream.op2'
+                if include_geometry:
+                    static_src = src
+
+                # group the results by subcase, as a generator would produce them
+                subcase_results = {}
+                for title, eigenvalue in src.eigenvalues.items():
+                    subcase_results.setdefault(1, []).append(eigenvalue)
+                table_types = [table_type for table_type in src.get_table_types()
+                               if not table_type.startswith(('responses.', 'trim.'))
+                               and table_type not in {'params', 'grid_point_weight',
+                                                      'eigenvalues', 'eigenvalues_fluid',
+                                                      'gpdt', 'bgpdt', 'eqexin', 'psds',
+                                                      'monitor1', 'monitor3', 'cstm'}]
+                for table_type in table_types:
+                    res_dict = src.get_result(table_type)
+                    for isubcase, res in res_dict.items():
+                        if hasattr(res, 'table_name_str'):
+                            subcase_results.setdefault(isubcase, []).append(res)
+
+                with OP2StreamWriter(op2_filename_out, mode=src._nastran_format,
+                                     log=log) as writer:
+                    if include_geometry:
+                        writer.write_geometry(src)
+                    for isubcase, results in sorted(subcase_results.items()):
+                        writer.write_results(results)
+                    nresults = sum(len(results) for results in subcase_results.values())
+                    assert writer.total_case_count == nresults, (writer.total_case_count, nresults)
+                    if include_geometry:
+                        with self.assertRaises(RuntimeError):
+                            writer.write_geometry(src)
+                with self.assertRaises(RuntimeError):
+                    writer.write_table('OUGV1', [])
+
+                out = read_op2_geom(op2_filename_out, log=log)
+                if include_geometry:
+                    assert list(out.nodes) == list(src.nodes)
+                    assert sorted(out.elements) == sorted(src.elements)
+                if src.eigenvalues:
+                    assert writer.table_names[0] == 'LAMA', writer.table_names
+                    for title, eigenvalue in src.eigenvalues.items():
+                        eigenvalue2 = out.eigenvalues[title]
+                        assert np.allclose(eigenvalue.eigenvalues, eigenvalue2.eigenvalues)
+                ntables = 0
+                for table_type in table_types:
+                    res_dict = src.get_result(table_type)
+                    res_dict2 = out.get_result(table_type)
+                    assert set(res_dict) == set(res_dict2), table_type
+                    for key, res in res_dict.items():
+                        data2 = res_dict2[key].data
+                        assert np.allclose(res.data, data2, rtol=1e-6, atol=1e-2,
+                                           equal_nan=True), table_type
+                        ntables += 1
+                assert ntables > 0, name
+
+            # an open file handle isn't closed by the writer
+            op2_filename_out = Path(tmp_dir) / 'handle_stream.op2'
+            with open(op2_filename_out, 'wb') as op2_file:
+                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                    writer.write_results(list(static_src.displacements.values()))
+                assert not op2_file.closed
+            out = read_op2(op2_filename_out, log=log)
+            assert np.allclose(out.displacements[1].data, static_src.displacements[1].data)
+
 
 if __name__ == '__main__':   # pragma: no cover
     unittest.main()
