@@ -529,11 +529,11 @@ def build_coord(model: Abaqus,
 
     supports:
       - rectangular with/without axis-alpha
+      - cylindrical with/without axis-alpha
+      - spherical with/without axis-alpha
 
     doesn't support:
      - rectangular z
-     - cylindrical
-     - spherical
 
     """
     try:
@@ -588,10 +588,35 @@ def build_coord(model: Abaqus,
         #yaxis = beta2[:, 1]
         zaxis = origin + beta2[2, :]
 
-        coord = nastran_model.add_cord2r(
+        nastran_model.add_cord2r(
             cid, origin, zaxis, xzplane,
             rid=0, setup=True, comment=comment)
-        #x = 1
+    elif orient.system in {'cylindrical', 'spherical'}:
+        origin = orient.origin
+        k = orient.z_axis - origin
+        k_norm = np.linalg.norm(k)
+        assert k_norm > 0.0, f'degenerate {orient.system} orientation axis: {origin}, {orient.z_axis}'
+        k = k / k_norm
+
+        # Construct a deterministic orthonormal frame (i, j, k) around polar axis k
+        ref = np.array([1., 0., 0.]) if abs(k[0]) < 0.9 else np.array([0., 1., 0.])
+        i = ref - np.dot(ref, k) * k
+        i /= np.linalg.norm(i)
+        j = np.cross(k, i)
+
+        beta = np.vstack([i, j, k])
+        beta2 = R @ beta
+        xzplane = origin + beta2[0, :]
+        zaxis = origin + beta2[2, :]
+
+        if orient.system == 'cylindrical':
+            nastran_model.add_cord2c(
+                cid, origin, zaxis, xzplane,
+                rid=0, setup=True, comment=comment)
+        else:
+            nastran_model.add_cord2s(
+                cid, origin, zaxis, xzplane,
+                rid=0, setup=True, comment=comment)
     else:  # pragma: no cover
         raise RuntimeError(orient.system)
 
