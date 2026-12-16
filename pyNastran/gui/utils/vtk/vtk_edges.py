@@ -2,11 +2,7 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
-import vtkmodules.vtkFiltersCore
-if hasattr(vtkmodules.vtkFiltersCore, 'vtkExtractEdges'):
-    from vtkmodules.vtkFiltersCore import vtkExtractEdges # 9.3.0+
-else:
-    from vtkmodules.vtkFiltersExtraction import vtkExtractEdges # 9.0.3 - 9.2.6
+from vtkmodules.vtkFiltersCore import vtkExtractEdges # 9.3.0+
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.vtk_rendering_core import (

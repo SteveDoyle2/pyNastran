@@ -14,13 +14,11 @@ import numpy as np
     #vtkOrientationMarkerWidget,
     #vtkXMLUnstructuredGridWriter,
 #)
-from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkIOImage import vtkPostScriptWriter, vtkBMPWriter, vtkJPEGWriter, vtkTIFFWriter, vtkPNGWriter
 from vtkmodules.vtkFiltersHybrid import vtkRenderLargeImage
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
-from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridWriter
 
 from pyNastran.gui.vtk_common_core import VTK_FONT_FILE
 from pyNastran.gui.vtk_rendering_core import (
@@ -32,7 +30,6 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.locale import func_str
 from pyNastran.gui import font_file
 from pyNastran.gui.utils.paths import remove_invalid_filename_characters
-from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.utils.qt.dialogs import save_file_dialog
 from pyNastran.gui.utils.vtk.vtk_utils import update_axis_text_size
@@ -506,53 +503,25 @@ class ToolActions:
 
         if vtk_filename in {None, False}:
             title = 'Select the VTK file name for export'
-            wildcard_delimited = 'VTK (*.vtu)'
+            wildcard_delimited = 'VTK (*.vtu);;Legacy VTK (*.vtk)'
             dirname_file = os.path.splitext(self.gui.infile_name)[0]
             default_vtk_filename = f'{dirname_file}.vtu'
             vtk_filename, wildcard = save_file_dialog(
                 gui, title,
                 default_vtk_filename, wildcard_delimited)
-            #assert wildcard == 'VTK (*.vtu; *.vtk)', wildcard 'VTK (*.vtu; *.vtk)'
             if not vtk_filename:
                 return is_failed
             self.gui.load_actions._set_last_dir(vtk_filename)
 
-        vtk_ugrid = self._get_vtk_ugrid()
+        if not str(vtk_filename).lower().endswith(('.vtu', '.vtk')):
+            vtk_filename = f'{vtk_filename}.vtu'
 
-        compression_level = 5
-        writer = vtkXMLUnstructuredGridWriter()
-        writer.SetFileName(vtk_filename)
-        writer.SetCompressorTypeToLZMA()
-        writer.SetCompressionLevel(compression_level)
-        writer.SetInputData(vtk_ugrid)
-        writer.Write()
-
+        from pyNastran.converters.nastran.nastran_to_vtk import get_results_ugrid, write_vtk_ugrid
+        vtk_ugrid = get_results_ugrid(gui)
+        write_vtk_ugrid(vtk_ugrid, vtk_filename, compression_level=5)
+        gui.log_command(f'self.on_save_vtk({str(vtk_filename)!r})')
         is_failed = False
         return is_failed
-
-    def _get_vtk_ugrid(self) -> vtkUnstructuredGrid:
-        """gets the vtkUnstructuredGrid with the results loaded"""
-        gui = self.gui
-        log = gui.log
-        if gui.format == 'nastran':
-            from pyNastran.converters.nastran.nastran_to_vtk import save_nastran_results, add_vtk_array
-            vtk_ugrid = gui.grid
-            save_nastran_results(gui, vtk_ugrid)
-        else:
-            used_titles: set[str] = set()
-            vtk_ugrid = vtkUnstructuredGrid()
-            point_data: vtkPointData = vtk_ugrid.GetPointData()
-            cell_data: vtkCellData = vtk_ugrid.GetCellData()
-            for case in gui.result_cases:
-                if case.is_complex:
-                    log.warning(f'skipping format={self.format!r}, case {str(case)!r} because it is complex')
-                    continue
-                if not isinstance(case, GuiResult):
-                    log.warning(f'skipping format={self.format!r}, case {str(case)!r} because it is not a GuiResult')
-                    continue
-                vtk_array = case.save_vtk_result(icase, used_titles)
-                add_vtk_array(case.location, point_data, cell_data, vtk_array)
-        return vtk_ugrid
 
     #---------------------------------------------------------------------------
     def add_alt_geometry(self, grid: vtkUnstructuredGrid,
