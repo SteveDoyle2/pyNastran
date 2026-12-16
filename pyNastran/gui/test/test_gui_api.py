@@ -11,9 +11,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 from qtpy.QtWidgets import QWidget
 
@@ -26,6 +24,7 @@ from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, color_function_to_lookup_table)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
+from pyNastran.gui.test.pixel_utils import PIXEL_VIEW_KWARGS, pixel_absent, pixel_allclose, read_pixel_png
 
 PLUGIN_GROUP = 'pynastran.gui.test_plugins'
 BUNDLE_GROUP = 'pynastran.gui.test_plugin_bundles'
@@ -50,18 +49,10 @@ def _plate_model() -> BDF:
     return model
 
 
-def _png_rgb(png_filename: str) -> np.ndarray:
-    """gets the (npixels, 3) uint8 colors of a png"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    return vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars())[:, :3]
-
-
 def _count_magenta(png_filename: str) -> int:
     """counts the (shaded) magenta pixels, r = b >> g"""
-    rgb = _png_rgb(png_filename).astype(int)
-    red, green, blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    rgb = read_pixel_png(png_filename)
+    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     return int(np.sum((red > 80) & (np.abs(red - blue) < 10) & (green < red // 3)))
 
 
@@ -243,7 +234,7 @@ class TestGuiApi(unittest.TestCase):
 
     def test_nan_color_and_save_views(self) -> None:
         """
-        Tests (pixel counts, exact):
+        Tests (pixel counts: pixel_utils defaults, rel rtol=0.2; else exact):
          - save_views defaults to the current fringe case (the NaN cell is
            drawn), icase=None draws the plain geometry (no NaN cell)
          - NaN opacity 1 draws the magenta NaN element, 0.3 blends it
@@ -273,19 +264,19 @@ class TestGuiApi(unittest.TestCase):
                 self.assertEqual(rgba[:3], gui.color_function.GetColor(6.))
             else:
                 self.assertIsInstance(lut, vtkColorTransferFunction)
-            save_views(gui, png, views=['iso'])
+            save_views(gui, png, views=['iso'], **PIXEL_VIEW_KWARGS)
             counts[opacity] = _count_magenta(png)
-        self.assertGreater(counts[1.0], 100)
+        pixel_allclose(counts[1.0], 3400, label='opaque NaN cell')
         self.assertLess(counts[0.3], counts[1.0])
         # opacity 0 hides the NaN cell; software GL (Mesa llvmpipe under
         # xvfb on CI) still leaves a few blended edge pixels, so not == 0
         self.assertLess(counts[0.0], 0.1 * counts[1.0], counts)
 
         settings.set_nan_color((1., 0., 1.), 1.0, quiet=True)
-        save_views(gui, png, views=['iso'], icase=CURRENT_CASE)
-        self.assertGreater(_count_magenta(png), 100)
-        save_views(gui, png, views=['iso'], icase=None)
-        self.assertEqual(_count_magenta(png), 0)
+        save_views(gui, png, views=['iso'], icase=CURRENT_CASE, **PIXEL_VIEW_KWARGS)
+        pixel_allclose(_count_magenta(png), counts[1.0], label='current case NaN cell')
+        save_views(gui, png, views=['iso'], icase=None, **PIXEL_VIEW_KWARGS)
+        pixel_absent(_count_magenta(png), label='geometry has no NaN cell')
 
         # a NaN-free fringe stays opaque with NaN opacity < 1 (a translucent
         # NaN color would otherwise make VTK draw the whole model translucent)

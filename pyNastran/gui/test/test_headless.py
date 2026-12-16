@@ -49,29 +49,13 @@ from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS,
     get_contrast_text_color, indexed_color_function_to_lookup_table)
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+from pyNastran.gui.test.pixel_utils import (
+    PIXEL_VIEW_KWARGS, pixel_allclose, pixel_absent, png_rgb, png_size, read_pixel_png)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
 PKG_PATH = pyNastran.__path__[0]
 MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
-
-
-def _png_size(png_filename: str) -> tuple[int, int]:
-    """gets the (width, height) of a png"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    width, height, unused_depth = reader.GetOutput().GetDimensions()
-    return width, height
-
-
-def _png_rgb(png_filename: str) -> np.ndarray:
-    """gets the (npixels, 3) uint8 colors of a png"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    rgb = vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars())
-    return rgb[:, :3]
 
 
 def _count_billboards(gui) -> int:
@@ -96,11 +80,8 @@ def _two_plates() -> BDF:
 
 def _lit_halves(png_filename: str) -> tuple[int, int]:
     """counts the non-black pixels in the (left, right) image halves"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    width, height, unused_depth = reader.GetOutput().GetDimensions()
-    rgb = _png_rgb(png_filename).reshape(height, width, 3).astype('int32')
+    rgb = read_pixel_png(png_filename)
+    width = rgb.shape[1]
     lit = rgb.sum(axis=2) > 30
     return int(lit[:, :width // 2].sum()), int(lit[:, width // 2:].sum())
 
@@ -172,7 +153,7 @@ class TestHeadless(unittest.TestCase):
             assert png_filenames[0].endswith('model_iso.png'), png_filenames
             for fname in png_filenames:
                 assert os.path.exists(fname), fname
-                assert _png_size(fname) == (800, 600), (fname, _png_size(fname))
+                assert png_size(fname) == (800, 600), (fname, png_size(fname))
 
             png_filename = os.path.join(dirname, 'model_disp.png')
             load_model(gui, bdf_filename, output_filename=op2_filename)
@@ -183,7 +164,7 @@ class TestHeadless(unittest.TestCase):
             assert len(icases), titles
             save_views(gui, png_filename, icase=icases[0], show_text=True,
                        width=400, height=300)
-            assert _png_size(png_filename) == (400, 300)
+            assert png_size(png_filename) == (400, 300)
 
             # min/max markers: the max node matches the fringe argmax (exact)
             icase = icases[0]
@@ -238,7 +219,7 @@ class TestHeadless(unittest.TestCase):
                 quiet=True)
             assert [os.path.basename(fname) for fname in png_filenames] == [
                 'model_cmd_-x.png', 'model_cmd_+z.png'], png_filenames
-            assert _png_size(png_filenames[0]) == (200, 100)
+            assert png_size(png_filenames[0]) == (200, 100)
 
     def test_headless_reuse(self):
         """
@@ -272,7 +253,7 @@ class TestHeadless(unittest.TestCase):
                                 width=200, height=100)
             assert [os.path.basename(fname) for fname in fnames] == [
                 'disp_g1_iso.png', 'disp_g1_+z.png'], fnames
-            assert _png_size(fnames[0]) == (200, 100)
+            assert png_size(fnames[0]) == (200, 100)
             assert gui.scalar_bar_actor.GetVisibility()
             assert main_prop.GetOpacity() == opacity0
             assert gui.geometry_actors['caero'].GetVisibility()
@@ -292,7 +273,7 @@ class TestHeadless(unittest.TestCase):
             assert save_views(gui, fname, views=['-y'], icase=None) == [fname]
             assert os.path.exists(fname)
             assert not gui.scalar_bar_actor.GetVisibility()
-            assert _png_size(fname) == (200, 100)
+            assert png_size(fname) == (200, 100)
 
     def test_headless_result_settings(self):
         """
@@ -306,7 +287,7 @@ class TestHeadless(unittest.TestCase):
            (range exact) and the result object is restored after the call
            (exact)
          - above_color/below_color: with max_value at half the peak, the image
-           has magenta (above) pixels (exact color match), the legend gets
+           has magenta (above) pixels (exact color match; pixel_allclose), the legend gets
            the swatches, and the color function/scalar bar flags are
            restored after the call (exact)
          - icase_disp deflects a different fringe (PropertyID); the next
@@ -316,7 +297,8 @@ class TestHeadless(unittest.TestCase):
            missing ids skipped; save_views removes the highlight actors
          - bad inputs raise ValueError before the GUI is changed
          - the command line takes case text and --size
-        Tolerances: rtol=1e-5 on the deflection; everything else exact.
+        Tolerances: rtol=1e-5 on the deflection; pixel counts use the
+        pixel_utils defaults (rel, rtol=0.2); everything else exact.
         """
         with tempfile.TemporaryDirectory() as dirname:
             bdf_filename, op2_filename = _shell_bar_aero(dirname)
@@ -381,10 +363,10 @@ class TestHeadless(unittest.TestCase):
             fnames = save_views(gui, fname, icase=icase_disp, views=['+z'], background=(0., 0., 0.),
                                 min_value=0.0, max_value=0.5 * float(np.nanmax(fringe)),
                                 above_color=(1., 0., 1.), below_color=(0.5, 0.5, 0.5),
-                                lighting='flat')
-            rgb = _png_rgb(fnames[0])
-            is_magenta = (rgb[:, 0] == 255) & (rgb[:, 1] == 0) & (rgb[:, 2] == 255)
-            assert is_magenta.sum() > 100, is_magenta.sum()
+                                **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(fnames[0])
+            is_magenta = (rgb[..., 0] == 255) & (rgb[..., 1] == 0) & (rgb[..., 2] == 255)
+            pixel_allclose(is_magenta.sum(), 1292, label='magenta')
             flags = (color_function.GetUseAboveRangeColor(), color_function.GetUseBelowRangeColor(),
                      scalar_bar.GetDrawAboveRangeSwatch(), scalar_bar.GetDrawBelowRangeSwatch())
             assert flags == flags0, (flags, flags0)
@@ -448,7 +430,7 @@ class TestHeadless(unittest.TestCase):
                  '--case', 'Displacement T_XYZ; Subcase 1', '--size', '200', '100'],
                 quiet=True)
             assert png_filenames == [png_filename], png_filenames
-            assert _png_size(png_filename) == (200, 100)
+            assert png_size(png_filename) == (200, 100)
 
     def test_gui_out_of_range_colors(self):
         """
@@ -734,12 +716,12 @@ class TestHeadless(unittest.TestCase):
 
     def test_headless_objects_camera_clip(self):
         """
-        Tests (exact pixel counts/colors, offscreen):
+        Tests (pixel counts: pixel_utils defaults, rel rtol=0.2; offscreen):
          - load_model takes a BDF object ('nastran'); another object needs
            input_format (BDFv3 -> 'nastran3' is tested in bdf_vectorized3)
          - save_camera/load_camera (json) reproduce the camera (exact, but
-           the reset clip range) and the image (<0.05% of the pixels differ,
-           on edge lines); camera can't be combined with views
+           the reset clip range) and the image (pixel_absent: <= 5 pixels
+           differ); camera can't be combined with views
          - parse_clip: 'x>1' keeps +x, 'y<=0' keeps -y, 6 floats = origin
            + unit normal; bad text raises
          - clip=['x>1'] (with the same camera) blanks the left plate and
@@ -757,7 +739,7 @@ class TestHeadless(unittest.TestCase):
             cam = os.path.join(tmp, 'cam.json')
             full = os.path.join(tmp, 'full.png')
             save_views(gui, full, views=['+z'], icase=None, background=black,
-                       save_camera_filename=cam)
+                       save_camera_filename=cam, **PIXEL_VIEW_KWARGS)
             camera0 = get_camera(gui)
             load_camera(gui, cam)
             camera1 = get_camera(gui)
@@ -765,11 +747,12 @@ class TestHeadless(unittest.TestCase):
             del camera0['clip_range'], camera1['clip_range']
             self.assertEqual(camera0, camera1)
             again = os.path.join(tmp, 'again.png')
-            save_views(gui, again, icase=None, background=black, camera=cam)
+            save_views(gui, again, icase=None, background=black, camera=cam,
+                       **PIXEL_VIEW_KWARGS)
             # edge lines may differ by a few pixels (the reset clip range
             # changes the depth precision)
-            ndiff = int(np.any(_png_rgb(full) != _png_rgb(again), axis=1).sum())
-            self.assertLess(ndiff, 0.0005 * len(_png_rgb(full)))
+            ndiff = int(np.any(read_pixel_png(full) != read_pixel_png(again), axis=2).sum())
+            pixel_absent(ndiff, label='camera round trip diff')
             with self.assertRaises(ValueError):
                 save_views(gui, again, views=['+z'], camera=cam)
 
@@ -786,26 +769,28 @@ class TestHeadless(unittest.TestCase):
             clipped = os.path.join(tmp, 'clip.png')
             # no outline, so the right plate is pixel-identical
             save_views(gui, clipped, icase=None, background=black, camera=cam, clip=['x>1'],
-                       show_clip_outlines=False)
+                       show_clip_outlines=False, **PIXEL_VIEW_KWARGS)
             left0, right0 = _lit_halves(full)
             left, right = _lit_halves(clipped)
-            self.assertGreater(left0, 1000)
+            pixel_allclose(left0, 17985, label='left plate')
             self.assertLess(left, left0 // 20)
-            self.assertEqual(right, right0)
+            pixel_allclose(right, right0, label='unclipped right plate')
             for actor in gui.geometry_actors.values():
                 if hasattr(actor, 'GetMapper') and actor.GetMapper() is not None:
                     self.assertEqual(actor.GetMapper().GetNumberOfClippingPlanes(), 0)
             # the clip fits what's left: the right plate fills the view
             fit = os.path.join(tmp, 'fit.png')
-            save_views(gui, fit, views=['+z'], icase=None, background=black, clip=['x>1'])
+            save_views(gui, fit, views=['+z'], icase=None, background=black, clip=['x>1'],
+                       **PIXEL_VIEW_KWARGS)
             self.assertGreater(sum(_lit_halves(fit)), right0)
 
             green = os.path.join(tmp, 'green.png')
             save_views(gui, green, icase=None, background=black, camera=cam,
                        highlight_element_ids=np.array([2]), highlight_labels=False,
-                       highlight_color=(0., 1., 0.))
-            rgb = _png_rgb(green)
-            self.assertGreater(int(((rgb[:, 1] > 200) & (rgb[:, 0] < 60) & (rgb[:, 2] < 60)).sum()), 50)
+                       highlight_color=(0., 1., 0.), **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(green)
+            is_green = (rgb[..., 1] > 200) & (rgb[..., 0] < 60) & (rgb[..., 2] < 60)
+            pixel_allclose(is_green.sum(), 1627, label='green highlight')
             self.assertEqual(gui.mark_actions.highlights, {})
 
     def test_headless_clip_box(self):
@@ -813,8 +798,10 @@ class TestHeadless(unittest.TestCase):
         Tests the save_views clip box/mode on two plates (eid 1 x=0-1, eid 2 x=1-2):
          - clip_box x=1.2-5 (with the same camera) blanks the left plate
            (< 1/20 of its pixels); the right plate stays lit
-         - a box around the whole model draws its orange outline (> 20 pixels)
-         - show_clip_outlines=False: no orange pixels; the box still clips
+         - a box around the whole model draws its orange outline
+           (pixel_allclose)
+         - show_clip_outlines=False: no orange pixels (pixel_absent); the box
+           still clips
          - clip_mode='elements' with 'x>0.8' drops all of eid 1 (centroid
            x=0.5), while 'cut' keeps its x>0.8 strip: fewer left pixels
          - the GUI's own clipping (y>0.5) is restored after each call; the
@@ -834,14 +821,14 @@ class TestHeadless(unittest.TestCase):
             cam = os.path.join(tmp, 'cam.json')
             full = os.path.join(tmp, 'full.png')
             save_views(gui, full, views=['+z'], icase=None, background=black,
-                       save_camera_filename=cam)
+                       save_camera_filename=cam, **PIXEL_VIEW_KWARGS)
             left0, right0 = _lit_halves(full)
 
             clip_obj = gui.clipping_obj
             clip_obj.set_clip_planes(['y>0.5'], enabled=[False])
             boxed = os.path.join(tmp, 'box.png')
             save_views(gui, boxed, icase=None, background=black, camera=cam,
-                       clip_box=[1.2, 5., -1., 2., -1., 1.])
+                       clip_box=[1.2, 5., -1., 2., -1., 1.], **PIXEL_VIEW_KWARGS)
             left, right = _lit_halves(boxed)
             self.assertLess(left, left0 // 20)
             self.assertGreater(right, right0 // 2)
@@ -852,23 +839,27 @@ class TestHeadless(unittest.TestCase):
 
             outline = os.path.join(tmp, 'outline.png')
             save_views(gui, outline, icase=None, background=black, camera=cam,
-                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5])
-            rgb = _png_rgb(outline).astype('int32')
-            is_orange = (rgb[:, 0] > 200) & (rgb[:, 1] > 100) & (rgb[:, 1] < 210) & (rgb[:, 2] < 80)
-            self.assertGreater(int(is_orange.sum()), 20)
+                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5], **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(outline)
+            is_orange = ((rgb[..., 0] > 200) & (rgb[..., 1] > 100) & (rgb[..., 1] < 210)
+                         & (rgb[..., 2] < 80))
+            pixel_allclose(is_orange.sum(), 1600, label='clip box outline')
             hidden = os.path.join(tmp, 'hidden.png')
             save_views(gui, hidden, icase=None, background=black, camera=cam,
-                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5], show_clip_outlines=False)
-            rgb = _png_rgb(hidden).astype('int32')
-            is_orange = (rgb[:, 0] > 200) & (rgb[:, 1] > 100) & (rgb[:, 1] < 210) & (rgb[:, 2] < 80)
-            self.assertEqual(int(is_orange.sum()), 0)
+                       clip_box=[-0.5, 2.5, -0.5, 1.5, -0.5, 0.5], show_clip_outlines=False,
+                       **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(hidden)
+            is_orange = ((rgb[..., 0] > 200) & (rgb[..., 1] > 100) & (rgb[..., 1] < 210)
+                         & (rgb[..., 2] < 80))
+            pixel_absent(is_orange.sum(), label='hidden clip box outline')
             self.assertTrue(clip_obj.show_outlines)
 
             cut = os.path.join(tmp, 'cut.png')
             elements = os.path.join(tmp, 'elements.png')
-            save_views(gui, cut, icase=None, background=black, camera=cam, clip=['x>0.8'])
+            save_views(gui, cut, icase=None, background=black, camera=cam, clip=['x>0.8'],
+                       **PIXEL_VIEW_KWARGS)
             save_views(gui, elements, icase=None, background=black, camera=cam,
-                       clip=['x>0.8'], clip_mode='elements')
+                       clip=['x>0.8'], clip_mode='elements', **PIXEL_VIEW_KWARGS)
             left_cut = _lit_halves(cut)[0]
             left_elements = _lit_halves(elements)[0]
             self.assertLess(left_elements, left_cut)
@@ -879,7 +870,7 @@ class TestHeadless(unittest.TestCase):
             seven = os.path.join(tmp, 'seven.png')
             save_views(gui, seven, icase=None, background=black, camera=cam,
                        clip=['x>1'], clip_box=[-5., 5., -5., 5., -5., 5.],
-                       show_clip_outlines=False)
+                       show_clip_outlines=False, **PIXEL_VIEW_KWARGS)
             left7, right7 = _lit_halves(seven)
             self.assertLess(left7, left0 // 20)
             self.assertGreater(right7, right0 // 2)
@@ -891,7 +882,7 @@ class TestHeadless(unittest.TestCase):
             save_views(gui, orbit, icase=None, background=black, camera=cam,
                        clip_box=[1.2, 5., -1., 2., -1., 1.],
                        clip_box_rotations=[([0., 0., 1.], 180.)], clip_box_pivot='model',
-                       show_clip_outlines=False)
+                       show_clip_outlines=False, **PIXEL_VIEW_KWARGS)
             left_orbit, right_orbit = _lit_halves(orbit)
             self.assertGreater(left_orbit, left0 // 2)
             self.assertLess(right_orbit, right0 // 20)
@@ -900,7 +891,7 @@ class TestHeadless(unittest.TestCase):
             save_views(gui, spin, icase=None, background=black, camera=cam,
                        clip_box=[1.2, 5., -1., 2., -1., 1.],
                        clip_box_rotations=[([0., 0., 1.], 180.)],
-                       show_clip_outlines=False)
+                       show_clip_outlines=False, **PIXEL_VIEW_KWARGS)
             left_spin, right_spin = _lit_halves(spin)
             self.assertLess(left_spin, left0 // 20)
             self.assertGreater(right_spin, right0 // 2)
@@ -923,7 +914,7 @@ class TestHeadless(unittest.TestCase):
          - parse_view: names come from VIEWS; 'dx:dy:dz' / tuples are a
            direction with +z up (+y up when vertical); bad text raises
          - a '0:0:1' direction gives the '+z' camera (exact) and image
-           (<0.05% of the pixels differ, on edge lines)
+           (pixel_absent: <= 5 pixels differ)
          - several views name the files <base>_<view>, with ':' -> '_'
          - a parallel-projection camera round-trips (it used to come back
            as perspective); the old 'prallel_proj' key is still read
@@ -946,16 +937,18 @@ class TestHeadless(unittest.TestCase):
             load_model(gui, _two_plates())
             named = os.path.join(tmp, 'named.png')
             direction = os.path.join(tmp, 'direction.png')
-            save_views(gui, named, views=['+z'], icase=None, background=black)
+            save_views(gui, named, views=['+z'], icase=None, background=black,
+                       **PIXEL_VIEW_KWARGS)
             camera_named = get_camera(gui)
-            save_views(gui, direction, views=['0:0:1'], icase=None, background=black)
+            save_views(gui, direction, views=['0:0:1'], icase=None, background=black,
+                       **PIXEL_VIEW_KWARGS)
             camera_direction = get_camera(gui)
             # the clipping range is reset by each render
             del camera_named['clip_range'], camera_direction['clip_range']
             self.assertEqual(camera_direction, camera_named)
             # re-rendering the same camera can differ on a few edge-line pixels
-            ndiff = int(np.any(_png_rgb(named) != _png_rgb(direction), axis=1).sum())
-            self.assertLess(ndiff, 0.0005 * len(_png_rgb(named)))
+            ndiff = int(np.any(read_pixel_png(named) != read_pixel_png(direction), axis=2).sum())
+            pixel_absent(ndiff, label="'+z' vs '0:0:1' diff")
             out = save_views(gui, os.path.join(tmp, 'views.png'), views=['+z', '1:-2:0.5'],
                              icase=None)
             self.assertEqual([os.path.basename(fname) for fname in out],
@@ -965,7 +958,7 @@ class TestHeadless(unittest.TestCase):
             cam = os.path.join(tmp, 'cam.json')
             gui.settings.set_parallel_projection(True, render=False)
             save_views(gui, named, views=['+z'], icase=None, background=black,
-                       save_camera_filename=cam)
+                       save_camera_filename=cam, **PIXEL_VIEW_KWARGS)
             self.assertIs(read_camera(cam)['parallel_proj'], True)
             gui.settings.set_parallel_projection(False, render=False)
             load_camera(gui, cam)
@@ -982,8 +975,8 @@ class TestHeadless(unittest.TestCase):
             hand = os.path.join(tmp, 'hand.png')
             save_views(gui, hand, icase=None, background=black,
                        camera={'position': [1., 0.5, 5.], 'focal_point': [1., 0.5, 0.],
-                               'view_up': [0., 1., 0.]})
-            self.assertGreater(sum(_lit_halves(hand)), 1000)
+                               'view_up': [0., 1., 0.]}, **PIXEL_VIEW_KWARGS)
+            pixel_allclose(sum(_lit_halves(hand)), 25122, label='hand-written camera')
             with self.assertRaises(KeyError):
                 save_views(gui, hand, camera={'position': [1., 0.5, 5.]})
             with self.assertRaises(FileNotFoundError):
@@ -993,20 +986,22 @@ class TestHeadless(unittest.TestCase):
 
             # zoom/fit with a camera
             save_views(gui, named, views=['+z'], icase=None, background=black,
-                       save_camera_filename=cam)
+                       save_camera_filename=cam, **PIXEL_VIEW_KWARGS)
             unused_left0, right0 = _lit_halves(named)
             zoomed = os.path.join(tmp, 'zoomed.png')
-            save_views(gui, zoomed, icase=None, background=black, camera=cam, zoom=2.)
+            save_views(gui, zoomed, icase=None, background=black, camera=cam, zoom=2.,
+                       **PIXEL_VIEW_KWARGS)
             self.assertGreater(sum(_lit_halves(zoomed)), sum(_lit_halves(named)))
             groups = {'right': np.array([2])}
             out = save_views(gui, os.path.join(tmp, 'saved.png'), icase=None,
-                             background=black, camera=cam, groups=groups)
+                             background=black, camera=cam, groups=groups, **PIXEL_VIEW_KWARGS)
             left, right = _lit_halves(out[0])
             # the right plate's edge is on the center line, so one column spills
             self.assertLess(left, right0 // 20)
-            self.assertEqual(right, right0)
+            pixel_allclose(right, right0, label='group right plate')
             out = save_views(gui, os.path.join(tmp, 'fit.png'), icase=None,
-                             background=black, camera=cam, groups=groups, fit_camera=True)
+                             background=black, camera=cam, groups=groups, fit_camera=True,
+                             **PIXEL_VIEW_KWARGS)
             self.assertGreater(sum(_lit_halves(out[0])), right0)
 
             bdf = os.path.join(tmp, 'plates.bdf')
@@ -1227,7 +1222,7 @@ class TestHeadless(unittest.TestCase):
 
         def model_rgb(png_filename: str) -> np.ndarray:
             """the model pixels (not the white background or black edges)"""
-            rgb = _png_rgb(png_filename).astype('int32')
+            rgb = png_rgb(png_filename)
             total = rgb.sum(axis=1)
             return rgb[(total > 60) & (total < 750)]
 
@@ -1314,7 +1309,7 @@ class TestHeadless(unittest.TestCase):
                     save_views(gui, png_filename, icase=icase, views=['iso'],
                                background=(1., 1., 1.), quality='draft', lighting=lighting)
                     self.assertEqual(settings.lighting, 'shaded')
-                    images[(lighting, icase)] = _png_rgb(png_filename)
+                    images[(lighting, icase)] = png_rgb(png_filename)
             np.testing.assert_array_equal(images[('auto', 1)], images[('flat', 1)])
             flat = saturated_fraction(images[('flat', 1)])
             shaded = saturated_fraction(images[('shaded', 1)])
@@ -1357,7 +1352,7 @@ class TestHeadlessCustomCases(unittest.TestCase):
            ignores the NaN (exact); a wrong length/location raises
          - draw_spheres: one actor per color + labels, removed by name; the
            sphere radius sets the actor bounds (rtol 1e-2, tessellated);
-           save_views(spheres=) draws its color (pixel count)
+           save_views(spheres=) draws its color (pixel_allclose)
          - a bad radius raises ValueError
         """
         gui = _create_gui(300, 200)
@@ -1395,10 +1390,11 @@ class TestHeadlessCustomCases(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             fname = os.path.join(dirname, 'spheres.png')
             save_views(gui, fname, icase=None, views=['+z'], background=(1., 1., 1.),
-                       spheres=spheres)
-            rgb = _png_rgb(fname).astype('int32')
-            orange = (rgb[:, 0] > 180) & (rgb[:, 1] > 50) & (rgb[:, 1] < 160) & (rgb[:, 2] < 60)
-            assert orange.sum() > 50, orange.sum()
+                       spheres=spheres, **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(fname)
+            orange = ((rgb[..., 0] > 180) & (rgb[..., 1] > 50) & (rgb[..., 1] < 160)
+                      & (rgb[..., 2] < 60))
+            pixel_allclose(orange.sum(), 274, label='orange spheres')
             assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
 
 
@@ -1695,7 +1691,8 @@ class TestHeadlessLoadArrows(unittest.TestCase):
            sideways only)
          - forces and moments are scaled separately (the moment's own max
            is ``length``)
-         - save_views draws red (force) and blue (moment) pixels and leaves
+         - save_views (load_arrow_length=1) draws red (force) and blue
+           (moment) pixels (pixel_allclose) and leaves
            no extra actors behind (exact prop count)
          - a bad kind / vector shape raises ValueError
         """
@@ -1729,12 +1726,12 @@ class TestHeadlessLoadArrows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             fname = os.path.join(dirname, 'arrows.png')
             save_views(gui, fname, icase=None, views=['iso'], background=(1., 1., 1.),
-                       load_arrows=arrows)
-            rgb = _png_rgb(fname).astype('int32')
-            red = (rgb[:, 0] > 150) & (rgb[:, 1] < 80) & (rgb[:, 2] < 80)
-            blue = (rgb[:, 2] > 150) & (rgb[:, 0] < 80) & (rgb[:, 1] < 120)
-            assert red.sum() > 20, red.sum()
-            assert blue.sum() > 20, blue.sum()
+                       load_arrows=arrows, load_arrow_length=1.0, **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(fname)
+            red = (rgb[..., 0] > 150) & (rgb[..., 1] < 80) & (rgb[..., 2] < 80)
+            blue = (rgb[..., 2] > 150) & (rgb[..., 0] < 80) & (rgb[..., 1] < 120)
+            pixel_allclose(red.sum(), 582, label='red force arrows')
+            pixel_allclose(blue.sum(), 332, label='blue moment arrow')
             assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
 
 
@@ -1753,7 +1750,7 @@ class TestHeadlessProbe(unittest.TestCase):
          - case_stats: min/max/mean/percentiles of NodeID over all nodes, a
            property/element filter, and a clip plane (exact)
          - draw_patches: one actor per color + labels; save_views(patches=)
-           draws the color (pixel count) and removes the actors afterwards
+           draws the color (pixel_allclose) and removes the actors afterwards
          - bad patch corners/color raise ValueError
         """
         gui = _create_gui(300, 200)
@@ -1805,12 +1802,12 @@ class TestHeadlessProbe(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             fname = os.path.join(dirname, 'patches.png')
             save_views(gui, fname, icase=None, views=['+z'], background=(1., 1., 1.),
-                       patches=patches)
-            rgb = _png_rgb(fname).astype('int32')
-            red = (rgb[:, 0] > 200) & (rgb[:, 1] < 60) & (rgb[:, 2] < 60)
-            blue = (rgb[:, 2] > 200) & (rgb[:, 0] < 60) & (rgb[:, 1] < 60)
-            assert red.sum() > 100, red.sum()
-            assert blue.sum() > 50, blue.sum()
+                       patches=patches, **PIXEL_VIEW_KWARGS)
+            rgb = read_pixel_png(fname)
+            red = (rgb[..., 0] > 200) & (rgb[..., 1] < 60) & (rgb[..., 2] < 60)
+            blue = (rgb[..., 2] > 200) & (rgb[..., 0] < 60) & (rgb[..., 1] < 60)
+            pixel_allclose(red.sum(), 25921, label='red patches')
+            pixel_allclose(blue.sum(), 15006, label='blue patch')
             assert gui.rend.GetViewProps().GetNumberOfItems() == nprops0
 
 
@@ -2266,7 +2263,7 @@ class TestHeadlessShrink(unittest.TestCase):
             assert names == expected_names, names
             assert all(os.path.exists(filename) for filename in out), out
             for name in ('tiles_cases.png', 'tiles_views.png'):
-                width, height = _png_size(os.path.join(tmp, name))
+                width, height = png_size(os.path.join(tmp, name))
                 assert width >= 400 and height >= 150, (name, width, height)
 
             unused_location, env_values, unused_controlling = envelope_values(

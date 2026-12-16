@@ -12,6 +12,7 @@ from pyNastran.gui.test.test_group_arrows import *
 from pyNastran.gui.utils.vtk.test_vector_glyphs_gui import *
 from pyNastran.gui.test.test_user_tools import *
 from pyNastran.gui.test.test_edges import *
+from pyNastran.gui.test.test_pixel_utils_gui import *
 from pyNastran.gui.menus.test.test_preferences import *
 from pyNastran.gui.menus.test.test_group_display_gui import *
 from pyNastran.gui.menus.test.test_user_formats_menu import *

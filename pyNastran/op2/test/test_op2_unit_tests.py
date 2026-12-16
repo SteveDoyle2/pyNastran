@@ -1727,6 +1727,40 @@ class TestNX(Tester):
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
 
+    @unittest.skipUnless(
+        (MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2').exists(),
+        'missing punch_contact_sol401.op2 (not git-added)')
+    def test_nx_sol401_contact_solid_stress(self):
+        """
+        NX 2412 SOL 401 frictional punch on an elastic-plastic slab (CHEXA,
+        BSURFS/BCTSET, 2 subcases, SEQDEP=YES).
+
+        Tests
+        -----
+        - read_op2 slices the NX solid stress (RealSolidStressArrayNx) by
+          element id (it used to fail with AttributeError get_neid)
+        - 210 CHEXA x 8 corner nodes in both subcases; punch-top grids
+          moved by the SPCD (uz = -0.04, then ux = 0.2) to 1e-6
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2'
+        model = read_op2(op2_filename, debug=None, log=log, mode='nx')
+        stress = model.op2_results.stress.chexa_stress
+        assert sorted(stress) == [1, 2], list(stress)
+        for subcase in (1, 2):
+            res = stress[subcase]
+            assert res.data.shape[1] == 210 * 8, res.data.shape
+            sliced = res.slice_by_element_id(np.array([1, 2, 1001]))
+            assert sliced.nelements == 3, sliced.nelements
+            assert sliced.data.shape[1] == 3 * 8, sliced.data.shape
+        disp = model.displacements[2]
+        inid = np.searchsorted(disp.node_gridtype[:, 0], 1033)  # a punch-top grid
+        assert np.allclose(disp.data[-1, inid, :3], [0.2, 0., -0.04], atol=1e-6), disp.data[-1, inid, :3]
+        run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
+                write_f06=True, write_op2=False, write_hdf5=False,
+                is_nx=True, delete_f06=True, compare=False, quiet=True,
+                stop_on_failure=True, build_pandas=False, log=log)
+
 
 class TestMSC(Tester):
     def test_cantilever_plate_nonlinear_msc_2021(self):

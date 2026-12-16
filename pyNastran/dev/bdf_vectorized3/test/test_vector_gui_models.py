@@ -20,6 +20,7 @@ MODEL_PATH = PKG_PATH / '..' / 'models'
 import vtkmodules
 
 #from cpylog import SimpleLogger
+from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.dev.bdf_vectorized3.nastran_io3 import Nastran3
 from pyNastran.converters.nastran.test_nastran_gui import (
@@ -511,7 +512,6 @@ class TestGuiModels(unittest.TestCase):
         """
         # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
         # before the QApplication exists
-        from pyNastran.op2.op2 import read_op2
         from pyNastran.gui.headless import create_headless_gui, load_model
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
