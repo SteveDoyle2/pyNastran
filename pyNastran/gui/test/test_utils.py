@@ -72,6 +72,16 @@ class GuiUtils(unittest.TestCase):
         new = 3
         value = find_next_value_in_sorted_list(lst, old, new)
         assert value == 2, value
+        # ---------------------------------
+        # the active case (old) was deleted
+        lst = [1, 2, 4, 5]
+        assert find_next_value_in_sorted_list(lst, 3, 3) == 4
+        assert find_next_value_in_sorted_list(lst, 3, 4) == 4
+        assert find_next_value_in_sorted_list(lst, 3, 2) == 2
+        lst = [1, 2, 4]
+        assert find_next_value_in_sorted_list(lst, 5, 5) == 1  # wrap
+        lst = [2, 4]
+        assert find_next_value_in_sorted_list(lst, 1, 0) == 4  # wrap
 
     def test_gui_result(self):
         """tests GuiResult"""

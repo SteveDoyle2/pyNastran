@@ -6,7 +6,7 @@ import numpy as np
 from typing import DefaultDict, Optional, Any
 
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm
 #if TYPE_CHECKING:  # pragma: no cover
 from pyNastran.op2.result_objects.table_object import (
     RealTableArray, ComplexTableArray)
@@ -797,7 +797,7 @@ class DispForceVectorResults(VectorResultsCommon):
                 self.component_indices, vector_result_sparse,
                 self.is_real, self.is_complex)
         else:
-            fringe_result_sparse = safe_norm(vector_result_sparse, axis=1)
+            fringe_result_sparse = hypot_norm(vector_result_sparse, axis=1)
         #assert len(fringe_result_sparse) == nnodes
         assert len(fringe_result_sparse), fringe_result_sparse
         return fringe_result_sparse
@@ -817,6 +817,36 @@ class DispForceVectorResults(VectorResultsCommon):
 
     def get_location_arrays(self) -> tuple[np.ndarray, np.ndarray]:
         return self.node_id, self.case.node_gridtype[:, 0]
+
+    def get_component_result_dense(self, itime: int,
+                                   res_name: str) -> tuple[list[str], np.ndarray]:
+        """
+        Gets the selected components (methods table rows) in the transform frame
+
+        Returns
+        -------
+        names : list[str]
+            the component names (e.g., ['Tx', 'Tz'] or ['X Real', 'X Imaginary'])
+        components : (nnodes, ncomponents) float np.ndarray
+            the component values; NaN where there is no result
+
+        Notes
+        -----
+        Unlike ``get_fringe_vector_result``, the vector stays in the
+        transform frame (e.g., R/theta/Z for a cylindrical 'Coord N').
+        """
+        vector, *unused_junk = self._get_vector_data_dense_local(itime, res_name)
+        methods = self.get_methods(itime, res_name)
+        names = []
+        components = np.full((vector.shape[0], len(self.component_indices)), np.nan)
+        for jcol, idx in enumerate(self.component_indices):
+            # methods[0] is 'Magnitude'
+            names.append(str(methods[idx + 1]))
+            if self.is_real or idx in IDX_REAL:
+                components[:, jcol] = vector[:, idx].real
+            else:
+                components[:, jcol] = vector[:, idx - IDX_IMAG[0]].imag
+        return names, components
 
     def get_fringe_result(self, itime: int, res_name: str) -> np.ndarray:
         fringe, vector = self.get_fringe_vector_result(itime, res_name)
@@ -846,7 +876,7 @@ class DispForceVectorResults(VectorResultsCommon):
                 self.component_indices, vector_result,
                 self.is_real, self.is_complex)
         else:
-            fringe_result = safe_norm(vector_result, axis=1)
+            fringe_result = hypot_norm(vector_result, axis=1)
 
         self._set_default_from_fringe(itime, case_flag, fringe_result,
                                       is_sparse=False)

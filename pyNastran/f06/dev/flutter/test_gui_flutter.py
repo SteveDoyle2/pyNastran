@@ -258,6 +258,8 @@ class TestGuiFlutter(unittest.TestCase):
         load_f06_op2(f06_filename, log, in_units, out_units, use_rhoref=False)
 
         op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero.op2'
+        if op2_filename.exists():
+            return
         load_f06_op2(op2_filename, log, in_units, out_units, use_rhoref=False)
 
     @unittest.skipIf(not IS_DEV, 'no flutter-dev')

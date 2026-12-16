@@ -26,7 +26,7 @@ from pyNastran.dev.bdf_vectorized3.cards.base_card import (
 from .rod import line_pid_mass_per_length, line_length, line_vector_length, line_centroid, e_g_nu_from_property_id
 from .bar import (apply_bar_default, init_x_g0, get_bar_vector, split_offt_vector,
                   inertia_from_property_id, k_from_property_id,
-                  e_g_nu_from_isotropic_material, check_offt)
+                  e_g_nu_from_isotropic_material, check_offt, get_offset_end_points)
 from .utils import get_density_from_material
 from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
     array_str, array_float, array_default_int, array_default_float, array_default_str,
@@ -576,9 +576,14 @@ class CBEAM(Element):
     def mass(self) -> np.ndarray:
         #pid = self.property_id
         mass_per_length = line_pid_mass_per_length(self.property_id, self.allowed_properties)
-        length = self.length()
+        length = self.offset_length()
         mass = mass_per_length * length
         return mass
+
+    def offset_length(self) -> np.ndarray:
+        """Length between the offset ends (GA + WA, GB + WB), as Nastran uses it."""
+        p1, p2 = get_offset_end_points(self)
+        return np.linalg.norm(p2 - p1, axis=1)
 
     def line_vector_length(self) -> tuple[np.ndarray, np.ndarray]:
         line_vector, length = line_vector_length(self.model, self.nodes)
@@ -825,6 +830,8 @@ class CBEAM(Element):
         # we finally have the nodal coordaintes!!!! :)
         p1 = xyz1 + wa
         p2 = xyz2 + wb
+        # the structural mass is between the offset ends, not the grids
+        centroid = (p1 + p2) / 2.
         # ----------------------------------
         # now some mass properties :(
         mass_per_length = np.full(neids, np.nan, dtype='float64')

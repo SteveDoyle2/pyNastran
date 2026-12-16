@@ -1625,6 +1625,9 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
 def export_op2_to_hdf5_file(hdf5_file, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file object"""
     assert not isinstance(hdf5_file, str), hdf5_file
+    # tags the file for pyNastranGUI's .h5 format detection (vs. MSC h5/fluent);
+    # an attribute, so the loaders that walk the root keys don't see it
+    hdf5_file.attrs['format'] = 'pynastran'
     create_info_group(hdf5_file, op2_model)
     export_matrices(hdf5_file, op2_model)
     _export_subcases(hdf5_file, op2_model)

@@ -23,9 +23,9 @@ import numpy as np
 RGB_MAPS = {'plasma', 'viridis', 'magma', 'inferno', 'patran_pink', 'patran_jet'}
 HSV_MAPS = {'jet', 'jet2', 'blend'}
 
-# had to add a dummy color, so red shows up
+# Patran's black is its above-range color, not a colormap color; use the
+# legend's above-range color (Settings.use_above_range_color) instead.
 PATRAN_JET = np.array([ # 11 colors
-    [0, 0, 0], # black
     # hsv, rgb
     [255, 0, 0], # red
     [255, 120, 0], # dark orange
@@ -40,9 +40,9 @@ PATRAN_JET = np.array([ # 11 colors
     [0, 0, 171], # dark blue
 ], dtype='float32') / 255.
 
-# had to add a dummy color, so red shows up
+# Patran's black is its above-range color, not a colormap color; use the
+# legend's above-range color (Settings.use_above_range_color) instead.
 PATRAN_PINK = np.array([ # 14 colors
-    [0, 0, 0], # black
     # hsv, rgb
     [255, 0, 0], # red
     [255, 120, 0], # dark orange

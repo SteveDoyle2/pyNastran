@@ -10,6 +10,7 @@ from pyNastran.dev.bdf_vectorized3.mesh_utils.test_aero_panel_geometry import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_mesh_utils import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_renumber import *
 from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_vector_remove_unused import *
+from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_vector_extract_subset import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_sum_loads import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_refine import *
 #from pyNastran.dev.bdf_vectorized3.mesh_utils.test.test_flutter import *

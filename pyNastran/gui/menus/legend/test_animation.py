@@ -2,6 +2,9 @@
 import os
 import unittest
 
+import numpy as np
+from vtkmodules.util.numpy_support import vtk_to_numpy
+
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.menus.legend.animation import AnimationWindow
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
@@ -89,6 +92,98 @@ class TestAnimationWindow(UsesQApplication):
         missing = window.icase_vector_edit.value() not in gui.result_cases
         if missing:
             assert window.vector_options_label.text() == ''
+        window.close()
+
+    def test_animation_fringe_scale(self) -> None:
+        """
+        Animate Scale scales the fringe (stress + displacement animation).
+
+        Tests (solid_bending; von Mises, which is never negative):
+         - the vtk fringe array is the result times abs(scale) (rtol=1e-6; float32)
+         - the legend keeps the unscaled min/max (exact)
+        """
+        dirname = MODEL_PATH / 'solid_bending'
+        gui = NastranGUI()
+        gui.load_nastran_geometry(dirname / 'solid_bending.bdf')
+        gui.load_nastran_results(dirname / 'solid_bending.op2')
+        icase_fringe = 23  # vonMises
+        obj, (i, name) = gui.result_cases[icase_fringe]
+        fringe = obj.get_fringe_result(i, name)
+        min_max = obj.get_min_max(i, name)
+
+        for scale in (1.0, 0.5, -0.25):
+            # what animation_update_fringe calls for each frame
+            is_valid, data = gui._update_vtk_fringe(icase_fringe, scale)
+            assert is_valid
+            assert (data.min_value, data.max_value) == min_max
+            location_data = (gui.grid.GetCellData() if data.location == 'centroid'
+                             else gui.grid.GetPointData())
+            vtk_fringe = vtk_to_numpy(location_data.GetScalars())
+            np.testing.assert_allclose(vtk_fringe, fringe * abs(scale), rtol=1e-6)
+            assert obj.get_min_max(i, name) == min_max
+
+    def test_animation_phase_and_scale(self) -> None:
+        """
+        Animate Phase follows the selected cases; True Scale is always shown.
+
+        Tests (complex SOL 111 model):
+         - Animate Phase is enabled only when the fringe or disp case is complex
+           (not only when a deflection was shown when the menu was opened)
+         - a selected Animate Phase falls back to Animate Scale when both
+           cases become real
+         - the True Scale box isn't hidden by Animate Time
+        Tolerances: exact
+        """
+        dirname = MODEL_PATH / 'freq_sine'
+        gui = NastranGUI()
+        gui.load_nastran_geometry(dirname / 'good_sine.dat')
+        gui.load_nastran_results(dirname / 'good_sine.op2')
+        icase_real = 0  # NodeID
+        icase_complex = next(
+            icase for icase, (obj, (i, name)) in gui.result_cases.items()
+            if isinstance(obj, DisplacementResults2) and not obj.is_real)
+
+        data = _animation_data(icase_real, icase_real, icase_real)
+        data['phase'] = None  # no deflection was shown
+        data['default_phase'] = None
+        window = AnimationWindow(data, is_gui=False)
+        types = window.animation_types
+        assert 'Animate Phase' not in types, types  # not a gui and no phase
+        window.close()
+
+        # PyDialog needs a QWidget parent, so attach the fake gui after;
+        # (the real gui always lists Animate Phase)
+        data['phase'] = 0.
+        window = AnimationWindow(data, is_gui=False)
+        window.is_gui = True
+        window.gui = gui
+        model = window.animation_type_edit.model()
+        iphase = window.animation_types.index('Animate Phase')
+
+        window.icase_fringe_edit.setValue(icase_real)
+        window.icase_disp_edit.setValue(icase_real)
+        window.update_case_options()
+        assert not model.item(iphase).isEnabled()
+
+        window.icase_disp_edit.setValue(icase_complex)
+        assert model.item(iphase).isEnabled()
+        window.animation_type_edit.setCurrentIndex(iphase)
+        assert window._animate_type == 'phase'
+
+        window.icase_disp_edit.setValue(icase_real)
+        assert not model.item(iphase).isEnabled()
+        assert window.animation_types[window.animation_type_edit.currentIndex()] == 'Animate Scale'
+
+        window.icase_fringe_edit.setValue(icase_complex)
+        assert model.item(iphase).isEnabled()
+
+        # True Scale isn't in the Results box, which Animate Time hides
+        window.show()
+        window.animation_type_edit.setCurrentIndex(window.animation_types.index('Animate Time'))
+        assert window._animate_type == 'time'
+        assert not window.box_results.isVisible()
+        assert window.box_deflection.isVisible()
+        assert window.scale_edit.isVisible()
         window.close()
 
 

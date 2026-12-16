@@ -148,13 +148,15 @@ class DEQATN(BaseCard):  # needs work...
         )
         self.func_str = func_str
         self.func_name = func_name
+        # Python 3.13 (PEP 667): f_locals is a proxy (exec needs a dict) and
+        # locals() no longer sees names exec defines, so read the namespace
+        namespace = dict(sys._getframe().f_locals)
         try:
-            exec(func_str, sys._getframe().f_locals)
+            exec(func_str, namespace)
         except SyntaxError:
             print(func_str)
             raise
-        #print(locals().keys())
-        func = locals()[func_name]
+        func = namespace[func_name]
         setattr(self, func_name, func)
         #print(func)
         self.func = func

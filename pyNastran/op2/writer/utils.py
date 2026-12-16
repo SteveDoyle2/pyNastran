@@ -2,9 +2,17 @@ from typing import Any
 import numpy as np
 
 def fdtype_from_data(data: np.ndarray, size: int):
-    """float dtype"""
+    """
+    float dtype to write ``data`` with
+
+    Notes
+    -----
+    The OP2 writer is 32-bit only (op2_writer.py: size=4), so float64 data
+    read from a 64-bit OP2 (size=8) is downcast too; keeping float64 there
+    writes 8-byte floats into a 32-bit file.
+    """
     fdtype = data.dtype
-    if size == fdtype.itemsize:
+    if fdtype.itemsize == 4:
         pass
     else:
         # warnings.warn(f'downcasting {self.class_name}...this is buggy')

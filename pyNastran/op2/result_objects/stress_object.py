@@ -504,8 +504,15 @@ def get_rod_stress_strain(model: OP2,
         # data=[1, nnodes, 4] where 4=[axial, SMa, torsion, SMt]
         oxx[i] = case.data[itime, :, 0]
         txy[i] = case.data[itime, :, 2]
+        # hypot instead of sqrt(a**2 + b**2): squaring tiny (but nonzero)
+        # float32 stresses underflows, which zeroed (or asserted on) the
+        # whole case; hypot stays in float32 without squaring
+        oxxi = oxx[i]
+        txyi = txy[i]
         try:
-            ovm[i] = np.sqrt(oxx[i]**2 + 3*txy[i]**2) # plane stress
+            # hypot(nan, tiny) sets a spurious underflow flag; see hypot_norm
+            with np.errstate(under='ignore'):
+                ovm[i] = np.hypot(oxxi, 3. ** 0.5 * txyi)  # plane stress
         except FloatingPointError:
             ovm[i] = 0.
             assert np.allclose(oxx[i], 0.)
@@ -517,11 +524,12 @@ def get_rod_stress_strain(model: OP2,
         #            [txy, 0.0]
         # per Equation 7: http://www.soest.hawaii.edu/martel/Courses/GG303/Eigenvectors.pdf
         try:
-            max_principal[i] = (oxx[i] + np.sqrt(oxx[i]**2 + 4 * txy[i]**2)) / 2.
-            min_principal[i] = (oxx[i] - np.sqrt(oxx[i]**2 + 4 * txy[i]**2)) / 2.
+            with np.errstate(under='ignore'):  # see hypot_norm
+                radius = np.hypot(oxxi, 2. * txyi)
+                max_principal[i] = (oxxi + radius) / 2.
+                min_principal[i] = (oxxi - radius) / 2.
         except FloatingPointError:
-            # underflow is a thing...we can promote the dtype from float32 to float64
-            # but we'll hold off until there's a real example
+            # only subnormal stresses (|stress| < ~1e-38) get here
             assert np.allclose(oxx[i], 0.)
             assert np.allclose(txy[i], 0.)
             max_principal[i] = 0.

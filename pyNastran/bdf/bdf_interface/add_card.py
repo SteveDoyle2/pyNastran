@@ -3463,13 +3463,14 @@ class AddAcoustic:
                    real: int | float,
                    imag: int | float,
                    cid1: int, xyz: list[float],
-                   cid2: int, nxyz: list[float], comment: str='') -> None:
+                   cid2: int, nxyz: list[float], comment: str='') -> ACPLNW:
         #acoustic
         acplnw = ACPLNW(sid, form, scale,
                         real, imag,
                         cid1, xyz,
                         cid2, nxyz, comment=comment)
         self._add_methods.add_acplnw_object(acplnw)
+        return acplnw
 
     def add_amlreg(self, rid: int, sid: int, name: str,
                    infid: list[int],
@@ -7723,6 +7724,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
         """
         darea = DAREA(sid, nid, component, scale, comment=comment)
         self._add_methods.add_darea_object(darea)
+        return darea
 
     def add_tload1(self, sid: int, excite_id: int, tid: int | float,
                    delay: int | float=0, Type: str='LOAD',
@@ -8339,7 +8341,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
             the default for x2 is x1
         p1 / p2 : float / float
             the magnitude of the load at x1 and x2
-            the default for p2 is p1
+            the default for p2 is p1 (a blank P2 field on a deck is 0.0)
         comment : str; default=''
             a comment for the card
 

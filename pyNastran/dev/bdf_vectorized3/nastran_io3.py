@@ -33,6 +33,9 @@ from pyNastran.gui.utils.vtk.vectorized_geometry import (
 from pyNastran.gui.gui_objects.gui_result import GuiResult# , NormalResult
 #from pyNastran.gui.gui_objects.displacements import ForceTableResults, ElementalTableResults
 from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+from pyNastran.dev.bdf_vectorized3.cards.base_card import make_idim
+from pyNastran.gui.menus.contact_display.contact_display import (
+    ContactRegion, ContactPair, NCORNERS, get_element_faces, merge_regions)
 from .alt_actor_builder import (
     build_vtk_geometry,
     create_alt_conm2_grids, create_alt_rbe2_grids, create_alt_rbe3_grids,
@@ -111,6 +114,9 @@ class Nastran3:
 
     def get_op2_results(self, op2_filename: PathLike | OP2, log=None) -> OP2:
         from pyNastran.op2.op2 import OP2
+        if isinstance(op2_filename, OP2):
+            # an in-memory OP2 (e.g., a load case combination); read with combine=True
+            return op2_filename
         assert isinstance(op2_filename, (str, PurePath)), op2_filename
         model = OP2(debug=True, log=self.gui.log, mode='msc')
         model.read_matpool = False
@@ -137,7 +143,8 @@ class Nastran3:
         gui: MainWindow = self.gui
         cases: Cases = gui.result_cases
         form: Form = gui.get_form()
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
         icase = self._load_results_from_model(
             model,
             form, cases, icase,
@@ -331,6 +338,17 @@ class Nastran3:
         except Exception as error:
             # the groups are a convenience; a bad group must not stop the model from loading
             gui.log.error(f'cannot create the property/material/model groups: {error}')
+            if self.stop_on_failure:
+                raise
+        try:
+            constrained_node_ids, node_links = get_model_check_data(model)
+            gui.model_check_obj.set_model(self.node_id, self.xyz_cid0,
+                                          constrained_node_ids, node_links)
+            if gui.contact_display_obj is not None:
+                gui.contact_display_obj.set_contact(*get_contact_data(model))
+        except Exception as error:
+            # the Model Check data is a convenience; it must not stop the model from loading
+            gui.log.error(f'cannot create the Model Check/contact data: {error}')
             if self.stop_on_failure:
                 raise
 
@@ -1258,6 +1276,10 @@ def _set_quality(icase: int, cases: dict[int, Any],
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Skew', nastran_skew)
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Taper', nastran_taper)
     icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'NX Warp', nastran_warp)
+
+    element_id_jacobian, jacobian_ratio = model.jacobian_ratio(cards_to_read=cards_to_read)
+    assert np.array_equal(element_id_jacobian, element_id_quality)
+    icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'Jacobian Ratio', jacobian_ratio)
     #icase = _add_finite_centroidal_gui_result(icase, cases, quality_form, subcase_id, 'icard_type', icard_type[is_valid_element])
 
     return mean_edge_length, icase, quality_form
@@ -1642,7 +1664,9 @@ def _load_oug(model: OP2,
             continue
         case = results[subcase]
         #print('key =', res_name, deflects_str)
-        subcase_id = key # [0]
+        # combine=True keys are tuples when a subcase has 2 analysis codes
+        # (e.g., the real and complex modes of a flutter subcase)
+        subcase_id = key[0] if isinstance(key, tuple) else key
 
         uname = f'{res_name}Results'
         ntimes = case.data.shape[0]
@@ -2144,3 +2168,112 @@ def _get_card_names(cards: list[Any], id_name: str, femap_word: str) -> dict[int
             title = get_femap_title(card.comment.get(idi, ''), femap_word)
             names[idi] = type_title(card.type, title)
     return names
+
+
+def get_model_check_data(model: BDF) -> tuple[np.ndarray, list[np.ndarray]]:
+    """
+    Gets the data for the Model Check menu that isn't in the VTK cells
+
+    Returns
+    -------
+    constrained_node_ids : (n, ) int ndarray
+        nodes on an SPC/SPC1, GRID PS, SUPORT, or SUPORT1 (every set)
+    node_links : list[(m, ) int ndarray]
+        the nodes of each rigid element (RBAR, RBAR1, RROD, RBE1, RBE2,
+        RBE3) and MPC equation (every set)
+    """
+    constrained = [model.spc.node_id, model.spc1.node_id, model.suport.node_id]
+    if model.grid.n:
+        constrained.append(model.grid.node_id[model.grid.ps > 0])
+    constrained_node_ids = np.unique(np.hstack(
+        [np.asarray(nids, dtype='int64').ravel() for nids in constrained]))
+
+    node_links = []
+    for elem in (model.rbar, model.rbar1, model.rrod):
+        if elem.n:
+            node_links.extend(np.asarray(elem.nodes, dtype='int64'))
+    rbe1 = model.rbe1
+    for idep, iind in zip(rbe1.idependent, rbe1.iindependent) if rbe1.n else []:
+        node_links.append(np.hstack([rbe1.independent_node[iind[0]:iind[1]],
+                                     rbe1.dependent_node[idep[0]:idep[1]]]))
+    rbe2 = model.rbe2
+    for ind_node, idim in zip(rbe2.independent_node, rbe2.idim) if rbe2.n else []:
+        node_links.append(np.hstack([[ind_node], rbe2.dependent_nodes[idim[0]:idim[1]]]))
+    rbe3 = model.rbe3
+    if rbe3.n:
+        # independent_nodes has ngrid_per_weight nodes for each weight
+        igrid = np.hstack([[0], np.cumsum(rbe3.ngrid_per_weight)])
+        for ref_grid, iweight, idep in zip(rbe3.ref_grid, rbe3.iweight, rbe3.idependent):
+            node_links.append(np.hstack([[ref_grid],
+                                         rbe3.independent_nodes[igrid[iweight[0]]:igrid[iweight[1]]],
+                                         rbe3.dependent_nodes[idep[0]:idep[1]]]))
+    mpc = model.mpc
+    if mpc.n:
+        for inode in make_idim(mpc.n, mpc.nnode):
+            node_links.append(np.unique(mpc.node_id[inode[0]:inode[1]]))
+    node_links = [np.asarray(link, dtype='int64') for link in node_links]
+    return constrained_node_ids, node_links
+
+
+def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[ContactPair]]:
+    """
+    Gets the Contact/Glue menu regions and pairs
+
+    Returns
+    -------
+    regions : dict[int, ContactRegion]
+        BSURF/BSURFS (element ids), BCPROP/BCPROPS (property ids)
+    pairs : list[ContactPair]
+        BCTSET (contact) and BGSET (glue) source/target pairs
+
+    Notes
+    -----
+    The vectorized BSURFS doesn't keep the G1-G3 face grids, so BSURFS and
+    BCPROPS solids are drawn with every face.
+    """
+    # element id -> (type, corner nodes, property id)
+    element_corners: dict[int, tuple[str, np.ndarray, int]] = {}
+    for card in model.element_cards:
+        if card.n == 0 or card.type not in NCORNERS:
+            continue
+        ncorner = NCORNERS[card.type]
+        property_id = getattr(card, 'property_id', np.zeros(card.n, dtype='int64'))
+        for eid, nodes, pid in zip(card.element_id, card.nodes[:, :ncorner], property_id):
+            element_corners[int(eid)] = (card.type, nodes.astype('int64'), int(pid))
+
+    regions: dict[int, ContactRegion] = {}
+
+    def _region(region_id: int, card_type: str, eids: np.ndarray) -> None:
+        faces = []
+        used_eids = []
+        for eid in eids:
+            out = element_corners.get(int(eid))
+            if out is None:
+                continue
+            element_type, corners, unused_pid = out
+            faces += get_element_faces(element_type, corners)
+            used_eids.append(int(eid))
+        merge_regions(regions, ContactRegion(int(region_id), card_type, faces,
+                                             np.array(used_eids, dtype='int64')))
+
+    for card in (model.bsurf, model.bsurfs):
+        if card.n:
+            for sid, (i0, i1) in zip(card.sid, card.i_id):
+                _region(sid, card.type, card.ids[i0:i1])
+    for card in (model.bcprop, model.bcprops):
+        if card.n:
+            for sid, (i0, i1) in zip(card.sid, card.i_id):
+                pids = set(card.ids[i0:i1].tolist())
+                eids = [eid for eid, (unused_type, unused_corners, pid)
+                        in element_corners.items() if pid in pids]
+                _region(sid, card.type, np.array(sorted(eids)))
+
+    pairs = []
+    for kind, card, set_ids in [('contact', model.bctset, 'contact_id'),
+                                ('glue', model.bgset, 'glue_id')]:
+        if card.n == 0:
+            continue
+        for set_id, (i0, i1) in zip(getattr(card, set_ids), card.isource):
+            pairs += [ContactPair(kind, int(set_id), int(sid), int(tid))
+                      for sid, tid in zip(card.source_ids[i0:i1], card.target_ids[i0:i1])]
+    return regions, pairs

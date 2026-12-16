@@ -47,13 +47,13 @@ def write_geom3(op2_file: BinaryIO, op2_ascii,
         'SPCD',
         # DYNAMICS
         'TLOAD1', 'TLOAD2', 'RLOAD1', 'RLOAD2', 'RANDPS',
-        'RANDT1',
+        'RANDT1', 'ACSRCE',
     ]
     cards_to_skip = [
         'TEMPRB', 'ACCEL',
 
         # haven't checked correct table
-        'ACSRCE', 'LOADCYN', 'RFORCE1',
+        'LOADCYN', 'RFORCE1',
     ]
     supported_cards = ['PLOAD4', 'QHBDY'] + list(LOAD_MAP)
     for key in wrong_tables:

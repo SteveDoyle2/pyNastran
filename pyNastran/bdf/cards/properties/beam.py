@@ -582,9 +582,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0
@@ -868,9 +868,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0

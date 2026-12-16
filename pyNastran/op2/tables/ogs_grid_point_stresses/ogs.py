@@ -205,10 +205,10 @@ class OGS:
             #ielement2 = obj.itotal + nelements
             #itotal2 = ielement2
 
-            #floats = frombuffer(data, dtype=op2.fdtype).reshape(nelements, 11).copy()
+            #floats = frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11).copy()
             #obj._times[obj.itime] = dt
             #if obj.itime == 0:
-                #ints = frombuffer(data, dtype=op2.idtype).reshape(nelements, 11).copy()
+                #ints = frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11).copy()
                 #nids = ints[:, 0] // 10
                 #eids = ints[:, 1]
                 #assert nids.min() > 0, nids.min()
@@ -458,10 +458,10 @@ class OGS:
                 ielement2 = obj.itotal + nelements
                 itotal2 = ielement2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 6)#.copy()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 6)#.copy()
                 obj._times[obj.itime] = dt
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 6)
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 6)
                     nids = ints[:, 0] // 10
                     assert nids.min() > 0, nids.min()
                     obj.node[itotal:itotal2] = nids

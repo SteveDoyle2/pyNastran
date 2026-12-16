@@ -550,7 +550,7 @@ class EDT:
         if self.factor == 1:
             strs = np.frombuffer(data[n:], dtype='|S4')
         else:
-            op2.show_data(data[n:], types='qds')
+            #op2.show_data(data[n:], types='qds')
             strs = np.frombuffer(data[n:], dtype='|S8')
         size = self.size
         #print(ints)

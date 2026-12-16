@@ -239,7 +239,7 @@ class RealElementTableArray(ElementTableArray):  # displacement style table
         return 1
 
     def data_type(self) -> str:
-        return 'float32'
+        return 'float64' if self.size == 8 else 'float32'
 
     #def spike():
         #import xlwings as xw

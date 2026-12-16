@@ -316,16 +316,16 @@ class OPG:
         elif op2.table_code == 12:  # ???
             n = self._read_force_vector(data, ndata)
         elif op2.table_code == 502:  # load vector
-            assert op2.table_name in [b'OPGCRM2'], f'table_name={op2.table_name} table_code={op2.table_code}'
+            assert op2.table_name in [b'OPGCRM1', b'OPGCRM2'], f'table_name={op2.table_name} table_code={op2.table_code}'
             n = self._read_load_vector(data, ndata, prefix='crm.')
         elif op2.table_code == 602:  # load vector
-            assert op2.table_name in [b'OPGPSD2'], f'table_name={op2.table_name} table_code={op2.table_code}'
+            assert op2.table_name in [b'OPGPSD1', b'OPGPSD2'], f'table_name={op2.table_name} table_code={op2.table_code}'
             n = self._read_load_vector(data, ndata, prefix='psd.')
         elif op2.table_code == 802:  # load vector
-            assert op2.table_name in [b'OPGRMS1'], f'table_name={op2.table_name} table_code={op2.table_code}'
+            assert op2.table_name in [b'OPGRMS1', b'OPGRMS2'], f'table_name={op2.table_name} table_code={op2.table_code}'
             n = self._read_load_vector(data, ndata, prefix='rms.')
         elif op2.table_code == 902:  # load vector
-            assert op2.table_name in [b'OPGNO1'], f'table_name={op2.table_name} table_code={op2.table_code}'
+            assert op2.table_name in [b'OPGNO1', b'OPGNO2'], f'table_name={op2.table_name} table_code={op2.table_code}'
             n = self._read_load_vector(data, ndata, prefix='no.')
         #else:
             #n = self._not_implemented_or_skip('bad OPG table')

@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+from pyNastran.femutils.utils import real_imag_to_complex
 from pyNastran.utils import print_bad_path # , object_attributes, object_methods, object_stats
 from pyNastran.bdf.bdf import BDF
 from pyNastran.op2.op2 import OP2
@@ -895,12 +896,12 @@ def load_eigenvector_complex(basename: str,
     NID = group['ID']
     names = group.dtype.names
     if 'X' in names:
-        TX = group['XR'] + group['XI'] * 1j
-        TY = group['YR'] + group['YI'] * 1j
-        TZ = group['ZR'] + group['ZI'] * 1j
-        RX = group['RXR'] + group['RXI'] * 1j
-        RY = group['RYR'] + group['RYI'] * 1j
-        RZ = group['RZR'] + group['RZI'] * 1j
+        TX = real_imag_to_complex(group['XR'], group['XI'])
+        TY = real_imag_to_complex(group['YR'], group['YI'])
+        TZ = real_imag_to_complex(group['ZR'], group['ZI'])
+        RX = real_imag_to_complex(group['RXR'], group['RXI'])
+        RY = real_imag_to_complex(group['RYR'], group['RYI'])
+        RZ = real_imag_to_complex(group['RZR'], group['RZI'])
         solver = 'msc'
     #elif 'VALUE' in names:
         #asdf

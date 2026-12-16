@@ -3,14 +3,16 @@ defines:
  - cmd_line_plot_flutter()
  - cmd_line_plot_trim()
  - cmd_line_plot_optimization()
+ - cmd_line_degif()
+ - cmd_line()
 
 """
 from __future__ import annotations
+import argparse
 import os
 import sys
 from typing import Optional, TYPE_CHECKING
 
-from docopt import docopt, __version__ as docopt_version
 import pyNastran
 from pyNastran.utils import PathLike, print_bad_path
 
@@ -26,91 +28,37 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.f06.flutter_response import FlutterResponse
 
 
-USAGE_144 = (
-    'Usage:\n'
-    '  f06 plot_144 F06_FILENAME [--aerobox AEROBOX_CAERO_FILENAME] | [--bdf BDF_FILENAME] [--cp] [--force] [--moment]\n'
-)
-
-
 def cmd_line_plot_trim(argv=None, plot: bool=True, show: bool=True,
                        log: Optional[SimpleLogger]=None):
     """the interface to ``f06 plot_144`` on the command line"""
-    msg = (
-        USAGE_144 +
-        '  f06 plot_144 -h | --help\n'
-        '  f06 plot_144 -v | --version\n'
-        '\n'
-        'Positional Arguments:\n'
-        '  F06_FILENAME            path to input F06 file\n'
-        '\n'
-        'Options:\n'
-        '  --aerobox AEROBOX_CAERO_FILENAME  path to exported CAERO file\n'
-        '  --bdf     BDF_FILENAME            path to input BDF file containing CAEROs\n'
-        '  --cp                              plot Cp (pressure coefficients)\n'
-        '  --force                           plot aerodynamic forces (Fz)\n'
-        '  --moment                          plot aerodynamic moments (My)\n'
-        '\n'
-        'Info:\n'
-        '  -h, --help      show this help message and exit\n'
-        "  -v, --version   show program's version number and exit\n"
-        '\n'
-        'Examples:\n'
-        '  f06 plot_144 model.f06\n'
-
-    )
-    if len(argv) == 1:
-        sys.exit(msg)
-
-    #print(f'argv = {argv}')
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
-    if 1:
-        if argv is None:
-            argv = sys.argv[1:]  # ['run_jobs'] + sys.argv[2:]
-        else:
-            # FILE = os.path.abspath(__file__)
-            argv = ['f06'] + argv[2:]  # ['run_jobs'] + sys.argv[2:]
-            # print(argv)
+    parser = argparse.ArgumentParser(
+        prog='f06 plot_144',
+        epilog='Examples:\n  f06 plot_144 model.f06\n',
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('F06_FILENAME', help='path to input F06 file', type=str)
 
-        import argparse
-        parent_parser = argparse.ArgumentParser(prog='plot_trim')
-        # positional arguments
-        parent_parser.add_argument('F06_FILENAME', help='path to input F06 file', type=str)
-        # _add_parser_arguments(parent_parser, ['--lax'])
+    bdf_aero_group = parser.add_mutually_exclusive_group()
+    bdf_aero_group.add_argument('--bdf', type=str, help='path to input BDF file containing CAEROs')
+    bdf_aero_group.add_argument('--aerobox', type=str, help='path to exported CAERO file')
 
-        bdf_aero_group = parent_parser.add_mutually_exclusive_group()
-        bdf_aero_group.add_argument('--bdf', type=str, help='path to input BDF file containing CAEROs')
-        bdf_aero_group.add_argument('--aerobox', type=str, help='path to exported CAERO file')
-        #bdf_aero_group.add_argument('--encoding', help=f'the encoding method (default=None -> {repr(encoding)})', type=str)
+    parser.add_argument('--cp', help='plot Cp (pressure coefficients)', action='store_true')
+    parser.add_argument('--force', help='plot aerodynamic forces (Fz)', action='store_true')
+    parser.add_argument('--moment', help='plot aerodynamic moments (My)', action='store_true')
+    parser.add_argument('--debug', help='add debug messages', action='store_true')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(args=argv[2:])
 
-        parent_parser.add_argument('--cp', help='plot Cp (pressure coefficients)', action='store_true')
-        parent_parser.add_argument('--force', help='plot aerodynamic forces (Fz)', action='store_true')
-        parent_parser.add_argument('--moment', help='plot aerodynamic moments (My)', action='store_true')
-        parent_parser.add_argument('--debug', help='add debug messages', action='store_true')
-        parent_parser.add_argument('-v', '--version', action='version', version=ver)
-        args = parent_parser.parse_args(args=argv[1:])
-
-        f06_filename = args.F06_FILENAME
-        aerobox_caero_filename = args.aerobox
-        bdf_filename = args.bdf
-        plot_cp = args.cp
-        plot_force = args.force
-        plot_moment = args.moment
-        debug = args.debug
-    else:  # pragma: no cover
-        if argv is None:  # pragma: no cover
-            argv = sys.argv
-        assert docopt_version >= '0.9.0', docopt_version
-        data = docopt(msg, version=ver, argv=argv[1:])
-        if data['--bdf'] is False:
-            data['--bdf'] = None
-
-        # print(data)
-        f06_filename = data['F06_FILENAME']
-        aerobox_caero_filename = data['--aerobox']  # 0.9.0
-        # happens if you mess up the docopt `msg` and things are consistent
-        # aerobox_caero_filename = data['AEROBOX_CAERO_FILENAME']
-        bdf_filename = data['--bdf']
+    f06_filename = args.F06_FILENAME
+    aerobox_caero_filename = args.aerobox
+    bdf_filename = args.bdf
+    plot_cp = args.cp
+    plot_force = args.force
+    plot_moment = args.moment
+    debug = args.debug
 
     dirname = os.path.dirname(f06_filename)
     base, ext = os.path.splitext(f06_filename)
@@ -156,50 +104,19 @@ def cmd_line_plot_trim(argv=None, plot: bool=True, show: bool=True,
     return loads
 
 
-PLOT_TYPES = '[--eas|--tas|--density|--mach|--alt|--q|--index]'
-AXES = '[--xlim XLIM] [--ylimdamp DAMP] [--ylimfreq FREQ]'
-EXPORTS = '[--export_csv] [--export_zaero] [--export_f06]'
-USAGE_145 = (
-    'Usage:\n'
-    '  f06 plot_145 F06_FILENAME [--modes MODES] [--subcases SUB] '
-    f'{PLOT_TYPES} [--kfreq] [--rootlocus] '
-    '[--in_units IN] [--out_units OUT] [--rhoref] '
-    f'[--vd_limit VD_LIMIT] [--damping_limit DAMPING_LIMIT] {AXES} '
-    f'[--noline] [--nopoints] [--ncol NCOL] {EXPORTS} '
-    '[--modal IVEL MODE] [--freq_tol FREQ_TOL] [--freq_tol_remove FREQ_TOL_REMOVE] [--mag_tol MAG_TOL] [--zaero]\n'
-)
-
-
 def cmd_line_degif(argv=None, plot: bool=True, show: bool=True,
                    log: Optional[SimpleLogger]=None) -> None:
-    if argv is None:
-        argv = sys.argv[1:]
-    else:
-        # FILE = os.path.abspath(__file__)
-        argv = ['f06'] + argv[2:]
-        # print(argv)
-
-    import argparse
+    """the interface to ``f06 degif``; splits a GIF into PNG frames"""
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
-    parent_parser = argparse.ArgumentParser(prog='degif')
-    # positional arguments
-    parent_parser.add_argument('GIF_FILENAME', help='path to input GIF file', type=str)
-    # _add_parser_arguments(parent_parser, ['--lax'])
-
-    # bdf_aero_group = parent_parser.add_mutually_exclusive_group()
-    # bdf_aero_group.add_argument('--bdf', type=str, help='path to input BDF file containing CAEROs')
-    # bdf_aero_group.add_argument('--aerobox', type=str, help='path to exported CAERO file')
-    # bdf_aero_group.add_argument('--encoding', help=f'the encoding method (default=None -> {repr(encoding)})', type=str)
-
-    # parent_parser.add_argument('--cp', help='plot Cp (pressure coefficients)', action='store_true')
-    # parent_parser.add_argument('--force', help='plot aerodynamic forces (Fz)', action='store_true')
-    # parent_parser.add_argument('--moment', help='plot aerodynamic moments (My)', action='store_true')
-    parent_parser.add_argument('-v', '--version', action='version', version=ver)
-    args = parent_parser.parse_args(args=argv[1:])
+    parser = argparse.ArgumentParser(prog='f06 degif')
+    parser.add_argument('GIF_FILENAME', help='path to input GIF file', type=str)
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(args=argv[2:])
 
     gif_filename = args.GIF_FILENAME
-    import os
     from PIL import Image
 
     # Open the static GIF image
@@ -235,6 +152,38 @@ def cmd_line_degif(argv=None, plot: bool=True, show: bool=True,
                 # Break the loop when the end of the GIF file is reached
                 break
 
+
+# options whose value may start with '-' (e.g., ``--ylimdamp -.3:``)
+NEGATIVE_VALUE_OPTIONS_145 = {
+    '--xlim', '--ylimdamp', '--ylimfreq', '--vd_limit', '--damping_limit',
+    '--freq_tol', '--freq_tol_remove', '--mag_tol',
+}
+
+
+def _join_negative_values(argv: list[str], options: set[str]) -> list[str]:
+    """
+    Joins ``['--opt', '-value']`` into ``['--opt=-value']``.
+
+    Notes
+    -----
+    argparse treats a value such as ``-.3:`` as an unknown option, so
+    ``--ylimdamp -.3:`` fails with "expected one argument".
+    ``--ylimdamp=-.3:`` parses correctly.
+    """
+    argv2 = []
+    i = 0
+    nargs = len(argv)
+    while i < nargs:
+        arg = argv[i]
+        if arg in options and i + 1 < nargs and argv[i + 1].startswith('-'):
+            argv2.append(f'{arg}={argv[i + 1]}')
+            i += 2
+            continue
+        argv2.append(arg)
+        i += 1
+    return argv2
+
+
 def cmd_line_plot_flutter(argv=None, plot: bool=True, show: bool=True,
                           log: Optional[SimpleLogger]=None) -> dict[int, FlutterResponse]:
     """the interface to ``f06 plot_145`` on the command line"""
@@ -256,85 +205,84 @@ def cmd_line_plot_flutter(argv=None, plot: bool=True, show: bool=True,
         gui_flutter()
         return
 
-    msg = (
-        USAGE_145 +
-        '  f06 plot_145 -h | --help\n'
-        '  f06 plot_145 -v | --version\n'
-        '\n'
-
-        'Positional Arguments:\n'
-        '  F06_FILENAME    path to input F06 files\n'
-
-        'Plot Types for V-g/V-f:\n'
-        #'  --vgvf           plots a V-g/V-f plot\n'
-        '  --rootlocus      plots a root locus\n'
-        '  --kfreq          plots a kfreq-g/kfreq-f plot\n'
-        '\n'
-        'Plot Types for V-g/V-f:\n'
-        '  --tas            plot true airspeed (default)\n'
-        '  --eas            plot equivalent airspeed\n'
-        '  --density        plot density\n'
-        '  --mach           plot Mach number\n'
-        '  --alt            plot altitude\n'
-        '  --q              plot dynamic pressure\n'
-        '  --index          plot the index\n'
-        '\n'
+    ver = str(pyNastran.__version__)
+    units = ['si', 'si_mm', 'english_in', 'english_ft', 'english_kt']
+    epilog = (
         'Units:\n'
-        '  --in_units IN    Selects the input unit system\n'
-        '                   si (kg, m, s) -> m/s (default)\n'
-        '                   si_mm (Mg, mm, s) -> mm/s\n'
-        '                   english_ft (slug/ft^3, ft, s) -> ft/s\n'
-        '                   english_in (slinch/in^3, in, s) -> in/s\n'
-
-        '  --out_units OUT  Selects the output unit system (default=in_units)\n'
-        '                   si (kg, m, s) -> m/s\n'
-        '                   si_mm (Mg, mm, s) -> mm/s\n'
-        '                   english_ft (slug/ft^3, ft, s) -> ft/s\n'
-        '                   english_in (slinch/in^3, in, s) -> in/s\n'
-        '                   english_kt (slinch/in^3, nm, s) -> knots\n'
-        '\n'
-        'Options:\n'
-        '  --modes MODES    the modes to plot (e.g. 1:10,20:22)\n'
-        '  --subcases SUB   the subcases to plot (e.g. 1,3); unused\n'
-        '  --xlim XLIM      the velocity limits (default=no limit)\n'
-        '  --ylimfreq FREQ  the damping limits (default=no limit)\n'
-        '  --ylimdamp DAMP  the damping limits (default=-0.3:0.3)\n'
-        '  --ncol NCOL      the number of columns for the legend\n'
-        "  --nopoints       don't plot the points\n"
-        "  --noline         don't plot the lines\n"
-        '  --rhoref         use sea level rho0 (density is actually density ratio; rho/rhoSL)\n'
-        '  --export_zaero   export a ZAERO file\n'
-        '  --export_csv     export a CSV file\n'
-        '  --export_f06     export an F06 file (temporary)\n'
-        '  --vd_limit VD_LIMIT            add a Vd and 1.15*Vd line\n'
-        '  --damping_limit DAMPING_LIMIT  add a damping limit\n'
-        '  --modal IVEL MODE              make a modal participation plot\n'
-        '  --freq_tol FREQ_TOL            sets the delta frequency tolerance for Vg-Vf and kfreq to dash a line\n'
-        '  --freq_tol_remove HIDE_FREQ_TOL  sets the delta frequency tolerance for Vg-Vf and kfreq to hide a line\n'
-        '  --mag_tol MAG_TOL              sets the magnitude tolerance for modal participation\n'
-        '  --zaero          flag a zaero file\n'
-        '\n'
-        'Info:\n'
-        '  -h, --help      show this help message and exit\n'
-        "  -v, --version   show program's version number and exit\n"
+        '  si         (kg, m, s) -> m/s\n'
+        '  si_mm      (Mg, mm, s) -> mm/s\n'
+        '  english_ft (slug/ft^3, ft, s) -> ft/s\n'
+        '  english_in (slinch/in^3, in, s) -> in/s\n'
+        '  english_kt (slinch/in^3, nm, s) -> knots (out_units only)\n'
         '\n'
         'Examples:\n'
         '  f06 plot_145 model.f06\n'
         '  f06 plot_145 model.f06 --modes 1:10\n'
-        '  f06 plot_145 model.f06 --eas --in_units english_in --out_units english_kt -vd_limit 200 --freq_tol 1.0\n'
+        '  f06 plot_145 model.f06 --eas --in_units english_in --out_units english_kt --vd_limit 200 --freq_tol 1.0\n'
         '  f06 plot_145 model.f06 --modal 0 2:4 --mag_tol 0.1\n'
-
+        '  f06 plot_145 model.f06 --gui\n'
     )
-    if len(argv) == 1:
-        sys.exit(msg)
+    parser = argparse.ArgumentParser(
+        prog='f06 plot_145', epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('F06_FILENAME', help='path to input F06 file', type=str)
 
-    ver = str(pyNastran.__version__)
-    #type_defaults = {
-    #    '--nerrors' : [int, 100],
-    #}
-    assert docopt_version >= '0.9.0', docopt_version
-    data = docopt(msg, version=ver, argv=argv[1:])
-    f06_filename = data['F06_FILENAME']
+    xaxis = parser.add_argument_group('x-axis for V-g/V-f (default=--tas)')
+    xaxis_group = xaxis.add_mutually_exclusive_group()
+    xaxis_group.add_argument('--tas', dest='plot_type', action='store_const', const='tas',
+                             help='plot true airspeed (default)')
+    xaxis_group.add_argument('--eas', dest='plot_type', action='store_const', const='eas',
+                             help='plot equivalent airspeed')
+    xaxis_group.add_argument('--density', '--rho', dest='plot_type', action='store_const', const='rho',
+                             help='plot density')
+    xaxis_group.add_argument('--mach', dest='plot_type', action='store_const', const='mach',
+                             help='plot Mach number')
+    xaxis_group.add_argument('--alt', dest='plot_type', action='store_const', const='alt',
+                             help='plot altitude')
+    xaxis_group.add_argument('--q', dest='plot_type', action='store_const', const='q',
+                             help='plot dynamic pressure')
+    xaxis_group.add_argument('--index', dest='plot_type', action='store_const', const='index',
+                             help='plot the index')
+
+    plots = parser.add_argument_group('additional plots')
+    plots.add_argument('--rootlocus', action='store_true', help='plots a root locus')
+    plots.add_argument('--kfreq', action='store_true', help='plots a kfreq-g/kfreq-f plot')
+    plots.add_argument('--modal', nargs=2, metavar=('IVEL', 'MODE'),
+                       help='make a modal participation plot')
+
+    parser.add_argument('--in_units', default='si', type=str.lower, choices=units,
+                        help='the input unit system (default=si)')
+    parser.add_argument('--out_units', type=str.lower, choices=units,
+                        help='the output unit system (default=in_units)')
+
+    parser.add_argument('--modes', help='the modes to plot (e.g. 1:10,20:22)')
+    parser.add_argument('--subcases', help='the subcases to plot (e.g. 1,3)')
+    parser.add_argument('--xlim', help='the velocity limits (default=no limit)')
+    parser.add_argument('--ylimdamp', default='-0.3:0.3',
+                        help='the damping limits (default=-0.3:0.3)')
+    parser.add_argument('--ylimfreq', help='the frequency limits (default=no limit)')
+    parser.add_argument('--ncol', type=int, default=0,
+                        help='the number of columns for the legend')
+    parser.add_argument('--nopoints', action='store_true', help="don't plot the points")
+    parser.add_argument('--noline', action='store_true', help="don't plot the lines")
+    parser.add_argument('--rhoref', action='store_true',
+                        help='use sea level rho0 (density is actually density ratio; rho/rhoSL)')
+    parser.add_argument('--vd_limit', type=float, help='add a Vd and 1.15*Vd line')
+    parser.add_argument('--damping_limit', type=float, help='add a damping limit')
+    parser.add_argument('--freq_tol', type=float, default=-1.0,
+                        help='the delta frequency tolerance for Vg-Vf and kfreq to dash a line')
+    parser.add_argument('--freq_tol_remove', type=float, default=-1.0,
+                        help='the delta frequency tolerance for Vg-Vf and kfreq to hide a line')
+    parser.add_argument('--mag_tol', type=float, default=-1.0,
+                        help='the magnitude tolerance for modal participation')
+    parser.add_argument('--export_zaero', action='store_true', help='export a ZAERO file')
+    parser.add_argument('--export_csv', action='store_true', help='export a CSV file')
+    parser.add_argument('--export_f06', action='store_true', help='export an F06 file (temporary)')
+    parser.add_argument('--zaero', action='store_true', help='flag a ZAERO file')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(args=_join_negative_values(argv[2:], NEGATIVE_VALUE_OPTIONS_145))
+
+    f06_filename = args.F06_FILENAME
     base = os.path.splitext(f06_filename)[0]
     if f06_filename.lower().endswith(('.bdf', '.op2')):
         f06_filename = base + '.f06'
@@ -342,113 +290,59 @@ def cmd_line_plot_flutter(argv=None, plot: bool=True, show: bool=True,
     if is_gui:
         gui_flutter(f06_filename)
         return
-    is_zaero = data['--zaero']
-    modes = split_int_colon(data['--modes'], start_value=1)
+    is_zaero = args.zaero
+    modes = split_int_colon(args.modes, start_value=1)
 
     subcases = None
-    if data['--subcases']:
-        subcases = split_int_colon(data['--subcases'], start_value=1)
+    if args.subcases:
+        subcases = split_int_colon(args.subcases, start_value=1)
 
     xlim = [None, None]
-    if data['--xlim']:
-        xlim = split_float_colons(data['--xlim'])
-
-    ylim_damping = [-.3, .3]
-    if data['--ylimdamp']:
-        ylim_damping = split_float_colons(data['--ylimdamp'])
-
+    if args.xlim:
+        xlim = split_float_colons(args.xlim)
+    ylim_damping = split_float_colons(args.ylimdamp)
     ylim_freq = [None, None]
-    if data['--ylimfreq']:
-        ylim_freq = split_float_colons(data['--ylimfreq'])
+    if args.ylimfreq:
+        ylim_freq = split_float_colons(args.ylimfreq)
 
     ivelocity = None
     mode = None
-    if data['--modal']:
-        # '[--modal IVEL MODE]'
-        ivelocity = int(data['--modal'])
-        mode = split_int_colon(data['MODE'], start_value=1)
+    if args.modal:
+        ivelocity = int(args.modal[0])
+        mode = split_int_colon(args.modal[1], start_value=1)
 
-    use_rhoref = data['--rhoref']
-    ncol = 0
-    if data['--ncol']:
-        ncol = int(data['--ncol'])
+    use_rhoref = args.rhoref
+    ncol = args.ncol
 
     # the default units is in SI because there isn't a great default unit
     # system for English.  Better to just make it easy for one system.
     # I rarely want my --out_units to be english_in (I use english_kt), whereas
     # SI has consistent in_units/out_units.
-    in_units = 'si'
-    if data['--in_units']:
-        if 'IN' in data:
-            in_units = data['IN']
-        else:
-            in_units = data['--in_units']
-    in_units = in_units.lower()
-    assert in_units in {'si', 'si_mm', 'english_in', 'english_ft', 'english_kt'}, f'in_units={in_units!r}'
+    in_units = args.in_units
 
     # The default used to be SI, but it's really weird when I'm working in
     # English units and my output is in SI
-    out_units = in_units
-    if data['--out_units']:
-        if 'OUT' in data:
-            out_units = data['OUT']
-        else:
-            out_units = data['--out_units']
-    out_units = out_units.lower()
+    out_units = in_units if args.out_units is None else args.out_units
 
-    assert out_units in {'si', 'si_mm', 'english_in', 'english_ft', 'english_kt'}, 'out_units=%r' % out_units
-
-    plot_type = 'tas'
-    if data['--eas']:
-        plot_type = 'eas'
-    elif data['--tas']:
+    plot_type = args.plot_type
+    if plot_type is None:
         plot_type = 'tas'
-    elif data['--alt']:
-        plot_type = 'alt'
-    elif data['--mach']:
-        plot_type = 'mach'
-    elif data['--density']:
-        plot_type = 'rho'
-    elif data['--q']:
-        plot_type = 'q'
-    elif data['--index']:
-        plot_type = 'index'
-    else:
         sys.stderr.write('plot_type not set; assumed to be --tas\n')
 
-    vd_limit = None
-    if data['--vd_limit']:
-        vd_limit = get_cmd_line_float(data, '--vd_limit')
+    vd_limit = args.vd_limit
+    damping_limit = args.damping_limit
+    freq_tol = args.freq_tol
+    freq_tol_remove = args.freq_tol_remove
+    mag_tol = args.mag_tol
 
-    freq_tol = -1.0
-    if data['--freq_tol']:
-        #if isinstance(data['--freq_tol'], bool):
-        #    data['--freq_tol'] = data['FREQ_TOL']
-        freq_tol = get_cmd_line_float(data, '--freq_tol')
+    plot_kfreq_damping = args.kfreq
+    plot_root_locus = args.rootlocus
+    nopoints = args.nopoints
+    noline = args.noline
 
-    freq_tol_remove = -1.0
-    if data['--freq_tol_remove']:
-        freq_tol_remove = get_cmd_line_float(data, '--freq_tol_remove')
-
-    mag_tol = -1.0
-    if data['--mag_tol']:
-        if isinstance(data['--mag_tol'], bool):
-            data['--mag_tol'] = data['MAG_TOL']
-        mag_tol = get_cmd_line_float(data, '--mag_tol')
-
-    damping_limit = None
-    if data['--damping_limit']:
-        damping_limit = get_cmd_line_float(data, '--damping_limit')
-
-    plot_kfreq_damping = data['--kfreq']
-    plot_root_locus = data['--rootlocus']
-
-    nopoints = data['--nopoints']
-    noline = data['--noline']
-
-    export_f06 = data['--export_f06']
-    export_csv = data['--export_csv']
-    export_zaero = data['--export_zaero']
+    export_f06 = args.export_f06
+    export_csv = args.export_csv
+    export_zaero = args.export_zaero
 
     base = os.path.splitext(os.path.basename(f06_filename))[0]
     export_f06_filename = None if export_f06 is False else 'nastran.f06'
@@ -529,16 +423,6 @@ def cmd_line_plot_flutter(argv=None, plot: bool=True, show: bool=True,
         modal_participation_filename=modal_participation_filename,
         kfreq_damping_filename=kfreq_damping_filename, show=show, log=log)
     return flutter_responses
-
-
-def get_cmd_line_float(data: dict[str, str], key: str) -> float:
-    try:
-        svalue = data[key]
-    except KeyError:
-        print(data)
-        raise
-    value = float(svalue)
-    return value
 
 
 def split_float_colons(string_values: str | None) -> list[float]:
@@ -643,76 +527,18 @@ def split_int_colon(modes: str, nmax: int=1000,
     return modes
 
 
-USAGE_200 = (
-    'Usage:\n'
-    '  f06 plot_200 F06_FILENAME\n'
-)
-
-
 def cmd_line_plot_optimization(argv=None, plot: bool=True, show: bool=True,
                                log: Optional[SimpleLogger]=None):
-    """the interface to ``f06 plot_145`` on the command line"""
+    """the interface to ``f06 plot_200`` on the command line"""
     from pyNastran.f06.dev.read_sol_200 import plot_sol_200
     if argv is None:  # pragma: no cover
         argv = sys.argv
-    msg = (
-        USAGE_200 +
-        '  f06 plot_200 -h | --help\n'
-        '  f06 plot_200 -v | --version\n'
-        '\n'
-
-        'Positional Arguments:\n'
-        '  F06_FILENAME    path to input F06 files\n'
-
-        #'Plot Types for V-g/V-f:\n'
-        #'  --vgvf           plots a V-g/V-f plot\n'
-        #'  --rootlocus      plots a root locus\n'
-        #'  --kfreq          plots a kfreq-g/kfreq-f plot\n'
-        #'\n'
-        #'Plot Types for V-g/V-f:\n'
-        #'  --tas            plot true airspeed (default)\n'
-        #'  --eas            plot equivalent airspeed\n'
-        #'  --density        plot density\n'
-        #'  --mach           plot Mach number\n'
-        #'  --alt            plot altitude\n'
-        #'  --q              plot dynamic pressure\n'
-        #'\n'
-        #'Units:\n'
-        #'  --in_units IN    Selects the input unit system\n'
-        #'                   si (kg, m, s) -> m/s\n'
-        #'                   english_ft (slug/ft^3, ft, s) -> ft/s\n'
-        #'                   english_in (slinch/in^3, in, s) -> in/s (default)\n'
-
-        #'  --out_units OUT  Selects the output unit system\n'
-        #'                   si (kg, m, s) -> m/s\n'
-        #'                   english_ft (slug/ft^3, ft, s) -> ft/s\n'
-        #'                   english_in (slinch/in^3, in, s) -> in/s (default)\n'
-        #'                   english_kt (slinch/in^3, nm, s) -> knots\n'
-        #'\n'
-        #'Options:\n'
-        #'  --modes MODES    the modes to plot (e.g. 1:10,20:22)\n'
-        #'  --subcases SUB   the subcases to plot (e.g. 1,3); unused\n'
-        #'  --xlim XLIM      the velocity limits (default=no limit)\n'
-        #'  --ylimfreq FREQ  the damping limits (default=no limit)\n'
-        #'  --ylimdamp DAMP  the damping limits (default=-0.3:0.3)\n'
-        #"  --nopoints       don't plot the points\n"
-        #"  --noline         don't plot the lines\n"
-        #"  --export_zona    export a zona file\n"
-        #"  --export_f06     export an F06 file (temporary)\n"
-        '\n'
-        'Info:\n'
-        '  -h, --help      show this help message and exit\n'''
-        "  -v, --version   show program's version number and exit\n"
-    )
-    if len(argv) == 1:
-        sys.exit(msg)
-
     ver = str(pyNastran.__version__)
-    #type_defaults = {
-    #    '--nerrors' : [int, 100],
-    #}
-    data = docopt(msg, version=ver, argv=argv[1:])
-    f06_filename = data['F06_FILENAME']
+    parser = argparse.ArgumentParser(prog='f06 plot_200')
+    parser.add_argument('F06_FILENAME', help='path to input F06 file', type=str)
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(args=argv[2:])
+    f06_filename = args.F06_FILENAME
 
     plot_sol_200(f06_filename, show=show, log=log)
 
@@ -724,17 +550,19 @@ def cmd_line(argv=None, plot: bool=True, show: bool=True,
         argv = sys.argv
 
     msg = (
-        USAGE_144 + USAGE_145 + USAGE_200 +
+        'Usage:\n'
+        '  f06 plot_144 F06_FILENAME [options]   plot SOL 144 trim pressures/loads\n'
+        '  f06 plot_145 F06_FILENAME [options]   plot SOL 145 flutter (V-g/V-f)\n'
+        '  f06 plot_200 F06_FILENAME             plot SOL 200 optimization history\n'
+        '  f06 degif GIF_FILENAME                split a GIF into PNG frames\n'
         '\n'
-        '  f06 plot_144 -h | --help\n'
-        '  f06 plot_145 -h | --help\n'
-        '  f06 degif -h | --help\n'
-        '  f06 plot_200 -h | --help\n'
+        '  f06 <command> -h | --help\n'
         '  f06 -v | --version\n'
-        '\n'
     )
     if len(argv) == 1:
         sys.exit(msg)
+    if argv[1] in {'-v', '--version'}:
+        sys.exit(str(pyNastran.__version__))
 
     #assert sys.argv[0] != 'bdf', msg
     if argv[1] == 'plot_144':

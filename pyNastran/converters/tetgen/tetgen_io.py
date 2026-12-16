@@ -103,12 +103,12 @@ class TetgenIO:
         nids = np.arange(1, nnodes+1)
         nid_res = GuiResult(subcase_id, 'NodeID', 'NodeID', 'node', nids,
                             mask_value=None, nlabels=None, labelsize=None, ncolors=None,
-                            colormap='jet', data_format=None, uname='GuiResult')
+                            colormap='', data_format=None, uname='GuiResult')
 
         eids = np.arange(1, nelements+1)
         eid_res = GuiResult(subcase_id, 'ElementID', 'ElementID', 'centroid', eids,
                             mask_value=None, nlabels=None, labelsize=None, ncolors=None,
-                            colormap='jet', data_format=None, uname='GuiResult')
+                            colormap='', data_format=None, uname='GuiResult')
 
         cases = {
             icase: (nid_res, (0, 'NodeID')),

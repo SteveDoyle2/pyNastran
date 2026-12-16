@@ -6,6 +6,7 @@ from itertools import count
 import numpy as np
 from tables import Group, Node
 
+from pyNastran.femutils.utils import real_imag_to_complex
 from pyNastran.op2.op2_interface.op2_classes import (
     RealDisplacementArray, RealVelocityArray, RealAccelerationArray,
     RealLoadVectorArray, RealSPCForcesArray, RealMPCForcesArray, RealEigenvectorArray,
@@ -276,12 +277,12 @@ def load_eigenvector_complex(result_name: str,
     NID = group['ID']
     nnodes = len(NID)
     #names = group.dtype.names
-    TX = group['XR'] + group['XI'] * 1j
-    TY = group['YR'] + group['YI'] * 1j
-    TZ = group['ZR'] + group['ZI'] * 1j
-    RX = group['RXR'] + group['RXI'] * 1j
-    RY = group['RYR'] + group['RYI'] * 1j
-    RZ = group['RZR'] + group['RZI'] * 1j
+    TX = real_imag_to_complex(group['XR'], group['XI'])
+    TY = real_imag_to_complex(group['YR'], group['YI'])
+    TZ = real_imag_to_complex(group['ZR'], group['ZI'])
+    RX = real_imag_to_complex(group['RXR'], group['RXI'])
+    RY = real_imag_to_complex(group['RYR'], group['RYI'])
+    RZ = real_imag_to_complex(group['RZR'], group['RZI'])
     TXYZ_RXYZ = np.stack([TX, TY, TZ,
                           RX, RY, RZ], axis=1)
     mode, eigr, eigi, data_by_group = _get_data_by_group_node(

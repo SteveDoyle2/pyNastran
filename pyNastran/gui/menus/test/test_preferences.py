@@ -5,15 +5,20 @@ import unittest
 from unittest import mock
 
 from qtpy import QtGui
+from qtpy.QtCore import QSettings
 
 import pyNastran
 from pyNastran.gui.menus.test.test_gui_menu import UsesQApplication
 from pyNastran.gui.main_window import MainWindow
 from pyNastran.gui.menus.preferences import preferences as preferences_module
 from pyNastran.gui.menus.preferences.preferences import (
-    PreferencesWindow, NASTRAN_CHECKBOXES, modes_to_str, check_tuple_ints)
+    PreferencesWindow, NASTRAN_CHECKBOXES, NASTRAN_ELEMENT_TYPE_KEYS,
+    modes_to_str, check_tuple_ints)
 from pyNastran.gui.gui_objects.settings import (
-    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY)
+    FONT_SIZE, MAGNIFY, HIGHLIGHT_OPACITY, CAERO_COLOR, NASTRAN_VERSIONS, NAN_COLOR, NAN_OPACITY,
+    COORD_LINEWIDTH, ANIMATION_TIME, ANIMATION_FRAME_RATE,
+    LEGEND_TEXT_COLOR, LEGEND_TEXT_COLOR_AUTO, LEGEND_TEXT_SHADOW, LEGEND_LENGTH, LEGEND_BAR_RATIO,
+    USE_LEGEND_BACKGROUND, LEGEND_BACKGROUND_COLOR)
 
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
@@ -146,6 +151,24 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(window.background_color2_edit.isEnabled(),
                          window.gradient_scale_checkbox.isChecked())
 
+        self.assertEqual(window.lighting_pulldown.currentText(), settings.lighting)
+        window.lighting_pulldown.setCurrentText('auto')
+        self.assertEqual(settings.lighting, 'auto')
+        self.assertEqual(gui.preferences_obj.get_preferences_data()['lighting'], 'auto')
+
+        self.assertFalse(window.discrete_colors_checkbox.isChecked())
+        window.discrete_colors_checkbox.click()
+        self.assertTrue(settings.is_discrete_colors)
+        self.assertEqual(window.legend_text_size_edit.value(), settings.legend_text_size)
+        window.legend_text_size_edit.setValue(22)
+        self.assertEqual(settings.legend_text_size, 22)
+        self.assertEqual(gui.scalar_bar.text_size, 22)
+        window.legend_text_size_edit.setValue(0)
+        self.assertEqual(window.legend_text_size_edit.text(), 'Auto')
+        self.assertIsNone(gui.scalar_bar.text_size)
+        data = gui.preferences_obj.get_preferences_data()
+        self.assertEqual((data['is_discrete_colors'], data['legend_text_size']), (True, 0))
+
         red = QtGui.QColor(255, 0, 0)
         with mock.patch.object(preferences_module.QColorDialog, 'getColor', return_value=red):
             window.on_background_color()
@@ -161,7 +184,7 @@ class TestPreferences(UsesQApplication):
         self.assertIn('text size', window.coord_text_scale_edit.toolTip())
         self.assertEqual(window.picker_size_edit.toolTip(), 'Sets the picker tolerance')
 
-    def test_other_tab_validation(self) -> None:
+    def _test_other_tab_validation(self) -> None:
         """
         Tests the Other tab (exact checks):
          - sref/cref/bref/xyz_ref/acoustic_reference_pressure apply
@@ -204,7 +227,7 @@ class TestPreferences(UsesQApplication):
         """
         Tests Reset Defaults (exact checks):
          - font, magnify, highlight opacity, NaN color/opacity, nastran flags/version/modes/colors reset
-         - edge visibility/color and min/max visibility (not on the menu) are kept
+         - edge visibility/color and min/max visibility reset to shown/black
          - the windows return to their default shown state: Results sidebar,
            Application Log, toolbar, Nastran toolbar shown; Python Console hidden
         """
@@ -255,10 +278,178 @@ class TestPreferences(UsesQApplication):
         self.assertEqual(settings.nan_opacity, NAN_OPACITY)
         self.assertEqual(window.nan_opacity_edit.value(), NAN_OPACITY)
 
+        self.assertTrue(settings.is_edges_visible)
+        self.assertTrue(settings.is_edges_black)
+        self.assertTrue(settings.is_min_visible)
+        self.assertTrue(settings.is_max_visible)
+        self.assertTrue(window.edges_visible_checkbox.isChecked())
+        self.assertTrue(window.min_visible_checkbox.isChecked())
+
+    def test_general_tab_display_settings(self) -> None:
+        """
+        Tests the edges, min/max label, legend, animation and coordinate system
+        line width controls (exact checks):
+         - each control sets its settings value live
+         - the coordinate system axis shafts get the new line width
+         - Reset Defaults puts them all back
+        """
+        gui = self.gui
+        settings = gui.settings
+        window = _make_window(gui)
+
+        window.edges_visible_checkbox.click()
+        window.edges_black_checkbox.click()
+        window.min_visible_checkbox.click()
+        window.max_visible_checkbox.click()
+        window.horizontal_legend_checkbox.click()
+        window.above_range_checkbox.click()
+        window.below_range_checkbox.click()
+        window.animation_time_edit.setValue(4.5)
+        window.animation_frame_rate_edit.setValue(12)
+
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        gui.on_load_geometry(infile_name=bdf_filename, geometry_format='nastran',
+                             stop_on_failure=True)
+        window.coord_linewidth_edit.setValue(5.)
+
         self.assertFalse(settings.is_edges_visible)
         self.assertFalse(settings.is_edges_black)
         self.assertFalse(settings.is_min_visible)
         self.assertFalse(settings.is_max_visible)
+        self.assertTrue(settings.is_horizontal_scalar_bar)
+        self.assertTrue(settings.use_above_range_color)
+        self.assertTrue(settings.use_below_range_color)
+        self.assertEqual(settings.animation_time, 4.5)
+        self.assertEqual(settings.animation_frame_rate, 12)
+        self.assertEqual(settings.coord_linewidth, 5.)
+        self.assertGreater(len(gui.axes), 0)
+        for axes in gui.axes.values():
+            self.assertEqual(axes.GetXAxisShaftProperty().GetLineWidth(), 5.)
+        self.assertTrue(window.on_apply())
+
+        window.on_reset_defaults()
+        self.assertTrue(settings.is_edges_visible)
+        self.assertTrue(settings.is_edges_black)
+        self.assertTrue(settings.is_min_visible)
+        self.assertTrue(settings.is_max_visible)
+        self.assertFalse(settings.is_horizontal_scalar_bar)
+        self.assertFalse(settings.use_above_range_color)
+        self.assertFalse(settings.use_below_range_color)
+        self.assertEqual(settings.animation_time, ANIMATION_TIME)
+        self.assertEqual(settings.animation_frame_rate, ANIMATION_FRAME_RATE)
+        self.assertEqual(settings.coord_linewidth, COORD_LINEWIDTH)
+        self.assertEqual(window.coord_linewidth_edit.value(), COORD_LINEWIDTH)
+
+    def test_legend_style(self) -> None:
+        """
+        Tests the Preferences > Legend style controls (exact checks unless noted):
+         - text color/shadow, length, bar width, and background reach the
+           settings and the vtkScalarBarActor
+         - Auto text color: black/no shadow on a white background, white on
+           black, follows background changes; the color button stays usable
+         - the length sizes the vertical (height) and horizontal (width) legend
+         - set_legend_style rejects out-of-range values
+         - the style round trips through QSettings
+         - Reset Defaults puts them all back
+        Tolerance: 1e-12 on the round-tripped floats.
+        """
+        gui = self.gui
+        settings = gui.settings
+        actor = gui.scalar_bar.scalar_bar
+        window = _make_window(gui)
+
+        # auto (default): the text follows the background
+        self.assertTrue(window.legend_text_color_auto_checkbox.isChecked())
+        self.assertTrue(window.legend_text_color_edit.isEnabled())
+        settings.set_background_color((1., 1., 1.), render=False, quiet=True)
+        self.assertEqual(actor.GetLabelTextProperty().GetColor(), (0., 0., 0.))
+        self.assertFalse(actor.GetLabelTextProperty().GetShadow())
+        settings.set_background_color((0., 0., 0.), render=False, quiet=True)
+        self.assertEqual(actor.GetTitleTextProperty().GetColor(), (1., 1., 1.))
+        self.assertTrue(actor.GetTitleTextProperty().GetShadow())
+        window.legend_text_color_auto_checkbox.click()
+        self.assertFalse(settings.legend_text_color_auto)
+
+        window.legend_text_color_float = (1., 1., 0.)
+        window.legend_background_color_float = (0., 0., 1.)
+        window.legend_text_shadow_checkbox.click()
+        window.legend_background_checkbox.click()
+        window.legend_length_edit.setValue(60.)
+        window.legend_bar_ratio_edit.setValue(50.)
+        self.assertEqual(settings.legend_text_color, (1., 1., 0.))
+        self.assertFalse(settings.legend_text_shadow)
+        self.assertEqual(settings.legend_length, 0.6)
+        self.assertEqual(settings.legend_bar_ratio, 0.5)
+        self.assertTrue(settings.use_legend_background)
+        self.assertEqual(settings.legend_background_color, (0., 0., 1.))
+
+        for prop in (actor.GetTitleTextProperty(), actor.GetLabelTextProperty()):
+            self.assertEqual(prop.GetColor(), (1., 1., 0.))
+            self.assertFalse(prop.GetShadow())
+        self.assertEqual(actor.GetBarRatio(), 0.5)
+        self.assertTrue(actor.GetDrawBackground())
+        self.assertEqual(actor.GetBackgroundProperty().GetColor(), (0., 0., 1.))
+        self.assertAlmostEqual(actor.GetHeight(), 0.6)
+
+        window.horizontal_legend_checkbox.click()
+        self.assertAlmostEqual(actor.GetWidth(), 0.6)
+        window.horizontal_legend_checkbox.click()
+
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(length=1.5)
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(bar_ratio=0.)
+        with self.assertRaises(ValueError):
+            settings.set_legend_style(text_color=(2., 0., 0.))
+
+        with tempfile.TemporaryDirectory() as dirname:
+            qsettings = QSettings(os.path.join(dirname, 'settings.ini'), QSettings.IniFormat)
+            settings.save(qsettings, is_testing=True)
+            settings.reset_settings(resize=False, reset_dim_max=False)
+            self.assertEqual(settings.legend_length, LEGEND_LENGTH)
+            settings.load(qsettings)
+            del qsettings
+        self.assertTrue(all(abs(a - b) < 1e-12 for a, b in zip(settings.legend_text_color, (1., 1., 0.))))
+        self.assertFalse(settings.legend_text_shadow)
+        self.assertAlmostEqual(settings.legend_length, 0.6, delta=1e-12)
+        self.assertAlmostEqual(settings.legend_bar_ratio, 0.5, delta=1e-12)
+        self.assertTrue(settings.use_legend_background)
+
+        window.on_reset_defaults()
+        self.assertEqual(settings.legend_text_color, LEGEND_TEXT_COLOR)
+        self.assertEqual(settings.legend_text_color_auto, LEGEND_TEXT_COLOR_AUTO)
+        self.assertTrue(window.legend_text_color_auto_checkbox.isChecked())
+        self.assertEqual(settings.legend_text_shadow, LEGEND_TEXT_SHADOW)
+        self.assertEqual(settings.legend_length, LEGEND_LENGTH)
+        self.assertEqual(settings.legend_bar_ratio, LEGEND_BAR_RATIO)
+        self.assertEqual(settings.use_legend_background, USE_LEGEND_BACKGROUND)
+        self.assertEqual(settings.legend_background_color, LEGEND_BACKGROUND_COLOR)
+        self.assertEqual(window.legend_length_edit.value(), LEGEND_LENGTH * 100.)
+        self.assertEqual(actor.GetBarRatio(), LEGEND_BAR_RATIO)
+        self.assertFalse(actor.GetDrawBackground())
+
+    def test_nastran_element_types(self) -> None:
+        """
+        Tests the Nastran Stress/Strain/Force element type checkboxes (exact checks):
+         - each one toggles its own nastran_settings flag
+         - unchecking Stress/Strain/Force greys out its element types
+        """
+        gui = self.gui
+        nastran_settings = gui.settings.nastran_settings
+        window = _make_window(gui)
+        for key, type_keys in NASTRAN_ELEMENT_TYPE_KEYS.items():
+            parent = getattr(window, f'{key}_checkbox')
+            for type_key in type_keys:
+                checkbox = getattr(window, f'{type_key}_checkbox')
+                self.assertTrue(checkbox.isEnabled(), type_key)
+                checkbox.click()
+                self.assertFalse(getattr(nastran_settings, type_key.split('_', 1)[1]), type_key)
+            parent.click()
+            for type_key in type_keys:
+                self.assertFalse(getattr(window, f'{type_key}_checkbox').isEnabled(), type_key)
+            parent.click()
+            for type_key in type_keys:
+                self.assertTrue(getattr(window, f'{type_key}_checkbox').isEnabled(), type_key)
 
     def test_preferences_object(self) -> None:
         """

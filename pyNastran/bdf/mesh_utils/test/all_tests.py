@@ -22,6 +22,7 @@ if IS_SCIPY:
 
 from pyNastran.bdf.mesh_utils.test.test_bdf_diff import *
 from pyNastran.bdf.mesh_utils.test.test_convert import *
+from pyNastran.bdf.mesh_utils.test.test_extract_subset import *
 from pyNastran.bdf.mesh_utils.test.test_mass import *
 from pyNastran.bdf.mesh_utils.test.test_mesh_quality import *
 from pyNastran.bdf.mesh_utils.test.test_refine import *

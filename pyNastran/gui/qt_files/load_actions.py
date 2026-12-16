@@ -70,6 +70,10 @@ class LoadActions(BaseGui):
 
         """
         assert isinstance(name, str), f'name={name!r} type={type(name)}; infile_name={infile_name} geometry_format={geometry_format!r}; plot={plot}; stop_on_failure={stop_on_failure}'
+        if isinstance(infile_name, bool):
+            # the menu/toolbar action passes QAction.triggered's checked
+            # flag; it's not a model object -> popup
+            infile_name = None
         is_model = infile_name is not None and not isinstance(infile_name, (str, os.PathLike))
         if is_model and not geometry_format:
             self.gui.log_error('a model object needs a geometry_format (e.g., nastran)')
@@ -114,7 +118,8 @@ class LoadActions(BaseGui):
             # overwrites name)
             if name == 'main':
                 # the Fluent/Cart3D loaders refill this
-                gui.cfd_regions_obj.clear()
+                if gui.cfd_regions_obj is not None:
+                    gui.cfd_regions_obj.clear()
                 # the section planes are for the old model
                 gui.clipping_obj.clear()
                 # the groups have the old model's ids; the loader makes a
@@ -145,6 +150,12 @@ class LoadActions(BaseGui):
                 except Exception:
                     self.gui.log_error("method %r does not exist" % clear_name)
             gui.log_info(f'reading {geometry_format} file {display_name!r}')
+            if name == 'main':
+                # the loader sets the categories of the new model (if it has any)
+                gui.model_browser_obj.clear()
+                gui.model_check_obj.clear()
+                if gui.contact_display_obj is not None:
+                    gui.contact_display_obj.clear()
 
             try:
                 time0 = time_module.time()
@@ -206,6 +217,7 @@ class LoadActions(BaseGui):
         #print("on_load_geometry(infile_name=%r, geometry_format=None)" % infile_name)
         gui.infile_name = infile_name
         gui.out_filename = None
+        gui.results_filenames = []
         #if self.out_filename is not None:
             #msg = '%s - %s - %s' % (self.format, self.infile_name, self.out_filename)
 
@@ -257,7 +269,14 @@ class LoadActions(BaseGui):
 
         if geometry_format and geometry_format.lower() not in self.gui.supported_formats:
             is_failed = True
-            msg = f'The import for the {geometry_format!r} module failed.\n'
+            gui = self.gui
+            all_fmt_order = getattr(gui, 'all_fmt_order', [])
+            if (geometry_format.lower() in all_fmt_order and hasattr(gui, 'is_format_enabled')
+                    and not gui.is_format_enabled(geometry_format.lower())):
+                msg = (f'The {geometry_format!r} format is disabled; enable it in '
+                       'Preferences -> Formats.\n')
+            else:
+                msg = f'The import for the {geometry_format!r} module failed.\n'
             self.gui.log_error(msg)
             if IS_TESTING:  # pragma: no cover
                 raise RuntimeError(msg)
@@ -414,6 +433,8 @@ class LoadActions(BaseGui):
                 #raise
 
             gui.out_filename = out_filenamei
+            if out_filenamei not in gui.results_filenames:
+                gui.results_filenames.append(out_filenamei)
             msg = '%s - %s - %s' % (gui.format, gui.infile_name, out_filenamei)
             gui.window_title = msg
             print("self.load_actions.on_load_results(%r)" % out_filenamei)
@@ -1000,12 +1021,12 @@ class LoadActions(BaseGui):
         for header in headers:
             if is_scalar:
                 out = create_res_obj(islot, headers, header, A, fmt_dict, result_type,
-                                     colormap=settings.colormap)
+                                     colormap='')
             else:
                 out = create_res_obj(islot, headers, header, A, fmt_dict, result_type,
                                      is_deflection=is_deflection, is_force=is_force,
                                      dim_max=settings.dim_max, xyz_cid0=gui.xyz_cid0,
-                                     colormap=settings.colormap)
+                                     colormap='')
             res_obj, title = out
             formi.append((header, res_obj, title))
         self.add_results([(out_filename_short, formi)], update=update)

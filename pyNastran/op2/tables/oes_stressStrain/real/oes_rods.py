@@ -4,6 +4,8 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_float_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype, pack_table4_header, FDTYPE8
+from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.utils.mathematics import get_abs_max
 
 from pyNastran.op2.result_objects.op2_objects import (
@@ -530,13 +532,14 @@ class RealRodArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         from struct import pack # Struct,
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -572,18 +575,18 @@ class RealRodArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        #struct1 = Struct(endian + b'i4f')
+        #struct1 = Struct(endian + mapfmt(b'i4f', size))
 
-        fdtype = fdtype_from_data(self.data, self.size)
+        fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
         # [eid, axial, SMa, torsion, SMt]
         data_out = np.empty((nelements, 5), dtype=fdtype)
-        data_out[:, 0] = view_idtype_as_fdtype(eids_device, fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
             #print('3, %s' % itable)
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -594,7 +597,10 @@ class RealRodArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -604,7 +610,7 @@ class RealRodArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

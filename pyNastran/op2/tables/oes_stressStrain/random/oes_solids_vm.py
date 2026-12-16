@@ -73,7 +73,7 @@ class RandomSolidVMArray(OES_Object):
         #self.element_node = np.zeros((self.ntotal, nnodes, 2), 'int32')
 
         #[oxx, oyy, ozz, txy, tyz, txz, vm]
-        self.data = np.zeros((self.ntimes, self.ntotal, 7), 'float32')
+        self.data = np.zeros((self.ntimes, self.ntotal, 7), ('float64' if self.size == 8 else 'float32'))
         self.nnodes = self.element_node.shape[0] // self.nelements
         #self.data = np.zeros((self.ntimes, self.nelements, nnodes+1, 10), 'float32')
 

@@ -63,6 +63,32 @@ from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexSpr
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 
+class TestShellThicknessGeom(unittest.TestCase):
+    """OP2 geometry shells with a blank thickness (NX writes -1.0)
+
+    Tests: CQUAD4/CTRIA3 T1 is None (the PSHELL T) for TFLAG=0, not an
+    absolute 1.0; each shell Mass() equals the deck's (rtol 1e-6, float32
+    OP2 fields).
+    """
+    def test_blank_thickness_mass(self) -> None:
+        from pyNastran.bdf.bdf import read_bdf
+        from pyNastran.op2.op2_geom import read_op2_geom
+        log = SimpleLogger(level='error')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
+        bdf_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.bdf'
+        geom = read_op2_geom(op2_filename, log=log)
+        geom.cross_reference()
+        deck = read_bdf(bdf_filename, log=log)
+        nshells = 0
+        for eid, elem in geom.elements.items():
+            if elem.type not in ('CQUAD4', 'CTRIA3'):
+                continue
+            nshells += 1
+            assert elem.tflag == 0 and elem.T1 is None, (eid, elem.tflag, elem.T1)
+            assert np.isclose(elem.Mass(), deck.elements[eid].Mass(), rtol=1e-6), eid
+        assert nshells > 0
+
+
 class TestComplexBarFixes(unittest.TestCase):
     """Tests for complex bar stress/strain fixes.
 

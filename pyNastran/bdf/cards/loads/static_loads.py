@@ -2066,7 +2066,7 @@ class PLOAD1(Load):
             the default for x2 is x1
         p1 / p2 : float / float
             the magnitude of the load at x1 and x2
-            the default for p2 is p1
+            the default for p2 is p1 (a blank P2 field on a deck is 0.0)
         comment : str; default=''
             a comment for the card
 
@@ -2118,7 +2118,9 @@ class PLOAD1(Load):
         x1 = double(card, 5, 'x1')
         p1 = double(card, 6, 'p1')
         x2 = double_or_blank(card, 7, 'x2', x1)
-        p2 = double_or_blank(card, 8, 'p2', p1)
+        # Nastran (verified on NX: models/unit/pload4/pload1.bdf) treats a
+        # blank P2 as 0.0, not P1; this differs from the PLOAD1(...) default
+        p2 = double_or_blank(card, 8, 'p2', 0.0)
         assert len(card) <= 9, f'len(PLOAD1 card) = {len(card):d}\ncard={card}'
         return PLOAD1(sid, eid, load_type, scale, x1, p1, x2, p2, comment=comment)
 

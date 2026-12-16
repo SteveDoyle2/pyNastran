@@ -638,11 +638,12 @@ class CTRIA3(TriShell):
         T2 = data[9]
         T3 = data[10]
         if T1 == -1.0:
-            T1 = 1.0
+            # blank: the PSHELL T (TFLAG=0) or a relative 1.0 (TFLAG=1)
+            T1 = None if tflag == 0 else 1.0
         if T2 == -1.0:
-            T2 = 1.0
+            T2 = None if tflag == 0 else 1.0
         if T3 == -1.0:
-            T3 = 1.0
+            T3 = None if tflag == 0 else 1.0
         assert tflag in [0, 1], data
         return CTRIA3(eid, pid, nids, zoffset=zoffset, theta_mcid=theta_mcid,
                       tflag=tflag, T1=T1, T2=T2, T3=T3, comment=comment)
@@ -1626,11 +1627,12 @@ class CTRIAR(TriShell):
         T2 = data[9]
         T3 = data[10]
         if T1 == -1.0:
-            T1 = 1.0
+            # blank: the PSHELL T (TFLAG=0) or a relative 1.0 (TFLAG=1)
+            T1 = None if tflag == 0 else 1.0
         if T2 == -1.0:
-            T2 = 1.0
+            T2 = None if tflag == 0 else 1.0
         if T3 == -1.0:
-            T3 = 1.0
+            T3 = None if tflag == 0 else 1.0
         assert tflag in [0, 1], data
         for nid in nids:
             assert nid > 0, nids
@@ -2535,13 +2537,14 @@ class CQUAD4(QuadShell):
         T3 = data[11]
         T4 = data[12]
         if T1 == -1.0:
-            T1 = 1.0
+            # blank: the PSHELL T (TFLAG=0) or a relative 1.0 (TFLAG=1)
+            T1 = None if tflag == 0 else 1.0
         if T2 == -1.0:
-            T2 = 1.0
+            T2 = None if tflag == 0 else 1.0
         if T3 == -1.0:
-            T3 = 1.0
+            T3 = None if tflag == 0 else 1.0
         if T4 == -1.0:
-            T4 = 1.0
+            T4 = None if tflag == 0 else 1.0
         for nid in nids:
             assert nid > 0, nids
         assert tflag in [0, 1], 'data=%s tflag=%s' % (data, tflag)
@@ -4071,13 +4074,14 @@ class CQUADR(QuadShell):
         T3 = data[11]
         T4 = data[12]
         if T1 == -1.0:
-            T1 = 1.0
+            # blank: the PSHELL T (TFLAG=0) or a relative 1.0 (TFLAG=1)
+            T1 = None if tflag == 0 else 1.0
         if T2 == -1.0:
-            T2 = 1.0
+            T2 = None if tflag == 0 else 1.0
         if T3 == -1.0:
-            T3 = 1.0
+            T3 = None if tflag == 0 else 1.0
         if T4 == -1.0:
-            T4 = 1.0
+            T4 = None if tflag == 0 else 1.0
         assert tflag in [0, 1], data
         for nid in nids:
             assert nid > 0, nids

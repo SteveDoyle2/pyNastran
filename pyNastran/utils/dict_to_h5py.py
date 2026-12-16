@@ -303,6 +303,11 @@ class HDF5Importer:
             keys.remove('key_type')
             return
 
+        if 'format' in keys:
+            # file-format tag written by the BDF hdf5 exporter for the GUI's
+            # .h5 format detection; not data
+            keys.remove('format')
+
         function = None
         if 'function' in keys:
             function = value.attrs['function']

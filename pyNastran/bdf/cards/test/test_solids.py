@@ -551,7 +551,7 @@ class TestSolids(unittest.TestCase):
         sum_loads(21, [0., 5., 0.])
         sum_loads(22, [-5., 0., -5.])
         sum_loads(23, [0., -5., -5.])
-        sum_loads(24, [-5., 0., 0.])
+        sum_loads(24, [5., 0., 0.])  # face 40-10-50 is on x=0; outward -x, so pressure pushes +x
 
         with self.assertRaises(RuntimeError):
             sum_loads(31, [0., 5., 0.])

@@ -28,6 +28,8 @@ from pyNastran.gui.qt_files.mark_actions import create_annotation
 from pyNastran.gui.utils.vtk.vtk_vector import build_glyph
 from pyNastran.gui.utils.vtk.vtk_edges import create_edges_from_grid
 from pyNastran.gui.utils.vtk.vtk_utils import map_element_centroid_to_node_fringe_result
+from pyNastran.gui.utils.vtk.lighting import install_lighting_observer
+from pyNastran.gui.utils.vtk.screen_scale import install_screen_scale_observer
 from pyNastran.gui.menus.menus import Group
 from pyNastran.gui.menus.groups_modify.group_actors import (
     get_visible_group_element_ids, update_group_actors)
@@ -92,6 +94,10 @@ class GuiVTKCommon(GuiQtCommon):
             self.rend.SetUseDepthPeeling(True)
             self.rend.SetMaximumNumberOfPeels(100)
             self.rend.SetOcclusionRatio(0.0)
+        # applies settings.lighting ('shaded'/'auto'/'flat') before each render
+        install_lighting_observer(self)
+        # keeps the coords/scaled point spheres a constant size on screen
+        install_screen_scale_observer(self)
 
         xyz = [0., 0., 0.]
         self.min_max_actors.append(create_annotation(self, 'Min', *xyz))
@@ -355,7 +361,7 @@ class GuiVTKCommon(GuiQtCommon):
         creates the self.result_name variable
         """
         # case_key = (1, 'ElementID', 1, 'centroid', '%.0f')
-        case_key = self.case_keys[self.icase]
+        case_key = self.icase
         assert isinstance(case_key, integer_types), case_key
         unused_obj, (unused_i, res_name) = self.result_cases[case_key]
         return res_name

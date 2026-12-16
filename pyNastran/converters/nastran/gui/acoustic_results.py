@@ -19,6 +19,7 @@ from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 
+from pyNastran.femutils.utils import hypot_norm
 from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.utils.convert import convert_pressure
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
@@ -407,7 +408,8 @@ def _fill_vector(filler: _AcousticFiller, table_name: str, title: str) -> None:
     for ifreq, itime in filler.get_itimes(case.freqs):
         header = filler.set_header(case, itime, case.freqs[ifreq])
         data = case.data[ifreq, :, :]
-        magnitude = np.sqrt((np.abs(data) ** 2).sum(axis=1))
+        # hypot_norm: no |v|**2, so complex64 doesn't underflow
+        magnitude = hypot_norm(data, axis=1)
         children = []
         filler.add(children, case.isubcase, header, f'{title} Magnitude', 'node',
                    filler.scatter(case.ids, magnitude, 'node'), form_name='Magnitude')

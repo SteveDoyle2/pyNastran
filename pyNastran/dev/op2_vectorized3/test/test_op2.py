@@ -2,6 +2,7 @@
 import os
 import sys
 import time
+import argparse
 from traceback import print_exc
 from typing import Optional, Any
 
@@ -15,6 +16,7 @@ from pyNastran.op2.errors import (
 from pyNastran.dev.op2_vectorized3.op2_geom import OP2, OP2Geom, DuplicateIDsError
 #from pyNastran.dev.op2_vectorized3.op2_interface.op2_writer import op2_write_op2
 from pyNastran.utils import is_binary_file, PathLike
+from pyNastran.utils.arg_handling import update_message
 
 np.set_printoptions(precision=3, threshold=20)
 
@@ -505,9 +507,17 @@ def write_op2_as_bdf(op2, op2_bdf, bdf_filename, write_bdf, make_geom, read_bdf,
                 raise
     #os.remove(bdf_filename)
 
-def get_test_op2_data(argv) -> dict[str, str]:
-    """defines the docopt interface"""
-    from docopt import docopt
+def get_test_op2_data(argv: list[str]) -> dict[str, Any]:
+    """
+    Parses the test_op2 arguments
+
+    Notes
+    -----
+    The help message is the hand-written ``msg`` below, not the argparse
+    default, and the returned keys are the same as the old docopt interface.
+    --node/--element are listed in the help, but are not supported (as
+    with docopt, they're rejected).
+    """
     ver = str(pyNastran.__version__)
     is_dev = 'dev' in ver
 
@@ -577,12 +587,52 @@ def get_test_op2_data(argv) -> dict[str, str]:
     if len(argv) == 1:
         sys.exit(msg)
 
-    data = docopt(msg, version=ver, argv=argv[1:])
+    parser = argparse.ArgumentParser(prog='test_op2')
+    parser.add_argument('OP2_FILENAME')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    parser.add_argument('-q', '--quiet', action='store_true')
+    parser.add_argument('-b', '--binarydebug', action='store_true')
+    parser.add_argument('-c', '--disablecompare', action='store_true')
+    parser.add_argument('-g', '--geometry', action='store_true')
+    parser.add_argument('-n', '--write_bdf', action='store_true')
+    parser.add_argument('-f', '--write_f06', action='store_true')
+    parser.add_argument('-o', '--write_op2', action='store_true')
+    parser.add_argument('-p', '--pandas', action='store_true')
+    parser.add_argument('-d', '--write_hdf5', action='store_true')
+    parser.add_argument('-z', '--is_mag_phase', action='store_true')
+    parser.add_argument('-w', '--is_sort2', action='store_true')
+    parser.add_argument('-t', '--short_stats', action='store_true')
+    parser.add_argument('-s', '--subcase', default=None)
+    parser.add_argument('-x', '--exclude', action='append', default=[])
+    version_group = parser.add_mutually_exclusive_group()
+    version_group.add_argument('--nx', action='store_true')
+    version_group.add_argument('--autodesk', action='store_true')
+    parser.add_argument('--safe', action='store_true')
+    # string (not int) to match the old docopt interface
+    parser.add_argument('--post', default=None)
+    parser.add_argument('--load_hdf5', action='store_true')
+    if is_dev:
+        parser.add_argument('--profile', action='store_true')
+        parser.add_argument('--test', action='store_true')
+        parser.add_argument('--nocombine', action='store_true')
+
+    # print the message for -h/--help
+    iargs = msg.index('\nPositional Arguments:')
+    update_message(parser, msg[:iargs], msg[iargs:], '')
+    args = parser.parse_args(argv[1:])
+
+    # same keys/values as the old docopt interface
+    data = {'--' + key: value for key, value in vars(args).items()
+            if key != 'OP2_FILENAME'}
+    data['OP2_FILENAME'] = args.OP2_FILENAME
+    data['--help'] = False
+    data['--version'] = False
     if not is_dev:
         # just set the defaults for these so we don't need special code later
         data['--profile'] = False
         data['--write_xlsx'] = False
         data['--nocombine'] = False
+        data['--test'] = False
 
     if '--geometry' not in data:
         data['--geometry'] = False

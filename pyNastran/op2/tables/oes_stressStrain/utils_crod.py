@@ -65,7 +65,7 @@ def oes_crod(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2
@@ -144,7 +144,7 @@ def oes_crod(op2: OP2, data, ndata, dt, is_magnitude_phase,
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 3)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 3)
             obj._times[obj.itime] = dt
             obj_set_element(op2, obj, itotal, itotal2, data, nelements)
 
@@ -216,7 +216,7 @@ def oes_crod_random_3(op2: OP2, data: bytes, ndata: int,
         op2.binary_debug.write('  #elementi = [eid_device, axial, torsion]\n')
         op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'2f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'2f', op2.size))
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     for unused_i in range(nelements):
         edata = data[n:n+ntotal]

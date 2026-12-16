@@ -94,7 +94,7 @@ def get_spring_force(eids: np.ndarray,
     res = SimpleTableResults(
         subcase_id, headers, spring_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Spring ' + word)
+        colormap='', uname='Spring ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,
@@ -122,6 +122,13 @@ def get_bar_force(eids: np.ndarray, cases,
     if key not in result:
         return icase
     case = result[key]
+    if case.get_headers()[0] == 'station':
+        # RealCBar100ForceArray (NX CBAR station output) has a row per station, not
+        # per element; it crashed the OP2 load here (KeyError 'station')
+        # TODO: centroidal fringes of the station table (e.g., the max over the stations)
+        log.warning(f'skipping the CBAR station forces of subcase {subcase_id}; '
+                    'see Tools -> Bar/Beam Force Diagrams')
+        return icase
 
     eidsi = case.element
     common_eids = np.intersect1d(eids, eidsi)
@@ -217,7 +224,7 @@ def get_bar_force(eids: np.ndarray, cases,
     res = SimpleTableResults(
         subcase_id, headers, bar_ieids, ieid_max, scalars_array, methods,
         data_format=data_format,
-        colormap='jet', uname='Bar ' + word)
+        colormap='', uname='Bar ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,
@@ -367,12 +374,12 @@ def get_plate_force(eids: np.ndarray, cases,
             eids[plate_ieids], np.hstack(ncorner_list),
             geometry=geometry,
             data_format=data_format,
-            colormap='jet', uname='Plate ' + word)
+            colormap='', uname='Plate ' + word)
     else:  # pragma: no cover
         res = SimpleTableResults(
             subcase_id, headers, plate_ieids, ieid_max, scalars_array, methods,
             data_format=data_format,
-            colormap='jet', uname='Plate ' + word)
+            colormap='', uname='Plate ' + word)
 
     icase = add_simple_methods_to_form(
         icase, cases, key, subcase_id, word, res, case,

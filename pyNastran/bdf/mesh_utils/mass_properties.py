@@ -562,7 +562,8 @@ def mass_properties(
         if not np.allclose(sum_mass_list, mass):
             raise RuntimeError(f"mass={mass} sum(mass_list)={sum_mass_list}")
     del mass_list, cg_list, inertia_list
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -633,7 +634,8 @@ def mass_properties_no_xref(
     #     raise RuntimeError(f'mass={mass} sum(mass_list)={sum_mass_list}')
     # del mass_list, cg_list, inertia_list
 
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -1458,7 +1460,8 @@ def mass_properties_nsm(
             coord2=coord2,
         )
 
-    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia)
+    mass, cg, inertia = _apply_mass_symmetry(model, sym_axis, scale, mass, cg, inertia,
+                                            is_cg=is_cg)
     return mass, cg, inertia
 
 
@@ -3559,11 +3562,28 @@ def _apply_mass_symmetry(
     mass: float,
     cg: np.ndarray,
     inertia: np.ndarray,
+    is_cg: bool = False,
 ) -> tuple[float, np.ndarray, np.ndarray]:
     """
     Scales the mass & moment of inertia based on the symmetry axes
     and the PARAM WTMASS card
 
+    Parameters
+    ----------
+    is_cg : bool; default=False
+        True: the inertia is about the (half model's) cg, so it's moved to
+        the mirrored model's cg on the symmetry plane before it's doubled
+
+    Notes
+    -----
+    The mirrored model's cg is on the symmetry plane.  The half model's
+    inertia about its own cg is first moved to that point (parallel axis:
+    e.g., for xz symmetry, Ixx and Izz += m_half * y_cg^2), then doubled.
+    Without the shift, a half model off the plane (a wing) lost
+    2 m_half y_cg^2 (bwb_saero: Ixx 17.34e6 instead of 30.58e6).
+
+    TODO: a reference point (is_cg=False) off the symmetry plane(s) gives
+          the wrong products/moments.
     """
     sym_axis_set = _get_sym_axis(model, sym_axis)
     del sym_axis
@@ -3574,6 +3594,10 @@ def _apply_mass_symmetry(
 
         if "xz" in sym_axis_set:
             # y inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to y=0
+                inertia[0] += mass * cg[1] ** 2  # Ixx
+                inertia[2] += mass * cg[1] ** 2  # Izz
             cg[1] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0
@@ -3585,6 +3609,10 @@ def _apply_mass_symmetry(
 
         if "xy" in sym_axis_set:
             # z inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to z=0
+                inertia[0] += mass * cg[2] ** 2  # Ixx
+                inertia[1] += mass * cg[2] ** 2  # Iyy
             cg[2] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0
@@ -3596,6 +3624,10 @@ def _apply_mass_symmetry(
 
         if "yz" in sym_axis_set:
             # x inertias are 0
+            if is_cg:
+                # move the half model's inertia from its cg to x=0
+                inertia[1] += mass * cg[0] ** 2  # Iyy
+                inertia[2] += mass * cg[0] ** 2  # Izz
             cg[0] = 0.0
             mass *= 2.0
             inertia[0] *= 2.0

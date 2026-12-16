@@ -72,7 +72,7 @@ def oes_celas(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2

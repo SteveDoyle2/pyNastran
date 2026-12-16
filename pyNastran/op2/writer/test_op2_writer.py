@@ -9,16 +9,16 @@ from cpylog import SimpleLogger
 try:
     from cpylog import capture_log
 except ImportError:
+    # cpylog < 1.6.1; SimpleLogger has no _stream (it prints to stdout),
+    # so capture through log_func, as cpylog.capture_log does
     def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        """logger whose messages are appended to the returned list"""
         msgs: list[str] = []
-        class LogHandler:
-            def write(self, msg: str) -> None:
-                if msg.strip():
-                    msgs.append(msg.strip())
-            def flush(self) -> None:
-                pass
-        log = SimpleLogger(level=level)
-        log._stream = LogHandler()
+
+        def _log_func(typ: str, filename: str, lineno: int, msg: str) -> None:
+            msgs.append(msg)
+
+        log = SimpleLogger(level=level, log_func=_log_func)
         return log, msgs
 
 import pyNastran
@@ -28,6 +28,20 @@ import pyNastran
 from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
+from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+from pyNastran.op2.writer.dit_writer import DIT_MAP
+from pyNastran.op2.writer.dynamic_writer import DYNAMIC_MAP
+from pyNastran.op2.writer.edom_writer import EDOM_MAP
+from pyNastran.op2.writer.edt_writer import EDT_MAP
+from pyNastran.op2.writer.ept_writer import EPT_MAP
+from pyNastran.op2.writer.geom2_writer import GEOM2_MAP
+from pyNastran.op2.writer.geom3_writer import LOAD_MAP
+from pyNastran.op2.writer.mpt_writer import MATERIAL_MAP
+from pyNastran.op2.writer.skipped_cards import SKIPPED_CARDS
+from pyNastran.f06.errors import FatalError
+from pyNastran.utils.scipy_sparse_utils import IS_SCIPY
+if IS_SCIPY:
+    import scipy.sparse
 
 #from pyNastran.op2.test.test_op2 import run_op2
 #from pyNastran.op2.writer.op2_writer import OP2Writer
@@ -41,6 +55,16 @@ except ImportError:
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = Path(os.path.abspath(PKG_PATH / '..' / 'models'))
+
+
+def _cards_to_str(cards_dict: dict) -> str:
+    """sorted, writeable string of a {key: card | list[card]} model dict"""
+    lines = []
+    for unused_key, cards in sorted(cards_dict.items()):
+        if not isinstance(cards, list):
+            cards = [cards]
+        lines.extend(sorted(str(card) for card in cards))
+    return ''.join(lines)
 
 
 class TestOP2Writer(unittest.TestCase):
@@ -292,6 +316,118 @@ class TestOP2Writer(unittest.TestCase):
         new_model = read_op2_geom(op2_filename_out, validate=False, log=log)
         op2_filename_out.unlink()
 
+    def test_write_dynamic_edom_cards(self):
+        """
+        Round trips the DYNAMIC and EDOM cards through write_op2/read_op2_geom.
+
+        Tests
+        -----
+        - every card is written and read back
+        - str(card) matches before/after (8-field BDF format)
+
+        Tolerances
+        ----------
+        Exact string match; the values are chosen to be exact in float32.
+        Fields with no OP2 slot (see skipped_cards.PARTIALLY_WRITTEN_CARDS)
+        are left at their defaults.
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        folder = MODEL_PATH / 'solid_bending'
+        model = read_op2_geom(folder / 'solid_bending.op2',
+                              include_results='displacements', log=log)
+        # DYNAMIC
+        model.add_darea(10, [1, 2], [3, 4], [1.5, 2.5])
+        model.add_dload(5, 1.5, [1.5, 2.5], [10, 11])
+        model.add_tload1(10, 10, 3, delay=0.5, Type='LOAD')
+        model.add_tload1(11, 10, 3, delay=7, Type='DISP')
+        model.add_tload2(12, 10, delay=2, Type='VELO', T1=0.25, T2=1.5,
+                         frequency=3.5, phase=4.5, c=5.5, b=6.5)
+        model.add_rload2(13, 10, delay=0.5, dphase=2, tb=3, tp=1.5, Type='LOAD')
+        model.add_acsrce(14, 10, 1.25, 3.5, delay=0.5, dphase=2, power=3)
+        model.add_randt1(15, 5, 0.5, 1.5)
+        model.add_eigb(20, 'INV', 0.5, 1.5, 2, 3, 4, 'MAX', None, None)
+        model.add_eigc(21, 'HESS', 1e-6, 10)
+        model.add_eigc(22, 'INV', 0.125, 4, norm='MAX',
+                       alphaAjs=[0.5], omegaAjs=[1.5], alphaBjs=[2.5], omegaBjs=[3.5],
+                       LJs=[1.25], NEJs=[3], NDJs=[2])
+        model.add_eigp(23, 1.5, 2.5, 3, 4.5, 5.5, 6)
+        model.add_eigr(24, 'AHOU', 1.5, 100., 5, 10, norm='MASS')
+        model.add_freq(30, [1.5, 2.5])
+        model.add_freq2(31, 1.5, 10., 5)
+        model.add_freq3(32, 1.5, 10., 'LOG', 4, 1.5)
+        model.add_freq4(33, 1.5, 10., 0.125, 3)
+        model.add_freq5(34, [0.5, 1.5], 1.5, 10.)
+        model.add_tf(40, 1, 2, 1.5, 2.5, 3.5, [3, 4], [1, 2],
+                     [[1.5, 2.5, 3.5], [4.5, 5.5, 6.5]])
+        model.add_tic(41, [1, 2], [1, 3], u0=[1.5, 2.5], v0=[3.5, 4.5])
+        model.add_tstep(42, [10, 20], [0.125, 0.25], [1, 2])
+        model.add_tstep(43, [5], [0.5], [1])
+        model.add_epoint([100001, 100002])
+        model.add_rcross(44, 'DISP', 1, 2, 'STRESS', 3, 4, 5)
+        model.add_acplnw(45, 'REAL', 1.5, 2.5, 3, 1, [0.5, 1.5, 2.5], 2, [1., 0., 0.])
+
+        # EDOM
+        model.add_dconadd(50, [10, 20])
+        model.add_dlink(51, 3, [4, 5], [1.5, 2.5], c0=0.5, cmult=2.5)
+        model.add_dvtrel1(52, 'LBL', 9, state='FROZEN', dsv_flag=0, dvid1=10)
+        model.add_dmncon(53, 'SYMP', xyz=[0.5, 1.5, 2.5], normal=[1., 0., 0.])
+        model.add_dmncon(54, 'SYMC', xyz=[0., 0., 0.], normal=[1., 0., 0.],
+                         m=[0., 1., 0.], nsections=4)
+        model.add_dmncon(55, 'MAXS', size=2.5)
+        model.add_dmncon(56, 'CHBC', off_flag=-1.)
+        model.add_doptprm({'DESMAX': 30, 'DELP': 0.5, 'DOBJ2': 0.25, 'DX2': 0.5})
+
+        cards = {
+            'darea': model.dareas, 'dload': model.dloads, 'dload_entries': model.dload_entries,
+            'methods': model.methods, 'cmethods': model.cMethods,
+            'frequencies': model.frequencies, 'tf': model.transfer_functions,
+            'tic': model.tics, 'tstep': model.tsteps, 'epoint': model.epoints,
+            'rcross': model.rcrosses, 'acplnw': model.acplnw,
+            'dlink': model.dlinks, 'dvtrel': model.dvtrels, 'dmncon': model.dmncon,
+        }
+        expected = {name: _cards_to_str(cards_dict) for name, cards_dict in cards.items()}
+        dconadd_expected = str(model.dconstrs[50][0])
+        doptprm_expected = model.doptprm.params
+
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'dynamic_edom.op2'
+            model.write_op2(op2_filename_out, nastran_format='nx')
+            model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+
+        cards2 = {
+            'darea': model2.dareas, 'dload': model2.dloads, 'dload_entries': model2.dload_entries,
+            'methods': model2.methods, 'cmethods': model2.cMethods,
+            'frequencies': model2.frequencies, 'tf': model2.transfer_functions,
+            'tic': model2.tics, 'tstep': model2.tsteps, 'epoint': model2.epoints,
+            'rcross': model2.rcrosses, 'acplnw': model2.acplnw,
+            'dlink': model2.dlinks, 'dvtrel': model2.dvtrels, 'dmncon': model2.dmncon,
+        }
+        for name, cards_dict in cards2.items():
+            actual = _cards_to_str(cards_dict)
+            assert actual == expected[name], f'{name}:\nexpected:\n{expected[name]}\nactual:\n{actual}'
+        assert str(model2.dconstrs[50][0]) == dconadd_expected, str(model2.dconstrs[50][0])
+        for key, value in doptprm_expected.items():
+            assert model2.doptprm.params[key] == value, (key, model2.doptprm.params)
+
+    def test_skipped_cards(self):
+        """
+        Checks that the cards listed in skipped_cards.SKIPPED_CARDS have no writer.
+
+        Tests
+        -----
+        - no skipped card is in the writer map for its table
+        - every table in SKIPPED_CARDS is a known table
+        """
+        writer_maps = {
+            'GEOM2': GEOM2_MAP, 'GEOM3': LOAD_MAP, 'GEOM4': {},
+            'EPT': EPT_MAP, 'MPT': MATERIAL_MAP, 'DIT': DIT_MAP,
+            'DYNAMIC': DYNAMIC_MAP, 'EDT': EDT_MAP, 'EDOM': EDOM_MAP, 'CONTACT': {},
+        }
+        assert set(SKIPPED_CARDS) == set(writer_maps), sorted(set(SKIPPED_CARDS) ^ set(writer_maps))
+        for table, skipped in SKIPPED_CARDS.items():
+            written = set(skipped) & set(writer_maps[table])
+            assert not written, f'{table}: {sorted(written)} have a writer; remove them from SKIPPED_CARDS'
+
     def _test_write_solid_shell_bar_static_basic(self):  # pragma: no cover
         """tests basic op2 writing"""
         # log = SimpleLogger(level='warning', encoding='utf-8')
@@ -367,6 +503,67 @@ class TestOP2Writer(unittest.TestCase):
                              skip_results=['params', ],
                              stop_on_failure=True, debug=False)
         os.remove(op2_filename_debug_out)
+
+    def test_write_solid_shell_bar_static_64bit(self):
+        """64-bit (size=8) OP2 writing of results (no geometry/PARAMs).
+
+        Tested:
+         - the file is 64-bit (first marker is [8, 3, 8])
+         - all 30 result tables (displacement, SPC/MPC/load, grid point forces,
+           rod/bar/beam/plate/bilinear-quad forces, solid/rod/bar/beam/plate/
+           composite stress & strain) read back as float64
+         - ids, element names, title/subtitle/label: exact
+         - data: exact (float32 -> float64) except the solid principal
+           stresses/strains, which the writer/reader recompute in float64;
+           atol = 1e-6 * max(abs(data))
+         - float64 data isn't downcast: float64 displacements (that float32
+           can't hold) are exact at size=8 and float32 at size=4
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
+        op2 = read_op2(op2_filename, log=log)
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'static_solid_shell_bar_64.op2'
+            op2.write_op2(op2_filename_out, size=8)
+            with open(op2_filename_out, 'rb') as op2_file:
+                assert np.frombuffer(op2_file.read(16), dtype='<i4')[[0, 1, 3]].tolist() == [8, 3, 8]
+            op2b = read_op2(op2_filename_out, log=log)
+
+        nresults = 0
+        for table_type in op2.get_table_types():
+            results_a = op2.get_result(table_type)
+            if table_type == 'params' or not isinstance(results_a, dict) or not results_a:
+                # PARAMs aren't written for size=8
+                continue
+            results_b = op2b.get_result(table_type)
+            for key, res_a in results_a.items():
+                res_b = results_b[key]
+                assert res_b.data.dtype == np.float64, (table_type, res_b.data.dtype)
+                is_solid = res_a.class_name.startswith(('RealSolidStress', 'RealSolidStrain'))
+                atol = 1e-6 * np.abs(res_a.data).max() if is_solid else 0.
+                np.testing.assert_allclose(res_b.data, res_a.data, rtol=0., atol=atol,
+                                           err_msg=table_type)
+                for name in ('element_node', 'element_layer', 'element',
+                             'node_gridtype', 'node_element', 'element_names'):
+                    if hasattr(res_a, name):
+                        np.testing.assert_array_equal(getattr(res_a, name), getattr(res_b, name),
+                                                      err_msg=f'{table_type}.{name}')
+                assert (res_a.title, res_a.subtitle, res_a.label) == (
+                    res_b.title, res_b.subtitle, res_b.label), table_type
+                nresults += 1
+        assert nresults == 30, nresults
+
+        # mixed precision: float64 displacements, float32 stresses
+        disp = op2.displacements[1]
+        disp.data = disp.data.astype('float64') * (1. + 1e-12)
+        with tempfile.TemporaryDirectory() as dirname:
+            for size, dtype in [(4, np.float32), (8, np.float64)]:
+                op2_filename_out = Path(dirname) / f'static_solid_shell_bar_{size}.op2'
+                op2.write_op2(op2_filename_out, size=size)
+                op2c = read_op2(op2_filename_out, log=log)
+                disp_c = op2c.displacements[1].data
+                assert disp_c.dtype == dtype, (size, disp_c.dtype)
+                np.testing.assert_array_equal(disp_c, disp.data.astype(dtype), err_msg=f'size={size}')
 
     def test_write_modal(self):
         """
@@ -611,6 +808,62 @@ class TestOP2Writer(unittest.TestCase):
                              stop_on_failure=True, debug=False)
         os.remove(op2_filename_debug_out)
 
+    def test_write_random_stress_strain(self):
+        """Random (PSD/CRM/RMS/NO) tables round trip through write_op2.
+
+        Tested (exact: same float32 words read back):
+         - centroidal and center+corner plates (CQUAD4/CTRIA3, CQUAD8/CTRIA6)
+           stress/strain PSD/CRM, von Mises RMS/NO (OESXRMS1/OESXNO1)
+         - CBAR and CROD random stress/strain (CROD OESPSD1: random flag of SORT1 PSD)
+         - SORT2 random forces/OPG/OQG tables (written as SORT1) keep all frequencies
+        Strain energy is excluded (not a random table).
+        """
+        log = SimpleLogger(level='warning', encoding='utf-8')
+        op2_filenames = [
+            MODEL_PATH / 'elements' / 'modal_random_elements_nx.op2',
+            MODEL_PATH / 'random' / 'rms_tri_oesrmx1.op2',
+            MODEL_PATH / 'random' / 'random_test_bar_plus_tri.op2',
+            MODEL_PATH / 'random' / 'random_bar_rod_nx.op2',  # NX 2412 SORT1 CROD/CBAR
+        ]
+        class_names = set()
+        with tempfile.TemporaryDirectory() as dirname:
+            for op2_filename in op2_filenames:
+                op2 = read_op2(op2_filename, log=log, build_dataframe=False,
+                               exclude_results=['*strain_energy'])
+                op2_filename_out = Path(dirname) / 'random_out.op2'
+                op2.write_op2(op2_filename_out)
+                op2b = read_op2(op2_filename_out, log=log, build_dataframe=False)
+                ncompare = 0
+                for stat in ('psd', 'crm', 'rms', 'no'):
+                    group_a = getattr(op2.op2_results, stat)
+                    group_b = getattr(op2b.op2_results, stat)
+                    for name, results_a in vars(group_a).items():
+                        if not isinstance(results_a, dict) or not results_a:
+                            continue
+                        # the NX file has tuple keys; the rewritten file has subcase keys
+                        results_b = {(key[0] if isinstance(key, tuple) else key): res
+                                     for key, res in getattr(group_b, name).items()}
+                        for key, res_a in results_a.items():
+                            isubcase = key[0] if isinstance(key, tuple) else key
+                            msg = f'{op2_filename.name} {stat}.{name} {isubcase}'
+                            self.assertIn(isubcase, results_b, msg)
+                            res_b = results_b[isubcase]
+                            np.testing.assert_array_equal(res_a.data, res_b.data, err_msg=msg)
+                            np.testing.assert_array_equal(res_a._times, res_b._times, err_msg=msg)
+                            for ids in ('element_node', 'element', 'node_gridtype'):
+                                if hasattr(res_a, ids):
+                                    np.testing.assert_array_equal(
+                                        getattr(res_a, ids), getattr(res_b, ids), err_msg=msg)
+                                    break
+                            class_names.add(res_a.class_name)
+                            ncompare += 1
+                assert ncompare > 0, op2_filename
+        for class_name in ['RandomPlateStressArray', 'RandomPlateStrainArray',
+                           'RandomPlateVMStressArray', 'RandomBarStressArray',
+                           'RandomBarStrainArray', 'RandomRodStressArray',
+                           'RandomRodStrainArray', 'RealPlateForceArray']:
+            self.assertIn(class_name, class_names)
+
     def test_write_elements_modes_complex(self):
         """tests basic op2 writing"""
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
@@ -744,6 +997,193 @@ class TestOP2Writer(unittest.TestCase):
         #op2.assert_op2_equal(op2b,
                              #skip_results=['params', ],
                              #stop_on_failure=True, debug=False)
+
+class TestOP2StreamWriter(unittest.TestCase):
+    def test_stream_writer_round_trip(self):
+        """
+        Streams static (with geometry) and modal results one subcase at a
+        time with OP2StreamWriter, then reads the file back.
+
+        Tests:
+         - every result table round-trips (same subcases, allclose
+           rtol=1e-6, atol=1e-2; float32 storage, CHEXA stress at ~1e3)
+         - LAMA eigenvalues round-trip and are written before the eigenvectors
+         - geometry (GRID ids, element ids) round-trips
+         - an open file handle is written to but not closed
+         - writing after close and geometry after results raise
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        folder = MODEL_PATH / 'sol_101_elements'
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for name, include_geometry in [('static_solid_shell_bar', True),
+                                           ('mode_solid_shell_bar', False)]:
+                src = read_op2_geom(folder / f'{name}.op2', log=log)
+                op2_filename_out = Path(tmp_dir) / f'{name}_stream.op2'
+                if include_geometry:
+                    static_src = src
+
+                # group the results by subcase, as a generator would produce them
+                subcase_results = {}
+                for title, eigenvalue in src.eigenvalues.items():
+                    subcase_results.setdefault(1, []).append(eigenvalue)
+                table_types = [table_type for table_type in src.get_table_types()
+                               if not table_type.startswith(('responses.', 'trim.'))
+                               and table_type not in {'params', 'grid_point_weight',
+                                                      'eigenvalues', 'eigenvalues_fluid',
+                                                      'gpdt', 'bgpdt', 'eqexin', 'psds',
+                                                      'monitor1', 'monitor3', 'cstm'}]
+                for table_type in table_types:
+                    res_dict = src.get_result(table_type)
+                    for isubcase, res in res_dict.items():
+                        if hasattr(res, 'table_name_str'):
+                            subcase_results.setdefault(isubcase, []).append(res)
+
+                with OP2StreamWriter(op2_filename_out, mode=src._nastran_format,
+                                     log=log) as writer:
+                    if include_geometry:
+                        writer.write_geometry(src)
+                    for isubcase, results in sorted(subcase_results.items()):
+                        writer.write_results(results)
+                    nresults = sum(len(results) for results in subcase_results.values())
+                    assert writer.total_case_count == nresults, (writer.total_case_count, nresults)
+                    if include_geometry:
+                        with self.assertRaises(RuntimeError):
+                            writer.write_geometry(src)
+                with self.assertRaises(RuntimeError):
+                    writer.write_table('OUGV1', [])
+
+                out = read_op2_geom(op2_filename_out, log=log)
+                if include_geometry:
+                    assert list(out.nodes) == list(src.nodes)
+                    assert sorted(out.elements) == sorted(src.elements)
+                if src.eigenvalues:
+                    assert writer.table_names[0] == 'LAMA', writer.table_names
+                    for title, eigenvalue in src.eigenvalues.items():
+                        eigenvalue2 = out.eigenvalues[title]
+                        assert np.allclose(eigenvalue.eigenvalues, eigenvalue2.eigenvalues)
+                ntables = 0
+                for table_type in table_types:
+                    res_dict = src.get_result(table_type)
+                    res_dict2 = out.get_result(table_type)
+                    assert set(res_dict) == set(res_dict2), table_type
+                    for key, res in res_dict.items():
+                        data2 = res_dict2[key].data
+                        # other test modules call np.seterr(all='raise');
+                        # rtol*|tiny float32| underflows
+                        with np.errstate(under='ignore'):
+                            is_close = np.allclose(res.data, data2, rtol=1e-6, atol=1e-2,
+                                                   equal_nan=True)
+                        assert is_close, table_type
+                        ntables += 1
+                assert ntables > 0, name
+
+            # an open file handle isn't closed by the writer
+            op2_filename_out = Path(tmp_dir) / 'handle_stream.op2'
+            with open(op2_filename_out, 'wb') as op2_file:
+                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                    writer.write_results(list(static_src.displacements.values()))
+                assert not op2_file.closed
+            out = read_op2(op2_filename_out, log=log)
+            assert np.allclose(out.displacements[1].data, static_src.displacements[1].data)
+
+    @unittest.skipIf(not IS_SCIPY, 'scipy not installed')
+    def test_stream_writer_matrix(self):
+        """
+        Tests OP2StreamWriter.write_matrix.
+
+        Tests:
+         - the A, B, ATB, BTA, MYDOF matrices from a Nastran OUTPUT2 file are
+           rewritten byte-for-byte (exact)
+         - dense/sparse (CSC, CSR, unsorted CSC indices, explicit zeros),
+           float32/float64/complex64/complex128/int input, null columns,
+           and split row strings round-trip through read_op2 (exact)
+         - form (1 square, 2 rectangular, 6 symmetric) and tout are written
+         - a non-CSC sparse matrix (CSR) logs one copy warning; CSC/dense don't
+         - matrices can follow result tables
+         - bad form/shape and long names raise
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        op2_filename = MODEL_PATH / 'matrix' / 'mymatrix.op2'
+        names = ['A', 'B', 'ATB', 'BTA', 'MYDOF']
+        src = OP2(log=log)
+        src.set_additional_matrices_to_read({name: True for name in names})
+        try:
+            src.read_op2(op2_filename)
+        except FatalError:
+            # the OP2 doesn't have a trailing zero marker
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            op2_filename_out = Path(tmp_dir) / 'stream_matrix.op2'
+            with open(op2_filename_out, 'wb') as op2_file:
+                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                    nheader = op2_file.tell()
+                    for name in names:
+                        writer.write_matrix(name, src.matrices[name])
+                    nend = op2_file.tell()
+            with open(op2_filename_out, 'rb') as op2_file:
+                op2_file.seek(nheader)
+                matrix_bytes = op2_file.read(nend - nheader)
+            with open(op2_filename, 'rb') as op2_file:
+                assert matrix_bytes == op2_file.read(), 'matrix bytes differ from Nastran'
+
+            # dense/sparse/complex variations, after a result table
+            rng = np.random.default_rng(42)
+            a = np.zeros((6, 6))
+            a[[0, 1, 3, 5], 0] = [1., 2., 3., 4.]  # 2 row strings
+            a[:, 2] = 5.                          # column 1 is null
+            sym = a + a.T
+            rect = rng.standard_normal((4, 7)).astype('float32')
+            rect[:, 3] = 0.
+            cplx = (rng.standard_normal((5, 3)) + 1j * rng.standard_normal((5, 3)))
+            csc_unsorted = scipy.sparse.csc_matrix(
+                (np.array([1., 0., 2.]), np.array([4, 2, 0]), np.array([0, 0, 3])),
+                shape=(5, 2))  # null column, unsorted rows, explicit zero
+            matrices = [
+                # name, matrix, form, expected_form, tout, expected
+                ('DENSE', a, None, 1, 2, a),
+                ('SYM', scipy.sparse.csr_matrix(sym), 6, 6, 2, sym),
+                ('RECT', rect, None, 2, 1, rect),
+                ('RECTD', rect, None, 2, None, rect),
+                ('CPLX64', cplx.astype('complex64'), None, 2, 3, cplx.astype('complex64')),
+                ('CPLX128', scipy.sparse.csc_matrix(cplx), None, 2, 4, cplx),
+                ('CSCUNSRT', csc_unsorted, None, 2, 2, csc_unsorted.toarray()),
+                ('INT', np.eye(3, dtype='int32'), None, 1, 2, np.eye(3)),
+            ]
+            static = read_op2(MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+                              log=log)
+            op2_filename_out = Path(tmp_dir) / 'stream_matrix2.op2'
+            writer_log, msgs = capture_log(level='warning')
+            with OP2StreamWriter(op2_filename_out, mode='msc', log=writer_log) as writer:
+                writer.write_results(list(static.displacements.values()))
+                for name, matrix, form, unused_form, tout, unused_expected in matrices:
+                    if name == 'RECTD':
+                        writer.write_matrix(name, matrix, tout=2)
+                    else:
+                        writer.write_matrix(name, matrix, form=form)
+                with self.assertRaises(ValueError):
+                    writer.write_matrix('BAD', rect, form=6)
+                with self.assertRaises(NotImplementedError):
+                    writer.write_matrix('BAD', a, form=3)
+                with self.assertRaises(AssertionError):
+                    writer.write_matrix('NAMETOOLONG', a)
+            # only the CSR matrix is copied; CSC and dense inputs aren't
+            convert_msgs = [msg for msg in msgs if 'to CSC' in msg]
+            assert len(convert_msgs) == 1 and 'SYM: converting a CSR' in convert_msgs[0], msgs
+            out = read_op2(op2_filename_out, log=log)
+            assert np.allclose(out.displacements[1].data, static.displacements[1].data)
+            for name, matrix, unused_form, expected_form, tout, expected in matrices:
+                out_matrix = out.matrices[name]
+                actual = out_matrix.data.toarray()
+                assert out_matrix.form == expected_form, (name, out_matrix.form)
+                if name == 'RECTD':
+                    assert actual.dtype == np.float64, (name, actual.dtype)
+                elif tout is not None:
+                    expected_dtype = {1: 'float32', 2: 'float64',
+                                      3: 'complex64', 4: 'complex128'}[tout]
+                    assert actual.dtype == expected_dtype, (name, actual.dtype)
+                assert np.array_equal(actual, expected), name
+
 
 if __name__ == '__main__':   # pragma: no cover
     unittest.main()

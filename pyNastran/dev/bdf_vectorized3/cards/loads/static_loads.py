@@ -848,14 +848,12 @@ class FORCE(Load0):
         for cid in ucoords:
             icoord = np.where(self.coord_id == cid)[0]
             force0 = self.mag[icoord, np.newaxis] * self.xyz[icoord, :]
-            moment0 = np.cross(force0, self.xyz[icoord, :])
             #print('cid =', cid)
             #print('xyz =', self.xyz[icoord, :])
             #print('force0', force0)
             #print('moment0', moment0)
             if cid == 0:
                 force[icoord, :] = force0
-                moment[icoord, :] = moment0
             else:
                 #print('else...')
                 coord = self.model.coord
@@ -866,15 +864,18 @@ class FORCE(Load0):
                 if coord_type == 'R':
                     # TODO: I'm pretty sure this is right...
                     force[icoord, :] = force0 @ beta
-                    moment[icoord, :] = moment0 @ beta
                 elif coord_type == 'S':
                     # TODO: I'm pretty sure this is right...
                     force_r = np.array([transform_spherical_to_rectangular(force_) for force_ in force0])
-                    moment_r = np.array([transform_spherical_to_rectangular(moment_) for moment_ in moment0])
                     force[icoord, :] = force_r @ beta
-                    moment[icoord, :] = moment_r @ beta
                 else:
                     raise NotImplementedError(f'coord={cid} not supported\n{coord_card.write()}')
+
+        # the moment about the origin is r x F (r = the node in the basic frame)
+        grid = self.model.grid
+        inid = np.searchsorted(grid.node_id, self.node_id)
+        xyz = grid.xyz_cid0()[inid, :]
+        moment[:, :] = np.cross(xyz, force)
         assert force_moment.shape == (len(self), 6), force_moment.shape
         return force_moment
 
@@ -917,7 +918,7 @@ class MOMENT(Load0):
                 continue
             icid = np.where(ucid == self.coord_id)[0]
             local_moment = moment[icid, :]
-            global_moment = coord.transform_force_local_to_global(local_moment)
+            global_moment = coord.transform_force_local_to_global(local_moment, local_coord_id=ucid)
             moment[icid, :] = global_moment
             #coords = coord.slice_card_by_coord_id(ucoords)
             #raise NotImplementedError(f'the following coordinate systems are not supported\n{coords.write()}')
@@ -2252,12 +2253,18 @@ class TEMP(Load):
         self.nnodes = nnodes
         self.n = nloads
 
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnodes)
+
     def __apply_slice__(self, load: TEMP, i: np.ndarray) -> None:
+        # node_id/temperature are flat (nnodes per card), so slice by inode
+        inode = self.inode
         load.n = len(i)
         load.load_id = self.load_id[i]
-        load.nnodes = self.load_id[i]
-        load.node_id = self.node_id[i]
-        load.temperature = self.temperature[i]
+        load.nnodes = self.nnodes[i]
+        load.node_id = hslice_by_idim(i, inode, self.node_id)
+        load.temperature = hslice_by_idim(i, inode, self.temperature)
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
@@ -2847,8 +2854,8 @@ class SLOAD(Load):
     def __apply_slice__(self, load: SLOAD, i: np.ndarray) -> None:
         load.n = len(i)
         load.load_id = self.load_id[i]
-        load.nodes = self.nodes
-        load.mags = self.mags
+        load.nodes = self.nodes[i]
+        load.mags = self.mags[i]
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['spoint_id'].append(self.nodes)

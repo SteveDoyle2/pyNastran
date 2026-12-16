@@ -112,7 +112,8 @@ class ShabpIO:
         Cpd, deltad = out_model.read_shabp_out(shabp_filename)
 
         cases = self.gui.result_cases
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
         mach_results = []
 
         form = self.gui.get_form()

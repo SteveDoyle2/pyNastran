@@ -21,6 +21,7 @@ from pyNastran.dev.bdf_vectorized3.cards.elements.solid import (
     CPYRAM
 )
 from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
+from pyNastran.dev.bdf_vectorized3.cards.elements.bar import get_offset_end_points
 from pyNastran.dev.bdf_vectorized3.cards.base_card import (
     hslice_by_idim, make_idim, searchsorted_filter,
     parse_check, remove_unused_duplicate,)
@@ -303,7 +304,9 @@ class PLOAD1(Load):
         x1 = double(card, 5, 'x1')
         p1 = double(card, 6, 'p1')
         x2 = double_or_blank(card, 7, 'x2', default=x1)
-        p2 = double_or_blank(card, 8, 'p2', default=p1)
+        # Nastran (verified on NX: models/unit/pload4/pload1.bdf) treats a
+        # blank P2 as 0.0, not P1
+        p2 = double_or_blank(card, 8, 'p2', default=0.0)
         assert len(card) <= 9, f'len(PLOAD1 card) = {len(card):d}\ncard={card}'
         self.cards.append((sid, eid, load_type, scale, [x1, x2], [p1, p2], comment))
         self.n += 1
@@ -409,236 +412,133 @@ class PLOAD1(Load):
                    missing,
                    element_id=(eids, self.element_id))
 
-    def sum_forces_moments(self):
-        log = self.model.log
-        load_ids = np.unique(self.load_id)
-        log.warning(f'skipping PLOAD1 for load_id={load_ids}')
-        nloads = len(self.load_id)
-        grid = self.model.grid
-        xyz_cid0 = grid.xyz_cid0()
+    def sum_forces_moments(self) -> np.ndarray:
+        """
+        Sums the force/moment of each PLOAD1 about the basic origin.
 
-        #load.load_id = self.load_id[i]
-        #load.element_id = self.element_id[i]
-        #load.scale = self.scale[i]
-        #load.x = self.x[i, :]
-        #load.pressure = self.pressure[i, :]
+        Returns
+        -------
+        force_moment : (nloads, 6) float ndarray
+            [Fx, Fy, Fz, Mx, My, Mz] in the basic frame
+
+        Notes
+        -----
+        Implements the NX QRG PLOAD1 remarks (same as the non-vectorized
+        ``pyNastran.bdf.mesh_utils.loads.get_pload1_nodal_loads``):
+         - X2 == X1: concentrated load P1 at X1 (P2 unused)
+         - X2 != X1: linear intensity P1 at X1 to P2 at X2 (per unit length)
+         - LE/LEPR: X is a distance; FR/FRPR: X is a fraction of the length
+         - LEPR/FRPR on a distributed FX..MZ load: the total is scaled by
+           sin(theta) = sqrt(1 - (ihat . d)^2); ignored for FXE..MZE
+         - the load acts on the line between the offset ends (GA+WA, GB+WB);
+           element y/z axes come from v
+
+        For s in [0, 1] from end A, the moment about the origin is
+        r_A x d F0 + (r_B - r_A) x d F1, with F0 = L int(p ds) and
+        F1 = L int(p s ds).
+
+        TODO: CBEND is not supported (the load is zero with a warning).
+        TODO: CBEAM loads act on the shear center line (QRG remark 14);
+              the shear center offset is ignored.
+
+        """
+        log = self.model.log
+        nloads = len(self.load_id)
+        load_type = self.load_type
         scale = self.scale
 
-        # could do proper integration
-        #
-        # ^
-        # |
-        # |     p1
-        # |     *
-        # |     | \
-        # |     |  \
-        # |     |   \
-        # |     +----+ p2
-        # |     |    |      phigh-plow = p1 - p2
-        # |     |    |
-        # +-----+----+------->
-        #       x1   x2
-        #
-        x = self.x
-        pressure = self.pressure.copy()
-        load_type = self.load_type
-
-        x1 = self.x[:, 0]
-        x2 = self.x[:, 1]
-
-        # basic frame
-        ifx = np.where(load_type == 'FX')[0]
-        ify = np.where(load_type == 'FY')[0]
-        ifz = np.where(load_type == 'FZ')[0]
-        imx = np.where(load_type == 'MX')[0]
-        imy = np.where(load_type == 'MY')[0]
-        imz = np.where(load_type == 'MZ')[0]
-
-        is_basic = np.zeros(nloads, dtype='bool')
-        is_basic_force = np.zeros(nloads, dtype='bool')
-        is_basic_force[ifx] = True
-        is_basic_force[ify] = True
-        is_basic_force[ifz] = True
-        is_basic_moment = np.zeros(nloads, dtype='bool')
-        is_basic_moment[imx] = True
-        is_basic_moment[imy] = True
-        is_basic_moment[imz] = True
-        is_basic[is_basic_force] = True
-        is_basic[is_basic_moment] = True
-
-        #is_basic_force = np.hstack([ifx, ify, ifz])
-        #is_basic_moment = np.hstack([imx, imy, imz])
-        #is_basic = np.hstack([is_basic_force, is_basic_moment])
-
-        vector = np.zeros((nloads, 3), dtype='float64')
-        if np.any(ifx):
-            vector[ifx, :] = [1., 0., 0.]
-        if np.any(ify):
-            vector[ify, :] = [0., 1., 0.]
-        if np.any(ifz):
-            vector[ifz, :] = [0., 0., 1.]
-
-        if np.any(imx):
-            vector[imx, :] = [1., 0., 0.]
-        if np.any(imy):
-            vector[imy, :] = [0., 1., 0.]
-        if np.any(imy):
-            vector[imy, :] = [0., 0., 1.]
-
-        # element coordinate system
-        ifxe = np.where(load_type == 'FXE')[0]
-        ifye = np.where(load_type == 'FYE')[0]
-        ifze = np.where(load_type == 'FZE')[0]
-        imxe = np.where(load_type == 'MXE')[0]
-        imye = np.where(load_type == 'MYE')[0]
-        imze = np.where(load_type == 'MZE')[0]
-        is_element = np.zeros(nloads, dtype='bool')
-        is_element_force = np.zeros(nloads, dtype='bool')
-        is_element_force[ifxe] = True
-        is_element_force[ifye] = True
-        is_element_force[ifze] = True
-        is_element_moment = np.zeros(nloads, dtype='bool')
-        is_element_moment[imxe] = True
-        is_element_moment[imye] = True
-        is_element_moment[imze] = True
-        is_element[is_element_force] = True
-        is_element[is_element_moment] = True
-        # -----------------------------------------------------------------------------
-
-        #force_moment = np.full((nloads, 6), np.nan, dtype='float64')
-        #force = force_moment[:, 3:]
-        #moment = force_moment[:, :3]
-
-        length = np.full(nloads, np.nan, dtype='float64')
-        centroid = np.full((nloads, 3), np.nan, dtype='float64')
-        #load_direction = np.full((nloads, 3), np.nan, dtype='float64')
-        #x_fractional_local = np.full((nloads, 2), np.nan, dtype='float64')
-        ivector = np.full((nloads, 3), np.nan, dtype='float64')
-        is_length = (self.scale == 'LE')
-        is_fractional = (self.scale == 'FR')
-        is_length_projected = (self.scale == 'LEPR')
-        is_fractional_projected = (self.scale == 'FRPR')
-
-        is_concentrated = (self.x[:, 0] == self.x[:, 1])
-        is_distributed = ~is_concentrated
+        end_a = np.full((nloads, 3), np.nan, dtype='float64')
+        end_b = np.full((nloads, 3), np.nan, dtype='float64')
+        vector = np.full((nloads, 3), np.nan, dtype='float64')
         for card in self.line_elements:
-            i_lookup, i_all = searchsorted_filter(card.element_id, self.element_id, msg=f'{card.type} eids', debug=True)
+            i_lookup, i_all = searchsorted_filter(
+                card.element_id, self.element_id, msg=f'{card.type} eids')
             if len(i_lookup) == 0:
                 continue
+            xyz1, xyz2 = card.get_xyz()
+            v = card.get_axes(xyz1, xyz2)[0]
+            p1, p2 = get_offset_end_points(card)
+            end_a[i_lookup, :] = p1[i_all, :]
+            end_b[i_lookup, :] = p2[i_all, :]
+            vector[i_lookup, :] = v[i_all, :]
 
-            # we're at least using some loads
-            #pressure[i_lookup] = load_pressure[i_lookup, :nnids]
-            ivectori, lengthi = card.line_vector_length()
-            centroidi = card.centroid()
-            #area[i_lookup] = areai[i_all]
-            length[i_lookup] = lengthi[i_all]
-            ivector[i_lookup, :] = ivectori[i_all, :]
-            centroid[i_lookup, :] = centroidi[i_all, :]
+        is_missing = np.isnan(end_a[:, 0])
+        if np.any(is_missing):
+            log.warning(f'PLOAD1: skipping loads on non CBAR/CBEAM elements; '
+                        f'eids={np.unique(self.element_id[is_missing])}')
+            end_a[is_missing, :] = 0.
+            end_b[is_missing, :] = 0.
+            end_b[is_missing, 0] = 1.
+            vector[is_missing, :] = [0., 1., 0.]
 
+        bar_vector = end_b - end_a
+        length = np.linalg.norm(bar_vector, axis=1)
+        if np.any(length == 0.):
+            raise FloatingPointError(f'PLOAD1: element length=0; '
+                                     f'eids={self.element_id[length == 0.]}')
+        ihat = bar_vector / length[:, np.newaxis]
+        khat = np.cross(ihat, vector)
+        khat /= np.linalg.norm(khat, axis=1)[:, np.newaxis]
+        jhat = np.cross(khat, ihat)
 
-        # LE: length-based; FR: fractional; PR:projected
-        #valid_scales = ['LE', 'FR', 'LEPR', 'FRPR']
+        direction = np.zeros((nloads, 3), dtype='float64')
+        for axis, iaxis in [('X', 0), ('Y', 1), ('Z', 2)]:
+            for kind in 'FM':
+                direction[load_type == kind + axis, iaxis] = 1.
+        for axis, axes in [('X', ihat), ('Y', jhat), ('Z', khat)]:
+            for kind in 'FM':
+                ielement = (load_type == f'{kind}{axis}E')
+                direction[ielement, :] = axes[ielement, :]
+        is_basic = np.isin(load_type, ['FX', 'FY', 'FZ', 'MX', 'MY', 'MZ'])
+        is_valid_type = is_basic | np.isin(load_type, ['FXE', 'FYE', 'FZE', 'MXE', 'MYE', 'MZE'])
+        if not np.all(is_valid_type):
+            raise NotImplementedError(f'PLOAD1: Type={np.unique(load_type[~is_valid_type])} '
+                                      'is not supported')
 
-        # concentrated loads
-        #if np.any(is_concentrated):
-            #concentrated_load
-        #if np.any(is_distributed):
-            #distributed_load
+        is_length = np.isin(scale, ['LE', 'LEPR'])
+        is_fraction = np.isin(scale, ['FR', 'FRPR'])
+        if not np.all(is_length | is_fraction):
+            raise NotImplementedError(f'PLOAD1: scale={np.unique(scale[~(is_length | is_fraction)])} '
+                                      'is not supported')
+        x1 = self.x[:, 0].copy()
+        x2 = self.x[:, 1].copy()
+        x1[is_length] /= length[is_length]
+        x2[is_length] /= length[is_length]
+        if np.any(x1 > x2):
+            raise ValueError(f'PLOAD1: x1 > x2; eids={self.element_id[x1 > x2]}')
 
-        # 6. If SCALE = 'LE' (length), the xi values are actual distances along the element axis,
-        # and, if X2 != X1, then Pi are load intensities per unit length of the element.
-        # 7. If SCALE = 'FR' (fractional), the xi values are ratios of the distance along the
-        # axis to the total length, and (if X2 != X1) Pi are load intensities per unit length of
-        # the element.
-        # 8. If SCALE = 'LEPR' (length projected), the xi values are actual distances along
-        # the element axis, and (if X2 != X1) the distributed load is input in terms of the
-        # projected length of the element.
+        p1 = self.pressure[:, 0]
+        p2 = self.pressure[:, 1]
+        dx = x2 - x1
+        is_concentrated = (dx == 0.)
 
-        #normal[i_lookup, :] = normali[i_all, :]
-        #x = 1
+        # distributed: total = L h (p1 + p2) / 2
+        #              total_b = L h (p1 (2 x1 + x2) + p2 (x1 + 2 x2)) / 6
+        length_eff = length.copy()
+        is_projected = np.isin(scale, ['LEPR', 'FRPR']) & is_basic
+        cos_theta = np.einsum('ij,ij->i', ihat, direction)
+        length_eff[is_projected] *= np.sqrt(np.clip(1. - cos_theta[is_projected] ** 2, 0., None))
+        total = length_eff * dx * (p1 + p2) / 2.
+        total_b = length_eff * dx * (p1 * (2 * x1 + x2) + p2 * (x1 + 2 * x2)) / 6.
 
+        # concentrated: p1 at x1
+        total[is_concentrated] = p1[is_concentrated]
+        total_b[is_concentrated] = p1[is_concentrated] * x1[is_concentrated]
+        total[is_missing] = 0.
+        total_b[is_missing] = 0.
 
-        # convert to per length; get rid of fractional
-        # just multiply by length
-        if np.any(is_fractional):
-            pressure[is_fractional] *= length[is_fractional, np.newaxis]
-            is_length = is_length | is_fractional
-        if np.any(is_fractional_projected):
-            pressure[is_fractional_projected] *= length[is_fractional_projected, np.newaxis]
-            is_length_projected = is_length_projected | is_fractional_projected
-
-        if 0:
-            p1 = self.pressure[:, 0]
-            p2 = self.pressure[:, 1]
-            ptri = p2 - p1
-            psquare = p2
-
-            #unit_load = psquare * (x2 - x1) + ptri * (x2 - x1) / 2.
-            #x_avg = self.x.mean(axis=1)
-            #x_avg = (x2 * (x2 - x1) + x1 * (x2 - x1) / 2. ) # / x + avg
-            p_avg = (2 * p1 + p2) / 3.
-            x_avg = (x1 + 2 * x2) / 3.
-            # p_avg = self.pressure.mean(axis=1)
-            assert len(x_avg) == nloads
-
-        p1 = pressure[:, 0]
-        p2 = pressure[:, 1]
-        #ptri = p2 - p1
-        #psquare = p2
-
-        #unit_load = psquare * (x2 - x1) + ptri * (x2 - x1) / 2.
-        #x_avg = self.x.mean(axis=1)
-        #x_avg = (x2 * (x2 - x1) + x1 * (x2 - x1) / 2. ) # / x + avg
-        # simple centroid formula with:
-        # (x1,p1),(x2,p1),(x2,p2)
-        p_avg = (2 * p1 + p2) / 3.
-        x_avg = (x1 + 2 * x2) / 3.
-
-        mag = p_avg * x_avg
-        global_force = np.full((nloads, 3), np.nan, dtype='float64')
-        global_moment = np.full((nloads, 3), np.nan, dtype='float64')
-        if np.any(is_length):
-            # just take the raw value
-            iforce = is_basic_force & is_length
-            imoment = is_basic_moment & is_length
-            global_force[iforce, :] = vector[iforce, :]
-            global_moment[imoment, :] = vector[imoment, :]
-
-        if np.any(is_length_projected):
-            # doing the example in the QRG...
-            # a 30-60-90 triangle has sides of length:
-            #  - opposite to 30: 1
-            #  - opposite to 60: sqrt(3)
-            #  - opposite to 90: 2
-            # the projection is calculated as:
-            #   Fy = vector of <0., -1., 0.>
-            #   ivector = <1/sqrt(3), -1, 0.>
-            #   cos(30) = sqrt(3) / 2
-            # proj of v onto u
-            #   proj = (u @ v) / v^2 * v
-            # proj of Fy onto i
-            #   proj = (i @ Fy) / Fy^2 * Fy
-            #
-            # not 100%...
-            iforce = is_basic_force & is_length_projected
-            imoment = is_basic_moment & is_length_projected
-            if np.any(iforce):
-                forcei = vector[iforce, :] @ ivector[iforce, :].T
-                assert len(forcei) == iforce.sum()
-                global_force[iforce, :] = forcei
-            if np.any(imoment):
-                global_moment[imoment, :] = vector[imoment, :] @ ivector[imoment, :].T
-
-        global_force[is_basic_force, :] *= mag[is_basic_force, np.newaxis]
-        global_force[is_basic_moment, :] = 0.
-
-        # should be the local coordinatate, aka xavg
-        global_moment[is_basic_force, :] = np.cross(centroid[is_basic_force, :], global_force[is_basic_force, :])
-        global_moment[is_basic_moment, :] *= mag[is_basic_moment, np.newaxis]
-        is_basic
-        is_element
-        #inode = np.searchsorted(grid.node_id, self.node_id)
-        force_moment = np.hstack([global_force, global_moment])
+        is_force = np.array([load_typei[0] == 'F' for load_typei in load_type], dtype='bool')
+        force = np.zeros((nloads, 3), dtype='float64')
+        moment = np.zeros((nloads, 3), dtype='float64')
+        force[is_force, :] = total[is_force, np.newaxis] * direction[is_force, :]
+        moment[is_force, :] = (
+            np.cross(end_a[is_force, :], force[is_force, :]) +
+            np.cross(bar_vector[is_force, :],
+                     total_b[is_force, np.newaxis] * direction[is_force, :]))
+        is_moment = ~is_force
+        moment[is_moment, :] = total[is_moment, np.newaxis] * direction[is_moment, :]
+        force_moment = np.hstack([force, moment])
+        assert force_moment.shape == (nloads, 6)
         return force_moment
 
 

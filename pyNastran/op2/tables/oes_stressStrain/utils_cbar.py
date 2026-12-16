@@ -68,7 +68,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             # self.itotal = 0
             # self.ntimes = 0
             # self.nelements = 0
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
 
             ielement = obj.ielement
             ielement2 = ielement + nelements
@@ -170,7 +170,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             obj._times[obj.itime] = dt
             obj_set_element(op2, obj, ielement, ielement2, data, nelements)
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 10)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 10)
 
             # [s1a, s2a, s3a, s4a, axial,
             # s1b, s2b, s3b, s4b]
@@ -259,7 +259,7 @@ def oes_cbar_random_10(op2: OP2, data: bytes,
     n = 0
     #print(op2.code_information())
     #print('op2._analysis_code_fmt =', op2._analysis_code_fmt)
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'9f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'9f', op2.size))
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
 
     #self.log.info('op2.nonlinear_factor = %s' % op2.nonlinear_factor)

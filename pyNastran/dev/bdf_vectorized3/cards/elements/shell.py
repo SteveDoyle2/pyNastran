@@ -38,6 +38,7 @@ from .shell_utils import (
     shell_thickness,
 )
 from .shell_quality import tri_quality_nodes, quad_quality_nodes
+from .jacobian_ratio import tria_jacobian_ratio, quad_jacobian_ratio
 from .shell_mass import (
     consistent_mass_ctria3, consistent_mass_ctria6,
     consistent_mass_cquad4, consistent_mass_cquad8,
@@ -897,6 +898,10 @@ class CTRIA3(ShellElement):
     def quality(self):
         return tri_quality_nodes(self.model.grid, self.nodes)
 
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return tria_jacobian_ratio(self.model.grid, self.nodes)
+
 
 class CTRIAR(ShellElement):
     """
@@ -1221,6 +1226,10 @@ class CTRIAR(ShellElement):
 
     def quality(self):
         return tri_quality_nodes(self.model.grid, self.nodes)
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return tria_jacobian_ratio(self.model.grid, self.nodes)
 
 
 class CQUAD4(ShellElement):
@@ -1753,6 +1762,10 @@ class CQUAD4(ShellElement):
     def quality(self):
         return quad_quality_nodes(self.model.grid, self.nodes)
 
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return quad_jacobian_ratio(self.model.grid, self.nodes)
+
 def _set_shell(elem, eid: int, pid: int, nids: list[int],
                theta_mcid: int | str, zoffset: float, tflag: int):
     elem.element_id = np.hstack([elem.element_id, eid])
@@ -2067,6 +2080,10 @@ class CQUADR(ShellElement):
 
     def quality(self):
         return quad_quality_nodes(self.model.grid, self.nodes)
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return quad_jacobian_ratio(self.model.grid, self.nodes)
 
 
 class CTRIA6(ShellElement):
@@ -2437,6 +2454,10 @@ class CTRIA6(ShellElement):
 
     def quality(self):
         return tri_quality_nodes(self.model.grid, self.base_nodes)
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return tria_jacobian_ratio(self.model.grid, self.nodes)
 
 
 class CQUAD8(ShellElement):
@@ -2847,6 +2868,10 @@ class CQUAD8(ShellElement):
     def quality(self):
         return quad_quality_nodes(self.model.grid, self.base_nodes)
 
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return quad_jacobian_ratio(self.model.grid, self.nodes)
+
 
 class CQUAD(ShellElement):
     """
@@ -3093,6 +3118,10 @@ class CQUAD(ShellElement):
 
     def quality(self):
         return quad_quality_nodes(self.model.grid, self.base_nodes)
+
+    def jacobian_ratio(self) -> np.ndarray:
+        """min(det J) / max(|det J|) at the corner nodes; 1.0 is ideal"""
+        return quad_jacobian_ratio(self.model.grid, self.nodes)
 
 
 class CAABSF(Element):

@@ -367,7 +367,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         return False
 
     def data_type(self) -> str:
-        return 'float32'
+        return 'float64' if self.size == 8 else 'float32'
 
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
         write_caller(fascii, self, 'write_table_3')

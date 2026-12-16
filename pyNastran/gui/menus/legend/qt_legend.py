@@ -30,7 +30,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 ANIMATE_TOOLTIP_OFF = 'This must be a displacement-like result to animate'
 ANIMATE_TOOLTIP_ON = 'Creates an scale/phase/time animation'
-DEFAULT_COLORMAP = 'jet'
+# the Color Map entry for '': the result uses the Preferences colormap
+DEFAULT_COLORMAP_LABEL = 'Default'
 
 
 class LegendPropertiesWindow(PyDialog):
@@ -140,6 +141,7 @@ class LegendPropertiesWindow(PyDialog):
         self.create_layout()
         self.set_connections()
         self.set_font_size(data['font_size'])
+        self.set_legend_text_size(data.get('legend_text_size', 0))
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -153,8 +155,8 @@ class LegendPropertiesWindow(PyDialog):
 
     def _update_defaults_to_blank(self):
         """Changes the default (None) to a blank string"""
-        if self._default_colormap in {None, ''}:
-            self._default_colormap = DEFAULT_COLORMAP
+        if self._default_colormap is None:
+            self._default_colormap = ''
         if self._default_labelsize in {None, -1}:
             self._default_labelsize = ''
         if self._default_ncolors in {None, -1}:
@@ -162,8 +164,8 @@ class LegendPropertiesWindow(PyDialog):
         if self._default_nlabels in {None, -1}:
             self._default_nlabels = ''
 
-        if self._colormap in {None, ''}:
-            self._colormap = DEFAULT_COLORMAP
+        if self._colormap is None:
+            self._colormap = ''
         if self._labelsize in {None, -1}:
             self._labelsize = ''
         if self._ncolors in {None, -1}:
@@ -255,7 +257,6 @@ class LegendPropertiesWindow(PyDialog):
             self._default_filter_value = default_filter_value
             self._default_format = default_data_format
             #self._default_is_low_to_high = is_low_to_high
-            self._default_is_discrete = True
             #self._default_is_horizontal = is_horizontal_scalar_bar
             self._default_nlabels = default_nlabels
             self._default_labelsize = default_labelsize
@@ -263,8 +264,8 @@ class LegendPropertiesWindow(PyDialog):
             self._default_colormap = default_colormap
             self._is_fringe = is_fringe
 
-            if colormap in {None, ''}:
-                colormap = DEFAULT_COLORMAP  ## TODO: support changing the default
+            if colormap is None:
+                colormap = ''
             if labelsize in {None, -1}:
                 labelsize = ''
             if ncolors in {None, -1}:
@@ -342,10 +343,7 @@ class LegendPropertiesWindow(PyDialog):
             self.ncolors_edit.setText(str(ncolors))
             self.ncolors_edit.setStyleSheet(QLINEEDIT_GOOD)
 
-            colormap_index = 0
-            if colormap != '':
-                colormap_index = colormap_keys.index(str(colormap))
-            self.colormap_edit.setCurrentIndex(colormap_index)
+            self.colormap_edit.setCurrentIndex(_colormap_index(colormap))
             self._set_legend_fringe(self._is_fringe)
 
         if update:
@@ -404,7 +402,9 @@ class LegendPropertiesWindow(PyDialog):
             self.low_to_high_radio, self.high_to_low_radio,
             self.format_label, self.format_edit, self.format_button,
             self.nlabels_label, self.nlabels_edit, self.nlabels_button,
+            self.labelsize_label, self.labelsize_edit, self.labelsize_button,
             self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+            self.discrete_checkbox,
             self.grid2_title, self.vertical_radio, self.horizontal_radio,
             self.colormap_label, self.colormap_edit, self.colormap_button,
             self.above_range_checkbox, self.above_range_color_edit,
@@ -483,20 +483,32 @@ class LegendPropertiesWindow(PyDialog):
 
         self.labelsize_label = QLabel('Label Size:')
         self.labelsize_edit = QIntEdit(func_str_or_none(self._labelsize))
+        self.labelsize_edit.setToolTip(
+            'The legend label font size in pixels (the title is 25% bigger).\n'
+            'Blank: the Preferences Legend Text Size')
         self.labelsize_button = QPushButton('Default')
 
         self.ncolors_label = QLabel('Number of Colors:')
         self.ncolors_edit = QIntEdit(func_str_or_none(self._ncolors))
+        self.ncolors_edit.setToolTip(
+            'The number of color bands (Discrete Colors).\n'
+            'Blank: Number of Labels - 1, so the labels are on the band edges')
         self.ncolors_button = QPushButton("Default")
+        self.discrete_checkbox = QCheckBox('Discrete Colors')
+        self.discrete_checkbox.setChecked(bool(self._default_is_discrete))
+        self.discrete_checkbox.setToolTip(
+            'Checked: the model and legend are Number of Colors constant bands\n'
+            'Unchecked: a smooth blend (applies to all results)')
 
         self.colormap_label = QLabel('Color Map:')
         self.colormap_edit = QComboBox(self)
         self.colormap_button = QPushButton("Default")
+        self.colormap_edit.addItem(DEFAULT_COLORMAP_LABEL)
         for key in colormap_keys:
             self.colormap_edit.addItem(key)
-
-        if self._colormap != '':
-            self.colormap_edit.setCurrentIndex(colormap_keys.index(self._colormap))
+        self.colormap_edit.setToolTip(
+            f'{DEFAULT_COLORMAP_LABEL}: the Preferences color map (follows it when changed)')
+        self.colormap_edit.setCurrentIndex(_colormap_index(self._colormap))
 
         # colors for values outside min/max (otherwise clamped to the end colors)
         self.above_range_checkbox = QCheckBox('Above Max Color:')
@@ -560,7 +572,9 @@ class LegendPropertiesWindow(PyDialog):
                 self.low_to_high_radio, self.high_to_low_radio,
                 self.format_label, self.format_edit, self.format_button,
                 self.nlabels_label, self.nlabels_edit, self.nlabels_button,
-                self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+                self.labelsize_label, self.labelsize_edit, self.labelsize_button,
+            self.ncolors_label, self.ncolors_edit, self.ncolors_button,
+            self.discrete_checkbox,
                 self.grid2_title, self.vertical_radio, self.horizontal_radio,
                 self.colormap_label, self.colormap_edit, self.colormap_button,
                 self.above_range_checkbox, self.above_range_color_edit,
@@ -634,14 +648,17 @@ class LegendPropertiesWindow(PyDialog):
         grid.addWidget(self.nlabels_button, irow, 2)
         irow += 1
 
-        #grid.addWidget(self.labelsize_label, 6, 0)
-        #grid.addWidget(self.labelsize_edit, 6, 1)
-        #grid.addWidget(self.labelsize_button, 6, 2)
-        #irow += 1
+        grid.addWidget(self.labelsize_label, irow, 0)
+        grid.addWidget(self.labelsize_edit, irow, 1)
+        grid.addWidget(self.labelsize_button, irow, 2)
+        irow += 1
 
         grid.addWidget(self.ncolors_label, irow, 0)
         grid.addWidget(self.ncolors_edit, irow, 1)
         grid.addWidget(self.ncolors_button, irow, 2)
+        irow += 1
+
+        grid.addWidget(self.discrete_checkbox, irow, 1)
         irow += 1
 
         grid.addWidget(self.colormap_label, irow, 0)
@@ -714,6 +731,23 @@ class LegendPropertiesWindow(PyDialog):
         self.apply_button.clicked.connect(self.on_apply)
         self.ok_button.clicked.connect(self.on_ok)
         self.cancel_button.clicked.connect(self.on_cancel)
+
+    def set_legend_text_size(self, legend_text_size: int) -> None:
+        """
+        Shows the global (Preferences) legend text size in a blank Label Size
+
+        Parameters
+        ----------
+        legend_text_size : int
+            the Preferences legend text size; 0 = auto (fit to the bar)
+
+        Notes
+        -----
+        A blank Label Size uses the global value, so it's the placeholder
+        text, not the field's value (typing a value overrides it).
+        """
+        text = 'Auto' if not legend_text_size else str(int(legend_text_size))
+        self.labelsize_edit.setPlaceholderText(f'{text} (Preferences)')
 
     def set_font_size(self, font_size: int) -> None:
         """
@@ -823,7 +857,7 @@ class LegendPropertiesWindow(PyDialog):
 
     def on_default_colormap(self):
         """action when user clicks 'Default' for the color map"""
-        self.colormap_edit.setCurrentIndex(colormap_keys.index(self._default_colormap))
+        self.colormap_edit.setCurrentIndex(_colormap_index(self._default_colormap))
 
     def on_above_range_checkbox(self) -> None:
         """enables the above-max color button"""
@@ -914,7 +948,7 @@ class LegendPropertiesWindow(PyDialog):
             nlabels, flag4 = check_positive_int_or_blank(self.nlabels_edit)
             ncolors, flag5 = check_positive_int_or_blank(self.ncolors_edit)
             labelsize, flag6 = check_positive_int_or_blank(self.labelsize_edit)
-            colormap = str(self.colormap_edit.currentText())
+            colormap = _colormap_from_index(self.colormap_edit.currentIndex())
             if flag_fmt and 'i' in format_value:
                 format_value = '%i'
             flag_fringe = all([flag1, flag2, flag3, flag4, flag5, flag6, flag_fmt])
@@ -953,6 +987,7 @@ class LegendPropertiesWindow(PyDialog):
             self.out_data['below_range_color'] = self._below_range_color
 
             self.out_data['is_low_to_high'] = self.low_to_high_radio.isChecked()
+            self.out_data['is_discrete'] = self.discrete_checkbox.isChecked()
             self.out_data['is_horizontal'] = self.horizontal_radio.isChecked()
             self.out_data['is_shown'] = self.show_radio.isChecked()
 
@@ -986,6 +1021,25 @@ class LegendPropertiesWindow(PyDialog):
         """closes the windows and reverts the legend"""
         self.out_data['close'] = True
         self.close()
+
+
+def _colormap_index(colormap: str | None) -> int:
+    """
+    The Color Map combo index of a result colormap
+
+    Notes
+    -----
+    '' (or None) is index 0, "Default": the result follows the Preferences
+    colormap (Settings.colormap) instead of being pinned to one.
+    """
+    if colormap in {None, ''}:
+        return 0
+    return colormap_keys.index(str(colormap)) + 1
+
+
+def _colormap_from_index(index: int) -> str:
+    """Color Map combo index -> result colormap ('' for Default)"""
+    return '' if index <= 0 else colormap_keys[index - 1]
 
 
 def _color_int(color: tuple[float, float, float]) -> tuple[int, int, int]:

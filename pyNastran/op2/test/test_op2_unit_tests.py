@@ -56,6 +56,7 @@ from pyNastran.op2.test.test_op2 import run_op2, main as test_op2
 from pyNastran.op2.result_objects.contact_traction_and_pressure import (
     RealContactTractionAndPressureArray)
 from pyNastran.op2.result_objects.glue_force import GlueForceArray
+from pyNastran.op4.op4 import read_op4
 
 from pyNastran.bdf.test.test_bdf_unit_tests import Tester
 from pyNastran.bdf.cards.test.utils import save_load_deck
@@ -1245,6 +1246,85 @@ class TestNX(Tester):
         if IS_MATPLOTLIB:
             campbell_data.plot()
 
+    def test_nx_response_spectrum_1(self):
+        """NX SOL 103 RSAPPLY (response spectrum) of a 3-bar cantilever, 8 methods.
+
+        One subcase per RSPOPT method: 1 ABS, 2 SRSS, 3 NRL, 4 CQC, 5 DSUM, 6 ROSE,
+        7 GRP, 8 TEN. RSAPPLY writes DISP/VELO/ACCE as OUPV1 tables with thermal=0
+        and SPCF as OQP1, all at TIME=0.
+
+        Two modes respond to the Z input: mode 1 (3741.902 Hz) and mode 4
+        (21122.52 Hz); mode 2 bends in Y, mode 3 is axial. Per value, with modal peaks a, b:
+        ABS = |a| + |b| and SRSS = sqrt(a^2 + b^2) give |a b|; then
+
+        - NRL = ABS (two modes), GRP = TEN = SRSS (modes 5.6x apart); rtol=1e-6
+        - CQC^2 = SRSS^2 + 2 rho a b (Der Kiureghian 1981, zeta=0.02)
+        - DSUM^2 = SRSS^2 + 2 eps |a b|, ROSE^2 = SRSS^2 + 2 eps a b
+          (RG 1.92 eps, duration = FACTOR = 1 s)
+          cross-term coefficients to rtol=0.02 (a 1e-5 difference of float32 data)
+
+        Also: no warnings reading the bdf/op2, and the f06/op2 round trip (run_op2).
+        """
+        folder = MODEL_PATH / 'nx' / 'response_spectrum'
+        op2_filename = folder / 'rsa_cantilever.op2'
+        bdf_filename = folder / 'rsa_cantilever.bdf'
+        log, messages = capture_log(level='warning')
+        read_bdf(bdf_filename, xref=False, log=log)
+        op2 = read_op2(op2_filename, log=log)
+        assert not messages, messages
+
+        isubcases = list(range(1, 9))
+        for results in (op2.displacements, op2.velocities, op2.accelerations, op2.spc_forces):
+            assert sorted(results) == isubcases, sorted(results)
+        methods = ['ABS', 'SRSS', 'NRL', 'CQC', 'DSUM', 'ROSE', 'GRP', 'TEN']
+        for isubcase, method in zip(isubcases, methods):
+            # NX tags RSA results as a transient (analysis_code=6) at TIME=0,
+            # like its f06; the subcase LABEL names the method
+            for res in (op2.displacements[isubcase], op2.velocities[isubcase],
+                        op2.accelerations[isubcase], op2.spc_forces[isubcase],
+                        op2.op2_results.force.cbar_force[isubcase]):
+                assert res.label.split() == [method, 'SUBCASE', str(isubcase)], res.label
+                assert res.analysis_code == 6, res.analysis_code
+                assert np.array_equal(res._times, [0.0]), res._times
+            assert op2.velocities[isubcase].table_name == 'OUPV1'
+            assert op2.spc_forces[isubcase].table_name == 'OQP1'
+            disp = op2.displacements[isubcase]
+            assert disp.data.shape == (1, 4, 6), disp.data.shape
+            assert np.all(disp.data[0, 0, :] == 0.0)    # the clamped root
+
+        # free-grid T3 displacement of each method
+        tz = {isubcase: op2.displacements[isubcase].data[0, 1:, 2].astype('float64')
+              for isubcase in isubcases}
+        abs_, srss, nrl, cqc, dsum, rose, grp, ten = (tz[i] for i in isubcases)
+        assert np.all(srss > 0.0) and np.all(abs_ > srss)
+        assert np.allclose(nrl, abs_, rtol=1e-6)
+        assert np.allclose(grp, srss, rtol=1e-6)
+        assert np.allclose(ten, srss, rtol=1e-6)
+
+        zeta, duration = 0.02, 1.0
+        w1, w4 = 2 * np.pi * 3741.902, 2 * np.pi * 21122.52
+        r = w4 / w1
+        rho = (8 * zeta ** 2 * (1 + r) * r ** 1.5
+               / ((1 - r ** 2) ** 2 + 4 * zeta ** 2 * r * (1 + r ** 2)
+                  + 8 * zeta ** 2 * r ** 2))
+        wd1, wd4 = w1 * np.sqrt(1 - zeta ** 2), w4 * np.sqrt(1 - zeta ** 2)
+        z1, z4 = zeta + 2 / (duration * w1), zeta + 2 / (duration * w4)
+        eps = 1 / (1 + ((wd1 - wd4) / (z1 * w1 + z4 * w4)) ** 2)
+
+        ab = (abs_ ** 2 - srss ** 2) / 2                 # |a b|
+        assert np.allclose(np.abs(cqc ** 2 - srss ** 2) / (2 * ab), rho, rtol=0.02)
+        assert np.allclose((dsum ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+        assert np.allclose(np.abs(rose ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+
+        log = get_logger(level=LOG_LEVEL)
+        run_op2(
+            op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
+            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
+            exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
+            binary_debug=True, quiet=True, stop_on_failure=True,
+            dev=False, xref_safe=False, post=None, load_as_h5=False)
+
     def test_nx_normalized_mass_density_1(self):
         log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'
@@ -1401,12 +1481,32 @@ class TestNX(Tester):
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
+    def test_nx_gpforce_mass_names(self):
+        """
+        NX 2412 SOL 109 GPFORCE source names of mass elements (exact set):
+        CONM1/CONM2 keep the C, CMASS1/2/3 are written as MASS1/2/3
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'time_mass_gpforce_nx.op2'
+        model = read_op2(op2_filename, log=log)
+        gpforce = next(iter(model.grid_point_forces.values()))
+        names = {name.strip() for name in np.asarray(gpforce.element_names).ravel()}
+        assert {'CONM1', 'CONM2', 'MASS1', 'MASS2', 'MASS3'} <= names, names
+
     def test_nx_bolt(self):
-        """test NX 2020 version"""
+        """test NX 2020 version
+
+        SOL 402 writes a 64-bit OP2 (OP2FMT=0): grid tables keep float64 on read
+        (exact dtype check), and the 32-bit writer round trip still reads back.
+        """
         log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
+        model = read_op2(op2_filename, log=log)
+        for disp in model.displacements.values():
+            assert disp.size == 8, disp.size
+            assert disp.data.dtype == np.float64, disp.data.dtype
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
@@ -1626,6 +1726,40 @@ class TestNX(Tester):
                 quiet=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
+
+    @unittest.skipUnless(
+        (MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2').exists(),
+        'missing punch_contact_sol401.op2 (not git-added)')
+    def test_nx_sol401_contact_solid_stress(self):
+        """
+        NX 2412 SOL 401 frictional punch on an elastic-plastic slab (CHEXA,
+        BSURFS/BCTSET, 2 subcases, SEQDEP=YES).
+
+        Tests
+        -----
+        - read_op2 slices the NX solid stress (RealSolidStressArrayNx) by
+          element id (it used to fail with AttributeError get_neid)
+        - 210 CHEXA x 8 corner nodes in both subcases; punch-top grids
+          moved by the SPCD (uz = -0.04, then ux = 0.2) to 1e-6
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2'
+        model = read_op2(op2_filename, debug=None, log=log, mode='nx')
+        stress = model.op2_results.stress.chexa_stress
+        assert sorted(stress) == [1, 2], list(stress)
+        for subcase in (1, 2):
+            res = stress[subcase]
+            assert res.data.shape[1] == 210 * 8, res.data.shape
+            sliced = res.slice_by_element_id(np.array([1, 2, 1001]))
+            assert sliced.nelements == 3, sliced.nelements
+            assert sliced.data.shape[1] == 3 * 8, sliced.data.shape
+        disp = model.displacements[2]
+        inid = np.searchsorted(disp.node_gridtype[:, 0], 1033)  # a punch-top grid
+        assert np.allclose(disp.data[-1, inid, :3], [0.2, 0., -0.04], atol=1e-6), disp.data[-1, inid, :3]
+        run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
+                write_f06=True, write_op2=False, write_hdf5=False,
+                is_nx=True, delete_f06=True, compare=False, quiet=True,
+                stop_on_failure=True, build_pandas=False, log=log)
 
 
 class TestMSC(Tester):
@@ -3916,6 +4050,51 @@ class TestOP2Main(Tester):
         op2.write_f06(f06_filename)
         os.remove(f06_filename)
 
+    def test_set_results_prefixed(self):
+        """A prefixed result (psd.cquad4_stress) also saves its container, so only that
+        table is read (the OES reader skips a 'psd.' table unless 'psd' is saved)."""
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'modal_random_elements_nx.op2'
+        op2 = OP2(debug=False, log=log)
+        op2.set_results(['psd.cquad4_stress'])
+        self.assertIn('psd', op2._results.saved)
+        op2.read_op2(op2_filename, build_dataframe=False)
+        self.assertEqual(len(op2.op2_results.psd.cquad4_stress), 1)
+        self.assertEqual(len(op2.op2_results.psd.ctria3_stress), 0)
+        self.assertEqual(len(op2.op2_results.rms.cquad4_stress), 0)
+        self.assertEqual(len(op2.op2_results.psd.displacements), 0)
+
+    def test_complex_plate_vm_vectorized(self):
+        """The vectorized OESVM1/OSTRVM1 CQUAD4-33 (numwide 17) SORT1 reader equals the
+        scalar reader exactly (data, element_node, fiber_distance, times) for 32- and
+        64-bit OP2s."""
+        log = get_logger(level=LOG_LEVEL)
+        filenames = [
+            MODEL_PATH / 'elements' / 'freq_elements2.op2',
+            MODEL_PATH / 'op2fmt64' / 'freq_elements.op2',
+        ]
+        for op2_filename in filenames:
+            if not op2_filename.exists():
+                continue
+            models = []
+            for use_vector in (True, False):
+                op2 = OP2(debug=False, log=log)
+                op2.use_vector = use_vector
+                op2.set_results(['modal_contribution.cquad4_stress',
+                                 'modal_contribution.cquad4_strain'])
+                op2.read_op2(op2_filename, build_dataframe=False)
+                models.append(op2.op2_results.modal_contribution)
+            for name in ('cquad4_stress', 'cquad4_strain'):
+                vec, scalar = getattr(models[0], name), getattr(models[1], name)
+                self.assertEqual(list(vec), list(scalar), msg=name)
+                self.assertGreater(len(vec), 0, msg=name)
+                for key, obj in vec.items():
+                    obj2 = scalar[key]
+                    for attr in ('data', 'element_node', 'fiber_distance', '_times'):
+                        np.testing.assert_array_equal(
+                            getattr(obj, attr), getattr(obj2, attr),
+                            err_msg=f'{op2_filename.name} {name} {attr}')
+
     def test_op2_solid_bending_skip(self):
         log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
@@ -5322,15 +5501,77 @@ class TestOP2Main(Tester):
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_xsop2dir(self):
-        """test NX 2019 XSOP2DIR"""
-        log = get_logger(level=LOG_LEVEL)
-        #bdf_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
-        #model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
-        #bdf_filename_out = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        #model.write_bdf(bdf_filename_out)
-        #os.remove(bdf_filename_out)
+        """
+        Tests EXTSEOUT(DMIGOP2) OP2s (XSOP2DIR + EXTDB tables) against the
+        MATOP4 (.op4 + .pch) output of the same superelement (extse04c).
 
+        OP2s:
+         - other/extse04c_cnv2_0.op2: NX 2019, 32-bit, SPOINT columns
+           written with component 1
+         - superelements/extse04c_xsop2dir.op2: NX 2412, 64-bit
+
+        Tests:
+         - MUG1/MES1 OTMs, MATK/MATM/MATV vs the .op4 (KXX/MXX/VX are in
+           the same sorted a-set order); rel tol 1e-12
+         - MATK/MATM labels are the a-set (4 grids x 6 + 4 SPOINTs)
+         - TUG1/TES1 DTIs == the .pch DTIs (abs tol 1e-6 on reals)
+         - geometry: 169 GRIDs, 500 SPOINTs
+         - read_op2 (no geometry) still reads the matrices
+         - NX 2412 PVT0 string params (SLOSHXY, WTMASALL, ...) are read
+        """
+        log = get_logger(level=LOG_LEVEL)
+        se_path = MODEL_PATH / 'superelements'
+        op4 = read_op4(se_path / 'extse04c_matop4.op4', log=log)
+        # pyNastran rejects the BEGIN SUPER line in a .pch
+        with open(se_path / 'extse04c_matop4.pch', 'r') as pch_file:
+            lines = [line for line in pch_file if not line.startswith('BEGIN SUPER')]
+        pch = read_bdf(StringIO(''.join(lines)), punch=True, xref=False, log=log)
+
+        aset = [(nid, comp) for nid in (1, 2, 3, 4) for comp in range(1, 7)]
+        aset += [(nid, 0) for nid in (100001, 100002, 100003, 100004)]
+        op2_filenames = [
+            MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2',
+            se_path / 'extse04c_xsop2dir.op2',
+        ]
+        for op2_filename in op2_filenames:
+            model = read_op2_geom(op2_filename, xref=False, log=log)
+            assert len(model.nodes) == 169, len(model.nodes)
+            assert len(model.spoints) == 500, len(model.spoints)
+            for name, op4_name in [('MUG1', 'MUG1'), ('MES1', 'MES1'),
+                                   ('MATK', 'KXX'), ('MATM', 'MXX'), ('MATV', 'VX')]:
+                actual = model.matrices[name].data.toarray()
+                expected = op4[op4_name].data
+                expected = expected.toarray() if hasattr(expected, 'toarray') else expected
+                assert actual.shape == expected.shape, (name, actual.shape, expected.shape)
+                assert np.allclose(actual, expected, rtol=1e-12,
+                                   atol=1e-12 * np.abs(expected).max()), name
+
+            for name in ['MATK', 'MATM']:
+                matrix = model.matrices[name]
+                labels = sorted(set(zip(matrix.row_nid.tolist(), matrix.row_dof.tolist())) |
+                                set(zip(matrix.col_nid.tolist(), matrix.col_dof.tolist())))
+                assert labels == aset, (name, labels)
+
+            for name in ['TUG1', 'TES1']:
+                expected_fields = pch.dti[name].fields
+                actual_fields = model.dti[name].fields
+                assert sorted(actual_fields) == sorted(expected_fields), name
+                for irecord, expected in expected_fields.items():
+                    actual = actual_fields[irecord]
+                    assert len(actual) == len(expected), (name, irecord)
+                    for value, expected_value in zip(actual, expected):
+                        if isinstance(expected_value, float):
+                            assert abs(value - expected_value) < 1e-6, (name, irecord)
+                        else:
+                            assert value == expected_value, (name, irecord, value, expected_value)
+
+            model2 = read_op2(op2_filename, log=log)
+            assert sorted(model2.matrices) == ['MATK', 'MATM', 'MATV', 'MES1', 'MUG1'], list(model2.matrices)
+        # NX 2412 PVT0 string parameters
+        assert model2.params['SLOSHXY'].values == ['RBM'], model2.params['SLOSHXY']
+        assert model2.params['WTMASALL'].values == ['YES'], model2.params['WTMASALL']
+
+        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False, write_f06=True,
             write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,

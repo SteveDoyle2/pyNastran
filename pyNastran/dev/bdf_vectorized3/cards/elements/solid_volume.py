@@ -78,11 +78,11 @@ def _dshape_chexa20(xi: float, eta: float, zeta: float) -> np.ndarray:
         [-1, -1, -1], [+1, -1, -1], [+1, +1, -1], [-1, +1, -1],
         [-1, -1, +1], [+1, -1, +1], [+1, +1, +1], [-1, +1, +1],
     ], dtype=float)
-    # midside nodes: edges 1-2, 2-3, 3-4, 4-1, 5-6, 6-7, 7-8, 8-5, 1-5, 2-6, 3-7, 4-8
+    # Nastran order (QRG CHEXA): G9-G12 bottom edges, G13-G16 vertical, G17-G20 top
     midsides = np.array([
         [0, -1, -1], [+1, 0, -1], [0, +1, -1], [-1, 0, -1],
-        [0, -1, +1], [+1, 0, +1], [0, +1, +1], [-1, 0, +1],
         [-1, -1, 0], [+1, -1, 0], [+1, +1, 0], [-1, +1, 0],
+        [0, -1, +1], [+1, 0, +1], [0, +1, +1], [-1, 0, +1],
     ], dtype=float)
 
     dN = np.zeros((20, 3))
@@ -174,7 +174,8 @@ def _dshape_cpenta15(xi: float, eta: float, zeta: float) -> np.ndarray:
       h1 = z(z-1)/2 (bottom), h2 = 1-z^2 (mid), h3 = z(z+1)/2 (top)
 
     Corners 1-3 at zeta=-1, corners 4-6 at zeta=+1.
-    Midside 7-9 on triangle edges at zeta=-1, 10-12 at zeta=+1, 13-15 vertical edges.
+    Midside (Nastran order, QRG CPENTA): 7-9 on triangle edges at zeta=-1,
+    10-12 on vertical edges (G1-G4, G2-G5, G3-G6), 13-15 on triangle edges at zeta=+1.
 
     Returns (15, 3): dN/dxi, dN/deta, dN/dzeta
     """
@@ -217,21 +218,21 @@ def _dshape_cpenta15(xi: float, eta: float, zeta: float) -> np.ndarray:
     # N9 = 4*L1*L3*h1
     dN[8, 0] = 4*(L3-L1)*h1;      dN[8, 1] = -4*L1*h1;         dN[8, 2] = 4*L1*L3*dh1
 
-    # Midside on top triangle edges: N = 4*Li*Lj*h3
-    # N10 = 4*L1*L2*h3
-    dN[9, 0] = 4*L2*h3;           dN[9, 1] = 4*L1*h3;          dN[9, 2] = 4*L1*L2*dh3
-    # N11 = 4*L2*L3*h3
-    dN[10, 0] = -4*L2*h3;         dN[10, 1] = 4*(L3-L2)*h3;    dN[10, 2] = 4*L2*L3*dh3
-    # N12 = 4*L1*L3*h3
-    dN[11, 0] = 4*(L3-L1)*h3;     dN[11, 1] = -4*L1*h3;        dN[11, 2] = 4*L1*L3*dh3
-
     # Midside on vertical edges: N_i = L_i*h2 = L_i*(1-z^2)
-    # N13 = L1*h2
-    dN[12, 0] = h2;               dN[12, 1] = 0.0;             dN[12, 2] = L1*dh2
-    # N14 = L2*h2
-    dN[13, 0] = 0.0;              dN[13, 1] = h2;              dN[13, 2] = L2*dh2
-    # N15 = L3*h2
-    dN[14, 0] = -h2;              dN[14, 1] = -h2;             dN[14, 2] = L3*dh2
+    # N10 = L1*h2 (G1-G4)
+    dN[9, 0] = h2;                dN[9, 1] = 0.0;              dN[9, 2] = L1*dh2
+    # N11 = L2*h2 (G2-G5)
+    dN[10, 0] = 0.0;              dN[10, 1] = h2;              dN[10, 2] = L2*dh2
+    # N12 = L3*h2 (G3-G6)
+    dN[11, 0] = -h2;              dN[11, 1] = -h2;             dN[11, 2] = L3*dh2
+
+    # Midside on top triangle edges: N = 4*Li*Lj*h3
+    # N13 = 4*L1*L2*h3
+    dN[12, 0] = 4*L2*h3;          dN[12, 1] = 4*L1*h3;         dN[12, 2] = 4*L1*L2*dh3
+    # N14 = 4*L2*L3*h3
+    dN[13, 0] = -4*L2*h3;         dN[13, 1] = 4*(L3-L2)*h3;    dN[13, 2] = 4*L2*L3*dh3
+    # N15 = 4*L1*L3*h3
+    dN[14, 0] = 4*(L3-L1)*h3;     dN[14, 1] = -4*L1*h3;        dN[14, 2] = 4*L1*L3*dh3
 
     return dN
 
@@ -314,10 +315,11 @@ def _shape_chexa20(xi: float, eta: float, zeta: float) -> np.ndarray:
         [-1, -1, -1], [+1, -1, -1], [+1, +1, -1], [-1, +1, -1],
         [-1, -1, +1], [+1, -1, +1], [+1, +1, +1], [-1, +1, +1],
     ], dtype=float)
+    # Nastran order (QRG CHEXA): G9-G12 bottom edges, G13-G16 vertical, G17-G20 top
     midsides = np.array([
         [0, -1, -1], [+1, 0, -1], [0, +1, -1], [-1, 0, -1],
-        [0, -1, +1], [+1, 0, +1], [0, +1, +1], [-1, 0, +1],
         [-1, -1, 0], [+1, -1, 0], [+1, +1, 0], [-1, +1, 0],
+        [0, -1, +1], [+1, 0, +1], [0, +1, +1], [-1, 0, +1],
     ], dtype=float)
 
     N = np.zeros(20)
@@ -380,12 +382,12 @@ def _shape_cpenta15(xi: float, eta: float, zeta: float) -> np.ndarray:
     N[6] = 4*L1*L2 * h1
     N[7] = 4*L2*L3 * h1
     N[8] = 4*L1*L3 * h1
-    N[9] = 4*L1*L2 * h3
-    N[10] = 4*L2*L3 * h3
-    N[11] = 4*L1*L3 * h3
-    N[12] = L1 * h2
-    N[13] = L2 * h2
-    N[14] = L3 * h2
+    N[9] = L1 * h2
+    N[10] = L2 * h2
+    N[11] = L3 * h2
+    N[12] = 4*L1*L2 * h3
+    N[13] = 4*L2*L3 * h3
+    N[14] = 4*L1*L3 * h3
     return N
 
 

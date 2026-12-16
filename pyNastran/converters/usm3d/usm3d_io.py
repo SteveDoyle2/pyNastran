@@ -252,7 +252,8 @@ class Usm3dIO:
         colormap = self.gui.settings.colormap
 
         subcasemap_id = 1
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
         itime = 0
         if is_geometry:
             assert self.gui.element_ids is not None, self.gui.element_ids

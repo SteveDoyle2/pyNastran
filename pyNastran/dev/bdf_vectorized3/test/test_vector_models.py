@@ -122,7 +122,6 @@ class TestModels(unittest.TestCase):
 
 #class TestModels(unittest.TestCase):
 
-    @unittest.skip('disabled: BDF <-> bdf_vectorized3 conversion breaks whenever a new BDF attribute is added')
     def test_to_bdf_bwb(self):
         """tests ``model conversion``"""
         log = SimpleLogger(level='warning')
@@ -214,7 +213,9 @@ class TestModels(unittest.TestCase):
         mass0, cg0, inertia0 = model.inertia_sum(
             nsm_id=nsm_id, include_base_mass=True, scale=1.0, sym_axis='no')
         assert np.allclose(mass0, 112616.08243956308), mass0
-        assert np.allclose(cg0, [866.1320514684787, 150.61740236156632, 24.03841129486398]), cg0.tolist()
+        # CBAR mass sits between the offset ends (WA = WB = (0, 0, -9)); the
+        # half-model OGPWG in bwb_saero.op2 has cg z = 23.967
+        assert np.allclose(cg0, [866.1320514684787, 150.61740236156632, 23.972482680086298]), cg0.tolist()
 
         mass_nsm, cg, inertia = model.inertia_sum(
             nsm_id=nsm_id, include_base_mass=False, scale=1.0, sym_axis='no')

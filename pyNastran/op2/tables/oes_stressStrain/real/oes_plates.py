@@ -10,6 +10,8 @@ from pyNastran.utils.mathematics import get_abs_max
 from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes, view_dtype, view_idtype_as_fdtype
+from pyNastran.op2.op2_interface.write_utils import (
+    view_ints_as_fdtype, strings_as_float64, pack_table4_header, FDTYPE8)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
@@ -828,11 +830,9 @@ class RealPlateArray(OES_Object):
                                eig_max, eig_min,
                                self.is_von_mises, self.is_stress)
 
-            # https://en.wikipedia.org/wiki/Mohr%27s_circle
-            # tan(2*theta) = 2*txy / (oyy-oxx)
             # https://www.engapplets.vt.edu/Mohr/java/nsfapplets/MohrCircles2-3D/Theory/theory.htm
-            # tan(2*theta) = 2*txy / (oxx-oyy)
-            theta2 = np.degrees(np.arctan2(2 * txy, oyy - oxx))
+            # tan(2*theta) = 2*txy / (oxx-oyy); matches NX (static_solid_shell_bar.op2)
+            theta2 = np.degrees(np.arctan2(2 * txy, oxx - oyy))
             theta = theta2 / 2
         else:
             # https://www.simscale.com/docs/simwiki/fea-finite-element-analysis/principal-stress-and-principal-strain/
@@ -1138,13 +1138,14 @@ class RealPlateArray(OES_Object):
         return nnodes, is_bilinear
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         from struct import Struct
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         nnodes, is_bilinear = self.get_nnodes_bilinear()
@@ -1165,6 +1166,9 @@ class RealPlateArray(OES_Object):
             #cen_word_bytes = b'CEN/    '
             idtype = np.int32(1)
             fdtype = np.float32(1.0)
+        if size == 8:
+            idtype = np.dtype('<i8')
+            fdtype = FDTYPE8
 
         #msg.append(f'  element_node.shape = {self.element_node.shape}\n')
         #msg.append(f'  data.shape={self.data.shape}\n')
@@ -1172,8 +1176,8 @@ class RealPlateArray(OES_Object):
         eids = self.element_node[:, 0]
         nids = self.element_node[:, 1]
         max_id = self.element_node.max()
-        if max_id > 99999999:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
+        if size == 4 and max_id > 99999999:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
 
         eids_device = eids * 10 + self.device_code
 
@@ -1212,8 +1216,8 @@ class RealPlateArray(OES_Object):
             raise NotImplementedError('SORT2')
 
         #struct_isi8f = Struct('i 4s i 8f')
-        #struct_i8f = Struct(endian + b'i8f')
-        #struct_8f = Struct(endian + b'8f')
+        #struct_i8f = Struct(endian + mapfmt(b'i8f', size))
+        #struct_8f = Struct(endian + mapfmt(b'8f', size))
 
         nelements_nnodes = len(nids) // 2
         is_centroid = self.element_type in [33, 74, 227, 228]
@@ -1222,19 +1226,22 @@ class RealPlateArray(OES_Object):
             eids_device2 = to_column_bytes([eids_device[::2]], idtype).view(fdtype)
             assert len(eids_device2) == nelements
         elif is_nodes:
-            cen_word_array_temp = np.full((nelements, 1), cen_word_bytes)
-            cen_word_array = cen_word_array_temp.view(fdtype)
-            eids_device2 = view_idtype_as_fdtype(eids_device[::2*nnodes_per_element].reshape(nelements, 1),
-                                                 fdtype)
-            nids2 = view_idtype_as_fdtype(nids[::2].reshape(nelements_nnodes, 1),
-                                          fdtype)
+            if size == 4:
+                cen_word_array_temp = np.full((nelements, 1), cen_word_bytes)
+                cen_word_array = cen_word_array_temp.view(fdtype)
+            else:
+                cen_word_array = strings_as_float64(np.full(nelements, cen_word_bytes), 4)
+            eids_device2 = view_ints_as_fdtype(eids_device[::2*nnodes_per_element].reshape(nelements, 1),
+                                               fdtype, size)
+            nids2 = view_ints_as_fdtype(nids[::2].reshape(nelements_nnodes, 1),
+                                        fdtype, size)
 
         #nheader = 15
         struct_i = Struct('i')
         struct_13i = Struct('13i')
         op2_ascii.write(f'nelements={nelements:d}\n')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -1244,7 +1251,10 @@ class RealPlateArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -1272,7 +1282,7 @@ class RealPlateArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
 
             op2_file.write(struct_i.pack(*header))
             op2_ascii.write('footer = %s\n' % header)

@@ -1184,7 +1184,7 @@ class ComplexStrainEnergyArray(BaseElement):
         #[energy, percent, density]
         assert isinstance(self.ntimes, integer_types), self.ntimes
         assert isinstance(self.ntotal, integer_types), self.ntotal
-        self.data = np.zeros((self.ntimes, self.nelements, 4), dtype='float32')
+        self.data = np.zeros((self.ntimes, self.nelements, 4), dtype=('float64' if self.size == 8 else 'float32'))
 
     #def build_dataframe(self):
         #"""

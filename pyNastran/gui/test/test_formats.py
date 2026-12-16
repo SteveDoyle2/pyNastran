@@ -1,9 +1,22 @@
 """tests pyNastran/gui/formats.py (lazy format imports; no Qt required)"""
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
+try:
+    import tables
+    IS_TABLES = True
+except ImportError:  # pragma: no cover
+    IS_TABLES = False
+
+import pyNastran
+from pyNastran.bdf.bdf import read_bdf
+from pyNastran.op2.op2 import read_op2
 from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
+from pyNastran.converters.fluent.fluent import read_fluent
+from pyNastran.gui.arg_handling import determine_format, get_h5_format
 from pyNastran.gui.formats import (
     CLASS_MAP, DEV_FORMATS, FORMAT_MODULES, FormatClassMap, reset_missing_formats)
 
@@ -72,6 +85,60 @@ class TestFormats(unittest.TestCase):
         finally:
             del FORMAT_MODULES['tmp_missing']
             reset_missing_formats()
+
+    @unittest.skipIf(not IS_TABLES, 'PyTables is required to read the .h5 format')
+    def test_h5_format(self) -> None:
+        """
+        .h5 is shared by nastran (pyNastran BDF/OP2), fluent and nastran3
+        (MSC); the file says which.  Tests (exact string checks):
+         - BDF/OP2 h5 exports tag the root with format='pynastran' (GUI format nastran)
+         - the fluent h5 cache is tagged format='fluent'
+         - an untagged (older) file is identified by its groups: BDF h5
+           ('minor_attributes'), fluent ('/format' dataset), MSC h5 ('/NASTRAN')
+         - a missing or non-HDF5 .h5 gets None from get_h5_format and
+           nastran3 from determine_format (the old extension mapping)
+        """
+        model_path = os.path.join(pyNastran.__path__[0], '..', 'models')
+        bdf_filename = os.path.join(model_path, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        op2_filename = os.path.join(model_path, 'sol_101_elements', 'static_solid_shell_bar.op2')
+        msc_h5_filename = os.path.join(model_path, 'elements', 'static_elements.h5')
+        vrt_filename = os.path.join(pyNastran.__path__[0], 'converters', 'aflr', 'ugrid',
+                                    'models', 'box.vrt')
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_h5_filename = os.path.join(dirname, 'tmp_model.h5')
+            op2_h5_filename = os.path.join(dirname, 'tmp_model_op2.h5')
+            fluent_h5_filename = os.path.join(dirname, 'tmp_fluent.h5')
+            bad_h5_filename = os.path.join(dirname, 'tmp_bad.h5')
+            read_bdf(bdf_filename, debug=None).export_hdf5_filename(bdf_h5_filename)
+            read_op2(op2_filename, debug=None).export_hdf5_filename(op2_h5_filename)
+            fluent = read_fluent(vrt_filename, auto_read_write_h5=False)
+            fluent.write_h5(fluent_h5_filename)
+            with open(bad_h5_filename, 'w') as bad_file:
+                bad_file.write('not an h5 file\n')
+
+            expected = [
+                (bdf_h5_filename, 'nastran'),
+                (op2_h5_filename, 'nastran'),
+                (fluent_h5_filename, 'fluent'),
+                (msc_h5_filename, 'nastran3'),
+            ]
+            for h5_filename in [bdf_h5_filename, op2_h5_filename]:
+                with tables.open_file(h5_filename, 'r') as h5_file:
+                    self.assertEqual(str(h5_file.root._v_attrs['format']), 'pynastran')
+            for h5_filename, h5_format in expected:
+                self.assertEqual(get_h5_format(h5_filename), h5_format, h5_filename)
+                self.assertEqual(determine_format(h5_filename), h5_format, h5_filename)
+
+            # files written before the root attribute
+            for h5_filename, h5_format in expected[:3]:
+                with tables.open_file(h5_filename, 'a') as h5_file:
+                    del h5_file.root._v_attrs['format']
+                self.assertEqual(get_h5_format(h5_filename), h5_format, h5_filename)
+
+            missing_h5_filename = os.path.join(dirname, 'tmp_missing.h5')
+            for h5_filename in [bad_h5_filename, missing_h5_filename]:
+                self.assertIsNone(get_h5_format(h5_filename), h5_filename)
+                self.assertEqual(determine_format(h5_filename), 'nastran3', h5_filename)
 
 
 if __name__ == '__main__':  # pragma: no cover

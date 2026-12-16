@@ -6,7 +6,8 @@ import numpy as np
 from pyNastran.gui.menus.groups_modify.groups_modify import Group
 from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
 from pyNastran.converters.nastran.gui.element_groups import (
-    get_element_groups, get_model_group_element_groups, is_material_result_name)
+    get_element_groups, get_model_group_element_groups, is_material_result_name,
+    get_model_browser_categories)
 if TYPE_CHECKING:
     from pyNastran.bdf.bdf_interface.model_group import ModelGroup
     from pyNastran.gui.main_window import MainWindow
@@ -23,9 +24,14 @@ class GroupActions:
         """
         gui: MainWindow = self.gui
         log = gui.log
+        ngroups = 0
+        if gui.icase not in gui.result_cases:
+            # icase=-1 when no result is active (e.g., right after loading)
+            log.error(f'not creating groups; no active result (icase={gui.icase})')
+            return ngroups
         try:
             #self.scalar_bar.title
-            case_key = gui.case_keys[gui.icase] # int for object
+            case_key = gui.icase # int for object
             obj, (i, res_name) = gui.result_cases[case_key]
             default_title = obj.get_default_legend_title(i, res_name)
             location = obj.get_location(i, res_name)
@@ -148,6 +154,9 @@ class GroupActions:
          - one per material: 'MID 1 MAT1: Al_7075_T73'
          - one per ``$ group:`` comment
 
+        The Model Browser's Property/Material/Model Group categories are
+        set too.
+
         The elements come from the loaded property/material id results, so
         this works for any loader that makes them (BDF, vectorized BDF).
 
@@ -173,6 +182,8 @@ class GroupActions:
                                     property_names, material_names, model_groups, gui.log)
         ngroups = self._add_element_groups(groups)
         gui.log_info(f'created {ngroups:d} property/material/model groups')
+        gui.model_browser_obj.set_categories(get_model_browser_categories(
+            element_ids, pids, mids, property_names, material_names, model_groups, gui.log))
         return ngroups
 
     def _get_element_property_material_ids(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

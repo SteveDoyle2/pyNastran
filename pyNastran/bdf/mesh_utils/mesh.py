@@ -61,7 +61,9 @@ def create_structured_3d(x: np.ndarray,
     # p1, p2, p3, p4,
     # p5, p6, p7, p8,
     # x, y, z, dtype='int32')
-    xv, yv, zv = np.meshgrid(x, y, z)
+    # 'ij' indexing so xv[i, j, k] matches node_ids[i, j, k]; the default
+    # 'xy' indexing swaps the x/y axes and scrambles the hexes when nx != ny
+    xv, yv, zv = np.meshgrid(x, y, z, indexing='ij')
 
     node_ids = np.arange(nnodes, dtype='int32').reshape(nx, ny, nz)
     # print(node_ids)

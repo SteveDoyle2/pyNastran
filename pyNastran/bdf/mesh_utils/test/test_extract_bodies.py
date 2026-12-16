@@ -8,7 +8,8 @@ from cpylog import SimpleLogger
 import pyNastran
 from pyNastran.bdf.bdf import BDF
 from pyNastran.bdf.mesh_utils.extract_bodies import (
-    extract_bodies, get_free_node_ids, _connected_components_numpy)
+    extract_bodies, extract_bodies_from_connectivity, get_free_node_ids,
+    _connected_components_numpy)
 try:
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -132,6 +133,61 @@ class TestExtractBodies(unittest.TestCase):
         self.assertEqual(_body_ids(body_eids), [
             ([1, 2, 11, 12, 21, 22, 31, 32, 41, 42], [1, 2, 3, 4]),
         ])
+
+    def test_extract_bodies_element_ids(self):
+        """
+        element_ids limits the edges to those elements/rigid elements:
+        hiding the middle rod of a chain splits it; hiding the RBE2 that
+        joins two chains splits them; unknown ids are ignored
+        """
+        model = _model()
+        _add_rods(model, 3, nid0=1, eid0=1)     # eids 1-3, nids 1-4
+        _add_rods(model, 2, nid0=11, eid0=11)   # eids 11-12, nids 11-13
+        model.add_rbe2(101, 4, '123456', [11])  # joins the chains
+        self.assertEqual(_body_ids(extract_bodies(model)), [
+            ([1, 2, 3, 11, 12], [101]),
+        ])
+
+        body_eids = extract_bodies(model, element_ids=[1, 3, 11, 12, 101, 999])
+        self.assertEqual(_body_ids(body_eids), [
+            ([3, 11, 12], [101]),
+            ([1], []),
+        ])
+
+        body_eids = extract_bodies(model, element_ids=np.array([1, 2, 3, 11, 12]))
+        self.assertEqual(_body_ids(body_eids), [
+            ([1, 2, 3], []),
+            ([11, 12], []),
+        ])
+        self.assertEqual(extract_bodies(model, element_ids=[]), {})
+
+    def test_extract_bodies_from_connectivity(self):
+        """
+        connectivity alone gives the same bodies as the BDF: rods, an
+        RBE2 joining two chains, an MPC joining a third; None/0 skipped
+        """
+        model = _model()
+        _add_rods(model, 3, nid0=1, eid0=1)     # eids 1-3, nids 1-4
+        _add_rods(model, 2, nid0=11, eid0=11)   # eids 11-12, nids 11-13
+        _add_rods(model, 1, nid0=21, eid0=21)   # eid 21, nids 21-22
+        _add_rods(model, 1, nid0=31, eid0=31)   # eid 31, nids 31-32
+        model.add_rbe2(101, 4, '123456', [11])
+        model.add_mpc(1, [22, 31], [1, 1], [1., -1.])
+        expected = _body_ids(extract_bodies(model))
+        self.assertEqual(expected, [
+            ([1, 2, 3, 11, 12], [101]),
+            ([21, 31], []),
+        ])
+
+        element_node_ids = {eid: elem.node_ids for eid, elem in model.elements.items()}
+        element_node_ids[3] = [3, 4, None, 0]
+        body_eids = extract_bodies_from_connectivity(
+            element_node_ids, {101: [4, 11]}, [[22, 31]])
+        self.assertEqual(_body_ids(body_eids), expected)
+
+        body_eids = extract_bodies_from_connectivity(element_node_ids)
+        self.assertEqual(len(body_eids), 4)
+        self.assertEqual(extract_bodies_from_connectivity({}), {})
 
     def test_extract_bodies_rigid_only(self):
         """a body made of only rigid elements is still a body"""

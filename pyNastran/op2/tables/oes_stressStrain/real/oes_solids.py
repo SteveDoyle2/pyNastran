@@ -24,6 +24,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     oes_real_data_code, set_static_case, set_modal_case,
     set_transient_case, set_post_buckling_case)
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes
+from pyNastran.op2.op2_interface.write_utils import (
+    ints_as_float64, strings_as_float64, pack_table4_header, FDTYPE8)
 from pyNastran.op2.stress_reduction import (
     ovm_shear_3d, principal_components_3d,
     von_mises_3d, max_shear_3d)
@@ -1059,7 +1061,8 @@ class RealSolidArray(OES_Object):
             raise RuntimeError(f'Incorrect stress order for {SOLID_PRINCIPAL_METHOD}\n' + titles + msg)
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         self.check_update()
         calculate_directional_vectors = True
@@ -1067,7 +1070,7 @@ class RealSolidArray(OES_Object):
 
         if itable == -1:
             #print('***************', itable)
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         # if isinstance(self.nonlinear_factor, float):
@@ -1123,18 +1126,29 @@ class RealSolidArray(OES_Object):
             idtype = np.int32(1)
             fdtype = np.float32(1.0)
             grid_bytes = b'GRID'
+        if size == 8:
+            idtype = np.dtype('<i8')
+            fdtype = FDTYPE8
 
         cen_array = np.full(nelements, grid_bytes, dtype='|S4')
         nnodes_no_centroid_array = np.full(nelements, nnodes_no_centroid, dtype=idtype)
 
         assert len(element_device) == nelements, f'element_device.shape={element_device.shape} nelements={nelements}'
         assert len(cen_array) == nelements, f'cen_array.shape={cen_array.shape} cen_array={nelements}'
-        element_wise_data = to_column_bytes([
-            element_device, # ints
-            cids3, # ints
-            cen_array, # bytes
-            nnodes_no_centroid_array, # ints
-        ], fdtype, debug=False)
+        if size == 4:
+            element_wise_data = to_column_bytes([
+                element_device, # ints
+                cids3, # ints
+                cen_array, # bytes
+                nnodes_no_centroid_array, # ints
+            ], fdtype, debug=False)
+        else:
+            element_wise_data = np.column_stack([
+                ints_as_float64(element_device),
+                ints_as_float64(cids3),
+                strings_as_float64(cen_array, 4)[:, 0],
+                ints_as_float64(nnodes_no_centroid_array),
+            ])
 
         oxx = self.data[:, :, 0]
         oyy = self.data[:, :, 1]
@@ -1182,7 +1196,7 @@ class RealSolidArray(OES_Object):
         op2_ascii.write(f'nelements={nelements:d}\n')
         for itime in range(self.ntimes):
             vi = v[itime, :, :, :]
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -1192,13 +1206,16 @@ class RealSolidArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             col_inputs = [
-                nodes,
+                nodes if size == 4 else nodes.astype('<i8'),  # int64 is viewed (not cast) as float64
                 oxx[itime, :], txy[itime, :], omax[itime, :], vi[:, 0, 1], vi[:, 0, 2], vi[:, 0, 0], p[itime, :], ovm[itime, :],
                 oyy[itime, :], tyz[itime, :], omin[itime, :], vi[:, 1, 1], vi[:, 1, 2], vi[:, 1, 0],
                 ozz[itime, :], txz[itime, :], omid[itime, :], vi[:, 2, 1], vi[:, 2, 2], vi[:, 2, 0],
@@ -1215,7 +1232,7 @@ class RealSolidArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

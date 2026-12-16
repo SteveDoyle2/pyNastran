@@ -1048,8 +1048,8 @@ class OP2Common(Op2Codes, F06Writer):
             n = nnodes * ntotal
             itotal2 = obj.itotal + nnodes
             #print('ndata=%s n=%s nnodes=%s' % (ndata, n, nnodes))
-            ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8)
+            ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8)
             obj._times[obj.itime] = dt
             #self.node_gridtype[self.itotal, :] = [node_id, grid_type]
             #self.data[self.itime, self.itotal, :] = [v1, v2, v3, v4, v5, v6]
@@ -1109,13 +1109,13 @@ class OP2Common(Op2Codes, F06Writer):
             itotal2 = itotal + nnodes
 
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
+                ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
                 nids = ints[:, 0] // 10
                 assert nids.min() > 0, nids.min()
                 obj.node_gridtype[itotal:itotal2, 0] = nids
                 obj.node_gridtype[itotal:itotal2, 1] = ints[:, 1].copy()
 
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8)
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8)
             obj.data[obj.itime, obj.itotal:itotal2, 0] = floats[:, 2].copy()
             assert np.abs(floats[:, 3:]).max() == 0, '%s is not a scalar result...' % obj.__class__.__name__
             obj._times[itime] = dt
@@ -1156,14 +1156,14 @@ class OP2Common(Op2Codes, F06Writer):
             itotal = obj.itotal
             itotal2 = itotal + nnodes
             if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=self.idtype).reshape(nnodes, 8)
+                ints = np.frombuffer(data, dtype=self.idtype8).reshape(nnodes, 8)
                 #nids = ints[:, 0] // 10
                 nids = np.ones(nnodes, dtype='int32') * eid
                 assert nids.min() > 0, nids.min()
                 obj.node_gridtype[itotal:itotal2, 0] = nids
                 obj.node_gridtype[itotal:itotal2, 1] = ints[:, 1].copy()
 
-            floats = np.frombuffer(data, dtype=self.fdtype).reshape(nnodes, 8).copy()
+            floats = np.frombuffer(data, dtype=self.fdtype8).reshape(nnodes, 8).copy()
             obj._times[itime] = floats[:, 0]
             obj.data[obj.itime, itotal:itotal2, :] = floats[:, 2]
             assert np.abs(floats[:, 3:]).max() == 0, '%s is not a scalar result...' % obj.__class__.__name__

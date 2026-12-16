@@ -1,6 +1,7 @@
 # pylint: disable=E1101,C1801,C0103
 """Defines the GUI IO file for Nastran."""
 from __future__ import annotations
+from copy import deepcopy
 import os
 import sys
 from pathlib import PurePath
@@ -48,7 +49,7 @@ else:  # pragma: no cover
 from qtpy import QtCore
 from qtpy.QtWidgets import QDockWidget, QAction
 
-from pyNastran.gui.vtk_common_core import vtkPoints
+from pyNastran.gui.vtk_common_core import vtkPoints, vtkFloatArray, vtkIdTypeArray
 from pyNastran.gui.vtk_interface import (
     vtkVertex, vtkLine, vtkQuad,
     vtkUnstructuredGrid,
@@ -87,7 +88,7 @@ from pyNastran.bdf.cards.aero.zaero import CAERO7, BODY7
 #     CPYRAM5, CPYRAM13,
 # )
 from pyNastran.bdf.mesh_utils.export_mcids import export_mcids_all
-from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays, get_pressure_array
+from pyNastran.bdf.mesh_utils.forces_moments import get_load_arrays, get_pressure_faces
 from pyNastran.bdf.mesh_utils.mpc_dependency import get_mpc_node_ids
 from pyNastran.bdf.mesh_utils.bdf_renumber import superelement_renumber
 
@@ -98,6 +99,8 @@ from pyNastran.op2.tools.result_transforms import (
     ResultGeometry, create_coord)
 
 
+from pyNastran.gui.utils.vtk.point_scaling import (
+    ID_ARRAY, SCALE_NAMES, VALUE_ARRAY, is_point_scaled, set_point_scaling, validate_scale)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     numpy_to_vtk_points,
     create_vtk_cells_of_constant_element_type,
@@ -110,15 +113,19 @@ from pyNastran.gui.errors import NoGeometry, NoSuperelements
 from pyNastran.gui.gui_objects.gui_result import GuiResult  # NormalResult
 #from pyNastran.gui.gui_objects.displacements import ElementalTableResults
 from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.gui.gui_objects.face_result import FaceResult
 
 
 from pyNastran.converters.nastran.gui.types import CasesDict
 from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGroups
 from pyNastran.converters.nastran.gui.element_groups import (
-    get_bdf_property_names, get_bdf_material_names)
+    get_bdf_property_names, get_bdf_material_names,
+    get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children)
 from .wildcards import IS_H5PY, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
-from .geometry_helper import NastranGeometryHelper, get_material_arrays, get_suport_node_ids
+from .geometry_helper import (
+    NastranGeometryHelper, get_material_arrays, get_suport_node_ids, get_model_check_data,
+    get_contact_data)
 from .results_helper import NastranGuiResults, fill_responses, _get_times
 from .acoustic_results import (
     fill_nastran_acoustic, get_acoustic_times, get_acoustic_reference_pressure,
@@ -431,6 +438,55 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 geometry_properties['caero'].is_visible = True
                 geometry_properties['caero_boxes'].is_visible = False
         gui.on_update_geometry_properties_override_dialog(geometry_properties)
+
+    def toggle_mass_scaling(self) -> None:
+        """
+        Toggles the masses (the 'conm2' actor) between fixed-size points and
+        spheres sized by the mass (``set_point_scaling``; the saved
+        ``nastran_settings.mass_scale``, else 'linear')
+        """
+        name = 'conm2'
+        gui: MainWindow = self.gui
+        if name not in gui.alt_grids:
+            return
+        # the saved scale (e.g. 'cbrt', 'power:0.5') if there is one
+        saved = gui.settings.nastran_settings.mass_scale or 'linear'
+        try:
+            validate_scale(saved)
+        except ValueError:
+            saved = 'linear'
+        scale = None if is_point_scaled(gui, name) else saved
+        set_point_scaling(gui, name, scale=scale)
+        # saved, so the next model (and session) opens the same way
+        gui.settings.nastran_settings.mass_scale = scale or ''
+        # an open Edit Geometry Properties must see the new scale, or its
+        # stale copy would undo this on its next apply.  A copy, like the
+        # dialog's own: an alias would make the dialog's edits look applied
+        gui.on_update_geometry_properties_override_dialog(
+            {name: deepcopy(gui.geometry_properties[name])})
+
+    def on_point_scale_changed(self, name: str, scale: str) -> None:
+        """
+        Edit Geometry Properties changed how a point actor is scaled; the
+        masses ('conm2') save it, so the next model opens the same way
+        (same as ``toggle_mass_scaling``)
+        """
+        if name == 'conm2':
+            self.gui.settings.nastran_settings.mass_scale = scale
+
+    def _apply_mass_scaling(self) -> None:
+        """draws the masses as spheres if the saved setting says so"""
+        gui: MainWindow = self.gui
+        scale = gui.settings.nastran_settings.mass_scale
+        if not scale or 'conm2' not in gui.geometry_actors:
+            return
+        try:
+            validate_scale(scale)
+        except ValueError:
+            gui.log_warning(f'mass_scale={scale!r} not in {SCALE_NAMES}; drawing points')
+            gui.settings.nastran_settings.mass_scale = ''
+            return
+        set_point_scaling(gui, 'conm2', scale=scale, render=False)
 
     def toggle_conms(self) -> None:
         """Toggle the visibility of the CONMs"""
@@ -847,6 +903,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         # set default representation
         self._set_caero_representation(has_control_surface)
+        self._apply_mass_scaling()
 
         for grid_name in geometry_names:
             if grid_name in gui.geometry_actors:
@@ -873,9 +930,22 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 gui.group_actions.create_groups_by_nastran_model(
                     get_bdf_property_names(model), get_bdf_material_names(model),
                     model.model_groups)
+                element_ids = np.asarray(gui.element_ids)
+                model_browser_obj = gui.model_browser_obj
+                model_browser_obj.add_category(
+                    'Element Type', get_bdf_element_type_groups(model, element_ids))
+                model_browser_obj.add_category(
+                    'Include File', get_bdf_include_file_groups(model, element_ids))
+                model_browser_obj.include_file_children = get_bdf_include_file_children(model)
+                constrained_node_ids, node_links = get_model_check_data(model)
+                gui.model_check_obj.set_model(np.asarray(gui.node_ids), self.xyz_cid0,
+                                              constrained_node_ids, node_links)
+                if gui.contact_display_obj is not None:
+                    gui.contact_display_obj.set_contact(*get_contact_data(model))
             except Exception as error:
                 # the groups are a convenience; a bad group must not stop the model from loading
-                gui.log_error(f'cannot create the property/material/model groups: {error}')
+                gui.log_error(f'cannot create the property/material/model groups, '
+                              f'Model Browser categories, Model Check, or contact data: {error}')
                 if IS_TESTING:
                     raise
         else:
@@ -1028,6 +1098,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         Sets the following actors:
           - spline_%s_structure_points % spline_id
           - spline_%s_boxes % spline_id
+          - all_spline_points / all_spline_boxes (only for 2+ splines)
 
         Parameters
         ----------
@@ -1051,6 +1122,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         iaero = 2
         nsplines = 0
         all_structure_points_list = []
+        all_aero_box_ids_list = []
         for spline_id, spline in sorted(model.splines.items()):
             # SPLINE2 -> spline2
             # SPLINE3_ZONEA -> spline3
@@ -1078,24 +1150,27 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 raise
             if spline.type != 'SPLINE3_ZAERO':
                 assert len(aero_box_ids) > 0, spline
+            all_aero_box_ids_list.extend(aero_box_ids)
             # the control surfaces all lie perfectly on top of each other
             # such that we have z fighting, so based on the aero index,
             # we calculate a z offset.
             zfighting_offset = 0.0001 * (iaero + 1)
-            grid_name = f'{spline_type}_{spline_id:d}_structure_points'
+            # the boxes + structure points are one row in Edit Geometry Properties
+            merge_name = f'{spline_type}_{spline_id:d}'
+            grid_name = f'{merge_name}_structure_points'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=1.0, point_size=5,
-                representation='point', is_visible=False)
+                representation='point', is_visible=False, merge_name=merge_name)
             msg = f', which is required by {grid_name!r}'
             stored_msgi = self._add_nastran_nodes_to_grid(
                 grid_name, structure_points, model, msg, store_msg=True)
 
             zfighting_offset = 0.0001 * (iaero + 2)
-            grid_name = f'{spline_type}_{spline_id:d}_boxes'
+            grid_name = f'{merge_name}_boxes'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=0.3,
                 line_width=4,
-                representation='toggle', is_visible=False)
+                representation='toggle', is_visible=False, merge_name=merge_name)
             stored_msgi2 = self.set_caero_control_surface_grid(
                 grid_name, aero_box_ids,
                 box_id_to_caero_element_map, caero_points,
@@ -1111,12 +1186,30 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             grid_name = 'all_spline_points'
             gui.create_alternate_vtk_grid(
                 grid_name, color=BLUE_FLOAT, opacity=1.0, point_size=5,
-                representation='point', is_visible=False)
+                representation='point', is_visible=False, merge_name='all_splines')
             msg = f', which is required by {grid_name!r}'
             stored_msgi = self._add_nastran_nodes_to_grid(
                 grid_name, all_structure_points, model, msg, store_msg=True)
             if stored_msgi:
                 stored_msg.append(stored_msgi)
+
+            # union of the splined boxes; boxes in caero_boxes but not here
+            # are unsplined (they carry aero load that never reaches the FEM)
+            all_aero_box_ids = np.unique(all_aero_box_ids_list)
+            if len(all_aero_box_ids):
+                grid_name = 'all_spline_boxes'
+                gui.create_alternate_vtk_grid(
+                    grid_name, color=BLUE_FLOAT, opacity=0.3,
+                    line_width=4,
+                    representation='toggle', is_visible=False,
+                    merge_name='all_splines')
+                zfighting_offset = 0.0001 * (iaero + 1)
+                # missing boxes were already reported per spline above, so
+                # the duplicate message is dropped
+                self.set_caero_control_surface_grid(
+                    grid_name, all_aero_box_ids,
+                    box_id_to_caero_element_map, caero_points,
+                    zfighting_offset=zfighting_offset, store_msg=True)
 
         if stored_msg:
             log.warning('\n' + '\n'.join(stored_msg))
@@ -1779,18 +1872,21 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                     print('eids     = %r' % eids)
                     print('all_eids = %r' % self.element_ids.tolist())
                 # if bar_type not in ['ROD', 'TUBE']:
+                # y + z are one row in Edit Geometry Properties (own colors)
                 bar_y = bar_type + '_y'
                 bar_z = bar_type + '_z'
 
                 gui.create_alternate_vtk_grid(
                     bar_y, color=GREEN_FLOAT, line_width=5, opacity=1.,
-                    point_size=5, representation='bar', bar_scale=scale, is_visible=False)
+                    point_size=5, representation='bar', bar_scale=scale, is_visible=False,
+                    merge_name=bar_type)
                 gui.create_alternate_vtk_grid(
                     bar_z, color=BLUE_FLOAT, line_width=5, opacity=1.,
-                    point_size=5, representation='bar', bar_scale=scale, is_visible=False)
+                    point_size=5, representation='bar', bar_scale=scale, is_visible=False,
+                    merge_name=bar_type)
 
-                self._add_nastran_lines_xyz_to_grid(bar_y, lines_bar_y, eids)
-                self._add_nastran_lines_xyz_to_grid(bar_z, lines_bar_z, eids)
+                self._add_nastran_lines_xyz_to_grid(bar_y, lines_bar_y, eids, scale)
+                self._add_nastran_lines_xyz_to_grid(bar_z, lines_bar_z, eids, scale)
 
                 # form = ['Geometry', None, []]
                 i = np.searchsorted(self.element_ids, eids)
@@ -1819,8 +1915,20 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             geo_form.append(bar_form)
         return icase
 
-    def _add_nastran_lines_xyz_to_grid(self, name: str, lines, eids) -> None:
-        """creates the bar orientation vector lines"""
+    def _add_nastran_lines_xyz_to_grid(self, name: str, lines, eids,
+                                       bar_scale: float) -> None:
+        """
+        creates the bar orientation vector lines
+
+        Parameters
+        ----------
+        lines : (nlines, 6) float
+            [centroid, centroid + axis * L * bar_scale] per element
+        bar_scale : float
+            the scale the lines were built with; ``gui.bar_lines`` stores
+            them at a scale of 1.0 (axis length = L), which is what
+            ``set_bar_scale`` scales from
+        """
         nlines = len(lines)
         nnodes = nlines * 2
         if nlines == 0:  # pragma: no cover
@@ -1833,7 +1941,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         bar_eids = np.asarray(eids, dtype='int32')
         bar_lines = np.asarray(lines, dtype='float32').reshape(nlines, 6)
         self.bar_eids[name] = bar_eids
-        self.bar_lines[name] = bar_lines
+        unit_lines = bar_lines.copy()
+        unit_lines[:, 3:] = bar_lines[:, :3] + (bar_lines[:, 3:] - bar_lines[:, :3]) / bar_scale
+        self.bar_lines[name] = unit_lines
 
         nodes = bar_lines.reshape(nlines * 2, 3)
         points = numpy_to_vtk_points(nodes)
@@ -1896,13 +2006,16 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             out_msg = store_warning(model.log, store_msg, msg)
             return out_msg
         gui: MainWindow = self.gui
-        gui.follower_nodes[name] = node_ids
 
         j = 0
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
         missing_nodes = []
         xyzs = []
+        # only the nodes actually added (in point order) may follow the
+        # deflected model; a skipped node (not in nid_map) would raise a
+        # KeyError in _update_follower_grids
+        follower_nids = []
         for nid in sorted(node_ids):
             try:
                 unused_i = nid_map[nid]
@@ -1919,6 +2032,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
             node = model.nodes[nid]
             xyzs.append(node.get_position())
+            follower_nids.append(nid)
 
             #if 1:
             elem = vtkVertex()
@@ -1934,6 +2048,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             alt_grid.InsertNextCell(elem.GetCellType(), point_ids)
             j += 1
 
+        gui.follower_nodes[name] = follower_nids
         out_msg = ''
         if missing_nodes:
             stored_msg = 'nids=[%s] do not exist%s' % (', '.join(missing_nodes), msg)
@@ -1968,7 +2083,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             name, color=BLUE_FLOAT, line_width=1, opacity=1.,
             point_size=5, representation='point', bar_scale=0., is_visible=True)
 
-        gui.follower_nodes[name] = spoint_ids
+        follower_nids = []
         points = vtkPoints()
         points.SetNumberOfPoints(nspoints)
 
@@ -1988,6 +2103,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             # points.InsertPoint(j, *point)
 
             points.InsertPoint(j, 0., 0., 0.)
+            follower_nids.append(spointi)
 
             elem = vtkVertex()
             point_ids = elem.GetPointIds()
@@ -1995,6 +2111,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             alt_grid.InsertNextCell(elem.GetCellType(), point_ids)
             j += 1
         alt_grid.SetPoints(points)
+        gui.follower_nodes[name] = follower_nids
 
     def _add_nastran_lines_to_grid(self, name: str,
                                    lines: np.ndarray,
@@ -2008,10 +2125,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         if nnodes == 0:  # pragma: no cover
             return
         gui: MainWindow = self.gui
-        gui.follower_nodes[name] = lines.ravel()
-
         j = 0
         xyzs = []
+        follower_nids = []
         etype = 3 # vtkLine
         nid_map = gui.nid_map
         alt_grid = gui.alt_grids[name]
@@ -2031,6 +2147,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                 continue
             xyzs.append(model.nodes[nid1].get_position())
             xyzs.append(model.nodes[nid2].get_position())
+            follower_nids.extend([nid1, nid2])
 
             elem = vtkLine()
             point_ids = elem.GetPointIds()
@@ -2044,6 +2161,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         xyz = gui.scale_length(xyz)
         points = numpy_to_vtk_points(xyz, deep=1)
         alt_grid.SetPoints(points)
+        gui.follower_nodes[name] = follower_nids
 
     def _fill_suport(self, suport_id: int,
                      unused_subcase_id: int,
@@ -2184,8 +2302,10 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
         #print('nelements=%s eid_map=%s' % (nelements, self.eid_map))
         if nelements and isfinite(min_edge_length):
-            mean_edge_length = np.nanmean(min_edge_length) * 2.5
-            self.gui.set_glyph_scale_factor(mean_edge_length)  # was 1.5
+            # min_edge_length is the only per-element edge length we have
+            dim_mean = np.nanmean(min_edge_length)
+            self.gui.dim_mean = dim_mean
+            self.gui.set_glyph_scale_factor(dim_mean * 2.5)  # was 1.5
 
         if (self.make_offset_normals_dim or nastran_settings.is_element_quality) and nelements:
             icase, normals = build_normals_quality(
@@ -2701,21 +2821,16 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                         form0,
                         icase: int, subcase_id: int) -> int:
         """
-        pressure act normal to a shell (as opposed to anti-normal to a
-        solid face)
-        """
-        fdtype = 'float32'
-        # quit out if we're going to make pressure plots anyway
-        #if self.plot_applied_loads:
-            #return icase
+        Makes the 'Pressure' case: the loaded shell/solid faces colored by
+        pressure (Fringe) with a pressure arrow on each face (Vector).
 
+        A positive pressure acts along a shell normal and into a solid face.
+        """
         # quit out if we don't have pressures
-        if not any(['PLOAD' in model.card_count, 'PLOAD2' in model.card_count,
-                    'PLOAD4' in model.card_count]):
+        if not any(['PLOAD2' in model.card_count, 'PLOAD4' in model.card_count]):
             return icase
 
         subcase = model.subcases[subcase_id]
-
         try:
             load_case_id = subcase.get_int_parameter('LOAD')
         except KeyError:
@@ -2726,23 +2841,35 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             self.gui.log.warning(f'LOAD={load_case_id:d} not found')
             return icase
 
-        is_pressure, pressures = get_pressure_array(
-            model, load_case_id, eids=self.element_ids,
-            stop_on_failure=False, fdtype=fdtype)
-        if not is_pressure:
+        faces = get_pressure_faces(model, load_case_id, stop_on_failure=False)
+        # if there is no applied pressure, don't make a plot
+        if faces is None or np.abs(faces.pressure).max() == 0.:
             return icase
 
-        # if there is no applied pressure, don't make a plot
-        if np.abs(pressures).max():
-            case_name = 'Pressure'
-            # print('iload=%s' % iload)
-            # print(case_name)
-            pressure_res = GuiResult(
-                subcase_id, header='Pressure', title='Pressure',
-                location='centroid', scalar=pressures)
-            cases[icase] = (pressure_res, (0, 'Pressure'))
-            form0.append((case_name, icase, []))
-            icase += 1
+        eid_map = self.eid_map
+        is_shown = np.array([eid in eid_map for eid in faces.eids])
+        if not is_shown.all():
+            missing_eids = faces.eids[~is_shown]
+            self.gui.log.warning(f'skipping pressure on elements not in the model '
+                                 f'grid; eids={missing_eids.tolist()}')
+        if not is_shown.any():
+            return icase
+        element_index = np.array([eid_map[eid] for eid in faces.eids[is_shown]])
+
+        nelements = len(self.element_ids)
+        pressure_res = FaceResult(
+            subcase_id, header='Pressure', title='Pressure', nelements=nelements,
+            element_index=element_index,
+            face_xyz=faces.xyz[is_shown],
+            face_nnodes=faces.nnodes[is_shown],
+            face_centroid=faces.centroid[is_shown],
+            face_value=faces.pressure[is_shown],
+            face_vector=faces.load_direction[is_shown],
+            face_outward=faces.outward[is_shown],
+            data_format='%g', uname='NastranGeometry-Pressure')
+        cases[icase] = (pressure_res, (0, 'Pressure'))
+        form0.append(('Pressure', icase, []))
+        icase += 1
         return icase
 
     def _plot_applied_loads(self, model,
@@ -2750,7 +2877,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                             form0, icase: int,
                             subcase_id: int,
                             xref_loads: bool=True,
-                            colormap: str='jet') -> int:
+                            colormap: str='') -> int:
         """
         Applied loads include:
         ----------------------
@@ -2785,13 +2912,9 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             #log.info('subcase_id=%s is_loads=%s is_temperatures=%s' % (
                 #subcase_id, is_loads, is_temperatures))
             if is_loads:
-                centroidal_pressures, forces, moments, spcd = load_data
-                if np.abs(centroidal_pressures).max():
-                    pressure_res = GuiResult(subcase_id, header='Pressure', title='Pressure',
-                                             location='centroid', scalar=centroidal_pressures)
-                    cases[icase] = (pressure_res, (0, 'Pressure'))
-                    form0.append(('Pressure', icase, []))
-                    icase += 1
+                unused_centroidal_pressures, forces, moments, spcd = load_data
+                # the loaded faces, not the whole element
+                icase = self._plot_pressures(model, cases, form0, icase, subcase_id)
 
                 if np.abs(forces.max() - forces.min()) > 0.0:
                     fxyz = forces[:, :3]
@@ -2946,7 +3069,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             self.model_results = model
         cases = gui.result_cases
         form = gui.get_form()
-        icase = len(cases)
+        # deleted cases leave holes in the keys, so len(cases) could reuse a live id
+        icase = max(cases, default=-1) + 1
 
         if is_early_return_aero(self, model):
             load_nastran_results_aero(
@@ -3309,7 +3433,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         #gui.actions['about'].Disable()
         menu_items = {
             'nastran_toolbar': (gui.nastran_toolbar,
-                                ('caero', 'caero_boxes', 'conm2'))
+                                ('caero', 'caero_boxes', 'conm2', 'scale_conm2'))
         }
         # menu_items = [
         #     (self.menu_help2, ('about_nastran',)),
@@ -3935,7 +4059,7 @@ def _create_masses(gui: MainWindow,
     gui.create_alternate_vtk_grid(
         'conm2', color=ORANGE_FLOAT, line_width=5, opacity=1., point_size=4,
         follower_function=update_conm2s_function,
-        representation='point')
+        representation='point', point_value='mass')
     return nconm2
 
 
@@ -3945,7 +4069,15 @@ def update_mass_grid(gui: MainWindow,
                      points: vtkPoints,
                      node_ids: np.ndarray,
                      nodes: np.ndarray) -> None:
-    j2 = 0
+    """
+    Moves the mass points (CONM2 offset point, CMASS1/CMASS2 node average)
+    to the deflected ``nodes``.
+
+    Notes
+    -----
+    Only the points change; the vertex cells are built once with the actor
+    (inserting them here added a cell per CMASS on every update).
+    """
     xyzs = []
     for unused_eid, element in sorted(model.masses.items()):
         if isinstance(element, CONM2):
@@ -3971,15 +4103,6 @@ def update_mass_grid(gui: MainWindow,
                 factor += 1.
             centroid /= factor
             xyzs.append(centroid)
-
-            elem = vtkVertex()
-            point_ids = elem.GetPointIds()
-            point_ids.SetId(0, j2)
-            mass_grid.InsertNextCell(elem.GetCellType(), point_ids)
-        else:
-            continue
-            #self.gui.log_info("skipping %s" % element.type)
-        j2 += 1
     xyz = np.array(xyzs)
     xyz = gui.scale_length(xyz)
     numpy_to_vtk_points(xyz, points=points)
@@ -4031,6 +4154,8 @@ def _set_conm_grid(gui: MainWindow,
         return
     j = 0
     xyzs = []
+    masses = []
+    mass_ids = []
 
     #sphere_size = self._get_sphere_size(dim_max)
     alt_grid = gui.alt_grids['conm2']
@@ -4038,6 +4163,8 @@ def _set_conm_grid(gui: MainWindow,
         if isinstance(element, CONM2):
             xyz_nid = element.nid_ref.get_position()
             centroid = element.offset(xyz_nid)
+            masses.append(element.Mass())
+            mass_ids.append(element.eid)
             #centroid_old = element.Centroid()
             #assert np.all(np.allclose(centroid_old, centroid)), 'centroid_old=%s new=%s' % (centroid_old, centroid)
             #d = norm(xyz - c)
@@ -4056,6 +4183,8 @@ def _set_conm_grid(gui: MainWindow,
             j += 1
         elif element.type in ('CMASS1', 'CMASS2'):
             centroid = element.Centroid()
+            masses.append(element.Mass())
+            mass_ids.append(element.eid)
             #n1 = element.G1()
             #n2 = element.G2()
             #print('n1=%s n2=%s centroid=%s' % (n1, n2, centroid))
@@ -4073,6 +4202,23 @@ def _set_conm_grid(gui: MainWindow,
     xyz = gui.scale_length(xyz)
     vtk_points = numpy_to_vtk_points(xyz)
     alt_grid.SetPoints(vtk_points)
+
+    # the per-point value that set_point_scaling sizes the masses by
+    # (deck mass units; WTMASS isn't applied)
+    value_array = vtkFloatArray()
+    value_array.SetName(VALUE_ARRAY)
+    value_array.SetNumberOfValues(len(masses))
+    for imass, mass in enumerate(masses):
+        value_array.SetValue(imass, mass)
+    alt_grid.GetPointData().AddArray(value_array)
+
+    # the element ids, so values can be given per mass id ({eid: value})
+    id_array = vtkIdTypeArray()
+    id_array.SetName(ID_ARRAY)
+    id_array.SetNumberOfValues(len(mass_ids))
+    for imass, mass_id in enumerate(mass_ids):
+        id_array.SetValue(imass, mass_id)
+    alt_grid.GetPointData().AddArray(id_array)
 
 
 def _create_caero_actors(gui: MainWindow, ncaeros: int,

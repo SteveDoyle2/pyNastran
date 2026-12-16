@@ -42,6 +42,13 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CTUBE': 3,
 
     'CSHEAR': 4,
+
+    'CBAR': 34,
+    'CWELDC': 117,
+    'CWELDP': 118,
+    'CBUSH': 102,
+    'CFAST': 126,  # MSC
+    'CBEAR': 280,
 }
 
 
@@ -1268,10 +1275,11 @@ class ComplexViscForceArray(ComplexForceObject):
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype='int32')
+        idtype, cfdtype = get_complex_times_dtype(self.size)
+        self.element = np.zeros(self.nelements, dtype=idtype)
 
         #[axial_force, torque]
-        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -2571,6 +2579,43 @@ class ComplexCBarWeldForceArray(ComplexForceObject):
         #self.data_frame.index.names = ['ElementID', 'Item']
         self.data_frame = data_frame
 
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response CBAR/CWELD force result
+
+        Parameters
+        ----------
+        element : (nelements, ) int ndarray
+            the element ids
+        data : (nfreqs, nelements, 8) complex ndarray
+            the forces
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        num_wide = 17
+        assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[element_name.upper()]
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = element_type
+
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        return obj
+
     def __eq__(self, table):  # pragma: no cover
         assert self.is_sort1 == table.is_sort1
         self._eq_header(table)
@@ -2583,19 +2628,11 @@ class ComplexCBarWeldForceArray(ComplexForceObject):
             if self.is_sort1:
                 for itime in range(ntimes):
                     for ieid, eid in enumerate(self.element):
+                        # [bm1a, bm2a, bm1b, bm2b, ts1, ts2, af, trq]
                         t1 = self.data[itime, ieid, :]
                         t2 = table.data[itime, ieid, :]
-                        (s1a1, s2a1, s3a1, s4a1, axial1, s2a1, s2b1, s2c1, s2d1) = t1
-                        (s1a2, s2a2, s3a2, s4a2, axial2, s2a2, s2b2, s2c2, s2d2) = t2
-                        #d = t1 - t2
-                        if not np.allclose([s1a1.real, s2a1.real, s3a1.real, s4a1.real, axial1.real, s2a1.real, s2b1.real, s2c1.real, s2d1.real],
-                                        [s1a2.real, s2a2.real, s3a2.real, s4a2.real, axial2.real, s2a2.real, s2b2.real, s2c2.real, s2d2.real], atol=0.0001):
-                        #if not np.array_equal(t1, t2):
-                            msg += '%-4s  (%s, %s, %s, %s, %s, %s, %s, %s, %s)\n      (%s, %s, %s, %s, %s, %s, %s, %s, %s)\n' % (
-                                eid,
-                                s1a1.real, s2a1.real, s3a1.real, s4a1.real, axial1.real, s2a1.real, s2b1.real, s2c1.real, s2d1.real,
-                                s1a2.real, s2a2.real, s3a2.real, s4a2.real, axial2.real, s2a2.real, s2b2.real, s2c2.real, s2d2.real,
-                                )
+                        if not np.allclose(t1, t2, atol=0.0001):
+                            msg += f'{eid:<4d}  {t1.tolist()}\n      {t2.tolist()}\n'
                             i += 1
                         if i > 10:
                             print(msg)
@@ -3381,11 +3418,12 @@ class ComplexCBendForceArray(BaseElement):  # 69-CBEND
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element_node = np.zeros((self.nelements, 3), dtype='int32')
+        idtype, cfdtype = get_complex_times_dtype(self.size)
+        self.element_node = np.zeros((self.nelements, 3), dtype=idtype)
 
         #[bending_moment_1a, bending_moment_2a, shear_1a, shear_2a, axial_a, torque_a
         # bending_moment_1b, bending_moment_2b, shear_1b, shear_2b, axial_b, torque_b]
-        self.data = np.zeros((self.ntimes, self.nelements, 12), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.nelements, 12), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -4057,6 +4095,43 @@ class ComplexForceMomentArray(ComplexForceObject):
         self.data_frame = build_pandas_transient_elements(
             self, column_values, column_names,
             headers, self.element, self.data)
+
+    @classmethod
+    def add_freq_case(cls, table_name: str,
+                      element_name: str,
+                      element: np.ndarray, data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response CBUSH/CFAST/CBEAR force result
+
+        Parameters
+        ----------
+        element : (nelements, ) int ndarray
+            the element ids
+        data : (nfreqs, nelements, 6) complex ndarray
+            the forces
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        num_wide = 13
+        assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
+        data_code = oef_complex_data_code(
+            table_name,
+            element_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+
+        element_type = ELEMENT_NAME_TO_ELEMENT_TYPE[element_name.upper()]
+        data_code['element_name'] = element_name.upper()
+        data_code['element_type'] = element_type
+
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_case, (element, data), freqs)
+        return obj
 
     def __eq__(self, table):  # pragma: no cover
         self._eq_header(table)

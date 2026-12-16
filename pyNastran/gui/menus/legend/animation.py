@@ -28,6 +28,7 @@ from pyNastran.gui.menus.results_sidebar_utils import (
 )
 
 from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO, DEBUG_ANIMATION
+from pyNastran.gui.menus.trajectory.trajectory import FRAMES, VEHICLE_AXES, CAMERA_MODES
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
@@ -44,34 +45,45 @@ ANIMATION_PROFILES = [
 #ANIMATION_PROFILES['CSV Profile  (not supported)'] = None
 
 IS_TIME_FRINGE = True
+ANIMATION_DESCRIPTIONS = {
+    'Animate Scale': 'Scales the deflection of one case through the profile',
+    'Animate Phase': 'Sweeps a complex result through 0-360 degrees of phase',
+    'Animate Time': 'Steps through a range of cases (time/mode/load steps)',
+    'Animate Trajectory': 'Flies the model along a trajectory '
+                          '(csv: time, x, y, z, roll, pitch, yaw)',
+}
+FRAME_TIPS = {
+    'ENU': 'x east, y north, z up (altitude = z)',
+    'NED': 'x north, y east, z down (altitude = -z)',
+}
 HIDE_WHEN_INACTIVE = False
 IS_RESULTS_SELECTOR = True
 
 
 class AnimationWindow(PyDialog):
     """
-    +-------------------+
-    | Animation         |
-    +-------------------------+
-    | icase   ______          |
-    | scale   ______  Default |
-    | time    ______  Default |
-    |                         |
-    | nframes ______  Default |
-    | resolu. ______  Default |
-    | Dir     ______  Browse  |
-    | iFrame  ______          |
-    |                         |
-    | Animations:             |
-    | o Scale, Phase, Time    |
-    |                         |
-    | x delete images         |
-    | x repeat                |  # TODO: change to an integer
-    | x make gif              |
-    |                         |
-    |      Step, RunAll       |
-    |         Close           |
-    +-------------------------+
+    +---------------+
+    | Animate Model |
+    +-----------------------------------------+-----------+
+    | Animation Type: [Animate Trajectory v]  | Results:  |
+    | (what the type does)                    |  tree     |
+    | +- Results ----------------------------+|           |
+    | | iCase (Fringe/Disp/Vector), Scale    ||           |
+    | +- Scale Profile / Time Steps ---------+|           |
+    | | (only for that type)                 ||           |
+    | +- Trajectory -------------------------+|           |
+    | | File [______] Browse Load  Frame ENU ||           |
+    | | Vehicle axes, units, path scale Auto ||           |
+    | | rotation point, start/end, camera    ||           |
+    | +- Playback ---------------------------+|           |
+    | | Total time, FPS (flight speed-up)    ||           |
+    | +- Output -----------------------------+|           |
+    | | x Save Animation, dir, gif, ...      ||           |
+    | +--------------------------------------+|           |
+    |                   Stop  Run   Close     |           |
+    +-----------------------------------------+-----------+
+
+    Only the sections that the Animation Type uses are shown.
 
     TODO: add key-frame support
     """
@@ -89,6 +101,9 @@ class AnimationWindow(PyDialog):
         self._animate_type = 'time'
 
         self._updated_animation = False
+        # sections aren't shown/hidden until they're in the layout
+        # (a parentless widget that's shown becomes a window)
+        self._is_layout_done = False
         self._active_deformation = 0.
         self._icase_fringe = data['icase_fringe']
         self._icase_disp = data['icase_disp']
@@ -145,6 +160,8 @@ class AnimationWindow(PyDialog):
         self.icase_vector_delta_edit.setRange(1, icase_max)
         self.on_update_min_max_defaults()
         self.update_case_options()
+        self._is_layout_done = True
+        self._update_sections()
 
     def get_icase_max(self, is_gui: bool) -> int:
         self.is_gui = is_gui
@@ -468,9 +485,14 @@ class AnimationWindow(PyDialog):
             ##'Animate Frequency Sweep'
         #]
 
-        if self._phase is not None:
+        # in the gui, Animate Phase is always listed and greyed out unless the
+        # selected fringe/disp case is complex (see update_phase_option)
+        if self._phase is not None or self.is_gui:
             self.animation_types.append('Animate Phase')
         self.animation_types.append('Animate Time')
+        self.animation_types.append('Animate Trajectory')
+        self.animation_type_description = QLabel('')
+        self.animation_type_description.setWordWrap(True)
 
         self.animation_profile_label = QLabel('Animation Profile:')
 
@@ -548,6 +570,9 @@ class AnimationWindow(PyDialog):
         self.close_button = QPushButton('Close')
         self.cancel_button = self.close_button
 
+        self._create_trajectory_widgets()
+        self._create_section_boxes()
+
         #self.set_grid_time(enabled=False)
         #self.set_grid_scale(enabled=self._default_is_scale)
         if self._default_phase:
@@ -555,6 +580,275 @@ class AnimationWindow(PyDialog):
             set_combo_box_text(self.animation_type_edit, 'Animate Phase')
         else:
             self.on_animate_scale(force=True)
+        self.update_phase_option()
+
+    def _create_trajectory_widgets(self) -> None:
+        """the Trajectory section (Animate Trajectory)"""
+        traj_obj = self.gui.trajectory_obj if self.is_gui else None
+        trajectory = None if traj_obj is None else traj_obj.trajectory
+        settings = self.gui.settings if self.is_gui else None
+
+        self.trajectory_file_label = QLabel('File:')
+        self.trajectory_file_edit = QLineEdit('' if trajectory is None else trajectory.filename)
+        self.trajectory_file_edit.setToolTip(
+            'csv with a header of: time, x, y, z, roll, pitch, yaw\n'
+            '(comma/space delimited; angles in degrees; # comments)\n'
+            'roll/pitch/yaw: 3-2-1 Euler angles of the body (x forward, y right,\n'
+            'z down) relative to North-East-Down.  Points with altitude < 0 are removed.')
+        self.trajectory_browse_button = QPushButton('Browse...')
+        self.trajectory_load_button = QPushButton('Load')
+        self.trajectory_load_button.setToolTip('(Re)load the trajectory file')
+
+        self.trajectory_frame_label = QLabel('Position Frame:')
+        self.trajectory_frame_edit = QComboBox()
+        for i, frame in enumerate(FRAMES):
+            self.trajectory_frame_edit.addItem(frame)
+            self.trajectory_frame_edit.setItemData(i, FRAME_TIPS[frame], Qt.ToolTipRole)
+        if trajectory is not None:
+            set_combo_box_text(self.trajectory_frame_edit, trajectory.frame)
+        self.trajectory_frame_edit.setToolTip('\n'.join(
+            f'{frame} : {tip}' for frame, tip in FRAME_TIPS.items()))
+
+        self.trajectory_info_label = QLabel('')
+        self.trajectory_info_label.setWordWrap(True)
+
+        self.trajectory_axes_label = QLabel('Model Axes:')
+        self.trajectory_axes_edit = QComboBox()
+        for axes in VEHICLE_AXES:
+            self.trajectory_axes_edit.addItem(axes)
+        axes = traj_obj.vehicle_axes if traj_obj is not None else None
+        if settings is not None and settings.trajectory_vehicle_axes in VEHICLE_AXES:
+            axes = settings.trajectory_vehicle_axes
+        if axes is not None:
+            set_combo_box_text(self.trajectory_axes_edit, axes)
+        self.trajectory_axes_edit.setToolTip(
+            'The directions of the model axes on the vehicle\n'
+            '(e.g., most aircraft FEMs are x aft, y right, z up)')
+
+        units_scale = 1.0 if traj_obj is None else traj_obj.units_scale
+        path_scale = 1.0 if traj_obj is None else traj_obj.path_scale
+        self.trajectory_units_label = QLabel('Units Scale:')
+        self.trajectory_units_edit = QFloatEdit(func_str(units_scale))
+        self.trajectory_units_edit.setToolTip(
+            'Converts trajectory units to model units (e.g., ft -> in = 12)')
+
+        self.trajectory_path_scale_label = QLabel('Path Scale:')
+        self.trajectory_path_scale_edit = QFloatEdit(func_str(path_scale))
+        self.trajectory_path_scale_edit.setToolTip(
+            'Scales the flight path, not the vehicle.\n'
+            '< 1 shrinks the path (so the vehicle looks bigger); the shape of\n'
+            'the path (climb angles, turns) is unchanged')
+        self.trajectory_path_scale_button = QPushButton('Auto')
+        self.trajectory_path_scale_button.setToolTip(
+            'Shrinks the path to ~20 vehicle lengths across (never > 1)')
+
+        point = None if traj_obj is None else traj_obj.rotation_point
+        self.trajectory_point_label = QLabel('Rotation Point:')
+        self.trajectory_point_edit = QLineEdit(
+            '' if point is None else ', '.join(func_str(value) for value in point))
+        self.trajectory_point_edit.setToolTip(
+            'x, y, z of the point that follows the path (model coordinates);\n'
+            'usually the CG.  Blank uses the center of the model.')
+        self.trajectory_point_button = QPushButton('Center')
+        self.trajectory_point_button.setToolTip('Use the center of the model')
+
+        tstart = None if traj_obj is None else traj_obj.tstart
+        tend = None if traj_obj is None else traj_obj.tend
+        self.trajectory_tstart_label = QLabel('Start/End Time:')
+        self.trajectory_tstart_edit = QFloatEdit(func_str_or_none(tstart) if tstart is not None else '')
+        self.trajectory_tend_edit = QFloatEdit(func_str_or_none(tend) if tend is not None else '')
+        self.trajectory_tstart_edit.setToolTip('The first trajectory time to show (blank: the start)')
+        self.trajectory_tend_edit.setToolTip('The last trajectory time to show (blank: the end)')
+        self.trajectory_time_button = QPushButton('Full')
+        self.trajectory_time_button.setToolTip('Show the whole trajectory')
+
+        self.trajectory_camera_label = QLabel('Camera:')
+        self.trajectory_camera_edit = QComboBox()
+        for mode in CAMERA_MODES:
+            self.trajectory_camera_edit.addItem(mode)
+        if settings is not None and settings.trajectory_camera_mode in CAMERA_MODES:
+            set_combo_box_text(self.trajectory_camera_edit, settings.trajectory_camera_mode)
+        self.trajectory_camera_edit.setToolTip(
+            "Fixed : the camera doesn't move (zoomed to fit the flight)\n"
+            'Track : the camera stays put and looks at the vehicle\n'
+            'Chase : the camera follows behind and above the vehicle')
+
+        self.trajectory_path_checkbox = QCheckBox('Show Path')
+        self.trajectory_path_checkbox.setChecked(
+            True if settings is None else bool(settings.trajectory_show_path))
+        self.trajectory_time_cases_checkbox = QCheckBox('Step through the Time Steps cases')
+        self.trajectory_time_cases_checkbox.setToolTip(
+            'Spreads the Time Steps cases (start/end/delta) over the flight\n'
+            'instead of showing one fringe/deflection the whole time')
+
+        # Playback
+        self.playback_info_label = QLabel('')
+        self.playback_info_label.setWordWrap(True)
+
+        enable = traj_obj is not None
+        for widget in (self.trajectory_browse_button, self.trajectory_load_button,
+                       self.trajectory_path_scale_button, self.trajectory_point_button):
+            widget.setEnabled(enable)
+        self._update_trajectory_info()
+
+    def _create_section_boxes(self) -> None:
+        """the group boxes (filled in create_layout)"""
+        self.box_results = QGroupBox('Results')
+        self.box_deflection = QGroupBox('Deflection Scale')
+        self.box_scale.setTitle('Scale Profile')
+        self.box_time.setTitle('Time Steps')
+        self.box_trajectory = QGroupBox('Trajectory')
+        self.box_playback = QGroupBox('Playback')
+        self.box_output = QGroupBox('Output')
+
+    def _update_sections(self) -> None:
+        """shows the sections that the animation type uses"""
+        if not self._is_layout_done:
+            return
+        animate_type = self._animate_type
+        is_trajectory = animate_type == 'trajectory'
+        use_time_cases = (animate_type == 'time' or (
+            is_trajectory and self.trajectory_time_cases_checkbox.isChecked()))
+        self.box_results.setVisible(animate_type != 'time')
+        self.box_scale.setVisible(animate_type == 'scale')
+        self.box_time.setVisible(use_time_cases)
+        self.box_trajectory.setVisible(is_trajectory)
+        self.playback_info_label.setVisible(is_trajectory)
+        name = self.animation_types[self.animation_type_edit.currentIndex()]
+        self.animation_type_description.setText(ANIMATION_DESCRIPTIONS.get(name, ''))
+        self._update_trajectory_info()
+        self.adjustSize()
+
+    #---------------------------------------------------------------------------
+    # trajectory
+    def _update_trajectory_info(self) -> None:
+        """the loaded trajectory and the flight speed-up"""
+        traj_obj = self.gui.trajectory_obj if self.is_gui else None
+        trajectory = None if traj_obj is None else traj_obj.trajectory
+        if trajectory is None:
+            self.trajectory_info_label.setText('no trajectory loaded')
+            self.playback_info_label.setText('')
+            return
+        msg = (f'{trajectory.npoints} points; t = {trajectory.tmin:g} to {trajectory.tmax:g} sec; '
+               f'altitude = {trajectory.altitude.min():g} to {trajectory.altitude.max():g}')
+        if trajectory.ndropped:
+            msg += f'\n{trajectory.ndropped} points with altitude < 0 were removed'
+        self.trajectory_info_label.setStyleSheet('')
+        self.trajectory_info_label.setText(msg)
+
+        tstart = _float_or_none(self.trajectory_tstart_edit.text())
+        tend = _float_or_none(self.trajectory_tend_edit.text())
+        tstart = trajectory.tmin if tstart is None else max(tstart, trajectory.tmin)
+        tend = trajectory.tmax if tend is None else min(tend, trajectory.tmax)
+        playback = self.time_edit.value()
+        nframes = max(2, int(round(playback * self.fps_edit.value())))
+        if tend > tstart and playback > 0.:
+            self.playback_info_label.setText(
+                f'{tend - tstart:g} sec of flight in {playback:g} sec '
+                f'({(tend - tstart) / playback:.3g}x); {nframes} frames')
+        else:
+            self.playback_info_label.setText('the end time must be after the start time')
+
+    def on_browse_trajectory(self) -> None:
+        """picks a trajectory file and loads it"""
+        file_types = 'Trajectory (*.csv *.txt *.dat);;All files (*)'
+        fname, unused_filt = open_file_dialog(
+            self, 'Select a Trajectory', self.trajectory_file_edit.text(), file_types)
+        if not fname:
+            return
+        self.trajectory_file_edit.setText(fname)
+        self.on_load_trajectory()
+
+    def on_load_trajectory(self) -> bool:
+        """loads the trajectory file"""
+        if not self.is_gui:
+            return False
+        csv_filename = self.trajectory_file_edit.text().strip()
+        frame = get_combo_box_text(self.trajectory_frame_edit)
+        try:
+            self.gui.trajectory_obj.load_trajectory(csv_filename, frame=frame)
+        except (OSError, ValueError) as error:
+            # bad file -> say why; don't crash the gui
+            self.trajectory_file_edit.setStyleSheet(QLINEEDIT_ERROR)
+            self.trajectory_info_label.setStyleSheet('color: red')
+            self.trajectory_info_label.setText(str(error))
+            return False
+        self.trajectory_file_edit.setStyleSheet(QLINEEDIT_GOOD)
+        self.trajectory_tstart_edit.setText('')
+        self.trajectory_tend_edit.setText('')
+        self._update_trajectory_info()
+        return True
+
+    def on_trajectory_frame(self) -> None:
+        """the frame changes which points are below 0 altitude, so reload"""
+        if self.is_gui and self.gui.trajectory_obj.trajectory is not None:
+            self.on_load_trajectory()
+
+    def on_auto_path_scale(self) -> None:
+        """a path scale so the path is ~20 vehicle lengths across"""
+        units_scale, is_valid = check_float(self.trajectory_units_edit)
+        if not (self.is_gui and is_valid):
+            return
+        traj_obj = self.gui.trajectory_obj
+        traj_obj.units_scale = units_scale
+        self.trajectory_path_scale_edit.setText(f'{traj_obj.auto_path_scale():.4g}')
+        self.trajectory_path_scale_edit.setStyleSheet(QLINEEDIT_GOOD)
+
+    def on_center_rotation_point(self) -> None:
+        """the rotation point is the center of the model"""
+        if not self.is_gui:
+            return
+        center = self.gui.trajectory_obj.vehicle_center_size()[0]
+        self.trajectory_point_edit.setText(', '.join(f'{value:.6g}' for value in center))
+        self.trajectory_point_edit.setStyleSheet(QLINEEDIT_GOOD)
+
+    def on_full_time(self) -> None:
+        """shows the whole trajectory"""
+        self.trajectory_tstart_edit.setText('')
+        self.trajectory_tend_edit.setText('')
+        self._update_trajectory_info()
+
+    def on_trajectory_time_cases(self) -> None:
+        """Step through the Time Steps cases was toggled"""
+        if self._animate_type == 'trajectory':
+            self.on_animate_trajectory()
+
+    def _validate_trajectory(self) -> bool:
+        """checks the Trajectory section and sends it to the trajectory object"""
+        if not self.is_gui:
+            return False
+        traj_obj = self.gui.trajectory_obj
+        is_loaded = traj_obj.trajectory is not None
+        loaded_file = traj_obj.trajectory.filename if is_loaded else ''
+        if not is_loaded or self.trajectory_file_edit.text().strip() != loaded_file:
+            if not self.on_load_trajectory():
+                return False
+
+        units_scale, flag1 = check_float(self.trajectory_units_edit)
+        path_scale, flag2 = check_float(self.trajectory_path_scale_edit)
+        for edit, value, flag in [(self.trajectory_units_edit, units_scale, flag1),
+                                  (self.trajectory_path_scale_edit, path_scale, flag2)]:
+            if flag and value <= 0.:
+                edit.setStyleSheet(QLINEEDIT_ERROR)
+        flag1 = flag1 and units_scale > 0.
+        flag2 = flag2 and path_scale > 0.
+
+        point, flag3 = check_xyz_or_blank(self.trajectory_point_edit)
+        tstart, flag4 = check_float_or_blank(self.trajectory_tstart_edit)
+        tend, flag5 = check_float_or_blank(self.trajectory_tend_edit)
+        if not all([flag1, flag2, flag3, flag4, flag5]):
+            return False
+
+        traj_obj.rotation_point = None
+        traj_obj.tstart = tstart
+        traj_obj.tend = tend
+        traj_obj.set_options(
+            vehicle_axes=get_combo_box_text(self.trajectory_axes_edit),
+            units_scale=units_scale, path_scale=path_scale,
+            rotation_point=point,
+            camera_mode=get_combo_box_text(self.trajectory_camera_edit),
+            show_path=self.trajectory_path_checkbox.isChecked())
+        return True
 
     def set_connections(self) -> None:
         """creates the actions for the menu"""
@@ -595,6 +889,20 @@ class AnimationWindow(PyDialog):
         #self.animate_freq_sweeep_radio
 
         self.close_button.clicked.connect(self.on_close)
+
+        # trajectory
+        self.trajectory_browse_button.clicked.connect(self.on_browse_trajectory)
+        self.trajectory_load_button.clicked.connect(self.on_load_trajectory)
+        self.trajectory_file_edit.returnPressed.connect(self.on_load_trajectory)
+        self.trajectory_frame_edit.currentIndexChanged.connect(self.on_trajectory_frame)
+        self.trajectory_path_scale_button.clicked.connect(self.on_auto_path_scale)
+        self.trajectory_point_button.clicked.connect(self.on_center_rotation_point)
+        self.trajectory_time_button.clicked.connect(self.on_full_time)
+        self.trajectory_time_cases_checkbox.clicked.connect(self.on_trajectory_time_cases)
+        self.trajectory_tstart_edit.textChanged.connect(self._update_trajectory_info)
+        self.trajectory_tend_edit.textChanged.connect(self._update_trajectory_info)
+        self.time_edit.valueChanged.connect(self._update_trajectory_info)
+        self.fps_edit.valueChanged.connect(self._update_trajectory_info)
 
         self.save_animation_checkbox.clicked.connect(self.on_save_animation)
         self.save_animation_checkbox.setChecked(False)
@@ -683,33 +991,45 @@ class AnimationWindow(PyDialog):
             self.on_animate_phase()
         elif animation_type == 'Animate Time':
             self.on_animate_time()
+        elif animation_type == 'Animate Trajectory':
+            self.on_animate_trajectory()
         else:  # pragma: no cover
             raise NotImplementedError(f'value = {value}')
 
     def on_animate_time(self, force: bool=False) -> None:
-        """enables the secondary input"""
-        #print('on_animate_time')
-        if self._animate_type == 'scale' or force:
-            self.set_grid_scale(False, 'time')
+        """enables the Time Steps section"""
+        self.set_grid_scale(False, 'time')
         self.set_grid_time(True, 'time')
         self._animate_type = 'time'
+        self._update_sections()
 
     def on_animate_scale(self, force: bool=False) -> None:
-        """enables the secondary input"""
-        #print('on_animate_scale')
+        """enables the Scale Profile section"""
         self.set_grid_scale(True, 'scale')
-        if self._animate_type == 'time' or force:
-            self.set_grid_time(False, 'scale')
+        self.set_grid_time(False, 'scale')
         self._animate_type = 'scale'
+        self._update_sections()
 
     def on_animate_phase(self, force: bool=False) -> None:
-        """enables the secondary input"""
-        #print('on_animate_phase')
-        if self._animate_type == 'scale' or force:
-            self.set_grid_scale(False, 'phase')
-        if self._animate_type == 'time' or force:
-            self.set_grid_time(False, 'phase')
+        """the phase only uses the Results section"""
+        self.set_grid_scale(False, 'phase')
+        self.set_grid_time(False, 'phase')
         self._animate_type = 'phase'
+        self._update_sections()
+
+    def on_animate_trajectory(self, force: bool=False) -> None:
+        """
+        enables the Trajectory section (and Time Steps if the cases are
+        stepped through)
+        """
+        use_time_cases = self.trajectory_time_cases_checkbox.isChecked()
+        self.set_grid_scale(False, 'trajectory')
+        self.set_grid_time(use_time_cases, 'trajectory')
+        # time * fps sets the number of frames (unlike Animate Time)
+        for widget in (self.fps_label, self.fps_edit, self.fps_button):
+            widget.setEnabled(True)
+        self._animate_type = 'trajectory'
+        self._update_sections()
 
     def set_grid_scale(self, enabled: bool=True,
                        word: str='') -> None:
@@ -934,68 +1254,52 @@ class AnimationWindow(PyDialog):
         self.resolution_edit.setValue(self._default_resolution)
 
     def create_layout(self) -> None:
-        """displays the menu objects"""
-        grid = QGridLayout()
-        irow = 0
-        grid.addWidget(self.icase_fringe_label, irow, 0)
-        grid.addWidget(self.icase_fringe_edit, irow, 1)
-        grid.addWidget(self.checkbox_fringe, irow, 2)
-        irow += 1
-        grid.addWidget(self.fringe_options_label, irow, 1, 1, 2)
-        irow += 1
-
-        grid.addWidget(self.icase_disp_label, irow, 0)
-        grid.addWidget(self.icase_disp_edit, irow, 1)
-        grid.addWidget(self.checkbox_disp, irow, 2)
-        irow += 1
-        grid.addWidget(self.disp_options_label, irow, 1, 1, 2)
-        irow += 1
-
-        grid.addWidget(self.icase_vector_label, irow, 0)
-        grid.addWidget(self.icase_vector_edit, irow, 1)
-        grid.addWidget(self.checkbox_vector, irow, 2)
-        irow += 1
-        grid.addWidget(self.vector_options_label, irow, 1, 1, 2)
-        irow += 1
-
-        grid.addWidget(self.scale_label, irow, 0)
-        grid.addWidget(self.scale_edit, irow, 1)
-        grid.addWidget(self.scale_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.arrow_scale_label, irow, 0)
-        grid.addWidget(self.arrow_scale_edit, irow, 1)
-        grid.addWidget(self.arrow_scale_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.time_label, irow, 0)
-        grid.addWidget(self.time_edit, irow, 1)
-        grid.addWidget(self.time_button, irow, 2)
-        irow += 1
-
-        # spacer
-        spacer = QLabel('')
-
-        grid.addWidget(self.fps_label, irow, 0)
-        grid.addWidget(self.fps_edit, irow, 1)
-        grid.addWidget(self.fps_button, irow, 2)
-        irow += 1
-
-        grid.addWidget(self.animation_type, irow, 0)
-        grid.addWidget(self.animation_type_edit, irow, 1)
-        irow += 1
-
-        grid.addWidget(spacer, irow, 0)
-        irow += 1
+        """displays the menu objects in sections"""
+        # type
+        type_grid = QGridLayout()
+        type_grid.addWidget(self.animation_type, 0, 0)
+        type_grid.addWidget(self.animation_type_edit, 0, 1)
+        type_grid.addWidget(self.animation_type_description, 1, 0, 1, 3)
+        type_grid.setColumnStretch(1, 1)
 
         #----------
-        #Time
+        # Results (Scale/Phase/Trajectory)
+        grid = QGridLayout()
+        irow = 0
+        for label, edit, checkbox, options_label in [
+                (self.icase_fringe_label, self.icase_fringe_edit, self.checkbox_fringe,
+                 self.fringe_options_label),
+                (self.icase_disp_label, self.icase_disp_edit, self.checkbox_disp,
+                 self.disp_options_label),
+                (self.icase_vector_label, self.icase_vector_edit, self.checkbox_vector,
+                 self.vector_options_label)]:
+            grid.addWidget(label, irow, 0)
+            grid.addWidget(edit, irow, 1)
+            grid.addWidget(checkbox, irow, 2)
+            irow += 1
+            grid.addWidget(options_label, irow, 1, 1, 2)
+            irow += 1
+
+        self.box_results.setLayout(grid)
+
+        #----------
+        # Deflection Scale; used by every animation type (incl. Animate Time),
+        # so it's not in Results, which Animate Time hides
+        grid_deflection = QGridLayout()
+        grid_deflection.addWidget(self.scale_label, 0, 0)
+        grid_deflection.addWidget(self.scale_edit, 0, 1)
+        grid_deflection.addWidget(self.scale_button, 0, 2)
+        grid_deflection.addWidget(self.arrow_scale_label, 1, 0)
+        grid_deflection.addWidget(self.arrow_scale_edit, 1, 1)
+        grid_deflection.addWidget(self.arrow_scale_button, 1, 2)
+        self.box_deflection.setLayout(grid_deflection)
+
+        #----------
+        # Time Steps
         grid_time = QGridLayout()
         jrow = 0
-
         self.fringe_label.setAlignment(Qt.AlignCenter)
         self.displacement_label.setAlignment(Qt.AlignCenter)
-
         if not IS_TIME_FRINGE:
             self.fringe_label.hide()
             self.icase_fringe_delta_edit.hide()
@@ -1006,24 +1310,14 @@ class AnimationWindow(PyDialog):
         grid_time.addWidget(self.fringe_label, jrow, 1)
         grid_time.addWidget(self.displacement_label, jrow, 2)
         jrow += 1
-
-        grid_time.addWidget(self.icase_start, jrow, 0)
-        grid_time.addWidget(self.icase_fringe_start_edit, jrow, 1)
-        grid_time.addWidget(self.icase_disp_start_edit, jrow, 2)
-        #grid_time.addWidget(self.icase_disp_start_button, jrow, 2)
-        jrow += 1
-
-        grid_time.addWidget(self.icase_end_label, jrow, 0)
-        grid_time.addWidget(self.icase_fringe_end_edit, jrow, 1)
-        grid_time.addWidget(self.icase_disp_end_edit, jrow, 2)
-        #grid_time.addWidget(self.icase_end_button, jrow, 2)
-        jrow += 1
-
-        grid_time.addWidget(self.icase_delta_label, jrow, 0)
-        grid_time.addWidget(self.icase_fringe_delta_edit, jrow, 1)
-        grid_time.addWidget(self.icase_disp_delta_edit, jrow, 2)
-        #grid_time.addWidget(self.icase_delta_button, jrow, 2)
-        jrow += 1
+        for label, fringe_edit, disp_edit in [
+                (self.icase_start, self.icase_fringe_start_edit, self.icase_disp_start_edit),
+                (self.icase_end_label, self.icase_fringe_end_edit, self.icase_disp_end_edit),
+                (self.icase_delta_label, self.icase_fringe_delta_edit, self.icase_disp_delta_edit)]:
+            grid_time.addWidget(label, jrow, 0)
+            grid_time.addWidget(fringe_edit, jrow, 1)
+            grid_time.addWidget(disp_edit, jrow, 2)
+            jrow += 1
 
         grid_time.addWidget(self.time_animate_label, jrow, 0)
         grid_time.addWidget(self.time_checkbox_fringe, jrow, 1)
@@ -1046,92 +1340,115 @@ class AnimationWindow(PyDialog):
         grid_time.addLayout(hbox_max, jrow, 0)
         grid_time.addWidget(self.max_value_edit, jrow, 1)
         grid_time.addWidget(self.max_value_button, jrow, 2)
-        jrow += 1
-
-        grid_time.addWidget(spacer, jrow, 0)
-        jrow += 1
+        self.box_time.setLayout(grid_time)
 
         #--------------
+        # Scale Profile
         grid_scale = QGridLayout()
         grid_scale.addWidget(self.animation_profile_label, 0, 0)
         grid_scale.addWidget(self.animation_profile_edit, 0, 1)
-
         self.csv_profile = QLabel('CSV profile:')
-        self.csv_profile_edit = QLineEdit()
         self.csv_profile_button = QPushButton('Browse')
-
-        # if 0:
-        #     grid_scale.addWidget(self.csv_profile, 1, 0)
-        #     grid_scale.addWidget(self.csv_profile_edit, 1, 1)
-        #     grid_scale.addWidget(self.csv_profile_browse_button, 1, 2)
-
-        #box_time = QVBoxLayout()
-        # TODO: It's super annoying that the animate time box doesn't
-        #       line up with the previous box
         self.box_scale.setLayout(grid_scale)
 
-        self.box_time.setLayout(grid_time)
-        #----------
+        #--------------
+        # Trajectory
+        grid_traj = QGridLayout()
+        krow = 0
+        file_box = QHBoxLayout()
+        file_box.addWidget(self.trajectory_file_edit)
+        file_box.addWidget(self.trajectory_browse_button)
+        file_box.addWidget(self.trajectory_load_button)
+        grid_traj.addWidget(self.trajectory_file_label, krow, 0)
+        grid_traj.addLayout(file_box, krow, 1, 1, 2)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_frame_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_frame_edit, krow, 1)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_info_label, krow, 1, 1, 2)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_axes_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_axes_edit, krow, 1)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_units_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_units_edit, krow, 1)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_path_scale_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_path_scale_edit, krow, 1)
+        grid_traj.addWidget(self.trajectory_path_scale_button, krow, 2)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_point_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_point_edit, krow, 1)
+        grid_traj.addWidget(self.trajectory_point_button, krow, 2)
+        krow += 1
+        time_box = QHBoxLayout()
+        time_box.addWidget(self.trajectory_tstart_edit)
+        time_box.addWidget(self.trajectory_tend_edit)
+        grid_traj.addWidget(self.trajectory_tstart_label, krow, 0)
+        grid_traj.addLayout(time_box, krow, 1)
+        grid_traj.addWidget(self.trajectory_time_button, krow, 2)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_camera_label, krow, 0)
+        grid_traj.addWidget(self.trajectory_camera_edit, krow, 1)
+        grid_traj.addWidget(self.trajectory_path_checkbox, krow, 2)
+        krow += 1
+        grid_traj.addWidget(self.trajectory_time_cases_checkbox, krow, 0, 1, 3)
+        self.box_trajectory.setLayout(grid_traj)
 
+        #--------------
+        # Playback
+        grid_play = QGridLayout()
+        grid_play.addWidget(self.time_label, 0, 0)
+        grid_play.addWidget(self.time_edit, 0, 1)
+        grid_play.addWidget(self.time_button, 0, 2)
+        grid_play.addWidget(self.fps_label, 1, 0)
+        grid_play.addWidget(self.fps_edit, 1, 1)
+        grid_play.addWidget(self.fps_button, 1, 2)
+        grid_play.addWidget(self.playback_info_label, 2, 0, 1, 3)
+        self.box_playback.setLayout(grid_play)
+
+        #--------------
+        # Output
         grid2 = QGridLayout()
         irow = 0
-        #grid2.addWidget(self.animate_scale_radio, 8, 0)
-        #grid2.addWidget(self.animate_phase_radio, 8, 1)
-        #grid2.addWidget(self.animate_time_radio, 8, 2)
-        #grid2.addWidget(self.animate_freq_sweeep_radio, 8, 3)
-
         grid2.addWidget(self.save_animation_checkbox, irow, 0)
         irow += 1
-
         grid2.addWidget(self.resolution_label, irow, 0)
         grid2.addWidget(self.resolution_edit, irow, 1)
         grid2.addWidget(self.resolution_button, irow, 2)
         irow += 1
-
         grid2.addWidget(self.browse_folder_label, irow, 0)
         grid2.addWidget(self.browse_folder_edit, irow, 1)
         grid2.addWidget(self.browse_folder_button, irow, 2)
         irow += 1
-
         grid2.addWidget(self.gif_label, irow, 0)
         grid2.addWidget(self.gif_edit, irow, 1)
         grid2.addWidget(self.gif_button, irow, 2)
         irow += 1
-
         grid2.addWidget(self.make_images_checkbox, irow, 0)
-        #grid2.addWidget(self.overwrite_images_checkbox, irow, 0)
         grid2.addWidget(self.delete_images_checkbox, irow, 1)
         grid2.addWidget(self.make_gif_checkbox, irow, 2)
         irow += 1
         grid2.addWidget(self.repeat_checkbox, irow, 0)
         grid2.addWidget(self.animate_in_gui_checkbox, irow, 1)
-        irow += 1
-        grid2.addWidget(spacer, irow, 0)
-
-        grid_hbox = QHBoxLayout()
-        grid_hbox.addWidget(spacer)
-        grid_hbox.addLayout(grid2)
-        grid_hbox.addWidget(spacer)
+        self.box_output.setLayout(grid2)
 
         # bottom buttons
         step_run_box = QHBoxLayout()
         step_run_box.addWidget(self.step_button)
         step_run_box.addWidget(self.wipe_button)
+        step_run_box.addStretch()
         step_run_box.addWidget(self.stop_button)
         step_run_box.addWidget(self.run_button)
-
-        ok_close_box = QHBoxLayout()
-        ok_close_box.addWidget(self.close_button)
+        step_run_box.addWidget(self.close_button)
 
         vbox = QVBoxLayout()
-        vbox.addLayout(grid)
-        vbox.addWidget(self.box_scale)
-        vbox.addWidget(self.box_time)
-        #vbox.addLayout(checkboxes)
-        vbox.addLayout(grid_hbox)
+        vbox.addLayout(type_grid)
+        for box in (self.box_results, self.box_deflection, self.box_scale, self.box_time,
+                    self.box_trajectory, self.box_playback, self.box_output):
+            vbox.addWidget(box)
         vbox.addStretch()
         vbox.addLayout(step_run_box)
-        vbox.addLayout(ok_close_box)
 
         if IS_RESULTS_SELECTOR and self.fringe_cases:
             cases = get_cases_from_tree(self.fringe_cases)
@@ -1181,6 +1498,40 @@ class AnimationWindow(PyDialog):
                             (self.icase_disp_edit, self.disp_options_label),
                             (self.icase_vector_edit, self.vector_options_label)]:
             label.setText(self.get_case_options(edit.value()))
+        self.update_phase_option()
+
+    def is_complex_case(self, icase: int) -> bool:
+        """
+        Is the case complex (so it has a phase to animate)?
+
+        Notes
+        -----
+        Real vector results return a phase of 0.0 (not None), so is_real is
+        checked too; GuiResult defaults is_real=False, but its phase is None.
+        """
+        if not self.is_gui:
+            return self._phase is not None
+        if icase not in self.gui.result_cases:
+            return False
+        obj, (i, name) = self.gui.result_cases[icase]
+        return obj.get_phase(i, name) is not None and not getattr(obj, 'is_real', False)
+
+    def update_phase_option(self) -> None:
+        """
+        Greys out Animate Phase unless the selected fringe or disp case is
+        complex; switches to Animate Scale if Animate Phase was selected
+        """
+        if 'Animate Phase' not in self.animation_types:
+            return
+        is_complex = (self.is_complex_case(self.icase_fringe_edit.value()) or
+                      self.is_complex_case(self.icase_disp_edit.value()))
+        iphase = self.animation_types.index('Animate Phase')
+        item = self.animation_type_edit.model().item(iphase)
+        item.setEnabled(is_complex)
+        item.setToolTip('' if is_complex else
+                        'Select a complex fringe or displacement case (e.g., SOL 111/145)')
+        if not is_complex and self.animation_type_edit.currentIndex() == iphase:
+            set_combo_box_text(self.animation_type_edit, 'Animate Scale')
 
     def changeEvent(self, event: QEvent) -> None:
         """refresh the options when coming back from the Results sidebar"""
@@ -1221,6 +1572,13 @@ class AnimationWindow(PyDialog):
 
     def on_wipe(self) -> None:
         """click the Wipe button"""
+        if self.is_gui and self._animate_type == 'trajectory':
+            # puts the model/camera back
+            self.gui.stop_animation()
+            self.gui.vtk_interactor.Render()
+            self.wipe_button.setEnabled(False)
+            self.stop_button.setEnabled(False)
+            return
         passed, validate_out = self.on_validate(wipe=True)
         if passed:
             self.istep = 0
@@ -1269,10 +1627,14 @@ class AnimationWindow(PyDialog):
         #animate_phase = self.animate_phase_radio.isChecked()
         #animate_time = self.animate_time_radio.isChecked()
 
+        animate_trajectory = self._animate_type == 'trajectory'
         animate_scale, animate_phase, animate_time = get_animation_flags(
             self._animate_type)
+        # the trajectory can step through the Time Steps cases
+        use_time_cases = animate_time or (
+            animate_trajectory and self.trajectory_time_cases_checkbox.isChecked())
 
-        if animate_time:
+        if use_time_cases:
             animate_fringe = self.time_checkbox_fringe.isChecked()
             animate_disp = self.time_checkbox_disp.isChecked()
             animate_vector = self.time_checkbox_vector.isChecked()
@@ -1287,6 +1649,9 @@ class AnimationWindow(PyDialog):
 
         if not (animate_disp or animate_vector):
             scale = 1.0  # faking it because scaling doesn't matter
+        if animate_trajectory and not use_time_cases:
+            # Results section; the fringe is always shown
+            animate_disp = self.checkbox_disp.isChecked()
 
         is_gif = self.make_gif_checkbox.isEnabled()
         make_images = is_gif and self.make_images_checkbox.isChecked()
@@ -1295,19 +1660,19 @@ class AnimationWindow(PyDialog):
         animation_profile = get_combo_box_text(self.animation_profile_edit)
 
         icase_fringe_start = icase_fringe_end = icase_fringe_delta = None
-        if animate_time and animate_fringe:
+        if use_time_cases and animate_fringe:
             icase_fringe_start = self.icase_fringe_start_edit.value()
             icase_fringe_end = self.icase_fringe_end_edit.value()
             icase_fringe_delta = self.icase_fringe_delta_edit.value()
 
         icase_disp_start = icase_disp_end = icase_disp_delta = None
-        if animate_time and animate_disp:
+        if use_time_cases and animate_disp:
             icase_disp_start = self.icase_disp_start_edit.value()
             icase_disp_end = self.icase_disp_end_edit.value()
             icase_disp_delta = self.icase_disp_delta_edit.value()
 
         icase_vector_start = icase_vector_end = icase_vector_delta = None
-        if animate_time and animate_vector:
+        if use_time_cases and animate_vector:
             icase_vector_start = self.icase_vector_start_edit.value()
             icase_vector_end = self.icase_vector_end_edit.value()
             icase_vector_delta = self.icase_vector_delta_edit.value()
@@ -1342,6 +1707,7 @@ class AnimationWindow(PyDialog):
                 stop_animation=stop_animation, animate_in_gui=animate_in_gui,
                 min_value=min_value, max_value=max_value,
                 stop_animation_after_cycle=stop_animation_after_cycle,
+                animate_trajectory=animate_trajectory,
             )
         self.out_data['clicked_ok'] = True
         self.out_data['close'] = True
@@ -1400,6 +1766,14 @@ class AnimationWindow(PyDialog):
             if scale == 0.0:
                 self.scale_edit.setStyleSheet(QLINEEDIT_ERROR)
                 flag1 = False
+
+        if self._animate_type == 'trajectory' and not wipe:
+            flag_traj = self._validate_trajectory()
+            if not self.checkbox_disp.isChecked() and scale == 0.0:
+                # no deflection, so the scale isn't used
+                self.scale_edit.setStyleSheet(QLINEEDIT_GOOD)
+                flag1 = True
+            flag0 = flag0 and flag_traj
 
         if wipe or not is_gif_enabled:
             passed = all([flag0, flag1, flag2, flag3, flag4, flag5])
@@ -1469,6 +1843,7 @@ def get_gif_filename(gif_base: Optional[str],
 
 
 def get_animation_flags(animate_type: str) -> tuple[bool, bool, bool]:
+    """(animate_scale, animate_phase, animate_time); all False for 'trajectory'"""
     animate_scale = False
     animate_phase = False
     animate_time = False
@@ -1478,9 +1853,46 @@ def get_animation_flags(animate_type: str) -> tuple[bool, bool, bool]:
         animate_phase = True
     elif animate_type == 'time':
         animate_time = True
+    elif animate_type == 'trajectory':
+        pass
     else:  # pragma: no cover
         raise NotImplementedError(animate_type)
     return animate_scale, animate_phase, animate_time
+
+
+def _float_or_none(text: str) -> Optional[float]:
+    """'1.5' -> 1.5; '' or bad -> None"""
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def check_float_or_blank(cell: QLineEdit) -> tuple[Optional[float], bool]:
+    """a float or a blank (None)"""
+    text = cell.text().strip()
+    if not text:
+        cell.setStyleSheet(QLINEEDIT_GOOD)
+        return None, True
+    return check_float(cell)
+
+
+def check_xyz_or_blank(cell: QLineEdit) -> tuple[Optional[list[float]], bool]:
+    """'x, y, z' (comma/space delimited) or a blank (None)"""
+    text = cell.text().strip()
+    if not text:
+        cell.setStyleSheet(QLINEEDIT_GOOD)
+        return None, True
+    words = text.replace(',', ' ').split()
+    try:
+        xyz = [float(word) for word in words]
+    except ValueError:
+        xyz = []
+    if len(xyz) != 3:
+        cell.setStyleSheet(QLINEEDIT_ERROR)
+        return None, False
+    cell.setStyleSheet(QLINEEDIT_GOOD)
+    return xyz, True
 
 
 def main():  # pragma: no cover

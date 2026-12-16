@@ -9,12 +9,24 @@ If you have a bug/want a new feature or card, leave some feedback on the [Issue 
 Release Notes
 =============
 
-v1.6.0 (2025/x/xx)
+v1.6.0 (2026/x/xx)
 ------------------
 
 
 v1.5.0 (2025/8/xx)
 ------------------
+
+OP2 writer:
+ - added DYNAMIC cards: ACPLNW, ACSRCE, DAREA, DLOAD, EIGB, EIGC, EIGP, EIGR,
+   EPOINT, FREQ, FREQ2-5, RANDT1, RCROSS, RLOAD2, TF, TIC, TLOAD1, TLOAD2, TSTEP
+ - added EDOM cards: DCONADD, DLINK, DMNCON, DOPTPRM, DVTREL1
+ - op2/writer/skipped_cards.py lists the geometry cards that are read, but not written
+
+OP2 geometry reader:
+ - fixed FREQ5 (the record header was read as a card), TSTEP (multiple SIDs were merged),
+   ACSRCE (power was dropped), DVAR (crashed), EIGP (2 poles per SID crashed),
+   EIGB (blank G/C read as 0)
+
 
 Removed:
  - axisymmetric elements

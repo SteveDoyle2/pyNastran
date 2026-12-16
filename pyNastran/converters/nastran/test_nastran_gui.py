@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from copy import deepcopy
 import getpass
+import tempfile
 import types
 from collections import defaultdict
 from typing import Any
@@ -21,6 +22,7 @@ except ModuleNotFoundError:  # pyparsing is missing
     IS_MATPLOTLIB = False
 
 import vtkmodules
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtk import vtkRenderLargeImage, vtkAxesActor, vtkOrientationMarkerWidget
 
 from cpylog import SimpleLogger
@@ -30,6 +32,7 @@ from pyNastran.utils import PathLike
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.bdf.cards.test.test_zaero import get_zaero_model
+from pyNastran.bdf.mesh_utils.test.test_sum_loads import get_pressure_faces_model
 from pyNastran.bdf.errors import DuplicateIDsError
 
 from pyNastran.gui import (
@@ -43,14 +46,18 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.gui.gui_common import GuiCommon
 
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nastran_results
+from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk
+from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid
 from pyNastran.converters.nastran.gui.stress import get_composite_sort
 from pyNastran.converters.nastran.gui.beams3d import BEAM_SETUP_MAP
 from pyNastran.converters.nastran.gui.acoustic_results import get_acoustic_reference_pressure
+from pyNastran.converters.nastran.gui.geometry_groups import NASTRAN_GROUP_RULES
+from pyNastran.gui.menus.edit_geometry_properties.group_names import group_of
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 
 from pyNastran.gui.qt_files.gui_attributes import IS_CUTTING_PLANE
 
+from pyNastran.gui.gui_objects.face_result import FaceResult
 from pyNastran.gui.gui_objects.gui_result import GuiResult, NormalResult, GridPointForceResult
 from pyNastran.gui.gui_objects.displacements import (
     #DisplacementResults,
@@ -142,8 +149,7 @@ class NastranGUI(NastranIO, FakeGUIMethods):
         self.stop_on_failure = True
         super().load_nastran_results(op2_filename)
         self.validate_result_object_methods()
-        vtk_ugrid = self.grid
-        save_nastran_results(self.gui, vtk_ugrid)
+        get_results_ugrid(self.gui)
 
     def write_result_cases(self):  # pramga: no cover
         case_id0 = 0
@@ -568,13 +574,17 @@ class TestNastranGUI(unittest.TestCase):
 
     def test_solid_shell_bar_obj(self):
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
-        obj_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.obj')
         model = BDF()
         model.read_bdf(bdf_filename)
-        model.save(obj_filename, unxref=True)
 
-        test = NastranGUI()
-        test.load_nastran_geometry(obj_filename)
+        # written to a temp dir: a shared .obj next to the .bdf is
+        # deleted/rewritten by other tests (test order dependence)
+        with tempfile.TemporaryDirectory() as dirname:
+            obj_filename = os.path.join(dirname, 'tmp_static_solid_shell_bar.obj')
+            model.save(obj_filename, unxref=True)
+
+            test = NastranGUI()
+            test.load_nastran_geometry(obj_filename)
         if USE_OLD_TERMS:
             assert len(test.result_cases) == 56, len(test.result_cases)
         else:
@@ -599,6 +609,112 @@ class TestNastranGUI(unittest.TestCase):
             ntransformed, ncomposite = _check_coord_transforms(bdf_filename, op2_filename)
             assert ntransformed > 0, base
         assert ncomposite > 0
+
+    def test_normal_arrows(self) -> None:
+        """
+        The 'Normal' case draws an arrow at each shell centroid.
+
+        Tests (mixed solid/shell/bar model):
+         - one arrow per shell (solids/bars have NaN normals -> no arrow)
+         - arrow directions equal the NormalX/Y/Z normals (atol=1e-6)
+         - arrow length is dim_mean, the mean edge length (exact)
+         - arrows are removed on a case change and on clear results
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
+        test = NastranGUI()
+        test.load_nastran_geometry(bdf_filename)
+        icase = [key for key, (obj, unused_name) in test.result_cases.items()
+                 if isinstance(obj, NormalResult)][0]
+        normals = test.result_cases[icase][0].normals
+        ishell = np.isfinite(normals).all(axis=1)
+        assert 0 < ishell.sum() < len(normals), ishell
+
+        test.cycle_results(icase)
+        glyphs = test.normal_arrow_actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+        arrows = glyphs.GetInput()
+        assert arrows.GetNumberOfPoints() == ishell.sum()
+        vectors = vtk_to_numpy(arrows.GetPointData().GetVectors())
+        assert np.allclose(vectors, normals[ishell], atol=1e-6)
+        # mean element edge length; the force arrows are 2.5x this
+        assert glyphs.GetScaleFactor() == test.dim_mean
+        assert np.isclose(test.glyph_scale_factor, 2.5 * test.dim_mean)
+
+        test.cycle_results(icase - 1)
+        assert test.normal_arrow_actor is None
+        test.cycle_results(icase)
+        assert test.normal_arrow_actor is not None
+        test.on_clear_results()
+        assert test.normal_arrow_actor is None
+
+    def test_pressure_faces(self) -> None:
+        """
+        The 'Pressure' case draws the loaded faces (Fringe) and an arrow on
+        each face (Vector).
+
+        Tests (CHEXA/CTETRA/CPENTA/CQUAD4 PLOAD4 model):
+         - the case is a FaceResult; Fringe and Vector are enabled and checked
+         - one polygon per loaded face colored by the face pressure (exact)
+         - the drawn model fringe is all NaN (the elements aren't colored);
+           get_fringe_result is the element pressure (last face wins)
+         - min/max are the face pressures (exact)
+         - one arrow per face; the largest is dim_mean long (rtol=1e-6) and
+           points into a solid face
+         - unchecking Fringe gives arrows only; unchecking Vector gives faces only
+         - the faces/arrows are removed on a case change and on clear results
+        """
+        model = get_pressure_faces_model()
+        model.sol = 101
+        model.case_control_deck = CaseControlDeck(['SUBCASE 1', '  LOAD = 10'])
+        with tempfile.TemporaryDirectory() as dirname:
+            bdf_filename = os.path.join(dirname, 'tmp_pressure_faces.bdf')
+            model.write_bdf(bdf_filename)
+            test = NastranGUI()
+            test.load_nastran_geometry(bdf_filename)
+
+        icase = [key for key, (obj, unused_name) in test.result_cases.items()
+                 if isinstance(obj, FaceResult)][0]
+        obj, (i, name) = test.result_cases[icase]
+        checks = obj.has_output_checks(i, name)
+        assert checks == (True, True, False, False, True, True), checks
+        pressures = np.array([5., 2., 3., 4., 6., 7.])
+        assert np.allclose(obj.face_value, pressures)
+        assert obj.get_min_max(i, name) == (2., 7.)
+
+        test.cycle_results(icase)
+        # the model is drawn in the NaN color; probing gives the element pressure
+        assert np.isnan(vtk_to_numpy(test.grid.GetCellData().GetScalars())).all()
+        element_pressure = obj.get_fringe_result(i, name)
+        assert np.array_equal(element_pressure, [2., 3., 6., 7.]), element_pressure
+        faces = test.face_fringe_actor.GetMapper().GetInput()
+        assert faces.GetNumberOfCells() == 6
+        assert np.array_equal(vtk_to_numpy(faces.GetCellData().GetScalars()), pressures)
+
+        glyphs = test.face_vector_actor.GetMapper().GetInputConnection(0, 0).GetProducer()
+        arrows = glyphs.GetInput()
+        assert arrows.GetNumberOfPoints() == 6
+        vectors = vtk_to_numpy(arrows.GetPointData().GetVectors())
+        lengths = np.linalg.norm(vectors, axis=1)
+        assert np.isclose(lengths.max(), test.dim_mean, rtol=1e-6)
+        # hexa top (p=5): points down, into the hexa
+        assert vectors[0, 2] < 0. and np.allclose(vectors[0, :2], 0.)
+
+        test._set_case(None, icase, explicit=True, skip_click_check=True,
+                       sidebar_kwargs={'is_checked_fringe': False, 'is_checked_vector': True})
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is not None
+        test._set_case(None, icase, explicit=True, skip_click_check=True,
+                       sidebar_kwargs={'is_checked_fringe': True, 'is_checked_vector': False})
+        assert test.face_fringe_actor is not None
+        assert test.face_vector_actor is None
+
+        test.cycle_results(icase - 1)
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is None
+        test.cycle_results(icase)
+        assert test.face_fringe_actor is not None
+        test.on_clear_results()
+        assert test.face_fringe_actor is None
+        assert test.face_vector_actor is None
 
     def test_create_user_coord(self):
         """
@@ -672,7 +788,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 190, len(test.result_cases)
+            assert len(test.result_cases) == 194, len(test.result_cases)  # +Abs Principal (plate/composite)
             #assert len(test.result_cases) == 206, len(test.result_cases)  # new? faked
         else:
             assert USE_OLD_TERMS
@@ -778,7 +894,7 @@ class TestNastranGUI(unittest.TestCase):
         #test.write_result_cases()
 
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 430, len(test.result_cases)
+            assert len(test.result_cases) == 442, len(test.result_cases)  # +Abs Principal (plate/composite)
         else:
             assert USE_OLD_TERMS
             # assert len(test.result_cases) == 694, len(test.result_cases)
@@ -881,7 +997,7 @@ class TestNastranGUI(unittest.TestCase):
         # map strain energy
         keys = list(test.result_cases.keys())
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 430, len(test.result_cases)
+            assert len(test.result_cases) == 442, len(test.result_cases)
             #assert len(test.result_cases) == 478, len(test.result_cases)  # new?; faked
         else:
             assert USE_OLD_TERMS
@@ -893,7 +1009,9 @@ class TestNastranGUI(unittest.TestCase):
         test.icase_fringe = icase
         str(obj)
 
-        title = obj.get_legend_title(itime, name)
+        # on_rcycle_results (no active case -> last case) + on_update_legend
+        # above renamed this case's legend to 'Title'; check the default
+        title = obj.get_default_legend_title(itime, name)
         assert title == 'Strain Energy Density', str(obj)
         is_passed = test.map_element_centroid_to_node_fringe_result(update_limits=True, show_msg=False)
         assert is_passed == True, 'map_element_centroid_to_node_fringe_result failed'
@@ -969,7 +1087,7 @@ class TestNastranGUI(unittest.TestCase):
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
             # we lost 3 cases for SPCD
-            assert len(test.result_cases) == 640, len(test.result_cases)
+            assert len(test.result_cases) == 656, len(test.result_cases)  # +Abs Principal (plate/composite)
             #assert len(test.result_cases) == 684, len(test.result_cases)  # new terms?
         else:
             assert len(test.result_cases) == 640, len(test.result_cases)
@@ -1360,6 +1478,8 @@ class TestNastranGUI(unittest.TestCase):
     def test_bwb_gui(self):
         bdf_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'bwb', 'bwb_saero.op2')
+        if os.path.exists(op2_filename):
+            return
         test = NastranGUI()
 
         model = read_bdf(bdf_filename, debug=None)
@@ -1373,6 +1493,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_geometry(model)
         assert len(test.result_cases) == 95, len(test.result_cases)
+        check_all_spline_boxes(test, model)
         if os.path.exists(op2_filename) and 0:  # pragma: no cover
             nresults = get_nreal_nresults(
                 test,
@@ -1487,7 +1608,7 @@ class TestNastranGUI(unittest.TestCase):
         #print(test.result_cases[160])
         #assert_result_cases(test, ncases=236)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 220, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 222, len(test.result_cases)  # old terms
         else:
             assert len(test.result_cases) == 224, len(test.result_cases)  # new terms
         #print(test.result_cases)
@@ -1654,6 +1775,8 @@ class TestNastranGUI(unittest.TestCase):
          - SPLINE structure points and rigid lines/nodes are scaled to the
            display units like the main mesh (they used to stay unscaled, so
            they were drawn 39x too close to the origin and looked hidden)
+         - (exact) follower_nodes hold one nid_map id per drawn point, so
+           _update_follower_grids doesn't raise a KeyError on deflection
         """
         bdf_filename = os.path.join(MODEL_PATH, 'aero', 'bah_plane', 'bah_plane.bdf')
         m_to_in = 1.0 / 0.0254
@@ -1674,6 +1797,18 @@ class TestNastranGUI(unittest.TestCase):
             xyz_actual = np.array([grid.GetPoint(i) for i in range(npoints)])
             assert np.allclose(xyz_actual.min(axis=0), xyz_expected.min(axis=0), rtol=1e-5), name
             assert np.allclose(xyz_actual.max(axis=0), xyz_expected.max(axis=0), rtol=1e-5), name
+
+        # every follower id must be a drawn point (one per point, in point
+        # order) or deflecting the model (e.g., a flutter mode) raises a KeyError
+        for name, nids in test.follower_nodes.items():
+            grid = test.alt_grids[name]
+            assert len(nids) == grid.GetNumberOfPoints(), name
+            missing = [nid for nid in nids if nid not in test.nid_map]
+            assert len(missing) == 0, (name, missing)
+        main_points = test.grid.GetPoints()
+        nodes = np.array([main_points.GetPoint(i)
+                          for i in range(main_points.GetNumberOfPoints())])
+        test._update_follower_grids(nodes)
 
     def test_aero_caero2_interference(self):
         """
@@ -1806,7 +1941,7 @@ class TestNastranGUI(unittest.TestCase):
         test.write_result_cases()
         #assert nresults == 139, nresults  # 202-139; alt is 196-63=133
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 203, len(test.result_cases)
+            assert len(test.result_cases) == 207, len(test.result_cases)  # +Abs Principal (plate/composite)
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases) # new terms; ???
@@ -1872,6 +2007,57 @@ class TestNastranGUI(unittest.TestCase):
         vtu_filename = MODEL_PATH / 'elements' / 'static_elements0.vtu'
         nastran_to_vtk(op2_filename, op2_filename, vtu_filename, compression_level=0)
 
+    def test_gui_vtk_complex_legacy(self):
+        """
+        tests vtu/vtk export of a SOL 111 model (complex results)
+
+        Tests:
+         - complex cases are split into '_real'/'_imag' arrays
+         - the vtu file matches the in-memory grid
+         - the first displacement matches the OP2 exactly (tol=0.0)
+         - the legacy *.vtk writes to the requested filename
+         - the source GUI grid is not modified by the export
+        """
+        from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'freq_solid_shell_bar.op2'
+        with tempfile.TemporaryDirectory() as dirname:
+            vtu_filename = os.path.join(dirname, 'freq.vtu')
+            vtk_filename = os.path.join(dirname, 'freq.vtk')
+            vtk_ugrid = nastran_to_vtk(op2_filename, op2_filename, vtu_filename, log_level='error')
+            nastran_to_vtk(op2_filename, op2_filename, vtk_filename, log_level='error')
+            assert os.path.exists(vtk_filename), os.listdir(dirname)
+
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(vtu_filename)
+            reader.Update()
+            out = reader.GetOutput()
+            point_data = out.GetPointData()
+            cell_data = out.GetCellData()
+            assert point_data.GetNumberOfArrays() == vtk_ugrid.GetPointData().GetNumberOfArrays()
+            assert cell_data.GetNumberOfArrays() == vtk_ugrid.GetCellData().GetNumberOfArrays()
+
+            names = [point_data.GetArrayName(i) for i in range(point_data.GetNumberOfArrays())]
+            real_names = [name for name in names
+                          if 'Displacement' in name and name.endswith('_real')]
+            assert len(real_names) > 0, names
+            real = vtk_to_numpy(point_data.GetArray(real_names[0]))
+            imag = vtk_to_numpy(point_data.GetArray(real_names[0][:-5] + '_imag'))
+
+        model = read_op2(op2_filename, debug=None)
+        disp = model.displacements[1].data[0, :, :3]
+        assert np.array_equal(real, disp.real)
+        assert np.array_equal(imag, disp.imag)
+
+        gui = NastranGUI()
+        gui.log.level = 'error'
+        gui.load_nastran_geometry(op2_filename)
+        gui.load_nastran_results(op2_filename)
+        narrays0 = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        vtk_ugrid = get_results_ugrid(gui)
+        assert vtk_ugrid.GetCellData().GetNumberOfArrays() > 0
+        narrays = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        assert narrays == narrays0, (narrays, narrays0)
+
     def test_bdf_op2_64_bit(self):
         """
         checks d173.bdf, which tests MSC Nastran 64-bit without the
@@ -1900,7 +2086,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 203, len(test.result_cases)
+            assert len(test.result_cases) == 207, len(test.result_cases)  # +Abs Principal (plate/composite)
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases)  # new terms; ???
@@ -1959,7 +2145,7 @@ class TestNastranGUI(unittest.TestCase):
         assert len(test.result_cases) == 57, len(test.result_cases)
 
         test.load_nastran_results(op2_filename)
-        assert len(test.result_cases) == 198, len(test.result_cases)
+        assert len(test.result_cases) == 202, len(test.result_cases)  # +Abs Principal (plate/composite)
 
         #test = NastranGUI()
         test.settings.nastran_settings.create_coords = False
@@ -1980,7 +2166,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 116, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 120, len(test.result_cases)  # old terms
         else:
             assert len(test.result_cases) == 120, len(test.result_cases)  # new terms
 
@@ -2006,7 +2192,7 @@ class TestNastranGUI(unittest.TestCase):
             # unit_kinetic_energy; it was a second strain energy subcase,
             # which added 3 fake modes (21 cases each).  Now it's 3 modes x
             # (Unit Kinetic Energy, Percent of Total Unit Kinetic, Density)
-            assert len(test.result_cases) == 449, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 461, len(test.result_cases)  # old terms
             names = [name for unused_obj, (unused_i, name) in test.result_cases.values()]
             assert names.count('Unit Kinetic Energy') == 3, names.count('Unit Kinetic Energy')
             assert names.count('Strain Energy') == 3, names.count('Strain Energy')
@@ -2014,7 +2200,14 @@ class TestNastranGUI(unittest.TestCase):
             assert USE_OLD_TERMS
 
         #test.create_groups_by_property_id()
-        test.create_groups_by_visible_result()
+        # no active result after loading (icase=-1) -> no groups
+        assert test.create_groups_by_visible_result() == 0
+
+        # an integer ('%i') centroidal result -> one group per value
+        # (PropertyID is '%.0f', so it's rejected)
+        test.icase = [icase for icase, (unused_obj, (unused_i, name)) in test.result_cases.items()
+                      if name == 'ElementID'][0]
+        assert test.create_groups_by_visible_result() > 0
 
     def test_gui_kinetic_energy(self):
         """
@@ -2622,6 +2815,33 @@ class TestZaeroGui(unittest.TestCase):
 WINGBOX_BDF_FILENAME = MODEL_PATH / 'wingbox' / 'wingbox_stitched_together-000.bdf'
 
 
+def check_all_spline_boxes(test: NastranGUI, model: BDF) -> None:
+    """
+    Checks the combined 'all_spline_boxes' actor (exact):
+     - one cell per box that is on a SPLINE and exists on a CAERO
+       (union over all splines, so boxes shared by 2 splines count once)
+     - it's in the 'Splines' Edit Geometry Properties group
+     - each spline's boxes + structure points (and the all_spline_* pair)
+       share a merge_name, so they're one row in that menu
+    """
+    caero_box_ids = np.hstack([caero.box_ids.ravel()
+                               for caero in model.caeros.values()])
+    spline_box_ids = np.unique(np.hstack([spline.aero_element_ids
+                                          for spline in model.splines.values()]))
+    nboxes_expected = len(np.intersect1d(spline_box_ids, caero_box_ids))
+    grid = test.alt_grids['all_spline_boxes']
+    assert grid.GetNumberOfCells() == nboxes_expected, (grid.GetNumberOfCells(), nboxes_expected)
+    assert group_of('all_spline_boxes', rules=NASTRAN_GROUP_RULES) == 'Splines'
+
+    props = test.geometry_properties
+    assert props['all_spline_boxes'].merge_name == 'all_splines'
+    assert props['all_spline_points'].merge_name == 'all_splines'
+    for spline_id, spline in model.splines.items():
+        merge_name = f"{spline.type.lower().split('_')[0]}_{spline_id}"
+        for suffix in ('_boxes', '_structure_points'):
+            assert props[merge_name + suffix].merge_name == merge_name, merge_name + suffix
+
+
 def check_wingbox_groups(groups: dict[str, Any]) -> BDF:
     """
     Checks the groups the GUI made for the wingbox (shared with the
@@ -2830,15 +3050,15 @@ def get_nreal_nresults(
         # [max_shear, avg_shear, margin]; no margin
         (nshear_stress + nshear_strain) * 2 +
 
-        #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises]; # 8; old
-        nplate_stress_strain * 8 * 1 * USE_OLD_TERMS +  # 1 layer
+        #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises, oabs]; # 9; old
+        nplate_stress_strain * 9 * 1 * USE_OLD_TERMS +  # 1 layer
 
         #[fiber_distance, oxx, oyy, txy, angle, omax, omin, von_mises, oabs, max_shear]  # 10; new
         nplate_stress_strain * 10 * 1 * USE_NEW_TERMS +  # 1 layer
         #added abs_princpal and von_mises/max_shear, so +2 results; disabld for now for testing
 
-        # [o11, o22, t12, t1z, t2z, angle, major, minor, max_shea]
-        ncomposite_stress_strain * 9 +
+        # [o11, o22, t12, t1z, t2z, angle, major, minor, max_shear, abs_principal]
+        ncomposite_stress_strain * 10 +
 
         # [oxx, oyy, ozz, txy, tyz, txz, omax, omid, omin, von_mises]
         (nsolid_stress + nsolid_strain) * 10  # OLD

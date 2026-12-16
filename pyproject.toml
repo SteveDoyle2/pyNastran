@@ -102,7 +102,6 @@ classifiers = [
 
 # Requirements: This is done differently by poetry!
 #colorama          0.4.6
-#docopt-ng         0.9.0
 #imageio           2.31.1
 #matplotlib        3.8.2
 #numpy             1.26.2
@@ -121,7 +120,6 @@ dependencies = [
     'scipy>=1.9.2,<2',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'matplotlib>3.6,<4',
     'cpylog>=1.6.0',
-    'docopt-ng>=0.9.0',
     'colorama',
     'qtpy',
 ]
@@ -141,9 +139,9 @@ gui_pyqt5 = [
 ]
 gui = [
     'pyNastran[nogui]',
-    'vtk>=9.0,<9.7', # rendering library
+    'vtk>=9.4,<9.8', # rendering library; 9.4 is the oldest the GUI supports (base_utils.py)
     'imageio < 3.0',
-    'pillow >= 8.4.0',
+    'pillow>=9.2.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'natsort',
     'python-docx',
     'openpyxl',

@@ -1,53 +1,27 @@
-from typing import Callable
-import functools
 import numpy as np
 import numpy.typing as npt
 
 
-def underflow(func: Callable):
-    """A decorator that handles underflow by upcasting the data."""
-    @functools.wraps(func)
-    def wrapper(*args, **kwargs):
-        try:
-            result = func(*args, **kwargs)
-        except FloatingPointError:
-            args2 = []
-            is_float32 = False
-            for arg in args:
-                if isinstance(arg, np.ndarray):
-                    if arg.dtype.name == 'float32':
-                        is_float32 = True
-                        args2.append(arg.astype('float64'))
-                    # elif arg.dtype.name == 'complex64':
-                    #     is_float32 = True
-                    #     args2.append(arg.astype('complex128'))
-                    else:
-                        args2.append(arg)
-                else:
-                    args2.append(arg)
-            if not is_float32:
-                raise
-            results = func(*args2, **kwargs)
-            if isinstance(results, np.ndarray):
-                result = results.astype('float32')
-            elif isinstance(results, tuple):
-                result_list = []
-                for arg in results:
-                    if isinstance(arg, np.ndarray):
-                        if arg.dtype.name == 'float64':
-                            result_list.append(arg.astype('float32'))
-                        else:
-                            result_list.append(arg)
-                    else:
-                        result_list.append(arg)
-                result = tuple(result_list)
-            else:  # pragma: no cover
-                raise TypeError(results)
-        return result
-    return wrapper
+def _hypot(*terms: np.ndarray) -> np.ndarray:
+    """
+    sqrt(sum(term**2)) without squaring, so float32 doesn't underflow
+
+    Notes
+    -----
+    The stress functions below are written as hypot of linear terms instead
+    of sqrt of squares (e.g., oxx**2 + oyy**2 - oxx*oyy =
+    ((oxx - oyy)**2 + oxx**2 + oyy**2) / 2).  Squaring a float32 below ~1e-19
+    underflows; hypot doesn't, so the results stay in the input precision
+    without upcasting.  The remaining scaling (e.g., / 2) can still round
+    a ~1e-38 result to a subnormal float32, which is a correct result, so
+    callers ignore that underflow.
+    """
+    out = terms[0]
+    for term in terms[1:]:
+        out = np.hypot(out, term)
+    return out
 
 
-@underflow
 def max_shear_2d(oxx: np.ndarray,
                  oyy: np.ndarray,
                  txy: np.ndarray,
@@ -58,42 +32,48 @@ def max_shear_2d(oxx: np.ndarray,
     not verified for stress/strain
     same as Tresca?
     """
-    if is_stress:
-        max_sheari = np.sqrt((oxx - oyy) ** 2 / 4 + txy ** 2)
-    else:
-        # max_shear = np.sqrt((oxx - oyy) ** 2 + txy ** 2)
-        max_sheari = np.sqrt((oxx - oyy) ** 2 + txy ** 2)
+    with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+        if is_stress:
+            # sqrt((oxx - oyy) ** 2 / 4 + txy ** 2)
+            max_sheari = 0.5 * _hypot(oxx - oyy, 2. * txy)
+        else:
+            # sqrt((oxx - oyy) ** 2 + txy ** 2)
+            max_sheari = _hypot(oxx - oyy, txy)
     return max_sheari
 
-@underflow
 def max_shear(omax: np.ndarray,
               omin: np.ndarray, is_stress: bool) -> np.ndarray:
     """
     not verified for stress/strain
     same as Tresca?
     """
-    if is_stress:
-        max_sheari = np.abs(omax - omin) / 2.
-    else:
-        max_sheari = np.abs(omax - omin)
+    with np.errstate(under='ignore'):  # subnormal rounding of / 2
+        if is_stress:
+            max_sheari = np.abs(omax - omin) / 2.
+        else:
+            max_sheari = np.abs(omax - omin)
     return max_sheari
 
 
-@underflow
 def von_mises_2d(oxx: np.ndarray,
                  oyy: np.ndarray,
                  txy: np.ndarray,
                  is_stress: bool) -> np.ndarray:
     """verified for stress/strain"""
+    # oxx**2 + oyy**2 - oxx*oyy = ((oxx - oyy)**2 + oxx**2 + oyy**2) / 2
     if is_stress:
-        ovm = np.sqrt(oxx**2 + oyy**2 - oxx*oyy + 3*(txy**2) )
+        # sqrt(oxx**2 + oyy**2 - oxx*oyy + 3*txy**2)
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            ovm = _hypot(oxx - oyy, oxx, oyy, 6. ** 0.5 * txy) / 2. ** 0.5
     else:
         # center = (oxx + oyy) / 2
         # radius = np.sqrt((oxx - oyy) ** 2 / 4 + txy ** 2 / 4)
         # eig_max = center + radius
         # eig_min = center - radius
         # return von_mises_2d(eig_max, eig_min, txy*0, is_stress=True)
-        ovm = np.sqrt(4/9 * (oxx**2 + oyy**2 - oxx*oyy) + (txy**2)/3 )
+        # sqrt(4/9 * (oxx**2 + oyy**2 - oxx*oyy) + txy**2 / 3)
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            ovm = _hypot(oxx - oyy, oxx, oyy, 1.5 ** 0.5 * txy) * (2. ** 0.5 / 3.)
         assert np.all(np.isfinite(ovm))
     return ovm
 
@@ -112,7 +92,6 @@ def ovm_shear_2d(oxx: npt.NDArray,
         ovm_shear = max_shear_2d(oxx, oyy, txy, is_stress)
     return ovm_shear
 
-@underflow
 def principal_2d(oxx: npt.NDArray,
                  oyy: npt.NDArray,
                  txy: npt.NDArray,
@@ -120,18 +99,19 @@ def principal_2d(oxx: npt.NDArray,
     """
     https://www.simscale.com/docs/simwiki/fea-finite-element-analysis/principal-stress-and-principal-strain/
     """
-    if is_stress:
+    with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
         center = (oxx + oyy) / 2
-        radius = np.sqrt((oxx - oyy) ** 2 / 4 + txy ** 2)
-    else:
-        center = (oxx + oyy) / 2
-        radius = 0.5 * np.sqrt((oxx - oyy) ** 2 + txy ** 2)
-    eig_max = center + radius
-    eig_min = center - radius
+        if is_stress:
+            # sqrt((oxx - oyy) ** 2 / 4 + txy ** 2)
+            radius = 0.5 * _hypot(oxx - oyy, 2. * txy)
+        else:
+            # 0.5 * sqrt((oxx - oyy) ** 2 + txy ** 2)
+            radius = 0.5 * _hypot(oxx - oyy, txy)
+        eig_max = center + radius
+        eig_min = center - radius
     return eig_max, eig_min
 
 
-@underflow
 def von_mises_3d(oxx: npt.NDArray,
                  oyy: npt.NDArray,
                  ozz: npt.NDArray,
@@ -151,16 +131,22 @@ def von_mises_3d(oxx: npt.NDArray,
         #     (oxx - oyy) ** 2 + (oyy - ozz) ** 2 + (oxx - ozz) ** 2 +
         #     6. * (txy ** 2 + tyz ** 2 + txz ** 2))
 
-        vm = np.sqrt(
-            0.5 * ((oxx - oyy) ** 2 + (oyy - ozz) ** 2 +(oxx - ozz) ** 2) +
-            3 * (txy**2 + tyz**2 + txz**2))
+        # sqrt(0.5 * ((oxx - oyy)**2 + (oyy - ozz)**2 + (oxx - ozz)**2) +
+        #      3 * (txy**2 + tyz**2 + txz**2))
+        s6 = 6. ** 0.5
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            vm = _hypot(oxx - oyy, oyy - ozz, oxx - ozz,
+                        s6 * txy, s6 * tyz, s6 * txz) / 2. ** 0.5
     else:
         # octaedral = np.sqrt(
         #     1/9 * ((oxx - oyy) ** 2 + (oyy - ozz) ** 2 + (oxx - ozz) ** 2) +
         #     1/6 * (txy ** 2 + tyz ** 2 + txz ** 2))
-        vm = np.sqrt(
-            2/9 * ((oxx - oyy) ** 2 + (oyy - ozz) ** 2 + (oxx - ozz) ** 2) +
-            1/3 * (txy**2 + tyz**2 + txz**2))
+        # sqrt(2/9 * ((oxx - oyy)**2 + (oyy - ozz)**2 + (oxx - ozz)**2) +
+        #      1/3 * (txy**2 + tyz**2 + txz**2))
+        s15 = 1.5 ** 0.5
+        with np.errstate(under='ignore'):  # subnormal rounding; see _hypot
+            vm = _hypot(oxx - oyy, oyy - ozz, oxx - ozz,
+                        s15 * txy, s15 * tyz, s15 * txz) * (2. ** 0.5 / 3.)
         # vm = np.sqrt(
         #     0.5 * ((oxx - oyy) ** 2 + (oyy - ozz) ** 2 + (oxx - ozz) ** 2) +
         #     3 * (txy ** 2 + tyz ** 2 + txz ** 2))

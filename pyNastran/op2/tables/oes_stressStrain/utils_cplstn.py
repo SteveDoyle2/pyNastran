@@ -65,23 +65,23 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         auto_return, is_vectorized = op2._create_oes_object4(
             nlayers, result_name, slot, obj_vector_real)
         if auto_return:
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj: RealCPLSTRNPlateStressNXArray = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             istart = obj.itotal
             iend = istart + nlayers
             obj._times[obj.itime] = dt
 
             if obj.itime == 0:
-                ints1 = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 6).copy()
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 6).copy()
                 eids = ints1[:, 0] // 10
                 obj.element[istart:iend] = eids
                 obj.element_node[istart:iend, 0] = eids
                 obj.element_node[istart:iend, 1] = 0
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 6)[:, 1:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 6)[:, 1:]
             # [oxx, oyy, ozz, txy, von_mises]
             obj.data[obj.itime, istart:iend, :] = floats.copy()
         else:
@@ -95,7 +95,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             nlayers, result_name, slot, obj_vector_real)
         if auto_return:
             op2._data_factor = nnodes_cen
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj: RealCPLSTRNPlateStressNXArray = op2.obj
@@ -106,7 +106,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
         # op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             iestart = obj.ielement
             ieend = iestart + nelements
             istart = obj.itotal
@@ -114,7 +114,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj._times[obj.itime] = dt
 
             if obj.itime == 0:
-                ints1 = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 32).copy()
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 32).copy()
                 ints2 = ints1[:, 2:].reshape(nlayers, 6)
                 eids = ints1[:, 0] // 10
                 nids = ints2[:, 0]
@@ -122,7 +122,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 eids2 = np.vstack([eids] * nnodes_cen).T.ravel()
                 obj.element_node[istart:iend, 0] = eids2
                 obj.element_node[istart:iend, 1] = nids
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 32)[:, 2:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 32)[:, 2:]
             floats2 = floats.reshape(nlayers, 6)
             # [oxx, oyy, ozz, txy, von_mises]
             obj.data[obj.itime, istart:iend, :] = floats2[:, 1:].copy()
@@ -137,12 +137,12 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             nlayers, result_name, slot, obj_vector_real)
         if auto_return:
             op2._data_factor = nnodes_cen
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj: RealCPLSTRNPlateStressNXArray = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             iestart = obj.ielement
             ieend = iestart + nelements
             istart = obj.itotal
@@ -150,7 +150,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
             obj._times[obj.itime] = dt
 
             if obj.itime == 0:
-                ints1 = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 26).copy()
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 26).copy()
                 ints2 = ints1[:, 2:].reshape(nlayers, 6)
                 eids = ints1[:, 0] // 10
                 nids = ints2[:, 0]
@@ -158,7 +158,7 @@ def oes_cplstn_nx(op2: OP2, data, ndata: int, dt, is_magnitude_phase: bool,
                 eids2 = np.vstack([eids] * nnodes_cen).T.ravel()
                 obj.element_node[istart:iend, 0] = eids2
                 obj.element_node[istart:iend, 1] = nids
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 26)[:, 2:]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 26)[:, 2:]
             floats2 = floats.reshape(nlayers, 6)
             # [oxx, oyy, ozz, txy, von_mises]
             obj.data[obj.itime, istart:iend, :] = floats2[:, 1:].copy()

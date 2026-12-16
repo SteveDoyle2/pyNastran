@@ -245,8 +245,9 @@ class FlutterResponse:
 
         izero = (freqs == 0.)
         if izero.sum():
-            # Re = g * V / L * ln(2)
-            ln2 = np.log(2)
+            # Re = g * V / L * ln(2); NX uses the rounded 0.69314, not np.log(2)
+            # (1.04e-5 relative difference in the real roots)
+            ln2 = 0.69314
             eigri = ln2 * damps[izero] * vels[izero] / cref
             eigr[izero] = eigri
 
@@ -267,6 +268,18 @@ class FlutterResponse:
             label=label,
             use_rhoref=False,
             make_alt=False)
+        if method in {'PK', 'KE'}:
+            # results always has the 9-column (PKNL-style) layout here, but
+            # __init__ sets the 7-column PK/KE f06 indices
+            resp.idensity = 2
+            resp.imach = 3
+            resp.ivelocity = 4
+            resp.idamping = 5
+            resp.ifreq = 6
+            resp.ieigr = 7
+            resp.ieigi = 8
+            resp.names = ['kfreq', '1/kfreq', 'density', 'mach', 'velocity', 'damping',
+                          'freq', 'eigr', 'eigi']
         if 0:  # pragma: no cover
             ncol = 0
             resp.plot_root_locus(modes=None, fig=None, axes=None, xlim=None, ylim=None,
@@ -1180,7 +1193,8 @@ class FlutterResponse:
         #     abs_eigr = 1.0
         # if abs_eigi == 0.0:
         #     abs_eigi = 1.0
-        mag = np.sqrt(eigr**2 + eigi**2)
+        # hypot avoids the underflow/overflow of eigr**2 + eigi**2
+        mag = np.hypot(eigr, eigi)
         phase = np.arctan2(eigi, eigr)
         isort = np.argsort(mag)[::-1]
         # print(f'eigr = {eigr}')

@@ -47,9 +47,9 @@ NASTRAN_GROUP_RULES: list[tuple[str, str]] = [
 
     # nastran_io.py:893 lowercases the card name, so these are
     # 'spline1_600000_boxes' / 'spline1_600000_structure_points'.
-    # Matched case-insensitively anyway, plus the 'all_spline_points' summary
-    # actor that belongs with them.
-    ('Splines', r'(?i)^(spline\d*_\d+_|all_spline_points$)'),
+    # Matched case-insensitively anyway, plus the 'all_spline_points' and
+    # 'all_spline_boxes' summary actors that belong with them.
+    ('Splines', r'(?i)^(spline\d*_\d+_|all_spline_(points|boxes)$)'),
 
     # 'ELEV_control_surface'
     ('Control Surfaces', r'_control_surface$'),

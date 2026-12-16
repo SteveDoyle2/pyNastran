@@ -53,6 +53,11 @@ class LegendObject(BaseGui):
         if self._animation_window_shown:
             self._animation_window.set_font_size(font_size)
 
+    def set_legend_text_size(self, legend_text_size: int) -> None:
+        """shows the global legend text size in the legend window"""
+        if self._legend_window_shown:
+            self._legend_window.set_legend_text_size(legend_text_size)
+
     def set_legend_menu(self):
         """
         Opens a dialog box to set:
@@ -93,6 +98,7 @@ class LegendObject(BaseGui):
 
         data = {
             'font_size': self.settings.font_size,
+            'legend_text_size': self.settings.legend_text_size,
             #'icase' : self.icase,
             'icase_fringe': gui.icase_fringe,  # int for normals
             'icase_disp': gui.icase_disp,
@@ -132,7 +138,7 @@ class LegendObject(BaseGui):
             'below_range_color': self.settings.below_range_color,
 
             'is_low_to_high': True,
-            'is_discrete': True,
+            'is_discrete': self.settings.is_discrete_colors,
             'is_horizontal': gui.scalar_bar.is_horizontal,
             'is_shown': gui.scalar_bar.is_shown,
             'is_fringe': gui._is_fringe,
@@ -437,7 +443,7 @@ class LegendObject(BaseGui):
                          arrow_scale: float=1.,
                          data_format: str='%.0f',
                          is_low_to_high: bool=True,
-                         is_discrete: bool=True,
+                         is_discrete: Optional[bool]=None,
                          is_horizontal: bool=True,
                          nlabels=None, labelsize=None,
                          ncolors=None, colormap=None,
@@ -450,6 +456,9 @@ class LegendObject(BaseGui):
         ----------
         scale : float
             displacemnt scale factor; true scale
+        is_discrete : bool; default=None (keep settings.is_discrete_colors)
+            Number of Colors constant bands (True) or a smooth blend (False);
+            applies to all results
 
         TODO: speed up by using existing values to skip update steps
         """
@@ -475,7 +484,7 @@ class LegendObject(BaseGui):
         location = 'centroid'
 
         if gui.icase_disp is not None:
-            key = gui.case_keys[gui.icase_disp]
+            key = gui.icase_disp
             assert isinstance(key, integer_types), key
             (objd, (i, res_name)) = gui.result_cases[key]
             scale_old = objd.get_scale(i, res_name)
@@ -489,7 +498,7 @@ class LegendObject(BaseGui):
                             update_legend_window=False, show_msg=False)
 
         if gui.icase_vector is not None:
-            key = gui.case_keys[gui.icase_vector]
+            key = gui.icase_vector
             assert isinstance(key, integer_types), key
             (objv, (i, res_name)) = gui.result_cases[key]
             #arrow_scale_old = objv.get_arrow_scale(i, res_name)
@@ -503,7 +512,7 @@ class LegendObject(BaseGui):
                               update_legend_window=False, show_msg=False)
 
         if gui.icase_fringe is not None:
-            key = gui.case_keys[gui.icase_fringe]
+            key = gui.icase_fringe
             assert isinstance(key, integer_types), key
             (obj, (i, res_name)) = gui.result_cases[key]
             subcase_id = obj.subcase_id
@@ -580,6 +589,10 @@ class LegendObject(BaseGui):
             #grid_result = self.set_vtk_fringe(name, norm_plot_value, vector_size1,
                                               #is_low_to_high=is_low_to_high)
         #else:
+        if is_discrete is not None and is_discrete != gui.settings.is_discrete_colors:
+            # redraws the fringe and legend with the new nlabels/ncolors too
+            gui.settings.set_discrete_colors(is_discrete, render=False)
+            update_legend = False
         if update_legend:
             gui.update_scalar_bar(title, min_value, max_value,
                                   data_format,
@@ -634,7 +647,7 @@ class LegendObject(BaseGui):
         #title = None
         gui = self.gui
         if icase_fringe is not None:
-            key = gui.case_keys[icase_fringe]
+            key = icase_fringe
             assert isinstance(key, integer_types), key
             (obj, (i, res_name)) = gui.result_cases[key]
             is_method_array = obj.is_method_array
@@ -672,7 +685,7 @@ class LegendObject(BaseGui):
         default_phase = None
         gui: MainWindow = self.gui
         if icase_disp is not None:
-            key = gui.case_keys[icase_disp]
+            key = icase_disp
             (objd, (i, res_name)) = gui.result_cases[key]
             scale = objd.get_scale(i, res_name)
             phase = objd.get_phase(i, res_name)
@@ -687,7 +700,7 @@ class LegendObject(BaseGui):
         default_arrow_scale = None
         gui: MainWindow = self.gui
         if icase_vector is not None:
-            key = gui.case_keys[icase_vector]
+            key = icase_vector
             (objv, (i, res_name)) = gui.result_cases[key]
             arrow_scale = objv.get_scale(i, res_name)
             default_arrow_scale = objv.get_default_scale(i, res_name)

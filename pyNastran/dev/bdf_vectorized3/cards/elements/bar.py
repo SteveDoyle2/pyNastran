@@ -618,7 +618,7 @@ class CBAR(Element):
             # we're at least using some properties
             mass_per_lengthi = prop.mass_per_length()
             mass_per_length[i_lookup] = mass_per_lengthi[i_all]
-        length = self.length()
+        length = self.offset_length()
         mass = mass_per_length * length
         return mass
 
@@ -643,7 +643,7 @@ class CBAR(Element):
             area[i_lookup] = breakdowni[i_all, 1]
             nsm[i_lookup] = breakdowni[i_all, 2]
             mass_per_length[i_lookup] = breakdowni[i_all, 3]
-        length = self.length()
+        length = self.offset_length()
         mass = mass_per_length * length
         breakdown = np.column_stack([length, rho, area, nsm, mass_per_length, mass])
         return breakdown
@@ -730,8 +730,19 @@ class CBAR(Element):
         centroid = line_centroid(self.model, self.nodes)
         return centroid
 
+    def offset_end_points(self) -> tuple[np.ndarray, np.ndarray]:
+        """GA + WA and GB + WB in the basic frame; see ``get_offset_end_points``"""
+        return get_offset_end_points(self)
+
+    def offset_length(self) -> np.ndarray:
+        """Length between the offset ends (GA + WA, GB + WB), as Nastran uses it."""
+        p1, p2 = self.offset_end_points()
+        return np.linalg.norm(p2 - p1, axis=1)
+
     def center_of_mass(self) -> np.ndarray:
-        return self.centroid()
+        """Midpoint of the offset ends (centroid is the midpoint of the grids)."""
+        p1, p2 = self.offset_end_points()
+        return (p1 + p2) / 2.
 
     def volume(self) -> np.ndarray:
         A = self.area()
@@ -954,6 +965,51 @@ class CBAR(Element):
                    node=(nid, self.nodes),
                    property_id=(pids, self.property_id))
 
+
+
+def get_offset_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the basic xyz of the CBAR/CBEAM ends, including the WA/WB offsets.
+
+    Parameters
+    ----------
+    elem : CBAR / CBEAM
+        the vectorized card (all its elements)
+
+    Returns
+    -------
+    p1, p2 : (n, 3) float ndarray
+        GA + WA and GB + WB in the basic frame
+
+    Notes
+    -----
+    Nastran's element length (and so the mass, (rho A + nsm) L, and the
+    mass location) is between the offset ends, not the grids.  The OFFT
+    flag and the grid CD frames are applied through ``elem.get_axes``,
+    which is only called for the elements that have an offset, so an
+    element with a bad orientation vector and no offsets still has a mass.
+    An OFFT that ``get_axes`` can't transform (the integer form, e.g. '1')
+    uses the offsets as given (basic), as the standard reader does.
+    """
+    xyz1, xyz2 = elem.get_xyz()
+    has_offset = np.any(elem.wa != 0., axis=1) | np.any(elem.wb != 0., axis=1)
+    if not np.any(has_offset):
+        return xyz1, xyz2
+    is_offt_string = np.array([len(str(offt)) == 3 for offt in elem.offt], dtype='bool')
+    p1 = xyz1.copy()
+    p2 = xyz2.copy()
+
+    ibasic = np.where(has_offset & ~is_offt_string)[0]
+    p1[ibasic, :] += elem.wa[ibasic, :]
+    p2[ibasic, :] += elem.wb[ibasic, :]
+
+    ioffset = np.where(has_offset & is_offt_string)[0]
+    if len(ioffset):
+        elem_offset = elem.slice_card_by_index(ioffset)
+        wa, wb = elem_offset.get_axes(xyz1[ioffset, :], xyz2[ioffset, :])[4:]
+        p1[ioffset, :] += wa
+        p2[ioffset, :] += wb
+    return p1, p2
 
 def safe_normalize(vector: np.ndarray, axis: int=1) -> np.ndarray:
     norm_vector = np.linalg.norm(vector, axis=1)

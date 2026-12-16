@@ -5,7 +5,7 @@ defines some methods for cleaning up a model
 
 """
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+from typing import Any, Iterable, TYPE_CHECKING
 import numpy as np
 from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.cards.dynamic import RCROSS_ELEMENT_RTYPES
@@ -305,21 +305,9 @@ def remove_unused(bdf_filename: PathLike,
         elif card_type in elements:
             _store_elements(card_type, model, ids, nids_used, pids_used, mids_used, cids_used)
 
-        elif card_type == 'PLPLANE':
-            for pid in ids:
-                prop = model.properties[pid]
-                cids_used.add(prop.cid)
-                mids_used.add(prop.Mid())
-        elif card_type == 'PPLANE':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PGPLSN':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-                nids_used.add(prop.cgid)
-
+        elif card_type in PROPERTY_TYPES_WITH_REFS:
+            _store_properties(card_type, model, ids, nids_used, mids_used,
+                              mids_thermal_used, cids_used)
         elif card_type in {'PLOTEL', 'PLOTEL3', 'PLOTEL4',
                            'PLOTEL6', 'PLOTEL8'}:
             for eid in ids:
@@ -331,52 +319,6 @@ def remove_unused(bdf_filename: PathLike,
                 nidsi = set(elem.node_ids)
                 nidsi.discard(0)
                 nids_used.update(nidsi)
-        elif card_type in {'PSOLID', 'PLSOLID'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PDAMP5':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_thermal_used.add(prop.Mid())
-        elif card_type in {'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
-                           'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids_used.add(prop.Mid())
-        elif card_type == 'PSHELL':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = [mid for mid in prop.material_ids if mid is not None]
-                mids_used.update(mids)
-        elif card_type in {'PCOMP', 'PCOMPG'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.material_ids
-                mids_used.update(mids)
-        elif card_type == 'PBCOMP':
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.Mids()
-                mids_used.add(prop.Mid())
-                mids_used.update(mids)
-        elif card_type in {'PCOMPS', 'PCOMPLS'}:
-            for pid in ids:
-                prop = model.properties[pid]
-                mids = prop.Mids()
-                mids_used.update(mids)
-                cids_used.add(prop.cordm)
-
-        elif card_type == 'PCONEAX':
-            for pid in ids:
-                # MID1 T1 MID2 I MID3 T2 NSM
-                prop = model.properties[pid]
-                #print(prop.object_methods())
-                mids = [mid for mid in prop.Mids() if mid not in (0, None)]
-                prop = model.properties[pid]
-                mids_used.update(mids)
-                del prop
-
         elif card_type in {'RBAR', 'RBAR1', 'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', 'RSSCON'}:
             for eid in ids:
                 elem = model.rigid_elements[eid]
@@ -881,6 +823,86 @@ def _store_aero(model: BDF,
     aero = model.aero
     if aero is not None:
         cids_used.add(aero.acsid)
+
+
+PROPERTY_TYPES_WITH_REFS = {
+    'PLPLANE', 'PPLANE', 'PGPLSN', 'PSOLID', 'PLSOLID', 'PDAMP5',
+    'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
+    'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND',
+    'PSHELL', 'PCOMP', 'PCOMPG', 'PBCOMP', 'PCOMPS', 'PCOMPLS', 'PCONEAX',
+}
+
+
+def _store_properties(card_type: str, model: BDF, ids: Iterable[int],
+                      nids_used: set[int], mids_used: set[int],
+                      mids_thermal_used: set[int], cids_used: set[int]) -> None:
+    """
+    Stores the materials, coords, and nodes used by properties of
+    type ``card_type`` (one of PROPERTY_TYPES_WITH_REFS)
+    """
+    if card_type == 'PLPLANE':
+        for pid in ids:
+            prop = model.properties[pid]
+            cids_used.add(prop.cid)
+            mids_used.add(prop.Mid())
+    elif card_type == 'PPLANE':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PGPLSN':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+            nids_used.add(prop.cgid)
+
+    elif card_type in {'PSOLID', 'PLSOLID'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PDAMP5':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_thermal_used.add(prop.Mid())
+    elif card_type in {'PBAR', 'PBARL', 'PROD', 'PTUBE', 'PBEAM', 'PBEAML', 'PBEAM3',
+                       'PSHEAR', 'PRAC2D', 'PRAC3D', 'PBEND'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids_used.add(prop.Mid())
+    elif card_type == 'PSHELL':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = [mid for mid in prop.material_ids if mid is not None]
+            mids_used.update(mids)
+    elif card_type in {'PCOMP', 'PCOMPG'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.material_ids
+            mids_used.update(mids)
+    elif card_type == 'PBCOMP':
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.Mids()
+            mids_used.add(prop.Mid())
+            mids_used.update(mids)
+    elif card_type in {'PCOMPS', 'PCOMPLS'}:
+        for pid in ids:
+            prop = model.properties[pid]
+            mids = prop.Mids()
+            mids_used.update(mids)
+            cids_used.add(prop.cordm)
+
+    elif card_type == 'PCONEAX':
+        for pid in ids:
+            # MID1 T1 MID2 I MID3 T2 NSM
+            prop = model.properties[pid]
+            #print(prop.object_methods())
+            mids = [mid for mid in prop.Mids() if mid not in (0, None)]
+            prop = model.properties[pid]
+            mids_used.update(mids)
+            del prop
+
+    else:  # pragma: no cover
+        raise NotImplementedError(card_type)
 
 
 def _store_elements(card_type, model, ids, nids_used, pids_used, mids_used, cids_used):

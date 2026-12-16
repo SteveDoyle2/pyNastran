@@ -1,6 +1,7 @@
 """
 Defines methods for the op2 & hdf5 writer
 """
+import re
 import sys
 from struct import Struct, pack
 from typing import Any, BinaryIO, TextIO
@@ -86,6 +87,120 @@ def write_table_header(op2_file: BinaryIO, fascii: TextIO, table_name: str):
     struct_table = Struct(table0_format)
     op2_file.write(struct_table.pack(*table0))
     fascii.write('write_table_header: %s header0 = %s\n' % (table_name, table0))
+
+
+#: 64-bit (size=8) writing: markers/record lengths stay 4-byte ints (in bytes),
+#: values are 8-byte (int64/float64), and strings are NX "interlaced"
+#: (each 4 characters are followed by 4 spaces); see reshape_bytes_block
+FDTYPE8 = np.dtype('<f8')
+
+
+def interlace_bytes(value: bytes) -> bytes:
+    """
+    Converts a 32-bit OP2 string to the NX 64-bit form
+
+    >>> interlace_bytes(b'OUGV1   ')
+    b'OUGV    1       '
+    """
+    assert len(value) % 4 == 0, value
+    return b''.join(value[i:i+4] + b'    ' for i in range(0, len(value), 4))
+
+
+def pack_markers(markers: list[int], size: int=4) -> bytes:
+    """
+    Packs markers: [-3, 1] -> [4, -3, 4, 4, 1, 4] (size=4) or
+    [8, -3, 8, 8, 1, 8] with 4-byte lengths and 8-byte values (size=8)
+    """
+    if size == 4:
+        values = []
+        for marker in markers:
+            values.extend([4, marker, 4])
+        return pack(b'<%ii' % len(values), *values)
+    assert size == 8, size
+    values = []
+    for marker in markers:
+        values.extend([8, marker, 8])
+    return pack(b'<' + b'iqi' * len(markers), *values)
+
+
+def pack_record(fmt: bytes, values: list[Any], size: int=4) -> bytes:
+    """
+    Packs a Fortran record: [nbytes, values, nbytes]
+
+    Parameters
+    ----------
+    fmt : bytes
+        the 32-bit struct format (e.g., b'8s 5i' or b'50i 128s 128s 128s');
+        only i/f/s codes are supported
+    values : list[Any]
+        the values; strings are bytes with a length that's a multiple of 4
+    size : int
+        4: as is
+        8: i -> q, f -> d, Ns -> interlaced 2Ns
+
+    """
+    tokens = re.findall(rb'(\d*)([ifs])', fmt)
+    if size == 4:
+        fmt4 = b'<' + b''.join(count + code for count, code in tokens)
+        data = pack(fmt4, *values)
+    else:
+        assert size == 8, size
+        fmt8 = [b'<']
+        values8 = []
+        ivalue = 0
+        for count_bytes, code in tokens:
+            count = int(count_bytes) if count_bytes else 1
+            if code == b's':
+                value = values[ivalue]
+                assert len(value) == count, (count, value)
+                fmt8.append(b'%ds' % (2 * count))
+                values8.append(interlace_bytes(value))
+                ivalue += 1
+            else:
+                fmt8.append(count_bytes + (b'q' if code == b'i' else b'd'))
+                values8.extend(values[ivalue:ivalue+count])
+                ivalue += count
+        assert ivalue == len(values), (ivalue, len(values))
+        data = pack(b''.join(fmt8), *values8)
+    nbytes = pack(b'<i', len(data))
+    return nbytes + data + nbytes
+
+
+def pack_table4_header(itable: int, ntotal: int, size: int=4) -> bytes:
+    """
+    Packs the markers before a table 4 data record and its leading length:
+    [itable, 1, 0, ntotal] + nbytes; ntotal is the number of words
+    """
+    return pack_markers([itable, 1, 0, ntotal], size) + pack(b'<i', size * ntotal)
+
+
+def ints_as_float64(int_array: np.ndarray) -> np.ndarray:
+    """views ints as float64 words for a 64-bit (size=8) record"""
+    return np.ascontiguousarray(int_array, dtype='<i8').view(FDTYPE8)
+
+
+def view_ints_as_fdtype(int_array: np.ndarray, fdtype, size: int=4) -> np.ndarray:
+    """
+    views ints as float words: size=4 -> view_idtype_as_fdtype; size=8 -> int64 as float64
+    """
+    if size == 4:
+        return view_idtype_as_fdtype(int_array, fdtype)
+    assert fdtype == FDTYPE8, fdtype
+    return ints_as_float64(int_array)
+
+
+def strings_as_float64(str_array: np.ndarray, nchars: int) -> np.ndarray:
+    """
+    views strings (e.g., 'CEN/' or element names) as float64 words for a
+    64-bit (size=8) record: (n,) -> (n, nchars//4)
+    """
+    assert nchars % 4 == 0, nchars
+    if str_array.dtype.kind == 'U':
+        str_array = np.char.encode(str_array, 'latin1')
+    bytes_array = np.char.ljust(str_array, nchars).astype(f'S{nchars}')
+    words = np.frombuffer(bytes_array.tobytes(), dtype='S4').reshape(len(str_array), nchars // 4)
+    words8 = np.char.add(words, b'    ').astype('S8')
+    return np.frombuffer(words8.tobytes(), dtype=FDTYPE8).reshape(words.shape)
 
 
 def to_column_bytes(data_list: list[np.ndarray], dtype_out: str,

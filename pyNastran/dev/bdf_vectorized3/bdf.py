@@ -4425,7 +4425,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 raise NotImplementedError(key)
 
         if hasattr(self, 'code_block'):
-            exec(self.code_block, sys._getframe().f_locals)
+            # Python 3.13 (PEP 667): f_locals is a proxy and exec needs a dict
+            exec(self.code_block, dict(sys._getframe().f_locals))
 
 #---------------------------------------------------------------------------------------------------
     # HDF5

@@ -77,7 +77,9 @@ def update_group_actors(gui: MainWindow, render: bool=True) -> None:
         # element_ids may be unsorted (nastran3 orders them by card type)
         icells = np.flatnonzero(np.isin(all_eids, group.element_ids))
         # keep the Clipping/CFD Regions menus' hidden cells hidden
-        icells = gui.cfd_regions_obj.filter_ids_to_show(icells)
+        cfd_regions = gui.cfd_regions_obj
+        if cfd_regions is not None:
+            icells = cfd_regions.filter_ids_to_show(icells)
         icells = gui.clipping_obj.filter_ids_to_show(icells)
         if len(icells) == 0:
             continue

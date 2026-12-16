@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 import numpy as np
 
-#from pyNastran.femutils.utils import safe_norm
+#from pyNastran.femutils.utils import hypot_norm
 from pyNastran.gui.gui_objects.vector_results import (
     DispForceVectorResults)  # _to_dense_vector
 

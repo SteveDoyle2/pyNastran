@@ -6,7 +6,7 @@ this is no longer true...but should be
 """
 from __future__ import annotations
 from collections import defaultdict
-from typing import cast, TYPE_CHECKING
+from typing import cast, Optional, TYPE_CHECKING
 
 import numpy as np
 from numpy.linalg import norm
@@ -22,6 +22,9 @@ from pyNastran.bdf.cards.elements.beam_connectivity import (
     hexa_faces, hat_faces,
 )
 from pyNastran.bdf.cards.elements.bars import rotate_v_wa_wb
+from pyNastran.bdf.mesh_utils.extract_bodies import _rsscon_node_ids
+from pyNastran.gui.menus.contact_display.contact_display import (
+    ContactRegion, ContactPair, NCORNERS, get_element_faces, merge_regions)
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points, numpy_to_vtk
 from .beams3d import create_3d_beams, faces_to_element_facelist, get_bar_type # update_3d_beams,
 from pyNastran.femutils.utils import vstack_lists
@@ -312,6 +315,103 @@ def get_suport_node_ids(model: BDF, suport_id: int) -> np.ndarray:
             if suport_id in suport.nodes:
                 node_ids.append(suport_id)
     return np.unique(node_ids)
+
+def get_model_check_data(model: BDF) -> tuple[np.ndarray, list[np.ndarray]]:
+    """
+    Gets the data for the Model Check menu that isn't in the VTK cells
+
+    Returns
+    -------
+    constrained_node_ids : (n, ) int ndarray
+        nodes on an SPC/SPC1, GRID PS, SUPORT, or SUPORT1 (every set)
+    node_links : list[(m, ) int ndarray]
+        the nodes of each rigid element (RBAR, RBE2, RBE3, RSSCON, ...)
+        and MPC equation (every set)
+
+    Notes
+    -----
+    Cards without node ids (e.g., SPCADD) are skipped.
+    """
+    constrained = [nid for nid, node in model.nodes.items() if node.ps]
+    for spcs in model.spcs.values():
+        for spc in spcs:
+            if spc.type in {'SPC', 'SPC1'}:
+                constrained.extend(spc.node_ids)
+    for suport in model.suport:
+        constrained.extend(suport.node_ids)
+    for suport1 in model.suport1.values():
+        constrained.extend(suport1.node_ids)
+    constrained_node_ids = np.unique(np.array(
+        [nid for nid in constrained if nid is not None], dtype='int64'))
+
+    node_links = []
+    for elem in model.rigid_elements.values():
+        if elem.type == 'RSSCON':
+            node_ids = _rsscon_node_ids(model, elem)
+        else:
+            node_ids = elem.independent_nodes + elem.dependent_nodes
+        node_links.append(np.array([nid for nid in node_ids if nid], dtype='int64'))
+    for mpcs in model.mpcs.values():
+        for mpc in mpcs:
+            if mpc.type == 'MPC':
+                node_links.append(np.unique(np.array(mpc.node_ids, dtype='int64')))
+    return constrained_node_ids, node_links
+
+
+def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[ContactPair]]:
+    """
+    Gets the Contact/Glue menu regions and pairs
+
+    Returns
+    -------
+    regions : dict[int, ContactRegion]
+        BSURF (shells), BSURFS (solid faces through G1-G3), BCPROP (the
+        shells of the properties)
+    pairs : list[ContactPair]
+        BCTSET (contact) and BGSET (glue) source/target pairs
+
+    Notes
+    -----
+    Elements that aren't shells/solids (or are missing) are skipped.
+    BCPROPS isn't read by the BDF reader, so it isn't drawn.
+    """
+    regions: dict[int, ContactRegion] = {}
+
+    def _region(region_id: int, card_type: str, eids: list[int],
+                face_nids: Optional[list] = None) -> None:
+        faces = []
+        used_eids = []
+        for i, eid in enumerate(eids):
+            elem = model.elements.get(eid)
+            if elem is None or elem.type not in NCORNERS:
+                continue
+            corners = np.array(elem.node_ids[:NCORNERS[elem.type]], dtype='int64')
+            face = None if face_nids is None else np.array(face_nids[i], dtype='int64')
+            faces += get_element_faces(elem.type, corners, face)
+            used_eids.append(eid)
+        merge_regions(regions, ContactRegion(region_id, card_type, faces,
+                                             np.array(used_eids, dtype='int64')))
+
+    for sid, bsurf in sorted(model.bsurf.items()):
+        _region(sid, 'BSURF', bsurf.eids)
+    for sid, bsurfs in sorted(model.bsurfs.items()):
+        _region(sid, 'BSURFS', bsurfs.eids,
+                list(zip(bsurfs.g1s, bsurfs.g2s, bsurfs.g3s)))
+    for sid, bcprop in sorted(model.bcprop.items()):
+        pids = set(bcprop.pids)
+        eids = [eid for eid, elem in sorted(model.elements.items())
+                if getattr(elem, 'pid', None) in pids]
+        _region(sid, 'BCPROP', eids)
+
+    pairs = []
+    for csid, bctset in sorted(model.bctsets.items()):
+        pairs += [ContactPair('contact', csid, sid, tid)
+                  for sid, tid in zip(bctset.sids, bctset.tids)]
+    for glue_id, bgset in sorted(model.bgsets.items()):
+        pairs += [ContactPair('glue', glue_id, sid, tid)
+                  for sid, tid in zip(bgset.sids, bgset.tids)]
+    return regions, pairs
+
 
 def _get_material(materials: dict[int, StructuralMaterial],
                   thermal_materials: dict[int, ThermalMaterial],

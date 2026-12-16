@@ -16,6 +16,26 @@ if TYPE_CHECKING:  # pragma: no cover
         CELAS1, CELAS2, CELAS3, CELAS4,)
 
 
+def _spring_dof(dof_map: DOF_MAP, nid: int, component: int) -> int | None:
+    """Global DOF of a spring end; None for a grounded end (blank or 0 grid)."""
+    if nid is None or nid == 0:
+        return None
+    return dof_map[(nid, component)]
+
+
+def _add_spring(Kbb: dok_matrix, i: int | None, j: int | None, ki: float) -> np.ndarray:
+    """Adds ``ki [[1, -1], [-1, 1]]`` at DOFs (i, j); a grounded end (None) is skipped."""
+    ke = ki * np.array([
+        [1, -1,],
+        [-1, 1],
+    ])
+    ibe = [(ib, ie) for ib, ie in ((i, 0), (j, 1)) if ib is not None]
+    for ib1, ie1 in ibe:
+        for ib2, ie2 in ibe:
+            Kbb[ib1, ib2] += ke[ie1, ie2]
+    return ke
+
+
 def _build_kbb_celas1(model: BDF, Kbb: dok_matrix,
                       dof_map: DOF_MAP) -> None:
     """fill the CELAS1 Kbb matrix"""
@@ -31,19 +51,7 @@ def _build_kbb_celas1(model: BDF, Kbb: dok_matrix,
     # pelas = model.celas2
     ks = pelas.k
     for nid1, nid2, c1, c2, ki in zip(nids1, nids2, c1s, c2s, ks):
-        i = dof_map[(nid1, c1)]
-        j = dof_map[(nid2, c2)]
-        k = ki * np.array([
-            [1, -1,],
-            [-1, 1],
-        ])
-        ibe = [
-            (i, 0),
-            (j, 1),
-        ]
-        for ib1, ie1 in ibe:
-            for ib2, ie2 in ibe:
-                Kbb[ib1, ib2] += k[ie1, ie2]
+        _add_spring(Kbb, _spring_dof(dof_map, nid1, c1), _spring_dof(dof_map, nid2, c2), ki)
     return celas.n
 
 
@@ -59,21 +67,8 @@ def _build_kbb_celas2(model: BDF, Kbb: dok_matrix, dof_map: DOF_MAP) -> int:
     c2s = celas.components[:, 1]
     pelas = model.celas2
     ks = pelas.k
-    k_unscaled = np.array([
-        [1, -1,],
-        [-1, 1],
-    ])
     for nid1, nid2, c1, c2, ki in zip(nids1, nids2, c1s, c2s, ks):
-        i = dof_map[(nid1, c1)]
-        j = dof_map[(nid2, c2)]
-        k = ki * k_unscaled
-        ibe = [
-            (i, 0),
-            (j, 1),
-        ]
-        for ib1, ie1 in ibe:
-            for ib2, ie2 in ibe:
-                Kbb[ib1, ib2] += k[ie1, ie2]
+        _add_spring(Kbb, _spring_dof(dof_map, nid1, c1), _spring_dof(dof_map, nid2, c2), ki)
     return celas.n
 
 
@@ -127,19 +122,7 @@ def _build_kbbi_celas12(Kbb: dok_matrix, dof_map: DOF_MAP,
     """fill the CELASx Kbb matrix"""
     nid1, nid2 = elem.nodes
     c1, c2 = elem.c1, elem.c2
-    i = dof_map[(nid1, c1)]
-    j = dof_map[(nid2, c2)]
-    ke = ki * np.array([
-        [1, -1,],
-        [-1, 1],
-    ])
-    ibe = [
-        (i, 0),
-        (j, 1),
-    ]
-    for ib1, ie1 in ibe:
-        for ib2, ie2 in ibe:
-            Kbb[ib1, ib2] += ke[ie1, ie2]
+    ke = _add_spring(Kbb, _spring_dof(dof_map, nid1, c1), _spring_dof(dof_map, nid2, c2), ki)
     # Kbb[j, i] += ki
     # Kbb[i, j] += ki
     # del i, j, ki, nid1, nid2, c1, c2
@@ -150,19 +133,7 @@ def _build_kbbi_celas34(Kbb: dok_matrix, dof_map: DOF_MAP,
                         nid1: int, nid2: int, ki: float) -> np.ndarray:
     """fill the CELASx Kbb matrix"""
     # print(dof_map)
-    i = dof_map[(nid1, 0)]
-    j = dof_map[(nid2, 0)]
-    ke = ki * np.array([
-        [1, -1,],
-        [-1, 1],
-    ])
-    ibe = [
-        (i, 0),
-        (j, 1),
-    ]
-    for ib1, ie1 in ibe:
-        for ib2, ie2 in ibe:
-            Kbb[ib1, ib2] += ke[ie1, ie2]
+    ke = _add_spring(Kbb, _spring_dof(dof_map, nid1, 0), _spring_dof(dof_map, nid2, 0), ki)
     # Kbb[j, i] += ki
     # Kbb[i, j] += ki
     # del i, j, ki, nid1, nid2, c1, c2

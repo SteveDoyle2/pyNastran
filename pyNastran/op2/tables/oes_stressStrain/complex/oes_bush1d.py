@@ -45,7 +45,7 @@ class ComplexCBush1DArray(OES_Object):
         self.element = np.zeros(self.nelements, dtype=idtype)
 
         #[tx, ty, tz, rx, ry, rz]
-        self.data = np.zeros((self.ntimes, self.nelements, 6), dtype='complex64')
+        self.data = np.zeros((self.ntimes, self.nelements, 6), dtype=('complex128' if self.size == 8 else 'complex64'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

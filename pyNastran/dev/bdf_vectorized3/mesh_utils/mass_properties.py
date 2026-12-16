@@ -60,7 +60,7 @@ def mass_properties(
 
     if include_base_mass:
         for card in element_cards:
-            if element_id:
+            if element_id is not None:
                 eids_common = np.intersect1d(element_id, card.element_id)
                 # print(f'eids_common = {eids_common}')
                 if len(eids_common) == 0:
@@ -106,21 +106,28 @@ def mass_properties(
     imass = (mass != 0)
     cg = np.full(center_of_mass.shape, np.nan, dtype=mass.dtype)
     cg[imass] = mass_cg[imass, :] / mass[imass, np.newaxis]
-
-    # cg = mass_cg.sum(axis=0) / mass.sum()
-    # assert len(cg) == 3, cg
     assert cg.shape == (neids, 3), f"neid={neids}, cg.shape={cg.shape}"
 
+    # The inertia is about one point for every element: the model cg
+    # (is_cg) or the reference point.  With symmetry, the mirrored model's
+    # cg lies on the symmetry plane(s), so that component is 0.  Each
+    # element's own center of mass is not the reference: that made every
+    # dxyz 0 and the cg inertia 0.
     if is_cg:
-        # only transform if we're calculating the inertia about the cg
-        #     xyz_ref = reference_xyz
-        #     xyz_ref2 = cg
-        #     inertia = transform_inertia(
-        #         mass, cg, xyz_ref, xyz_ref2, inertia, coord1=coord1, coord2=coord2
-        #     )
-        dxyz = center_of_mass - cg
+        mass_total = mass.sum()
+        if mass_total == 0.:
+            reference_inertia_xyz = np.zeros(3, dtype=mass.dtype)
+        else:
+            reference_inertia_xyz = mass_cg.sum(axis=0) / mass_total
+        sym_axis_set = _get_sym_axis(model, sym_axis)
+        for plane, iaxis in (('xz', 1), ('xy', 2), ('yz', 0)):
+            if plane in sym_axis_set:
+                reference_inertia_xyz[iaxis] = 0.
     else:
-        dxyz = center_of_mass - reference_point
+        # TODO: with symmetry, a reference point off the symmetry plane(s)
+        #       gives the wrong product/moment scaling in _apply_mass_symmetry
+        reference_inertia_xyz = reference_xyz
+    dxyz = center_of_mass - reference_inertia_xyz
     dx = dxyz[:, 0]
     dy = dxyz[:, 1]
     dz = dxyz[:, 2]

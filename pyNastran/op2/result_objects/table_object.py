@@ -32,7 +32,9 @@ from typing import TextIO, BinaryIO, Optional
 import numpy as np
 
 from pyNastran.bdf import MAX_32_BIT_INT
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.femutils.utils import hypot_norm
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_markers, pack_record, pack_table4_header, ints_as_float64, FDTYPE8)
 from pyNastran.op2.result_objects.op2_objects import (
     ScalarObject, get_sort_node_sizes, set_as_sort1,
     NULL_GRIDTYPE, SORT1_TABLES, SORT2_TABLES,
@@ -745,7 +747,7 @@ class TableArray(ScalarObject):  # displacement style table
         #self.itime += 1
 
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
-                       sort2_id: int | None=None):
+                       sort2_id: int | None=None, size: int=4):
         """
         Writes the IDENT (table 3) record
 
@@ -768,7 +770,10 @@ class TableArray(ScalarObject):  # displacement style table
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *[4, itable, 4,
                               #4, 1, 4,
@@ -907,7 +912,10 @@ class TableArray(ScalarObject):  # displacement style table
         #print(ftable3[:j])
         #print(table3[:j])
         #pack(ftable3[:j], *table3[:j])
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
 
 class RealTableArray(TableArray):
@@ -1092,7 +1100,8 @@ class RealTableArray(TableArray):
             data = np.abs(data).max(axis=2)
             assert data.shape == (ntime, nnode), data.shape
         elif func_name == 'rss':
-            data = np.linalg.norm(data, axis=2)
+            # hypot_norm: no squares, so float32/complex64 don't underflow
+            data = hypot_norm(data, axis=2)
             assert data.shape == (ntime, nnode), data.shape
         else:
             data = max_min_func(data, axis=2)
@@ -1208,11 +1217,13 @@ class RealTableArray(TableArray):
         return False
 
     def data_type(self) -> str:
-        return 'float32'
+        # a 64-bit OP2 (NX PARAM,OP2FMT,64) keeps double precision
+        return 'float64' if self.size == 8 else 'float32'
 
     def write_op2(self, op2_file, fascii, itable: int, new_result,
-                  date, is_mag_phase: bool=False, endian: str='>'):
-        """writes an OP2"""
+                  date, is_mag_phase: bool=False, endian: str='>',
+                  size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
             'OUGV1', 'BOUGV1',
             'OPHIG', 'BOPHIG', 'BOPHIGS',
@@ -1224,10 +1235,10 @@ class RealTableArray(TableArray):
             'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1', # disp/vel/acc/eigenvector
             'OVGATO1', 'OVGCRM1', 'OVGNO1',
             'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1', # acceleration
-                                  'OPGNO1',            'OPGRMS1', # load vector
+            'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1', # load vector
             'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
-                                  'OQGNO1', 'OQGPSD1', 'OQGRMS1',
-                       'OQMCRM1',           'OQMPSD1', # 'OQMRMS1',#'OQMNO1',
+            'OQGATO1', 'OQGCRM1', 'OQGNO1', 'OQGPSD1', 'OQGRMS1', # spc force
+            'OQMATO1', 'OQMCRM1', 'OQMNO1', 'OQMPSD1', 'OQMRMS1', # mpc force
             'OCRPG', 'OCRUG', 'OUG1', 'OVG1', 'OAG1',
             'OUGV1PAT',
             'OUGF1',
@@ -1239,7 +1250,7 @@ class RealTableArray(TableArray):
         write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
@@ -1257,12 +1268,16 @@ class RealTableArray(TableArray):
 
         nnodes = len(node)
         max_id = node.max()
-        if max_id > MAX_32_BIT_INT:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
+        if size == 4 and max_id > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
 
-        fdtype = fdtype_from_data(self.data, self.size)
         nodedevice_gridtype = np.column_stack([nnodes_device, gridtype])
-        node_gridtype_floats = view_idtype_as_fdtype(nodedevice_gridtype, fdtype)
+        if size == 4:
+            fdtype = fdtype_from_data(self.data, self.size)
+            node_gridtype_floats = view_idtype_as_fdtype(nodedevice_gridtype, fdtype)
+        else:
+            fdtype = FDTYPE8
+            node_gridtype_floats = ints_as_float64(nodedevice_gridtype)
 
         #print(node_gridtype_floats)
         #node_gridtype_floats = nodedevice_gridtype.view(fdtype) # .reshape(nnodes, 2)
@@ -1280,7 +1295,7 @@ class RealTableArray(TableArray):
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -1289,7 +1304,10 @@ class RealTableArray(TableArray):
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -1301,7 +1319,7 @@ class RealTableArray(TableArray):
             #print(self.data.shape, ntotal)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
             new_result = False
@@ -1975,7 +1993,8 @@ class ComplexTableArray(TableArray):
         return True
 
     def data_type(self) -> str:
-        return 'complex64'
+        # a 64-bit OP2 (NX PARAM,OP2FMT,64) keeps double precision
+        return 'complex128' if self.size == 8 else 'complex64'
 
     #def _write_f06_block(self, words, header, page_stamp, page_num, f06_file, is_mag_phase):
         #self._write_f06_transient_block(words, header, page_stamp, page_num, f06_file, is_mag_phase, is_sort1)

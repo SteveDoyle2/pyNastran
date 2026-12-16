@@ -16,18 +16,24 @@ from numpy.linalg import norm  # type: ignore
 
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonCore import vtkTypeFloat32Array, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray
 from vtkmodules.vtkRenderingCore import (
     vtkProperty, vtkActor, vtkDataSetMapper, vtkActor2D, vtkPolyDataMapper,
     vtkColorTransferFunction)
 from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper
+from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkStripper, vtkCellCenters
+from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
-from pyNastran.gui.vtk_interface import vtkUnstructuredGrid
+from pyNastran.femutils.utils import hypot_norm
+from pyNastran.gui.vtk_interface import vtkUnstructuredGrid, vtkPolyData
 from pyNastran.utils.numpy_utils import integer_types
 
 from pyNastran.gui.gui_objects.names_storage import NamesStorage
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
+from pyNastran.gui.gui_objects.face_result import FaceResult
+from pyNastran.gui.gui_objects.vector_glyphs import (
+    VectorGlyphs, VectorGlyphProvider, get_vector_glyph_provider)
 from pyNastran.gui.qt_files.gui_attributes import GuiAttributes
 from pyNastran.gui.qt_files.colors import RED_FLOAT, WHITE_FLOAT, BLUE_FLOAT
 #from pyNastran.gui.vtk_common_core import VTK_VERSION
@@ -35,6 +41,7 @@ from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk, VTK_VERSION_SPLIT
 from pyNastran.gui.qt_files.scalar_bar import fill_color_function, color_function_to_lookup_table
 from pyNastran.gui.utils.vtk.vtk_utils import numpy_to_vtk_points
 from pyNastran.gui.utils.vtk.gui_utils import numpy_array_to_vtk_array
+from pyNastran.gui.utils.vtk.vtk_vector import build_vector_glyph_actor
 from pyNastran.gui.utils.utils import is_blank
 #from pyNastran.gui import IS_DEV
 IS_TESTING = 'test' in sys.argv[0]
@@ -79,6 +86,15 @@ class GuiQtCommon(GuiAttributes):
         self._group_coords = {}
         self._group_shown = {}
         self._names_storage = NamesStorage()
+        # shell normal arrows for the 'Normal' case
+        self.normal_arrow_actor: Optional[vtkActor] = None
+        # loaded faces (Fringe) and their arrows (Vector) for a FaceResult
+        self.face_fringe_actor: Optional[vtkActor] = None
+        self.face_vector_actor: Optional[vtkActor] = None
+        # the Vector checkbox of a case a provider supports (see VectorGlyphProvider);
+        # plugins append to vector_glyph_providers
+        self.vector_glyph_providers: list[VectorGlyphProvider] = []
+        self.vector_glyph_actor: Optional[vtkActor] = None
 
         self.vtk_version = VTK_VERSION_SPLIT
         #if not IS_TESTING or not pyNastran.is_pynastrangui_exe:  # pragma: no cover
@@ -108,15 +124,21 @@ class GuiQtCommon(GuiAttributes):
         #self.cycle_results(icase)
         #self.icase = icase
 
-        icase = self.icase - 1
-        while 1:  # TODO: speed this up
-            if icase == -1:
-                icase = self.ncases - 1
+        # icase is a result_cases key (case_keys can have holes after
+        # delete_cases) and is -1 when no case is active (e.g., right after
+        # the results are loaded), so step back through the sorted keys;
+        # no active case -> the last case.  Stepping icase-1 numerically
+        # looped forever from icase=-1.
+        keys = sorted(self.case_keys)
+        nkeys = len(keys)
+        ikey = keys.index(self.icase) if self.icase in keys else nkeys
+        for unused_i in range(nkeys):
+            ikey = (ikey - 1) % nkeys
             try:
-                self.cycle_results(icase, show_msg=show_msg)
+                self.cycle_results(keys[ikey], show_msg=show_msg)
                 break
             except IndexError:
-                icase -= 1
+                continue
         self.update_icase()
 
     def on_cycle_results(self, show_msg: bool=True) -> None:
@@ -247,6 +269,9 @@ class GuiQtCommon(GuiAttributes):
         point_data.SetActiveVectors(None)
         self.arrow_actor.SetVisibility(False)
         self.arrow_actor_centroid.SetVisibility(False)
+        self._hide_normal_arrows()
+        self._hide_face_result()
+        self._hide_vector_glyphs()
 
         prop = self.geom_actor.GetProperty()
         prop.SetColor(WHITE_FLOAT)
@@ -363,6 +388,11 @@ class GuiQtCommon(GuiAttributes):
         #================================================
         # flips sign to make colors go from blue -> red
         norm_value = float(max_value - min_value)
+
+        if scale is not None and scale != 1.0:
+            # animation: scale the fringe, but keep the legend at the unscaled
+            # min/max, so the colors change from frame to frame
+            fringe = _scale_fringe(fringe, scale)
 
         vector_size = 1
         name_tuple = (vector_size, subcase_id, legend_title, label,
@@ -873,9 +903,8 @@ class GuiQtCommon(GuiAttributes):
             vector: return the vector
             either: return vector if it's not None; otherwise return the fringe
         """
-        key = self.case_keys[icase]
-        assert isinstance(key, integer_types), key
-        (obj, (i, name)) = self.result_cases[key]
+        assert isinstance(icase, integer_types), icase
+        (obj, (i, name)) = self.result_cases[icase]
         #subcase_id = obj.subcase_id
         #method = obj.get_methods(i, name)[0]
         fringe, vector = obj.get_fringe_vector_result(i, name)  ## TODO: buggy?
@@ -900,17 +929,143 @@ class GuiQtCommon(GuiAttributes):
         ask : bool; default=True
             TODO: does nothing...
 
+        Notes
+        -----
+        The case ids are not renumbered (case_keys gets holes), so icase is
+        always the result_cases key, never a position in case_keys.
+        If a shown case (fringe/disp/vector) is deleted, the results are
+        cleared and the sidebar moves to the next remaining case.
+
         """
-        for icase in icases_to_delete:
-            if icase not in self.case_keys:
-                continue
-            self.case_keys.remove(icase)
+        icases_deleted = [icase for icase in icases_to_delete
+                          if icase in self.result_cases]
+        active_cases = {self.icase, self.icase_fringe,
+                        self.icase_disp, self.icase_vector}
+        icase_old = self.icase
+        is_active_deleted = bool(active_cases.intersection(icases_deleted))
+        if is_active_deleted:
+            # clear before deleting; on_clear_results needs the active case
+            self.on_clear_results(show_msg=False)
+
+        for icase in icases_deleted:
+            if icase in self.case_keys:
+                self.case_keys.remove(icase)
             del self.result_cases[icase]
 
             # we leave this, so we can still cycle the results without renumbering the cases
             #self.ncases -= 1
-        self.res_widget.set_case_keys(self.case_keys)
+
+        res_widget: ResultsSidebar = self.res_widget
+        if is_active_deleted and icase_old >= 0:
+            # The spinner isn't synced on every path (e.g., cycle_results_explicit),
+            # so point it at the deleted case; set_case_keys then moves to the
+            # next remaining case.
+            res_widget.icase = icase_old
+            res_widget.update_icase(icase_old)
+        res_widget.set_case_keys(self.case_keys)
         self.log_command(f'self.delete_cases(icases_to_delete={icases_to_delete}, ask={ask})')
+
+    def replace_cases(self, icase_map: dict[int, int]) -> None:
+        """
+        Moves result cases onto existing case ids, so a reloaded result
+        (e.g., a re-solved mode shape) keeps its case ids instead of growing
+        them
+
+        Parameters
+        ----------
+        icase_map : dict[int, int]
+            {icase_from: icase_to}; icase_to must exist and its result is
+            replaced; icase_from is removed
+
+        Notes
+        -----
+        The sidebar form isn't changed: the caller points its nodes at
+        icase_to and renames them (``update_form_names``).
+        If a shown case is replaced, the results are cleared (the caller
+        shows the case again).
+        The vtk arrays are cached by (subcase, title, label), not by case id,
+        so the new result must have a different subcase or label than the
+        one it replaces, or the old cached array is shown.
+
+        """
+        for icase_from, icase_to in icase_map.items():
+            if icase_from not in self.result_cases:
+                raise KeyError(f'icase_from={icase_from} is not a case')
+            if icase_to not in self.result_cases:
+                raise KeyError(f'icase_to={icase_to} is not a case')
+        active_cases = {self.icase, self.icase_fringe,
+                        self.icase_disp, self.icase_vector}
+        if active_cases.intersection(set(icase_map) | set(icase_map.values())):
+            # clear before replacing; on_clear_results needs the active case
+            self.on_clear_results(show_msg=False)
+            self.icase = -1
+
+        for icase_from, icase_to in icase_map.items():
+            self.result_cases[icase_to] = self.result_cases.pop(icase_from)
+            if icase_from in self.case_keys:
+                self.case_keys.remove(icase_from)
+        self.res_widget.set_case_keys(self.case_keys)
+        self.log_command(f'self.replace_cases(icase_map={icase_map})')
+
+    def get_sidebar_state(self) -> dict[str, Any]:
+        """
+        Gets the Results sidebar view state (expanded rows, current row,
+        scroll) by row path (see ``set_sidebar_state``)
+        """
+        return self.res_widget.result_case_window.get_state()
+
+    def set_sidebar_state(self, state: dict[str, Any]) -> None:
+        """
+        Puts back a ``get_sidebar_state`` view state (e.g., after
+        ``set_form`` rebuilt the tree, which collapses it)
+        """
+        self.res_widget.result_case_window.set_state(state)
+
+    def update_form_names(self, names: dict[int | tuple[int, ...], str]) -> int:
+        """
+        Renames sidebar entries without changing anything else (order,
+        expanded rows, current row, scroll)
+
+        Parameters
+        ----------
+        names : dict[int | tuple[int, ...], str]
+            {key: new name}; key is a result case id (int) or a row path
+            in the form (tuple; e.g., (5, 0) is form[5]'s first child),
+            which is how folders (icase=None) are renamed
+
+        Returns
+        -------
+        nrenamed : int
+            the number of renamed sidebar entries
+
+        Notes
+        -----
+        Form nodes are (name, icase, children) tuples, so the renamed nodes
+        and their parents are new tuples; the form list is changed in place.
+
+        """
+        nrenamed = 0
+
+        def _rename(nodes: list[Any], path: tuple[int, ...]) -> list[Any]:
+            nonlocal nrenamed
+            out = []
+            for row, (name, icase, children) in enumerate(nodes):
+                pathi = path + (row,)
+                if pathi in names:
+                    name = names[pathi]
+                    nrenamed += 1
+                elif icase is not None and icase in names:
+                    name = names[icase]
+                    nrenamed += 1
+                out.append((name, icase, _rename(children, pathi)))
+            return out
+
+        state = self.get_sidebar_state()
+        form = self.get_form()
+        form[:] = _rename(form, ())  # in place: callers may hold the list
+        self.set_form(form)
+        self.set_sidebar_state(state)
+        return nrenamed
 
     def _get_sidebar_data(self, unused_name: str) -> list[Any]:
         """
@@ -1002,15 +1157,20 @@ class GuiQtCommon(GuiAttributes):
                 # cycle=False skips that check
                 return None
 
-        try:
-            key = self.case_keys[icase]
-        except (KeyError, TypeError):
-            print('icase=%r case_keys=%s' % (icase, str(self.case_keys)))
-            raise
-        icase = key
+        # icase is the result_cases key, not a position in case_keys;
+        # delete_cases leaves holes, so case_keys[icase] would shift.
+        # IndexError lets on_cycle_results/on_rcycle_results skip the hole.
+        if icase not in self.model_data.result_cases:
+            raise IndexError(f'icase={icase!r} is not a valid case; '
+                             f'case_keys={self.case_keys}')
+        key = icase
         self.icase = icase
         #assert self.icase >= 0, 'icase=%i key=%s case_keys=%s' % (icase, key, self.case_keys)
 
+
+        self._hide_normal_arrows()
+        self._hide_face_result()
+        self._hide_vector_glyphs()
 
         # these will be fixed later in this function
         self.icase_fringe = None
@@ -1031,7 +1191,7 @@ class GuiQtCommon(GuiAttributes):
         is_nodal_combine_visible, combine_methods = obj.has_nodal_combine_transform(i, resname)
         (_is_enabled_fringe, is_checked_fringe,
          _is_enabled_disp, is_checked_disp,
-         _is_enabled_vector, is_checked_vector) = obj.has_output_checks(i, resname)
+         _is_enabled_vector, is_checked_vector) = self.get_output_checks(obj, i, resname)
 
         # assume the thingy is checked if it's active and you cycled
         user_is_checked_fringe = sidebar_kwargs.get('is_checked_fringe', is_checked_fringe)
@@ -1048,6 +1208,9 @@ class GuiQtCommon(GuiAttributes):
         )
         if reset_sidebar_args:
             obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+            # the active sidebar settings (derivation, transform, nodal
+            # combine, layers); e.g., the Calculator captures them
+            self.active_sidebar_kwargs = dict(sidebar_kwargs)
         res_widget = self.res_widget
         res_widget.set_methods_table_visible(is_methods_visible)
         res_widget.set_coord_transform_visible(is_coord_visible, coords)
@@ -1074,6 +1237,9 @@ class GuiQtCommon(GuiAttributes):
         #else:
         # default
         fringe, vector = obj.get_fringe_vector_result(i, resname)
+        if isinstance(obj, FaceResult):
+            # the faces are colored (see _show_face_result), not the elements
+            fringe = np.full(len(fringe), np.nan, dtype=fringe.dtype)
 
         subcase_id = obj.subcase_id
         legend_title = obj.get_legend_title(i, resname)
@@ -1182,7 +1348,7 @@ class GuiQtCommon(GuiAttributes):
                     name_fringe, fringe, vector_size, phase)
 
         #if vector_size0 >= 3:
-        if user_is_checked_disp or user_is_checked_vector:
+        if (user_is_checked_disp or user_is_checked_vector) and vector is not None:
             vector_size = 3
             name_vector = (vector_size, subcase_id, legend_title, label, scalei)
             if not self._names_storage.has_exact_name(name_vector):
@@ -1228,6 +1394,14 @@ class GuiQtCommon(GuiAttributes):
                 imin=imin, min_value=min_value,
                 imax=imax, max_value=max_value,
             )
+
+        if isinstance(obj, FaceResult):
+            self._show_face_result(obj, user_is_checked_fringe, user_is_checked_vector)
+            if user_is_checked_vector:
+                icase_vector = icase
+        elif user_is_checked_vector:
+            # icase_vector isn't set; the animation only knows nodal vectors
+            self._show_provider_vector_glyphs(obj, i, resname)
 
         filter_value = None
         self.legend_obj.update_legend(
@@ -1299,6 +1473,9 @@ class GuiQtCommon(GuiAttributes):
         point_data.SetActiveScalars(None)
         self.icase_fringe = icase
 
+        obj = self.model_data.result_cases[icase][0]
+        self._show_normal_arrows(getattr(obj, 'normals', None))
+
         #if is_legend_shown is None:
             #is_legend_shown = self.scalar_bar.is_shown
         #self.update_scalar_bar(legend_title, min_value, max_value,
@@ -1339,6 +1516,179 @@ class GuiQtCommon(GuiAttributes):
         )
         self.vtk_interactor.Render()
 
+    def _show_normal_arrows(self, normals: Optional[np.ndarray]) -> None:
+        """
+        Draws a normal arrow at the center of each shell cell
+
+        Parameters
+        ----------
+        normals : (ncells, 3) float ndarray or None
+            unit normals in grid-cell order; NaN/0 rows (non-shells) are skipped
+            None : hide the arrows
+
+        Notes
+        -----
+        The arrow length is ``dim_mean``, the mean element edge length
+        (Nastran: mean of the per-element min edge length).
+        """
+        self._hide_normal_arrows()
+        if normals is None:
+            return
+        grid: vtkUnstructuredGrid = self.grid
+        ncells = grid.GetNumberOfCells()
+        if normals.shape != (ncells, 3):
+            self.log.warning(f'cannot plot normal arrows; normals.shape={normals.shape} '
+                             f'and ncells={ncells}')
+            return
+
+        mag = norm(np.nan_to_num(normals), axis=1)
+        ishell = np.where(np.isfinite(normals).all(axis=1) & (mag > 0.))[0]
+        nshells = len(ishell)
+        if nshells == 0:
+            return
+
+        cell_centers = vtkCellCenters()
+        cell_centers.SetInputData(grid)
+        cell_centers.Update()
+        centers = vtk_to_numpy(cell_centers.GetOutput().GetPoints().GetData())
+        if centers.shape[0] != ncells:  # pragma: no cover
+            # vtkCellCenters can drop empty cells (VTK_EMPTY_CELL)
+            self.log.warning(f'cannot plot normal arrows; ncenters={centers.shape[0]} '
+                             f'and ncells={ncells}')
+            return
+
+        unit_normals = normals[ishell, :] / mag[ishell, np.newaxis]
+        glyphs = VectorGlyphs(centers[ishell, :], self.dim_mean * unit_normals)
+        actor = build_vector_glyph_actor(glyphs, color=(1., 1., 0.))  # yellow; visible on red/blue faces
+        if actor is None:
+            return
+        self.rend.AddActor(actor)
+        self.normal_arrow_actor = actor
+
+    def _hide_normal_arrows(self) -> None:
+        """removes the shell normal arrows (see ``_show_normal_arrows``)"""
+        # getattr: FakeGUIMethods (testing) doesn't call GuiQtCommon.__init__
+        actor = getattr(self, 'normal_arrow_actor', None)
+        if actor is not None:
+            self.rend.RemoveActor(actor)
+            self.normal_arrow_actor = None
+
+    def _show_face_result(self, obj: FaceResult,
+                          is_fringe: bool, is_vector: bool) -> None:
+        """
+        Draws a FaceResult: the faces colored by the value (Fringe) and an
+        arrow on each face (Vector)
+
+        Notes
+        -----
+        The faces are pushed off the elements by 1% of ``dim_mean`` (the
+        mean edge length), so they're not hidden by the element faces.
+        The arrow of the largest |value| is ``dim_mean`` long.
+        The faces/arrows use the legend's color function, so they follow
+        the legend min/max/colormap.  An arrow-only plot is yellow.
+        """
+        self._hide_face_result()
+        dim_mean = self.dim_mean
+        color_function = self.scalar_bar.color_function
+        if is_fringe:
+            xyz, polygons = obj.get_face_polygons(0.01 * dim_mean)
+            points = vtkPoints()
+            numpy_to_vtk_points(xyz, points=points, dtype='<f', deep=1)
+            cells = vtkCellArray()
+            for polygon in polygons:
+                cells.InsertNextCell(len(polygon), polygon.tolist())
+            poly = vtkPolyData()
+            poly.SetPoints(points)
+            poly.SetPolys(cells)
+            poly.GetCellData().SetScalars(numpy_to_vtk(obj.face_value.astype('float32'), deep=1))
+
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputData(poly)
+            mapper.SetScalarModeToUseCellData()
+            mapper.SetLookupTable(color_function)
+            mapper.UseLookupTableScalarRangeOn()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            self.rend.AddActor(actor)
+            self.face_fringe_actor = actor
+
+        if is_vector:
+            tail, arrow = obj.get_face_arrows(dim_mean)
+            # an arrow-only plot is yellow
+            glyphs = VectorGlyphs(tail, arrow, values=obj.face_value)
+            lookup_table = color_function if is_fringe else None
+            actor = build_vector_glyph_actor(glyphs, lookup_table=lookup_table)
+            if actor is None:
+                return
+            self.rend.AddActor(actor)
+            self.face_vector_actor = actor
+
+    def get_output_checks(self, obj, i: int, resname) -> tuple[bool, bool, bool,
+                                                               bool, bool, bool]:
+        """
+        Gets the sidebar Fringe/Disp/Vector checkbox states of a case
+
+        ``obj.has_output_checks``, with the Vector checkbox enabled (and
+        unchecked) when a ``vector_glyph_providers`` entry supports the
+        case and the result has no vector of its own.
+        """
+        out = obj.has_output_checks(i, resname)
+        (is_enabled_fringe, is_checked_fringe,
+         is_enabled_disp, is_checked_disp,
+         is_enabled_vector, is_checked_vector) = out
+        if is_enabled_vector or is_checked_vector:
+            return out
+        providers = getattr(self, 'vector_glyph_providers', [])  # FakeGUIMethods
+        if get_vector_glyph_provider(providers, obj, i, resname) is None:
+            return out
+        return (is_enabled_fringe, is_checked_fringe,
+                is_enabled_disp, is_checked_disp,
+                True, False)
+
+    def _show_provider_vector_glyphs(self, obj, i: int, resname) -> None:
+        """
+        Draws the vector glyphs of a ``vector_glyph_providers`` entry
+
+        Notes
+        -----
+        The longest glyph is about ``dim_mean`` (the mean element edge
+        length).  The glyphs are black: legend-colored glyphs vanish into
+        a fringe of the same color, and yellow is lost on the yellow band.
+        """
+        self._hide_vector_glyphs()
+        providers = getattr(self, 'vector_glyph_providers', [])  # FakeGUIMethods
+        provider = get_vector_glyph_provider(providers, obj, i, resname)
+        if provider is None:
+            return
+        glyphs = provider.get_vector_glyphs(obj, i, resname, self.dim_mean)
+        if glyphs is None:
+            return
+        actor = build_vector_glyph_actor(glyphs, color=(0., 0., 0.))
+        if actor is None:
+            return
+        self.rend.AddActor(actor)
+        self.vector_glyph_actor = actor
+
+    def _hide_vector_glyphs(self) -> None:
+        """removes the provider vector glyphs (see ``_show_provider_vector_glyphs``)"""
+        # getattr: FakeGUIMethods (testing) may not call GuiQtCommon.__init__
+        actor = getattr(self, 'vector_glyph_actor', None)
+        if actor is not None:
+            self.rend.RemoveActor(actor)
+            self.vector_glyph_actor = None
+
+    def _hide_face_result(self) -> None:
+        """removes the FaceResult faces/arrows (see ``_show_face_result``)"""
+        # getattr: FakeGUIMethods (testing) doesn't call GuiQtCommon.__init__
+        fringe_actor = getattr(self, 'face_fringe_actor', None)
+        if fringe_actor is not None:
+            self.rend.RemoveActor(fringe_actor)
+            self.face_fringe_actor = None
+        vector_actor = getattr(self, 'face_vector_actor', None)
+        if vector_actor is not None:
+            self.rend.RemoveActor(vector_actor)
+            self.face_vector_actor = None
+
     def numpy_array_to_vtk_array(self,
                                  name: str,
                                  case: np.ndarray,
@@ -1347,7 +1697,8 @@ class GuiQtCommon(GuiAttributes):
         if self._names_storage.has_exact_name(name):
             return None
         #print('name=%r case=%r' % (name, case))
-        grid_result = numpy_array_to_vtk_array(self.grid_mapper, case, vector_size, phase)
+        grid_result = numpy_array_to_vtk_array(self.grid_mapper, case, vector_size, phase,
+                                               is_discrete=self.settings.is_discrete_colors)
         return grid_result
 
     def update_grid_by_icase_scale_phase(self,
@@ -1751,7 +2102,8 @@ class GuiQtCommon(GuiAttributes):
                     show_msg: bool=True) -> None:
         if case_keys is None:
             names = 'None)  # None -> all'
-            case_keys = sorted(self.label_actors.keys())
+            # -1 is the (unused) no-result slot
+            case_keys = sorted(icase for icase in self.label_actors if icase >= 0)
         else:
             mid = '%s,' * len(case_keys)
             names = mid[:-1] % case_keys + ')'
@@ -1804,6 +2156,8 @@ class GuiQtCommon(GuiAttributes):
                                   is_pickable: bool=False,
                                   ugrid: vtkUnstructuredGrid=None,
                                   visible_in_geometry_properties: bool=True,
+                                  point_value: str='',
+                                  merge_name: str='',
                                   ) -> None:
         """
         Creates an AltGeometry object
@@ -1841,6 +2195,13 @@ class GuiQtCommon(GuiAttributes):
         visible_in_geometry_properties : bool; default=True
             True: show up in ``Edit Geometry Properties`` menu
             False: don't show up
+        point_value : str; default=''
+            the name of the per-point ``VALUE_ARRAY`` the points can be
+            scaled by (e.g., 'mass'); '' -> not scalable
+            (see ``pyNastran.gui.utils.vtk.point_scaling``)
+        merge_name : str; default=''
+            actors sharing a ``merge_name`` are one row in the
+            ``Edit Geometry Properties`` menu
 
         """
         if ugrid is None:
@@ -1855,6 +2216,7 @@ class GuiQtCommon(GuiAttributes):
                 representation=representation, display=display,
                 is_visible=is_visible, is_pickable=is_pickable,
                 visible_in_geometry_properties=visible_in_geometry_properties,
+                point_value=point_value, merge_name=merge_name,
             )
         if follower_nodes is not None:
             self.follower_nodes[name] = follower_nodes
@@ -2173,12 +2535,13 @@ def _get_normalized_data(case: np.ndarray) -> np.ndarray:
         normi = case
     else:
         assert isinstance(case, np.ndarray), case
-        normi = norm(case, axis=1)
+        # hypot_norm: no squares, so float32 doesn't underflow
+        normi = hypot_norm(case, axis=1)
     return normi
 
 def normalize_forces(forces_array: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """normalizes the forces"""
-    mag = np.linalg.norm(forces_array, axis=1)
+    mag = hypot_norm(forces_array, axis=1)
     #assert len(forces_array) == len(mag)
 
     mag_max = mag.max()
@@ -2198,3 +2561,18 @@ def remove_keys_from_dict(adict: dict[str, Any], names: list[str]) -> None:
     for name in names:
         if name in adict:
             del adict[name]
+
+
+def _scale_fringe(fringe: np.ndarray, scale: float) -> np.ndarray:
+    """
+    Scales a fringe for an Animate Scale frame
+
+    Notes
+    -----
+    A linear result goes through zero with the scale (e.g., -1 to 1), but a
+    result that's never negative (e.g., von Mises, a magnitude) can't change
+    sign, so it uses abs(scale).
+    """
+    if np.nanmin(fringe) >= 0.:
+        scale = abs(scale)
+    return fringe * scale

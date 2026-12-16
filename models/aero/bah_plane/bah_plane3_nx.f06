@@ -1,0 +1,692 @@
+1
+ 
+ 
+ 
+ 
+                                                             
+                    Unpublished Work. © 2024 Siemens        
+                         All Rights Reserved.                
+                                                             
+               This software and related documentation are   
+                    proprietary to Siemens Industry          
+                             Software Inc.                   
+                                                             
+              Siemens and the Siemens logo are registered    
+             trademarks of Siemens Trademark GmbH & Co. KG.  
+            Simcenter is a trademark, or registered trademark
+                of Siemens Industry Software Inc. or its     
+             subsidiaries in the United States and in other  
+             countries.  Simcenter NASTRAN is a registered   
+               trademark of Siemens Industry Software Inc.   
+            All other trademarks, registered trademarks or   
+               service marks belong to their respective      
+                        holders.                             
+                                                             
+           LIMITATIONS TO U.S. GOVERNMENT RIGHTS. UNPUBLISHED
+           - RIGHTS RESERVED UNDER THE COPYRIGHT LAWS OF THE 
+            UNITED STATES. This computer software and related
+               computer software documentation have been     
+            developed exclusively at private expense and are 
+           provided subject to the following rights:  If this
+               computer software and computer  software      
+            documentation qualify as "commercial items" (as  
+             that term is defined in FAR 2.101), their use,  
+            duplication or disclosure by the U.S. Government 
+           is subject to the protections and restrictions as 
+            set forth in the Siemens commercial license for  
+            software and/or documentation, as prescribed in  
+           FAR 12.212 and FAR 27.405(b)(2)(i) (for civilian  
+             agencies) and in DFARS 227.7202-1(a) and DFARS  
+           227.7202-3(a) (for the Department of Defense), or 
+           any successor or similar regulation, as applicable
+           or as amended from time to time.  If this computer
+           software and computer documentation do not qualify
+            as "commercial items", then they are "restricted 
+           computer software" and are provided with "restric-
+            tive rights", and their use, duplication or dis- 
+            closure by the U.S. Government is subject to the 
+            protections and restrictions as set forth in FAR 
+           27.404(b) and FAR 52-227-14 (for civilian agencies
+           ), and DFARS 227.7203-5(c) and DFARS 252.227-7014 
+           (for the Department of Defense), or any successor 
+           or similar regulation, as applicable or as amended
+           from time to time. Siemens Industry Software Inc. 
+           5800 Granite Parkway, Suite 600, Plano, TX 75024  
+ 
+
+                * * * * * * * * * * * * * * * * * * * *
+                * * * * * * * * * * * * * * * * * * * *
+                * *                                 * *
+                * *                                 * *
+                * *                                 * *
+                * *                                 * *
+                * *     Simcenter Nastran 2412      * *
+                * *                                 * *
+                * *       VERSION - 2412.0074       * *
+                * *                                 * *
+                * *          NOV  8, 2024           * *
+                * *                                 * *
+                * *                                 * *
+                * *Intel64 Family 6 Model 170 Stepp * *
+                * *                                 * *
+                * * MODEL Intel(R) Core(TM) Ultra 9 * *
+                * *                                 * *
+                * *           Windows 10            * *
+                * *                                 * *
+                * *       Compiled for X86-64       * *
+                * *                                 * *
+                * * * * * * * * * * * * * * * * * * * *
+                * * * * * * * * * * * * * * * * * * * *
+1 
+  
+                      Welcome to Simcenter Nastran
+                      ----------------------------
+  
+  
+ This "news" information can be turned off by setting "news=no" in the runtime
+ configuration (RC) file.  The "news" keyword can be set in the system RC file
+ for global, or multi-user control, and in a local file for local control.
+ Individual jobs can be controlled by setting news to yes or no on the command
+ line.
+1                                                                         SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     1
+                                                                                                                                    
+0        N A S T R A N    F I L E    A N D    S Y S T E M    P A R A M E T E R    E C H O                                           
+0                                                                                                                                   
+                                                                                                                                    
+                                                                                                                                    
+     NASTRAN BUFFSIZE=65537 $(C:/SIEMENS/NX2412/NXNASTRAN/CONF/NASTRAN.RCF[25])      
+     NASTRAN BUFFPOOL=399                                                            
+     NASTRAN DIAGA=128 DIAGB=0 $(C:/SIEMENS/NX2412/NXNASTRAN/CONF/NASTRAN.RCF[31])   
+     NASTRAN PARALLEL=12 $(C:/SIEMENS/NX2412/NXNASTRAN/CONF/NASTRAN.RCF[34])         
+     NASTRAN REAL=4220518400 $(MEMORY LIMIT FOR MPI AND OTHER SPECIALIZED MODULES)   
+1                                                                         SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     2
+                                                                                                                                    
+0        N A S T R A N    E X E C U T I V E    C O N T R O L    E C H O                                                             
+0                                                                                                                                   
+                                                                                                                                    
+                                                                                                                                    
+     ID BAH WING                                                                             
+     SOL 145                                                                                 
+     TIME 100                                                                                
+     CEND                                                                                    
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     3
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                                                     
+0                                        C A S E    C O N T R O L    E C H O                                                        
+                 COMMAND                                                                                                            
+                 COUNT                                                                                                              
+                  1      $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$        $$$$$$$$
+                  2      $ CASE CONTROL SECTION                                                                  
+                  3      TITLE = BAH WING                                                                        
+                  4      SUBTITLE = FLUTTER ANALYSIS                                                             
+                  5      LABEL = PK METHOD                                                                       
+                  6      ECHO = NONE                                                                             
+                  7                                                                                              
+                  8      SPC = 101                                                                               
+                  9      METHOD = 401                                                                            
+                 10      SUBCASE 3                                                                               
+                 11        FMETHOD = 503                                                                         
+                 12        DISP(PLOT) = ALL                                                                      
+                 13        $SVECTOR(PLOT) = ALL                                                                  
+                 14                                                                                              
+                 15      $ 20 NODES...                                                                           
+                 16      $ DISP ONLY: 519 NODES                                                                  
+                 17      $ SVEC ONLY: MISSING EIGENVECTORS :/                                                    
+                 18      $ DISP+SVEC: 519 NODES                                                                  
+                 19      $OUTPUT                                                                                 
+                 20      $                                                                                       
+                 21      $$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$        $$$$$$$$
+                 22      $ BULK DATA SECTION                                                                     
+                 23      BEGIN BULK                                                                              
+ *** USER WARNING MESSAGE 324 (XSORSO)
+     BLANK ENTRIES ENCOUNTERED WILL BE IGNORED.
+0                             INPUT BULK DATA ENTRY COUNT =         150
+0                       TOTAL COUNT=        83
+
+
+                                        M O D E L   S U M M A R Y
+
+                                   NUMBER OF GRID     POINTS   =       20
+ 
+ 
+                                   NUMBER OF CBAR     ELEMENTS =        5
+                                   NUMBER OF CONM2    ELEMENTS =       11
+ 
+                                   NUMBER OF RBAR     ELEMENTS =        4
+                                   NUMBER OF RBE2     ELEMENTS =        5
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     4
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                                                     
+0                                                                                                                                   
+                                                                                                                                    
+                                                                                                                                    
+ *** USER INFORMATION MESSAGE 4109 (OUTPBN2)
+     THE LABEL IS NX2412   FOR FORTRAN UNIT 12
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =        7 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =        8 RECORDS.)
+     (TOTAL DATA WRITTEN FOR TAPE LABEL =       17 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK PVT0     WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 8                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =        8 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       19 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =       34 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK GPL      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101               519                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     1038 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     1588 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK CSTM     WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                20                 2                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       28 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       19 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =       54 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK GPDT     WRITTEN ON FORTRAN UNIT  12, TRL =
+                    102               519                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     3633 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       19 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     3659 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK EPT      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 0              4096                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       98 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =      131 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK MPT      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101             32768                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       15 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =       48 WORDS.)
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     5
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                                                     
+0                                                                                                                                   
+                                                                                                                                    
+                                                                                                                                    
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK GEOM2    WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 2               256                 4                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     1827 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       34 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     2097 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK GEOM4    WRITTEN ON FORTRAN UNIT  12, TRL =
+                    103                 0                 0                 0                64             18432                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       33 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       34 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =      113 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK GEOM1    WRITTEN ON FORTRAN UNIT  12, TRL =
+                    104                 0              2048                 8                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     4155 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       29 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     4247 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK BGPDT    WRITTEN ON FORTRAN UNIT  12, TRL =
+                    105               519                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     2076 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       19 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     2102 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK DIT      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 0              2048                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       17 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =       50 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK DYNAMICS WRITTEN ON FORTRAN UNIT  12, TRL =
+                    102              8192                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       21 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =       54 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK CASECC   WRITTEN ON FORTRAN UNIT  12, TRL =
+                    103                 1                 0              1200                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     1200 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       19 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     1226 WORDS.)
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     6
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                                                     
+0                                                                                                                                   
+                                                                                                                                    
+                                                                                                                                    
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK EDT      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    102                 0                 7             26240                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =       35 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       59 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =      220 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK EQEXIN   WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101               519                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     1038 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     2106 WORDS.)
+ ^^^ USER INFORMATION MESSAGE (XMCE1)    
+ ^^^ USING ALTERNATE MULTIPOINT CONSTRAINT ELIMINATION   
+ *** USER INFORMATION MESSAGE - SINGULARITIES FOUND USING EIGENVALUE METHOD
+ ***       0 SINGULARITIES FOUND         0 SINGULARITIES ELIMINATED
+   ... Loading Local Library libdMumps_nompi_ilp64.dll. 
+
+ *** USER INFORMATION MESSAGE 5010 (LNCILS)
+     STURM SEQUENCE DATA FOR EIGENVALUE EXTRACTION.
+     TRIAL EIGENVALUE =  2.359677E+01, CYCLES =  7.731192E-01 NUMBER OF EIGENVALUES BELOW THIS VALUE =     2
+ *** USER INFORMATION MESSAGE 5010 (LNCILS)
+     STURM SEQUENCE DATA FOR EIGENVALUE EXTRACTION.
+     TRIAL EIGENVALUE =  2.130344E+04, CYCLES =  2.322977E+01 NUMBER OF EIGENVALUES BELOW THIS VALUE =     8
+
+ TABLE OF SHIFTS:  (LNNRIGL)
+ SHIFT #        SHIFT VALUE         FREQUENCY, CYCLES     # EIGENVALUES BELOW    # NEW EIGENVALUES FOUND
+     1.        2.3596774E+01          7.7311919E-01                 2                       27
+     2.        2.1303436E+04          2.3229773E+01                 8                        0
+
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     7
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0
+
+
+                          E I G E N V A L U E  A N A L Y S I S   S U M M A R Y   (READ MODULE) 
+
+
+
+                                     BLOCK SIZE USED ......................    7
+
+                                     NUMBER OF DECOMPOSITIONS .............    2
+
+                                     NUMBER OF ROOTS FOUND ................    8
+
+                                     NUMBER OF SOLVES REQUIRED ............    6
+
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     8
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+ 
+                                              R E A L   E I G E N V A L U E S
+   MODE    EXTRACTION      EIGENVALUE            RADIANS             CYCLES            GENERALIZED         GENERALIZED
+    NO.       ORDER                                                                       MASS              STIFFNESS
+        1         1        5.684342E-14        2.384186E-07        3.794550E-08        1.000000E+00        5.684342E-14
+        2         2        2.899014E-12        1.702649E-06        2.709850E-07        1.000000E+00        2.899014E-12
+        3         3        2.377467E+02        1.541904E+01        2.454016E+00        1.000000E+00        2.377467E+02
+        4         4        5.563491E+02        2.358705E+01        3.753996E+00        1.000000E+00        5.563491E+02
+        5         5        2.989910E+03        5.468007E+01        8.702604E+00        1.000000E+00        2.989910E+03
+        6         6        3.199282E+03        5.656220E+01        9.002153E+00        1.000000E+00        3.199282E+03
+        7         7        8.308047E+03        9.114849E+01        1.450673E+01        1.000000E+00        8.308047E+03
+        8         8        1.938500E+04        1.392300E+02        2.215914E+01        1.000000E+00        1.938500E+04
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE     9
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK LAMA     WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 8                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =      146 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =      232 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK BOPHIG   WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 0             33216                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     4152 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       94 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =    34475 WORDS.)
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    10
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+   ... Loading Local Library libzMumps_nompi_ilp64.dll. 
+
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+ *** USER WARNING MESSAGE 3059 (AMP)
+     SET IDENTIFIER  DOES NOT EXIST. ERROR DETECTED IN SUBROUTINE 
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =     3.82960E-01    0.00000E+00
+
+   EIGENVECTOR
+                    3.20532E-02    0.00000E+00
+                    1.00000E+00    0.00000E+00
+                    6.66147E-04    0.00000E+00
+                   -9.08968E-05    0.00000E+00
+                    4.35319E-19    0.00000E+00
+                   -1.44009E-05    0.00000E+00
+                    2.00262E-05    0.00000E+00
+                    2.40575E-06    0.00000E+00
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =    -7.22347E-03    7.47858E-02
+
+   EIGENVECTOR
+                    2.89555E-02    5.80972E-04
+                    1.00000E+00    0.00000E+00
+                   -2.54578E-05   -4.91143E-06
+                    3.47307E-06    6.69979E-07
+                   -1.67140E-20   -3.20770E-21
+                    5.59296E-07    1.06136E-07
+                   -7.66159E-07   -1.47559E-07
+                   -9.16121E-08   -1.77237E-08
+
+
+ A ZERO FREQUENCY ROOT HAS EMERGED.  WHEN THE MACH NO., DENSITY AND VELOCITY ARE COMPATIBLE
+ IT MAY BE INTERPRETED TWO WAYS DEPENDING ON THE SIGN OF THE REAL PART:
+   1. (-) A MODE IS CRITICALLY DAMPED, OR,
+   2. (+) THE SYSTEM IS DIVERGING.
+ ONLY THE MOST CRITICAL ( I.E., MOST POSITIVE REAL ROOTS )  ARE PRINTED IN THE FLUTTER SUMMARY.
+ FOR INFORMATIONAL PURPOSES, THE REMAINING REAL ROOTS ARE PRINTED HERE.
+
+      LESS CRITICAL REAL ROOTS FOR LOOP    1      MACH        VELOCITY        DENSITY
+                                              2.00000E-01    4.50000E+02    1.00000E+00
+
+         KFREQ          DAMPING                 COMPLEX EIGENVALUE
+
+        0.0000      1.9317752E-01       -7.2234692E-03       -7.4785814E-02
+        0.0000     -2.9868444E-01       -2.3290890E+01        0.0000000E+00
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    11
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =    -6.66529E+00    1.58240E+01
+
+   EIGENVECTOR
+                   -2.44618E-02    2.12847E-01
+                    2.61464E-01    1.37344E-01
+                    1.00000E+00    0.00000E+00
+                    1.10594E-02    9.46557E-02
+                    1.37783E-16   -6.94170E-16
+                   -2.76935E-03    2.71030E-02
+                   -1.35383E-05   -2.47161E-02
+                    5.14310E-04   -2.95936E-03
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =     3.57159E-01    1.94288E+01
+
+   EIGENVECTOR
+                    9.84483E-02   -1.99841E-02
+                    2.32188E-01   -1.65845E-01
+                    1.00000E+00    0.00000E+00
+                    8.68800E-02   -1.45198E-01
+                   -4.06320E-16   -5.24326E-17
+                    1.14017E-02    9.09360E-03
+                   -1.54187E-02    5.43191E-03
+                   -1.93821E-03    5.13235E-05
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =     0.00000E+00    5.46801E+01
+
+   EIGENVECTOR
+                   -1.51974E-15    4.85401E-16
+                   -3.95961E-15    1.92081E-15
+                   -6.49980E-15    4.41426E-15
+                    8.19725E-16   -1.97698E-15
+                    1.00000E+00    0.00000E+00
+                   -1.62328E-14    4.35400E-14
+                    2.21042E-15   -3.71510E-15
+                    1.80478E-16   -4.14170E-16
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    12
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =    -2.65186E+00    5.54919E+01
+
+   EIGENVECTOR
+                    4.77476E-03    2.58044E-02
+                    4.39234E-02   -4.04693E-02
+                    7.74709E-02   -1.01911E-01
+                   -1.24203E-02    4.05407E-02
+                   -1.39075E-14   -1.18752E-14
+                    1.00000E+00    0.00000E+00
+                   -3.11963E-02    6.72756E-02
+                   -5.29294E-03    1.07122E-02
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =    -3.27353E+00    7.10387E+01
+
+   EIGENVECTOR
+                   -9.53525E-03   -2.38841E-02
+                   -3.10172E-01   -5.47600E-02
+                   -6.33855E-01   -2.60771E-01
+                    1.53836E-01   -7.58849E-02
+                   -1.54908E-14   -1.97785E-15
+                    8.30020E-01    2.17308E-01
+                    1.00000E+00    0.00000E+00
+                    5.19495E-02    3.16656E-02
+
+
+                                               EIGENVECTOR FROM THE PK METHOD
+   EIGENVALUE =    -2.17422E+00    1.38262E+02
+
+   EIGENVECTOR
+                    4.09756E-03    5.99266E-03
+                   -7.09741E-03   -2.82366E-03
+                    1.20840E-03    1.53346E-02
+                    2.71040E-03   -1.80965E-03
+                   -9.02275E-17    4.73924E-16
+                    6.46334E-03   -2.47800E-02
+                   -6.22926E-05    1.20070E-02
+                    1.00000E+00    0.00000E+00
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    13
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    1     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.0000       1.0000000E+25     4.5000000E+02     4.9111068E-03     0.0000000E+00     3.8295952E-01     0.0000000E+00
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    14
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    2     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.0000       1.0000000E+25     4.5000000E+02    -1.9317752E-01     1.1902532E-02    -7.2234692E-03     7.4785814E-02
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    15
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    3     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.0703       1.4218904E+01     4.5000000E+02    -8.4242755E-01     2.5184685E+00    -6.6652885E+00     1.5824004E+01
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    16
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    4     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.0864       1.1580761E+01     4.5000000E+02     3.6765957E-02     3.0921855E+00     3.5715875E-01     1.9428775E+01
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    17
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    5     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.2430       4.1148445E+00     4.5000000E+02     0.0000000E+00     8.7026040E+00     0.0000000E+00     5.4680073E+01
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    18
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    6     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.2466       4.0546493E+00     4.5000000E+02    -9.5576411E-02     8.8318025E+00    -2.6518560E+00     5.5491852E+01
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    19
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    7     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.3157       3.1672878E+00     4.5000000E+02    -9.2161948E-02     1.1306160E+01    -3.2735324E+00     7.1038699E+01
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    20
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+0                                                       FLUTTER  SUMMARY
+                         CONFIGURATION = AEROSG2D     XY-SYMMETRY = ASYMMETRIC     XZ-SYMMETRY = SYMMETRIC
+       POINT =    8     MACH NUMBER =  0.2000     DENSITY RATIO =  1.0000E+00     METHOD = PK  
+
+
+       KFREQ            1./KFREQ         VELOCITY            DAMPING         FREQUENCY            COMPLEX   EIGENVALUE
+        0.6145       1.6273393E+00     4.5000000E+02    -3.1450624E-02     2.2005160E+01    -2.1742210E+00     1.3826250E+02
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK OVG      WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 1                 0                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =      146 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       94 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =     1286 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK CLAMA    WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 8                 8                 6                 3                 2              1250
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =      146 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       24 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =      224 WORDS.)
+ *** USER INFORMATION MESSAGE 4114 (OUTPBN2)
+     DATA BLOCK BOUGV1   WRITTEN ON FORTRAN UNIT  12, TRL =
+                    101                 0             58128                 0                 0                 0                 0
+     (MAXIMUM POSSIBLE FORTRAN RECORD SIZE =   131074 WORDS.)
+     (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =     7266 WORDS.)
+     (NUMBER OF FORTRAN RECORDS WRITTEN =       94 RECORDS.)
+     (TOTAL DATA WRITTEN FOR DATA BLOCK =    59382 WORDS.)
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    21
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+ *** USER INFORMATION MESSAGE 4110 (OUTPBN2)
+                                 END-OF-DATA SIMULATION ON FORTRAN UNIT 12
+                                 (MAXIMUM SIZE OF FORTRAN RECORDS WRITTEN =      1 WORDS.)
+                                       (NUMBER OF FORTRAN RECORDS WRITTEN =      1 RECORDS.)
+                                       (TOTAL DATA WRITTEN FOR EOF MARKER =      1 WORDS.)
+1    BAH WING                                                             SEPTEMBER  29, 2026  SIMCENTER NASTRAN 11/ 8/24   PAGE    22
+      FLUTTER ANALYSIS                                                                                                              
+0     PK METHOD                                                                                              SUBCASE 3              
+ * * * *  D B D I C T   P R I N T  * * * *      SUBDMAP = PRTSUM  ,  DMAP STATEMENT NO.     28
+
+
+
+0                                   * * * *  A N A L Y S I S  S U M M A R Y  T A B L E  * * * *
+0 SEID  PEID PROJ VERS APRCH      SEMG SEMR SEKR SELG SELR MODES DYNRED SOLLIN PVALID SOLNL LOOPID DESIGN CYCLE SENSITIVITY
+ --------------------------------------------------------------------------------------------------------------------------
+     0     0    1    1 '        '    T    T    T    F    F     T      F      T      0     F     -1            0           F
+0SEID = SUPERELEMENT ID.
+ PEID = PRIMARY SUPERELEMENT ID OF IMAGE SUPERELEMENT.
+ PROJ = PROJECT ID NUMBER.
+ VERS = VERSION ID.
+ APRCH = BLANK FOR STRUCTURAL ANALYSIS.  HEAT FOR HEAT TRANSFER ANALYSIS.
+ SEMG = STIFFNESS AND MASS MATRIX GENERATION STEP.
+ SEMR = MASS MATRIX REDUCTION STEP (INCLUDES EIGENVALUE SOLUTION FOR MODES).
+ SEKR = STIFFNESS MATRIX REDUCTION STEP.
+ SELG = LOAD MATRIX GENERATION STEP.
+ SELR = LOAD MATRIX REDUCTION STEP. 
+ MODES = T (TRUE) IF NORMAL MODES OR BUCKLING MODES CALCULATED.
+ DYNRED = T (TRUE) MEANS GENERALIZED DYNAMIC AND/OR COMPONENT MODE REDUCTION PERFORMED.
+ SOLLIN = T (TRUE) IF LINEAR SOLUTION EXISTS IN DATABASE.
+ PVALID = P-DISTRIBUTION ID OF P-VALUE FOR P-ELEMENTS
+ LOOPID = THE LAST LOOPID VALUE USED IN THE NONLINEAR ANALYSIS.  USEFUL FOR RESTARTS.
+ SOLNL = T (TRUE) IF NONLINEAR SOLUTION EXISTS IN DATABASE.
+ DESIGN CYCLE = THE LAST DESIGN CYCLE (ONLY VALID IN OPTIMIZATION).
+ SENSITIVITY = SENSITIVITY MATRIX GENERATION FLAG.
+1                                        * * * END OF JOB * * *
+ 
+ 

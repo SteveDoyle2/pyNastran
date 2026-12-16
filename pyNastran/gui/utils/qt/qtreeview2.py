@@ -114,13 +114,12 @@ class QTreeView2(QTreeView):
 
         cases_to_delete = list(set(cases_to_delete) - self.cases_deleted)
         cases_to_delete.sort()
-        if len(cases_to_delete) == 0: # can this happen?
+        if len(cases_to_delete) == 0:
             # this happens when you cleared out a data block by
-            # deleting to entries, but not the parent
+            # delete entries, but not the parent
             #
             # we'll just hide the row now
             msg = ''
-            return
         elif len(cases_to_delete) == 1:
             msg = 'Are you sure you want to delete 1 result case load_case=%s' % cases_to_delete[0]
         else:
@@ -199,6 +198,9 @@ class QTreeView2(QTreeView):
     def on_delete(self):
         """interface for deleting rows"""
         rows = self.find_list_index()
+        if len(rows) == 0:
+            # Delete key with nothing selected
+            return
         self.remove_rows(rows)
         #self.model().removeRow(row)
         #self.parent().on_delete(index.row())
@@ -326,7 +328,7 @@ class ClickTreeView(QTreeView2):
             self.clear.triggered.connect(self.on_clear_results)
 
         if include_export_case:
-            self.export_case = right_click_menu.addAction('Export Case')
+            self.export_case = right_click_menu.addAction('Export Case to CSV...')
             self.export_case.triggered.connect(self.on_export_case)
 
         if include_results:
@@ -425,9 +427,9 @@ class ClickTreeView(QTreeView2):
         self.sidebar.on_clear_results()
 
     def on_export_case(self) -> None:
-        """exports the case to a file"""
+        """exports the case to a CSV (the shown fringe uses its current settings)"""
         unused_is_valid, icase, imethods = self.get_row()
-        self.gui.export_case_data(icase)
+        self.gui.on_export_case_csv(icase)
 
     def on_fringe(self) -> None:
         """applies a fringe result"""

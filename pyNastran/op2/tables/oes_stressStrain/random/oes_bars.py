@@ -9,6 +9,7 @@ from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
 
 #oxx = 0. # max from bending and axial
 #txz = 1. # from transverse shear; txz=Vz/(Kz*A)
@@ -284,6 +285,12 @@ class RandomBarArray(OES_Object):
         if self.nonlinear_factor in (None, np.nan):
             page_num -= 1
         return page_num
+
+    def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                  is_mag_phase=False, endian='>'):
+        """writes an OP2 (one record per element: [eid_device, columns...])"""
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, self.data)
 
 
 class RandomBarStressArray(RandomBarArray, StressObject):

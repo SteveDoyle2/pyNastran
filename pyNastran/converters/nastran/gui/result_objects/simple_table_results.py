@@ -2,11 +2,10 @@ from copy import deepcopy
 from typing import Any, Optional
 import numpy as np
 
-from pyNastran.femutils.utils import safe_norm
 from pyNastran.gui.gui_objects.table import Table
 from pyNastran.op2.tools.result_transforms import (
     MATERIAL, ResultGeometry, get_transform_names, transform_name_to_cid,
-    get_coord_axes, get_plate_element_axes_from_geometry, get_plate_rotation,
+    get_plate_element_axes_from_geometry, get_plate_transform,
     transform_plate_force_data)
 CaseTuple = tuple[int, int, str]
 
@@ -15,7 +14,7 @@ class SimpleTableResults(Table):
     def __init__(self, subcase_id, headers, eids, eid_max, scalars,
                  methods,
                  data_format=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  location='centroid',
                  set_max_min=False, uname='Geometry'):
         """this is a centroidal result
@@ -85,7 +84,8 @@ class SimpleTableResults(Table):
         scalar, unused_vector = self.get_fringe_vector_result(i, name)  # TODO: update
         mag = scalar
         if mag.dtype.name in ['complex64']:
-            mag = np.sqrt(scalar.real ** 2 + scalar.imag ** 2)
+            # np.abs (hypot) avoids the float32 underflow of real**2 + imag**2
+            mag = np.abs(scalar)
         return mag
 
     def get_imin_imax(self, i: int, name: str) -> tuple[None, None]:
@@ -191,7 +191,7 @@ class PlateForceTableResults(SimpleTableResults):
                  element_ncorner: np.ndarray,
                  geometry: Optional[ResultGeometry]=None,
                  data_format=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  location='centroid',
                  set_max_min=False, uname='Geometry'):
         """
@@ -242,10 +242,10 @@ class PlateForceTableResults(SimpleTableResults):
             cid = transform_name_to_cid(self.transform)
             element_axes, centroid = get_plate_element_axes_from_geometry(
                 self.geometry, self.element_id, self.element_ncorner)
-            cos, sin = get_plate_rotation(
-                element_axes, get_coord_axes(self.geometry.coords[cid], centroid))
+            cos, sin, flip = get_plate_transform(
+                element_axes, self.geometry.coords[cid], centroid)
             self.transformed_scalars[self.transform] = transform_plate_force_data(
-                self.transformed_scalars[MATERIAL], cos, sin)
+                self.transformed_scalars[MATERIAL], cos, sin, flip)
         return self.transformed_scalars[self.transform]
 
     def get_annotation(self, i, name):

@@ -3,18 +3,10 @@ import os
 import sys
 import locale
 import platform
-import importlib
-import warnings
-with warnings.catch_warnings():  # avoid an imp module deprecation warning
-    warnings.simplefilter("ignore")
-    try:
-        import setuptools
-    except ModuleNotFoundError:
-        pass
+from importlib.metadata import version as dist_version, PackageNotFoundError
 
 import numpy
 import scipy
-import docopt
 from pyNastran.gui.vtk_common_core import VTK_VERSION
 import pyNastran
 
@@ -23,7 +15,7 @@ from qtpy import QtGui
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QLabel, QPushButton, QGridLayout, QApplication, QHBoxLayout, QVBoxLayout,
-    QTabWidget, QWidget, QScrollArea, QTextEdit, QMessageBox, QFrame, QGroupBox)
+    QTabWidget, QWidget, QTextEdit, QMessageBox, QFrame, QGroupBox)
 
 import cpylog
 from pyNastran.gui import ICON_PATH, IS_LINUX, IS_MAC  # IS_WINDOWS
@@ -107,12 +99,15 @@ class AboutWindow(PyDialog):
         """creates the display window"""
         # closing
         self.update_button = QPushButton('Check for Updates')
+        self.copy_button = QPushButton('Copy to Clipboard')
+        self.copy_button.setToolTip('Copy the version and package info (e.g., for a bug report)')
         self.ok_button = QPushButton('OK')
         #self.cancel_button = QPushButton('Cancel')
 
     def create_layout(self):
         ok_cancel_box = QHBoxLayout()
         ok_cancel_box.addWidget(self.update_button)
+        ok_cancel_box.addWidget(self.copy_button)
         ok_cancel_box.addStretch()
         ok_cancel_box.addWidget(self.ok_button)
         #ok_cancel_box.addWidget(self.cancel_button)
@@ -137,6 +132,11 @@ class AboutWindow(PyDialog):
         self.website_button.setFrameShape(QFrame.HLine)
         self.website_button.setFrameStyle(QFrame.NoFrame)
         self.website_button.setPixmap(im_resized)
+        # the dialog is wider than the logo (the tabs set the width);
+        # QLabel left-aligns by default, leaving dead space on the right
+        self.website_button.setAlignment(Qt.AlignCenter)
+        self.website_button.setCursor(Qt.PointingHandCursor)
+        self.website_button.setToolTip('Open the pyNastran website')
         #self.website_button.setIcon(im_resized)
 
         vbox_outer = QVBoxLayout()
@@ -163,16 +163,23 @@ class AboutWindow(PyDialog):
 
         #self.apply_button.clicked.connect(self.on_apply)
         self.update_button.clicked.connect(self.on_update)
+        self.copy_button.clicked.connect(self.on_copy)
         self.ok_button.clicked.connect(self.on_ok)
         self.website_button.mousePressEvent = self.on_website
         #self.cancel_button.clicked.connect(self.on_cancel)
 
-    def on_font(self, value=None):
+    def on_font(self, value: int | None=None) -> None:
         """update the font for the current window"""
         if value in (0, None):
-            value = self.font_size_edit.value()
+            # there is no font size edit on this menu
+            value = self._default_font_size
         font = make_font(value, is_bold=False)
         self.setFont(font)
+
+    def on_copy(self) -> None:
+        """copies the version/package info to the clipboard"""
+        QApplication.clipboard().setText(get_about_text())
+        self.copy_button.setText('Copied')
 
     def on_update(self) -> None:
         """check for a newer version"""
@@ -212,6 +219,7 @@ def get_packages() -> dict[str, str]:
         #'Python Build': str(platform.python_build()),
         'Compiler': platform.python_compiler(),
         'Implementation': platform.python_implementation(),
+        'Executable': sys.executable,
         'setuptools': 'N/A',
         'numpy': numpy.__version__,
         'scipy': scipy.__version__,
@@ -221,31 +229,27 @@ def get_packages() -> dict[str, str]:
         'h5py': 'N/A',
         'tables': 'N/A',
         'imageio': 'N/A',
-        'PIL': 'N/A',
+        'Pillow': 'N/A',
         'vtk': VTK_VERSION,
         'qtpy': qtpy.__version__,
         qt_name: PYQT_VERSION,
         'QScintilla2': QSCINTILLA_VERSION,
         'pygments': 'N/A',
-        'docopt-ng': docopt.__version__,
     }
     if 'pyside' in qt_name.lower():
         del packages['QScintilla2']
 
+    # Optional packages are looked up from the installed metadata rather
+    # than imported, so opening the menu doesn't import matplotlib, pandas,
+    # etc. (slow, and matplotlib may not be installed).
     pkgs = [
         'setuptools', 'matplotlib', 'pandas', 'h5py', 'tables',
-        'imageio', 'PIL', 'pygments']
+        'imageio', 'Pillow', 'pygments']
     for name in pkgs:
         try:
-            module = importlib.import_module(name, package=None)
-        except ImportError:
-            continue
-
-        try:
-            pkg_version = module.__version__
-        except AttributeError:
-            continue
-        packages[name] = pkg_version
+            packages[name] = dist_version(name)
+        except PackageNotFoundError:
+            pass
     return packages
 
 
@@ -275,23 +279,46 @@ def get_version() -> dict[str, str]:
     version_data = {
         'Product': 'pyNastran GUI',
         'Version': pyNastran.__version__,
-        'Release Type': 'Final Release' if 'dev' not in pyNastran.__version__ else 'Developement',
+        'Release Type': 'Final Release' if 'dev' not in pyNastran.__version__ else 'Development',
         'Release Date': pyNastran.__releaseDate2__.title(),
+        'Install Path': os.path.dirname(os.path.abspath(pyNastran.__file__)),
         #'Cache Directory': ,
-        'OS': f'win32 (sys.platform={sys_platform})',
+        'OS': f'{platform.system()} (sys.platform={sys_platform})',
         'Platform': platform.platform(),
-        'Architecture': str(platform.architecture()),
+        'Architecture': ' '.join(value for value in platform.architecture() if value),
         'Machine': platform.machine(),
         'Processor': platform.processor(),
 
         #'Bit': bit,
         #'Memory': memory,
-        'Locale': localei,
+        'Locale': str(localei),
     }
     for key in pmsg:
-        value = getattr(platform, key)()
-        version_data[key.title()] = str(value)
+        if key == 'mac_ver':
+            # ('14.2.1', ('', '', ''), 'arm64') -> '14.2.1 arm64'
+            release, unused_version_info, machine = platform.mac_ver()
+            value = f'{release} {machine}'.strip()
+        else:
+            # ('glibc', '2.35') -> 'glibc 2.35'
+            value = ' '.join(platform.libc_ver()).strip()
+        version_data[key.title()] = value
     return version_data
+
+
+def get_about_text() -> str:
+    """
+    Gets the version and package data as plain text
+
+    Used by the "Copy to Clipboard" button, so users can paste it
+    into a bug report.
+    """
+    lines = []
+    for title, data in [('Version', get_version()), ('Packages', get_packages())]:
+        lines.append(f'{title}:')
+        width = max(len(key) for key in data)
+        lines.extend(f'  {key:<{width}} : {value}' for key, value in data.items())
+        lines.append('')
+    return '\n'.join(lines)
 
 
 def _version_tab(ok_cancel_box: QHBoxLayout) -> QWidget:
@@ -322,42 +349,37 @@ def _package_tab() -> QWidget:
 
 
 def grid_from_dict(mydict: dict[str, str]) -> QGridLayout:
-    irow = 0
+    """makes a 2-column (key: value) grid of selectable labels"""
     grid = QGridLayout()
-    for key, valuei in mydict.items():
+    for irow, (key, valuei) in enumerate(mydict.items()):
         label = QLabel(key + ':')
         label.setAlignment(Qt.AlignRight)
 
         value = QLabel(valuei)
-        value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        value.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
         grid.addWidget(label, irow, 0)
         grid.addWidget(value, irow, 1)
-        irow += 1
     return grid
 
 
 def _credits_tab() -> QWidget:
     """creates the credits tab"""
-    scroll_area = QScrollArea()
-    scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-    scroll_area.setWidgetResizable(True)
-    scroll_widget = QWidget(scroll_area)
-
-    widget = QWidget()
-    scroll_area.setWidget(widget)
-
-    vbox = QVBoxLayout(scroll_widget)
-    text = QTextEdit(CREDITS)
+    # QTextEdit scrolls on its own; no QScrollArea is needed
+    text = QTextEdit()
+    text.setHtml(CREDITS)
     text.setReadOnly(True)
+
+    vbox = QVBoxLayout()
     vbox.addWidget(text)
 
-    package_tab = QWidget()
-    package_tab.setLayout(vbox)
-    return package_tab
+    credits_tab = QWidget()
+    credits_tab.setLayout(vbox)
+    return credits_tab
 
 
 def _shortcuts_tab() -> QWidget:
-    """creates the credits tab"""
+    """creates the shortcuts tab"""
     #scroll_area = QScrollArea()
     #scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
     #scroll_area.setWidgetResizable(True)
@@ -408,11 +430,6 @@ def get_shortcuts() -> tuple[dict[str, str], dict[str, str]]:
         'Shift + Left Click': 'Pan/Recenter Rotation Point',
         'Right Mouse / Wheel': 'Zoom',
     }
-    shortcuts_order = [
-        'reset', 'xsnap', 'ysnap', 'zsnap', 'fwd_scale', 'rev_scale',
-        'scale', 'rotate', 'pick', 'edge1', 'edge2', 'rotation_center',
-    ]
-
     keyboard_shortcuts = {
         shortcut_msg[0]: shortcut_msg[1]
         for unused_key, shortcut_msg in CONTROLS.items()}

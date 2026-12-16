@@ -11,22 +11,23 @@ import tempfile
 import unittest
 
 import numpy as np
-from vtkmodules.util.numpy_support import vtk_to_numpy
 from vtkmodules.vtkCommonCore import vtkLookupTable
-from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+from qtpy.QtWidgets import QWidget
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.arg_handling import get_inputs
 from pyNastran.gui.gui_objects.gui_result import GuiResult
-from pyNastran.gui.headless import (
-    create_headless_gui, save_views, get_current_fringe_case, CURRENT_CASE)
+from pyNastran.gui.headless import create_headless_gui, save_views, CURRENT_CASE
+from pyNastran.gui.headless_cases import get_current_fringe_case
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, color_function_to_lookup_table)
 from pyNastran.gui.utils.vtk.vtk_utils import (
     create_vtk_cells_of_constant_element_type, numpy_to_vtk_points)
+from pyNastran.gui.test.pixel_utils import PIXEL_VIEW_KWARGS, pixel_absent, pixel_allclose, read_pixel_png
 
 PLUGIN_GROUP = 'pynastran.gui.test_plugins'
+BUNDLE_GROUP = 'pynastran.gui.test_plugin_bundles'
 
 
 def _plate_model() -> BDF:
@@ -48,18 +49,10 @@ def _plate_model() -> BDF:
     return model
 
 
-def _png_rgb(png_filename: str) -> np.ndarray:
-    """gets the (npixels, 3) uint8 colors of a png"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    return vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars())[:, :3]
-
-
 def _count_magenta(png_filename: str) -> int:
     """counts the (shaded) magenta pixels, r = b >> g"""
-    rgb = _png_rgb(png_filename).astype(int)
-    red, green, blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    rgb = read_pixel_png(png_filename)
+    red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     return int(np.sum((red > 80) & (np.abs(red - blue) < 10) & (green < red // 3)))
 
 
@@ -79,7 +72,14 @@ def _write_plugin_package(tmp_dir: str) -> None:
             '        self.ran = True\n'
             'class Broken(Module):\n'
             '    def __init__(self, gui):\n'
-            "        raise RuntimeError('broken plugin')\n")
+            "        raise RuntimeError('broken plugin')\n"
+            'class BundledPlugin(Module):\n'
+            '    def get_tools_checkables(self):\n'
+            "        return [('tmp_bundle_tool', 'Tmp Bundle Tool', '', None, 'tip', None)], {}\n"
+            'def get_plugins():\n'
+            "    return {'bundled': 'tmp_gui_plugin:BundledPlugin', 'bundled_missing': 'tmp_gui_plugin:Missing'}\n"
+            'def get_bad_bundle():\n'
+            "    return ['not a dict']\n")
     dist_info = os.path.join(tmp_dir, 'tmp_gui_plugin-1.0.dist-info')
     os.makedirs(dist_info)
     with open(os.path.join(dist_info, 'METADATA'), 'w') as file_obj:
@@ -88,7 +88,10 @@ def _write_plugin_package(tmp_dir: str) -> None:
         file_obj.write(f'[{PLUGIN_GROUP}]\n'
                        'good = tmp_gui_plugin:Plugin\n'
                        'broken = tmp_gui_plugin:Broken\n'
-                       'missing = tmp_gui_plugin_missing:Plugin\n')
+                       'missing = tmp_gui_plugin_missing:Plugin\n'
+                       f'[{BUNDLE_GROUP}]\n'
+                       'tmp_bundle = tmp_gui_plugin:get_plugins\n'
+                       'bad_bundle = tmp_gui_plugin:get_bad_bundle\n')
 
 
 class TestGuiApi(unittest.TestCase):
@@ -116,6 +119,8 @@ class TestGuiApi(unittest.TestCase):
          - a BDF object loads without a file (element ids 1-6) and is
            cross-referenced if it wasn't
          - a model object without a geometry_format fails
+         - infile_name=False (the Load Geometry button's checked flag) opens
+           the file popup instead of failing as a model object
          - add_results returns new contiguous icases depth first for a nested
            form, the values round trip, and the sidebar shows the folder
          - get_current_fringe_case follows cycle_results_explicit and is None
@@ -130,7 +135,18 @@ class TestGuiApi(unittest.TestCase):
         self.assertTrue(gui.on_load_geometry(_plate_model(), geometry_format=None))
         self.assertFalse(gui.on_load_geometry(_plate_model(), geometry_format='nastran'))
 
-        values = np.array([1., 2., np.nan, 4., 5., 6.])
+        # the Load Geometry action passes QAction.triggered's checked=False;
+        # it must go to the file popup, not be treated as a model object
+        calls = []
+        load_actions = gui.load_actions
+        load_actions._load_geometry_filename = lambda *args: calls.append(args) or (True, None)
+        try:
+            self.assertTrue(gui.on_load_geometry(False))
+        finally:
+            del load_actions._load_geometry_filename
+        self.assertEqual(calls, [(None, None)])
+
+        values =np.array([1., 2., np.nan, 4., 5., 6.])
         res = GuiResult(0, 'v', 'v', 'centroid', values)
         bands = [(f'{k}', GuiResult(0, 'b', f'b{k}', 'centroid', values * k), f'band {k}')
                  for k in range(3)]
@@ -191,7 +207,7 @@ class TestGuiApi(unittest.TestCase):
            match at the start ('sea*' -> 'sea', 'sea_walls'; not 'probe')
            and returns the cleared names; no match clears nothing
         """
-        from pyNastran.gui.headless import highlight_ids
+        from pyNastran.gui.headless_draw import highlight_ids
         gui = self.gui
         marks = gui.mark_actions
         actors = gui.rend.GetActors()
@@ -218,7 +234,7 @@ class TestGuiApi(unittest.TestCase):
 
     def test_nan_color_and_save_views(self) -> None:
         """
-        Tests (pixel counts, exact):
+        Tests (pixel counts: pixel_utils defaults, rel rtol=0.2; else exact):
          - save_views defaults to the current fringe case (the NaN cell is
            drawn), icase=None draws the plain geometry (no NaN cell)
          - NaN opacity 1 draws the magenta NaN element, 0.3 blends it
@@ -248,19 +264,19 @@ class TestGuiApi(unittest.TestCase):
                 self.assertEqual(rgba[:3], gui.color_function.GetColor(6.))
             else:
                 self.assertIsInstance(lut, vtkColorTransferFunction)
-            save_views(gui, png, views=['iso'])
+            save_views(gui, png, views=['iso'], **PIXEL_VIEW_KWARGS)
             counts[opacity] = _count_magenta(png)
-        self.assertGreater(counts[1.0], 100)
+        pixel_allclose(counts[1.0], 3400, label='opaque NaN cell')
         self.assertLess(counts[0.3], counts[1.0])
         # opacity 0 hides the NaN cell; software GL (Mesa llvmpipe under
         # xvfb on CI) still leaves a few blended edge pixels, so not == 0
         self.assertLess(counts[0.0], 0.1 * counts[1.0], counts)
 
         settings.set_nan_color((1., 0., 1.), 1.0, quiet=True)
-        save_views(gui, png, views=['iso'], icase=CURRENT_CASE)
-        self.assertGreater(_count_magenta(png), 100)
-        save_views(gui, png, views=['iso'], icase=None)
-        self.assertEqual(_count_magenta(png), 0)
+        save_views(gui, png, views=['iso'], icase=CURRENT_CASE, **PIXEL_VIEW_KWARGS)
+        pixel_allclose(_count_magenta(png), counts[1.0], label='current case NaN cell')
+        save_views(gui, png, views=['iso'], icase=None, **PIXEL_VIEW_KWARGS)
+        pixel_absent(_count_magenta(png), label='geometry has no NaN cell')
 
         # a NaN-free fringe stays opaque with NaN opacity < 1 (a translucent
         # NaN color would otherwise make VTK draw the whole model translucent)
@@ -352,6 +368,11 @@ class TestGuiInputs(unittest.TestCase):
          - entry-point plugins: the good plugin loads and its tool is in the
            Tools menu; broken / missing plugins are logged and skipped; a
            second load skips the already loaded plugin
+         - plugin bundles: a bundle's plugins load like entry points (in
+           PLUGIN_GROUP); a missing bundled class and a bundle that doesn't
+           return a dict are load errors
+         - closing the window closes a parentless add_window plugin window
+           (Module.on_close), so it can't outlive the GUI
         """
         gui0 = create_headless_gui(200, 200, default_settings=True)  # makes the QApplication
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -371,19 +392,31 @@ class TestGuiInputs(unittest.TestCase):
                 self.assertEqual(tuple(gui.settings.nan_color), (0.25, 0.5, 0.75))
                 self.assertEqual(gui.settings.nan_opacity, 0.5)
 
-                names = gui._load_entry_point_plugins(PLUGIN_GROUP)
-                self.assertEqual(names, ['good'])
+                names = gui._load_entry_point_plugins(PLUGIN_GROUP, BUNDLE_GROUP)
+                self.assertEqual(sorted(names), ['bundled', 'good'])
                 self.assertIn('good', gui.modules)
                 self.assertNotIn('broken', gui.modules)
-                self.assertEqual(gui._load_entry_point_plugins(PLUGIN_GROUP), [])
+                self.assertNotIn('bundled_missing', gui.modules)
+                # a bundle's plugins are entry points in PLUGIN_GROUP (so they
+                # can be turned off/on); a bad bundle is a load error
+                self.assertEqual(gui.plugin_entry_points['bundled'].group, PLUGIN_GROUP)
+                error_names = [error[0] for error in gui.plugin_load_errors]
+                self.assertIn('bad_bundle', error_names)
+                self.assertIn('bundled_missing', error_names)
+                self.assertEqual(gui._load_entry_point_plugins(PLUGIN_GROUP, BUNDLE_GROUP), [])
                 gui._add_plugin_menus()
                 self.assertIn('tmp_plugin_tool', gui.actions)
+                self.assertIn('tmp_bundle_tool', gui.actions)
                 self.assertTrue(gui.menu_tools.isEnabled())
                 gui.actions['tmp_plugin_tool'].trigger()
                 self.assertTrue(gui.modules['good'].ran)
 
                 gui.settings.set_nan_color((0.1, 0.2, 0.3), 0.75, render=False, quiet=True)
+                plugin_window = gui.modules['good'].add_window(QWidget())  # no parent
+                plugin_window.show()
+                self.assertTrue(plugin_window.isVisible())
                 gui.close()
+                self.assertFalse(plugin_window.isVisible())
                 with open(settings_filename, 'r') as file_obj:
                     saved = json.load(file_obj)
                 self.assertEqual(saved['nan_color'], [0.1, 0.2, 0.3])

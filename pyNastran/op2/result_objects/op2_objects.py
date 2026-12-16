@@ -15,7 +15,7 @@ from pyNastran.utils.numpy_utils import integer_types, integer_float_types
 
 from pyNastran.op2.errors import OverwriteTableError
 from pyNastran.op2.op2_interface.op2_codes import Op2Codes, get_sort_method_from_table_name
-from pyNastran.op2.op2_interface.write_utils import write_table_header
+from pyNastran.op2.op2_interface.write_utils import write_table_header, pack_markers, pack_record
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
 Date = tuple[int, int, int]
@@ -651,7 +651,8 @@ class ScalarObject(BaseScalarObject):
     def _write_table_header(self, op2_file, fascii,
                             date: tuple[int, int, int],
                             include_date: bool=True,
-                            subtable_name_default: bytes=b'OUG1    '):
+                            subtable_name_default: bytes=b'OUG1    ',
+                            size: int=4):
                             #subtable_name_default=None) -> None:
 
         # subtable_name_default = None
@@ -671,17 +672,22 @@ class ScalarObject(BaseScalarObject):
             #raise
             pass
         _write_table_header(op2_file, fascii, date, self.table_name, subtable_name,
-                            include_date=include_date)
+                            include_date=include_date, size=size)
 
 
 def _write_table_header(op2_file, fascii,
                         date: Date,
                         table_name: str,
                         subtable_name: bytes,
-                        include_date: bool=True) -> None:
+                        include_date: bool=True,
+                        size: int=4) -> None:
     endian = b'<'
     table_name = '%-8s' % table_name  # 'BOUGV1  '
     fascii.write(f'{table_name}._write_table_header\n')
+    if size == 8:
+        _write_table_header8(op2_file, date, table_name, subtable_name, include_date)
+        return
+    assert size == 4, size
     # get_nmarkers- [4, 0, 4]
     # marker = [4, 2, 4]
     # table_header = [8, 'BOUGV1  ', 8]
@@ -759,6 +765,30 @@ def _write_table_header(op2_file, fascii,
 
     fascii.write('%s header2b = %s\n' % (table_name, table2))
     op2_file.write(pack(table2_format, *table2))
+
+
+def _write_table_header8(op2_file, date: Date, table_name: str,
+                         subtable_name: bytes, include_date: bool) -> None:
+    """64-bit (size=8) version of the _write_table_header records"""
+    month, day, year = date
+    dyear = year - 2000
+    data = [
+        pack_markers([2], 8),
+        pack_record(b'8s', [table_name.encode('ascii')], 8),
+        pack_markers([-1, 7], 8),
+        pack_record(b'7i', [102, 0, 0, 0, 512, 0, 0], 8),
+        pack_markers([-2, 1, 0], 8),
+    ]
+    if subtable_name and include_date:
+        data += [pack_markers([7], 8),
+                 pack_record(b'8s 5i', [b'%-8s' % subtable_name, month, day, dyear, 0, 1], 8)]
+    elif subtable_name:
+        data += [pack_markers([2], 8),
+                 pack_record(b'8s', [b'%-8s' % subtable_name], 8)]
+    else:
+        data += [pack_markers([5], 8),
+                 pack_record(b'5i', [month, day, dyear, 0, 1], 8)]
+    op2_file.write(b''.join(data))
 
 
 def get_sort_element_sizes(self, debug: bool=False) -> tuple[int, int, int]:
@@ -993,6 +1023,14 @@ def set_as_sort1(obj):
     obj.sort_code = bit0 + 2*bit1 + 4*bit2
     # print(obj.code_information())
     # assert obj.is_sort1
+
+    # While reading SORT2, ntimes counts records (elements/nodes), not times.
+    # Classes whose build() doesn't reset it (e.g., RealPlateForceArray) would
+    # otherwise keep ntimes=nelements, and write_op2 would drop times.
+    times = getattr(obj, '_times', None)
+    data = getattr(obj, 'data', None)
+    if times is not None and data is not None and data.ndim > 1 and data.shape[0] == len(times):
+        obj.ntimes = len(times)
 
     if analysis_method != 'N/A':
         obj.data_names[0] = analysis_method

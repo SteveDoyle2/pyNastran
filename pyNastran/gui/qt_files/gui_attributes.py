@@ -14,7 +14,7 @@ from vtkmodules.vtkRenderingCore import (
 from vtkmodules.vtkRenderingLOD import vtkLODActor
 
 from qtpy import QtGui
-from qtpy.QtWidgets import QMainWindow, QAction
+from qtpy.QtWidgets import QMainWindow, QAction, QMenu
 
 try:
     import matplotlib
@@ -36,12 +36,15 @@ from pyNastran.gui.qt_files.group_actions import GroupActions
 from pyNastran.gui.qt_files.mouse_actions import MouseActions
 from pyNastran.gui.qt_files.load_actions import LoadActions
 from pyNastran.gui.qt_files.mark_actions import MarkActions
+from pyNastran.gui.qt_files.visibility_actions import VisibilityActions
 from pyNastran.gui.utils.qt.pydialog import make_font
 
 from pyNastran.gui.menus.legend.legend_object import LegendObject
 from pyNastran.gui.menus.highlight.highlight_object import HighlightObject, MarkObject
 from pyNastran.gui.menus.preferences.preferences_object import PreferencesObject
-from pyNastran.gui.menus.cfd_regions.cfd_regions_object import CfdRegionsObject
+from pyNastran.gui.menus.model_browser.model_browser_object import ModelBrowserObject
+from pyNastran.gui.menus.goto_id import GoToIdObject
+from pyNastran.gui.menus.model_check.model_check import ModelCheckObject
 IS_SHEAR_MOMENT_TORQUE = False
 IS_CUTTING_PLANE = False
 if IS_MATPLOTLIB:
@@ -52,7 +55,9 @@ if IS_MATPLOTLIB and DEV:
     IS_CUTTING_PLANE = True
 
 from pyNastran.gui.menus.clipping.clipping_object import ClippingObject
+from pyNastran.gui.menus.calculator.calculator_object import CalculatorObject
 from pyNastran.gui.menus.camera.camera_object import CameraObject
+from pyNastran.gui.menus.trajectory.trajectory_object import TrajectoryObject
 from pyNastran.gui.menus.edit_geometry_properties.edit_geometry_properties_object import (
     EditGeometryPropertiesObject)
 
@@ -138,14 +143,19 @@ class GuiAttributes:
         self.mouse_actions = MouseActions(self)
         self.load_actions = LoadActions(self)
         self.mark_actions = MarkActions(self)
+        self.visibility_actions = VisibilityActions(self)
 
         self.legend_obj = LegendObject(self)
         self.camera_obj = CameraObject(self)
+        self.trajectory_obj = TrajectoryObject(self)
         self.clipping_obj = ClippingObject(self)
+        self.calculator_obj = CalculatorObject(self)
         self.highlight_obj = HighlightObject(self)
         self.mark_obj = MarkObject(self)
         self.preferences_obj = PreferencesObject(self)
-        self.cfd_regions_obj = CfdRegionsObject(self)
+        self.model_browser_obj = ModelBrowserObject(self)
+        self.goto_id_obj = GoToIdObject(self)
+        self.model_check_obj = ModelCheckObject(self)
         if IS_CUTTING_PLANE:
             self.cutting_plane_obj = CuttingPlaneObject(self)
         if IS_SHEAR_MOMENT_TORQUE:
@@ -157,6 +167,8 @@ class GuiAttributes:
         self.min_max_actors = []
 
         self.glyph_scale_factor = 1.0
+        # mean element edge length; sizes the shell normal arrows
+        self.dim_mean = 1.0
         self.html_logging = False
 
         # the result type being currently shown
@@ -226,6 +238,8 @@ class GuiAttributes:
 
         self.infile_name = None
         self.out_filename = None
+        #: every results file loaded onto the current geometry (in load order)
+        self.results_filenames: list[str] = []
 
         # file
         self.menu_bar_format = None
@@ -240,6 +254,8 @@ class GuiAttributes:
         self.icase_disp = None
         self.icase_vector = None
         self.icase_fringe = None
+        # the last sidebar settings applied to a result (see _set_case)
+        self.active_sidebar_kwargs: dict[str, Any] = {}
 
         self.nnodes = 0
         self.nelements = 0
@@ -254,6 +270,15 @@ class GuiAttributes:
         self.tools_menu_groups: dict[str, list[str]] = {}
         # Tools menu action name -> formats it applies to; () -> all formats
         self.tools_menu_formats: dict[str, tuple[str, ...]] = {}
+        # Tools menu group action name -> the menu it's in ('tools', 'view', ...,
+        # or a plugin-made top-level menu's text); see menus/menu_layout.py
+        self.tools_menu_locations: dict[str, str] = {}
+        # the built-in menus: layout key ('file', 'view', ...) -> (QMenu/QToolBar, items)
+        self.base_menu_items: dict[str, tuple[Any, list[Any]]] = {}
+        # what each menu holds now (update_menus only refills a changed menu)
+        self.applied_menu_layout: dict[str, Any] = {}
+        # plugin-made top-level menus: text -> QMenu
+        self.plugin_menus: dict[str, Any] = {}
 
         # actor_slots
         self.corner_text_actors: dict[int, vtkTextActor] = {}
@@ -285,6 +310,14 @@ class GuiAttributes:
         self.eid_maps: dict[str, dict[int, int]] = {}
         self.name = 'main'
         self.models = {}
+        # {point actor name: (its alt grid, vtkGlyph3D)} while drawn as scaled
+        # spheres (see pyNastran.gui.utils.vtk.point_scaling)
+        self.point_glyphs: dict[str, tuple] = {}
+        # screenshot magnification for the screen-scaled point spheres
+        # (see pyNastran.gui.utils.vtk.screen_scale)
+        self.screen_scale_magnify = 1.0
+        # {point actor name: its point-color legend (vtkScalarBarActor)}
+        self.point_legends: dict[str, Any] = {}
 
         #if not isinstance(res_widget, MockResWidget):
             #if qt_version == 5:
@@ -309,6 +342,26 @@ class GuiAttributes:
         self.color_function_black = vtkColorTransferFunction()
         self.color_function_black.AddRGBPoint(0.0, 0.0, 0.0, 0.0)
         self.color_function_black.AddRGBPoint(1.0, 0.0, 0.0, 0.0)
+
+    @property
+    def cfd_regions_obj(self):
+        """
+        the CFD Regions plugin (``CfdRegionsObject``); None if it isn't loaded
+
+        Notes
+        -----
+        It's a plugin (``pyNastran/gui/plugins/__init__.py``), so the core
+        GUI must handle None (e.g., the cart3d/fluent loaders skip it).
+        """
+        return self.modules.get('cfd_regions')
+
+    @property
+    def contact_display_obj(self):
+        """
+        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastran3);
+        None if it isn't loaded
+        """
+        return self.modules.get('contact_display')
 
     @property
     def geometry_properties(self):
@@ -741,7 +794,9 @@ class GuiAttributes:
         if show_msg:
             self.log_command(txt)
         try:
-            exec(txt, sys._getframe().f_locals)
+            # Python 3.13 (PEP 667): f_locals is a proxy and exec needs a
+            # dict; the copy still has self, so scripts can use it
+            exec(txt, dict(sys._getframe().f_locals))
         except TypeError as error:
             self.log_error('\n' + ''.join(traceback.format_stack()))
             #traceback.print_exc(file=self.log_error)
@@ -880,7 +935,7 @@ class GuiAttributes:
                          arrow_scale: float=1.,
                          data_format: str='%.0f',
                          is_low_to_high: bool=True,
-                         is_discrete: bool=True,
+                         is_discrete: Optional[bool]=None,
                          is_horizontal: bool=True,
                          nlabels: Optional[int]=None,
                          labelsize: Optional[int]=None,
@@ -1285,20 +1340,13 @@ class GuiAttributes:
         self.settings.font_size = font_size
         font = make_font(self.settings.font_size, is_bold=False)
         self.setFont(font)
-
-        if isinstance(self, QMainWindow):
-            #self.toolbar.setFont(font)
-            self.menu_file.setFont(font)
-            self.menu_view.setFont(font)
-            self.menu_window.setFont(font)
-            self.menu_help.setFont(font)
+        self.set_menu_font(font)
 
         self.legend_obj.set_font_size(font_size)
         self.camera_obj.set_font_size(font_size)
         self.highlight_obj.set_font_size(font_size)
         self.mark_obj.set_font_size(font_size)
         self.clipping_obj.set_font_size(font_size)
-        self.cfd_regions_obj.set_font_size(font_size)
         if self._modify_groups_window_shown:
             self._modify_groups_window.set_font_size(font_size)
         self.preferences_obj.set_font_size(font_size)
@@ -1307,10 +1355,28 @@ class GuiAttributes:
         if hasattr(self, 'shear_moment_torque_obj'):
             self.shear_moment_torque_obj.set_font_size(font_size)
         self.edit_geometry_properties_obj.set_font_size(font_size)
+        if hasattr(self, 'update_plugin_preferences'):
+            self.update_plugin_preferences()
 
         #self.menu_scripts.setFont(font)
         self.log_command(f'self.settings.on_set_font_size({font_size})')
         return False
+
+    def set_menu_font(self, font: QtGui.QFont) -> None:
+        """
+        Applies the font to the menu bar and every menu (File, Tools, plugin menus, ...)
+
+        Notes
+        -----
+        QMenuBar and QMenu have class-specific application fonts (e.g., from
+        the Windows theme), so they don't inherit the main window's font and
+        must be set explicitly.
+        """
+        if not isinstance(self, QMainWindow) or not hasattr(self, 'menubar'):
+            return
+        self.menubar.setFont(font)
+        for menu in self.findChildren(QMenu):
+            menu.setFont(font)
 
     def make_cutting_plane(self, data) -> None:
         model_name = data['model_name']
@@ -1327,7 +1393,7 @@ class GuiAttributes:
         """string labels {code: label} of a categorical result case (None = numeric)"""
         if icase is None or icase not in self.case_keys:
             return None
-        obj, (i, name) = self.result_cases[self.case_keys[icase]]
+        obj, (i, name) = self.result_cases[icase]
         return obj.get_labels(i, name) if hasattr(obj, 'get_labels') else None
 
     def get_result_by_xyz_cell_id(self, node_xyz: np.ndarray,
@@ -1506,9 +1572,21 @@ class GuiAttributes:
         self.tool_actions.turn_corner_text_on()
 
     @start_stop_performance_mode
-    def export_case_data(self, icases=None) -> None:
-        """exports CSVs of the requested cases"""
-        self.tool_actions.export_case_data(icases=icases)
+    def export_case_data(self, icases: int | str | list[int | str] | None=None,
+                         csv_filename: Optional[str]=None,
+                         **options: Any) -> list[str]:
+        """
+        Exports result cases to CSV; see ``ToolActions.export_case_data``
+
+        >>> self.export_case_data('Displacement', 'disp.csv', transform=1,
+        ...                       methods=['Tx', 'Ty'], derivation='Magnitude')
+        """
+        return self.tool_actions.export_case_data(
+            icases=icases, csv_filename=csv_filename, **options)
+
+    def on_export_case_csv(self, icase: int) -> str:
+        """right click -> Export Case; see ``ToolActions.on_export_case_csv``"""
+        return self.tool_actions.on_export_case_csv(icase)
 
     @start_stop_performance_mode
     def on_load_user_geom(self, csv_filename=None, name=None, color=None) -> None:

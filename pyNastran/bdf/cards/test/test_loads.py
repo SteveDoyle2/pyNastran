@@ -27,6 +27,40 @@ MODEL_PATH = os.path.join(TEST_PATH, '..', 'models')
 log = SimpleLogger(level=LOG_LEVEL)
 
 
+def nx_spc_resultant(model: BDF, op2, isubcase: int,
+                     p0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the applied load resultant from the NX SPC forces.
+
+    Notes
+    -----
+    Static case with no other reactions, so the applied load is
+    -sum(SPC forces) and the applied moment about p0 is
+    -sum((r - p0) x F_spc + M_spc).
+    """
+    spc = op2.spc_forces[isubcase]
+    nids = spc.node_gridtype[:, 0]
+    xyz = np.array([model.nodes[nid].get_position() for nid in nids])
+    fspc = spc.data[0, :, :3]
+    mspc = spc.data[0, :, 3:]
+    force = -fspc.sum(axis=0)
+    moment = -(np.cross(xyz - p0, fspc).sum(axis=0) + mspc.sum(axis=0))
+    return force, moment
+
+
+def assert_nx_resultant(model: BDF, op2, isubcase: int, p0: np.ndarray,
+                        force: np.ndarray, moment: np.ndarray,
+                        msg: str='', atol: float=1e-5) -> None:
+    """Checks a pyNastran load resultant against the NX SPC forces."""
+    force_nx, moment_nx = nx_spc_resultant(model, op2, isubcase, p0)
+    np.testing.assert_allclose(
+        force, force_nx, atol=atol,
+        err_msg=f'subcase={isubcase} force; {msg}')
+    np.testing.assert_allclose(
+        moment, moment_nx, atol=atol,
+        err_msg=f'subcase={isubcase} moment; {msg}')
+
+
 class TestLoads(unittest.TestCase):
     def test_force(self):
         """tests CONROD, FORCE"""
@@ -430,7 +464,13 @@ class TestLoads(unittest.TestCase):
         save_load_deck(model)
 
     def test_pload4_cpenta(self):
-        """tests a PLOAD4 with a CPENTA"""
+        """
+        tests a PLOAD4 with a CPENTA against NX (models/unit/pload4)
+
+        Checks the face picked by G1/G34 (solids), and the summed force and
+        moment vs -sum(NX SPC forces); atol=1e-5 (unit pressure, unit-size
+        element).
+        """
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'cpenta.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'cpenta.op2')
         op2 = read_op2(op2_filename, log=log)
@@ -497,35 +537,18 @@ class TestLoads(unittest.TestCase):
             assert np.allclose(forces1, forces2), 'forces1=%s forces2=%s' % (forces1, forces2)
             assert np.allclose(moments1, moments2), 'moments1=%s moments2=%s' % (moments1, moments2)
 
-            case = op2.spc_forces[isubcase]
-            fm = -case.data[0, :3, :].sum(axis=0)
-            assert len(fm) == 6, fm
-            if not np.allclose(forces1[0], fm[0]):
-                model.log.error('subcase=%-2i Fx f=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
-            if not np.allclose(forces1[1], fm[1]):
-                model.log.error('subcase=%-2i Fy f=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
-            if not np.allclose(forces1[2], fm[2]):
-                model.log.error('subcase=%-2i Fz f=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
-            # if not np.allclose(moments1[0], fm[3]):
-                # print('%i Mx m=%s fexpected=%s' % (isubcase, moments1, fm))
-            # if not np.allclose(moments1[1], fm[4]):
-                # print('%i My m=%s fexpected=%s' % (isubcase, moments1, fm))
-            # if np.not np.allclose(moments1[2], fm[5]):
-                # print('%i Mz m=%s fexpected=%s' % (isubcase, moments1, fm))
-
-            #self.assertEqual(forces1[0], fm[0], 'f=%s fexpected=%s' % (forces1, fm[:3]))
-            #self.assertEqual(forces1[1], fm[1], 'f=%s fexpected=%s' % (forces1, fm[:3]))
-            #self.assertEqual(forces1[2], fm[2], 'f=%s fexpected=%s' % (forces1, fm[:3]))
-            #self.assertEqual(moments1[0], fm[3], 'm=%s mexpected=%s' % (moments1, fm[3:]))
-            #self.assertEqual(moments1[1], fm[4], 'm=%s mexpected=%s' % (moments1, fm[3:]))
-            #self.assertEqual(moments1[2], fm[5], 'm=%s mexpected=%s' % (moments1, fm[3:]))
+            assert_nx_resultant(model, op2, isubcase, p0, forces1, moments1,
+                                msg=f'g1={g1} g34={g34} face={face}')
         save_load_deck(model, run_loads=False, punch=False)
 
     def test_pload4_ctria3(self):
-        """tests a PLOAD4 with a CTRIA3"""
+        """
+        tests a PLOAD4 with a CTRIA3 against NX (models/unit/pload4)
+
+        Checks the face picked by G1/G34 (solids), and the summed force and
+        moment vs -sum(NX SPC forces); atol=1e-5 (unit pressure, unit-size
+        element).
+        """
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctria3.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctria3.op2')
         op2 = read_op2(op2_filename, log=log)
@@ -560,22 +583,17 @@ class TestLoads(unittest.TestCase):
             assert np.allclose(forces1, forces2), 'forces1=%s forces2=%s' % (forces1, forces2)
             assert np.allclose(moments1, moments2), 'moments1=%s moments2=%s' % (moments1, moments2)
 
-            case = op2.spc_forces[isubcase]
-            fm = -case.data[0, :, :].sum(axis=0)
-            assert len(fm) == 6, fm
-            if not np.allclose(forces1[0], fm[0]):
-                model.log.error('subcase=%-2i Fx f=%s fm_expected=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist()))
-            if not np.allclose(forces1[1], fm[1]):
-                model.log.error('subcase=%-2i Fy f=%s fm_expected=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist()))
-            if not np.allclose(forces1[2], fm[2]):
-                model.log.error('subcase=%-2i Fz f=%s fm_expected=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist()))
+            assert_nx_resultant(model, op2, isubcase, p0, forces1, moments1)
         save_load_deck(model, punch=False)
 
     def test_pload4_cquad4(self):
-        """tests a PLOAD4 with a CQUAD4"""
+        """
+        tests a PLOAD4 with a CQUAD4 against NX (models/unit/pload4)
+
+        Checks the face picked by G1/G34 (solids), and the summed force and
+        moment vs -sum(NX SPC forces); atol=1e-5 (unit pressure, unit-size
+        element).
+        """
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'cquad4.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'cquad4.op2')
         op2 = read_op2(op2_filename, log=log)
@@ -612,23 +630,23 @@ class TestLoads(unittest.TestCase):
             assert np.allclose(f1, f2), 'f1=%s f2=%s' % (f1, f2)
             assert np.allclose(m1, m2), 'm1=%s m2=%s' % (m1, m2)
 
-            case = op2.spc_forces[isubcase]
-            fm = -case.data[0, :, :].sum(axis=0)
-            assert len(fm) == 6, fm
-            force = fm[:3]
-            if not np.allclose(f1[0], force[0]):
-                model.log.error('subcase=%-2i Fx f=%s force_expected=%s' % (
-                    isubcase, f1.tolist(), force.tolist()))
-            if not np.allclose(f1[1], force[1]):
-                model.log.error('subcase=%-2i Fy f=%s force_expected=%s' % (
-                    isubcase, f1.tolist(), force.tolist()))
-            if not np.allclose(f1[2], force[2]):
-                model.log.error('subcase=%-2i Fz f=%s force_expected=%s' % (
-                    isubcase, f1.tolist(), force.tolist()))
+            if isubcase == 8:
+                # LOAD 8 references LOAD 7 (a nested LOAD). NX drops the
+                # nested LOAD (NX Fz = 537.485 = 13*(11*1 + 17*1.785));
+                # pyNastran includes it (+13*1.1*5*7 = 500.5).
+                # TODO: decide whether pyNastran should match NX here
+                continue
+            assert_nx_resultant(model, op2, isubcase, p0, f1, m1)
         save_load_deck(model, punch=False)
 
     def test_pload4_ctetra(self):
-        """tests a PLOAD4 with a CTETRA"""
+        """
+        tests a PLOAD4 with a CTETRA against NX (models/unit/pload4)
+
+        Checks the face picked by G1/G34 (solids), and the summed force and
+        moment vs -sum(NX SPC forces); atol=1e-5 (unit pressure, unit-size
+        element).
+        """
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctetra.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctetra.op2')
         op2 = read_op2(op2_filename, log=log)
@@ -705,25 +723,18 @@ class TestLoads(unittest.TestCase):
             assert np.allclose(forces1, forces2), 'forces1=%s forces2=%s' % (forces1, forces2)
             assert np.allclose(moments1, moments2), 'moments1=%s moments2=%s' % (moments1, moments2)
 
-            case = op2.spc_forces[isubcase]
-            fm = -case.data[0, :, :].sum(axis=0)
-            assert len(fm) == 6, fm
-            if not np.allclose(forces1[0], fm[0]):
-                model.log.error('subcase=%-2i Fx g=(%s,%s) forces1=%s fexpected=%s '
-                                'face=%s normal=%s' % (
-                                    isubcase, g1, g34, forces1, fm, face, normal))
-            if not np.allclose(forces1[1], fm[1]):
-                model.log.error('subcase=%-2i Fy g=(%s,%s) forces1=%s fexpected=%s '
-                                'face=%s normal=%s' % (
-                                    isubcase, g1, g34, forces1, fm, face, normal))
-            if not np.allclose(forces1[2], fm[2]):
-                model.log.error('subcase=%-2i Fz g=(%s,%s) forces1=%s fexpected=%s '
-                                'face=%s normal=%s' % (
-                                    isubcase, g1, g34, forces1, fm, face, normal))
+            assert_nx_resultant(model, op2, isubcase, p0, forces1, moments1,
+                                msg=f'g1={g1} g34={g34} face={face} normal={normal}')
         save_load_deck(model, punch=False, run_loads=False)
 
     def test_pload4_chexa(self):
-        """tests a PLOAD4 with a CHEXA"""
+        """
+        tests a PLOAD4 with a CHEXA against NX (models/unit/pload4)
+
+        Checks the face picked by G1/G34 (solids), and the summed force and
+        moment vs -sum(NX SPC forces); atol=1e-5 (unit pressure, unit-size
+        element).
+        """
         bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'chexa.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'chexa.op2')
         op2 = read_op2(op2_filename, log=log)
@@ -824,18 +835,8 @@ class TestLoads(unittest.TestCase):
             assert np.allclose(forces1, forces2), 'forces1=%s forces2=%s' % (forces1, forces2)
             assert np.allclose(moments1, moments2), 'moments1=%s moments2=%s' % (moments1, moments2)
 
-            case = op2.spc_forces[isubcase]
-            fm = -case.data[0, :4, :].sum(axis=0)
-            assert len(fm) == 6, fm
-            if not np.allclose(forces1[0], fm[0]):
-                model.log.error('subcase=%-2i Fx forces1=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
-            if not np.allclose(forces1[1], fm[1]):
-                model.log.error('subcase=%-2i Fy forces1=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
-            if not np.allclose(forces1[2], fm[2]):
-                model.log.error('subcase=%-2i Fz forces1=%s fexpected=%s face=%s' % (
-                    isubcase, forces1.tolist(), fm.tolist(), face))
+            assert_nx_resultant(model, op2, isubcase, p0, forces1, moments1,
+                                msg=f'g1={g1} g34={g34} face={face}')
 
     #@unittest.expectedFailure
     #def test_pload1_cbar(self):
@@ -997,6 +998,69 @@ class TestLoads(unittest.TestCase):
 
         model.cross_reference()
         save_load_deck(model)
+
+    def test_pload4_cpyram_faces(self):
+        """
+        tests the PLOAD4 face orientation on all 5 CPYRAM faces
+
+        Positive pressure acts into the element (NX convention, verified on
+        CHEXA/CPENTA/CTETRA in models/unit/pload4). Unit pyramid: base
+        z=0 square, apex at (0.5, 0.5, 1), p=1.
+
+        Checks (atol=1e-12):
+          - base (G1/G3 diagonal, either order): F = (0, 0, 1)
+          - side faces (G1/G3 adjacent base nodes, either order):
+            F = area * inward normal, |F| = sqrt(5)/4; the 1-4 face was
+            pointing outward before the fix
+        """
+        model = BDF(log=log)
+        xyzs = [(0., 0., 0.), (1., 0., 0.), (1., 1., 0.), (0., 1., 0.), (.5, .5, 1.)]
+        for nid, xyz in enumerate(xyzs, start=1):
+            model.add_grid(nid, xyz)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_psolid(1, 1)
+        model.add_cpyram(1, 1, [1, 2, 3, 4, 5])
+        expected = {
+            (1, 3): [0., 0., 1.],
+            (3, 1): [0., 0., 1.],
+            (2, 4): [0., 0., 1.],
+            (4, 2): [0., 0., 1.],
+            (1, 2): [0., 0.5, -0.25],   # y=0 face
+            (2, 1): [0., 0.5, -0.25],
+            (2, 3): [-0.5, 0., -0.25],  # x=1 face
+            (3, 2): [-0.5, 0., -0.25],
+            (3, 4): [0., -0.5, -0.25],  # y=1 face
+            (4, 3): [0., -0.5, -0.25],
+            (1, 4): [0.5, 0., -0.25],   # x=0 face
+            (4, 1): [0.5, 0., -0.25],
+        }
+        for sid, (g1, g3) in enumerate(expected, start=1):
+            model.add_pload4(sid, [1], [1.0, None, None, None], g1=g1, g34=g3)
+        model.cross_reference()
+
+        p0 = np.zeros(3)
+        for sid, ((g1, g3), force_expected) in enumerate(expected.items(), start=1):
+            force, unused_moment = sum_forces_moments(model, p0, sid, include_grav=False)
+            np.testing.assert_allclose(force, force_expected, atol=1e-12,
+                                       err_msg=f'g1={g1} g3={g3}')
+
+    def test_pload4_ctetra10(self):
+        """
+        tests a PLOAD4 with a CTETRA10 against NX (models/unit/pload4)
+
+        The midside nodes don't change the face; only the corner nodes pick
+        it. Checks the summed force and moment vs -sum(NX SPC forces);
+        atol=1e-5. The NX reference has 2 subcases (face 1-2-3).
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctetra10.bdf')
+        op2_filename = os.path.join(MODEL_PATH, 'unit', 'pload4', 'ctetra10.op2')
+        op2 = read_op2(op2_filename, log=log)
+        model = read_bdf(bdf_filename, log=log)
+        p0 = np.zeros(3)
+        for isubcase in sorted(op2.spc_forces):
+            loadcase_id = model.subcases[isubcase].get_int_parameter('LOAD')
+            forces, moments = sum_forces_moments(model, p0, loadcase_id, include_grav=False)
+            assert_nx_resultant(model, op2, isubcase, p0, forces, moments)
 
     def test_loads_combo(self):
         r"""

@@ -254,7 +254,7 @@ class ComplexPlateArray(OES_Object):
                 #self.nelements * nnodes, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, dtype='float32')
+        self.fiber_distance = np.zeros(nlayers, dtype=('float64' if self.size == 8 else 'float32'))
 
         nelement_nodes = nlayers
         # [oxx, oyy, txy]

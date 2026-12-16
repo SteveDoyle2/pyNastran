@@ -13,9 +13,9 @@ import numpy as np
 from pyNastran.gui.vtk_common_core import vtkVersion, VTK_VERSION as vtk_version
 _VTK_VERSION = vtkVersion.GetVTKVersion()
 VTK_VERSION_SPLIT = [int(val) for val in _VTK_VERSION.split('.')]
-_VTK_ERROR_MESSAGE = f'VTK version={vtk_version!r} is not supported (use 9.3<=vtk<=9.7); VTK_VERSION_SPLIT={str(VTK_VERSION_SPLIT)}'
+_VTK_ERROR_MESSAGE = f'VTK version={vtk_version!r} is not supported (use 9.4<=vtk<=9.7); VTK_VERSION_SPLIT={str(VTK_VERSION_SPLIT)}'
 if VTK_VERSION_SPLIT[0] == 9:
-    if not(3 <= VTK_VERSION_SPLIT[1] <= 7):
+    if not(4 <= VTK_VERSION_SPLIT[1] <= 7):
         raise NotImplementedError(_VTK_ERROR_MESSAGE)
 else:  # pragma: no cover
     raise NotImplementedError(_VTK_ERROR_MESSAGE)
@@ -24,11 +24,7 @@ else:  # pragma: no cover
 #from vtk import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData, vtkSelectionNode, vtkSelection
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
-try:
-    from vtkmodules.vtkFiltersCore import vtkIdFilter
-except ImportError:
-    # VTK 9.6+ renamed vtkIdFilter to vtkGenerateIds
-    from vtkmodules.vtkFiltersCore import vtkGenerateIds as vtkIdFilter
+from vtkmodules.vtkFiltersCore import vtkGenerateIds
 from vtkmodules.util.vtkConstants import VTK_ID_TYPE
 
 from pyNastran.gui.vtk_common_core import (
@@ -570,25 +566,38 @@ def map_element_centroid_to_node_fringe_result(
     is_passed = True
     return is_passed, (imin, imax, min_value, max_value)
 
-def update_axis_text_size(axis: vtkAxesActor,
-                          coord_text_scale: float,
-                          width: float=1.0, height: float=0.25) -> None:
-    """updates the coordinate system text size"""
-    # width doesn't set the width
-    # it being very large (old=0.1) makes the width constraint inactive
+# coordinate system font size (pixels) at coord_text_scale=1.0
+COORD_TEXT_FONT_SIZE = 28
+COORD_TEXT_FONT_SIZE_MIN = 4
+COORD_TEXT_FONT_SIZE_MAX = 200
 
+def update_axis_text_size(axis: vtkAxesActor,
+                          coord_text_scale: float) -> None:
+    """
+    Updates the coordinate system text size
+
+    The font is ``COORD_TEXT_FONT_SIZE * coord_text_scale`` pixels (default
+    0.5 -> 14), clamped to [COORD_TEXT_FONT_SIZE_MIN, COORD_TEXT_FONT_SIZE_MAX].
+
+    Notes
+    -----
+    vtkCaptionActor2D defaults to fitting the text to its box, which is a
+    fraction of the viewport, so the text scaled with the window size (and
+    with screenshot magnification).  A fixed font size keeps it constant on
+    screen; ``_screenshot_setup`` multiplies coord_text_scale by magnify.
+    """
+    font_size = int(round(COORD_TEXT_FONT_SIZE * coord_text_scale))
+    font_size = min(max(font_size, COORD_TEXT_FONT_SIZE_MIN), COORD_TEXT_FONT_SIZE_MAX)
     texts = [
         axis.GetXAxisCaptionActor2D(),
         axis.GetYAxisCaptionActor2D(),
         axis.GetZAxisCaptionActor2D(),
     ]
-    # this doesn't set the width
-    # this being very large (old=0.1) makes the width constraint inactive
     for text in texts:
-        text.SetWidth(coord_text_scale * width)
-        text.SetHeight(coord_text_scale * height)
+        text.GetTextActor().SetTextScaleModeToNone()
+        text.GetCaptionTextProperty().SetFontSize(font_size)
 
-def set_vtk_id_filter_name(ids: vtkIdFilter, name: str,
+def set_vtk_id_filter_name(ids: vtkGenerateIds, name: str,
                            is_points: bool=False,
                            is_cells: bool=False) -> None:
     """
