@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from qtpy.QtCore import Qt, QPoint
 from qtpy.QtTest import QTest
-from qtpy.QtWidgets import QTreeWidgetItem
+from qtpy.QtWidgets import QAbstractItemView, QTreeWidgetItem
 
 from pyNastran.gui.headless import create_headless_gui, load_model
 from pyNastran.gui.vtk_util import vtk_to_numpy
@@ -256,7 +256,7 @@ class TestModelBrowser(unittest.TestCase):
         create_headless_gui(100, 100, default_settings=True)  # the QApplication
         tree = CheckTreeWidget()
         tree.setColumnCount(2)
-        tree.setSelectionMode(tree.ExtendedSelection)
+        tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         items = []
         for name in ['a', 'b', 'c']:
             item = QTreeWidgetItem([name, '1'])

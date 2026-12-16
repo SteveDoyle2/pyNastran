@@ -2,6 +2,7 @@
 import unittest
 
 import numpy as np
+from qtpy.QtCore import Qt
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import create_headless_gui, load_model
@@ -298,7 +299,7 @@ class TestClipping(unittest.TestCase):
         win.offset_slider.setValue(1000)
         self.assertEqual(clip_obj.clips, ['x<2'])
 
-        win.table.item(0, ICOL_ON).setCheckState(0)  # Qt.Unchecked
+        win.table.item(0, ICOL_ON).setCheckState(Qt.Unchecked)
         self.assertEqual(clip_obj.enabled, [False])
         self.assertFalse(clip_obj.is_clipped)
 
