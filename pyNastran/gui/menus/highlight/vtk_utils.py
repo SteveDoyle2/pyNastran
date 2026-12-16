@@ -17,11 +17,7 @@ from vtkmodules.vtkRenderingCore import (
     vtkPolyDataMapper, vtkRenderer)
 from vtkmodules.vtkRenderingLOD import vtkLODActor
 from vtkmodules.vtkRenderingLabel import vtkPointSetToLabelHierarchy, vtkLabelPlacementMapper
-try:
-    from vtkmodules.vtkFiltersCore import vtkCellCenters, vtkIdFilter
-except ImportError:
-    # VTK 9.6+ renamed vtkIdFilter to vtkGenerateIds
-    from vtkmodules.vtkFiltersCore import vtkCellCenters, vtkGenerateIds as vtkIdFilter
+from vtkmodules.vtkFiltersCore import vtkCellCenters, vtkGenerateIds
 
 #from pyNastran.gui.vtk_rendering_core import vtkActor, vtkActor2D, vtkRenderer, vtkPolyDataMapper
 from pyNastran.utils.numpy_utils import index_of
@@ -42,13 +38,13 @@ if TYPE_CHECKING:  # pragma: no cover
 def get_ids_filter(grid: vtkUnstructuredGrid | vtkPolyData,
                    idsname: str='Ids',
                    is_nids: bool=True,
-                   is_eids: bool=True) -> vtkIdFilter:
+                   is_eids: bool=True) -> vtkGenerateIds:
     """
-    get the vtkIdFilter associated with a grid and either
+    get the vtkGenerateIds associated with a grid and either
     nodes/elements or both
 
     """
-    ids = vtkIdFilter()
+    ids = vtkGenerateIds()
     if grid is None:
         return ids
 

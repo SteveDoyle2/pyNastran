@@ -7,11 +7,11 @@
 #  - numpy 1.25.1: oldest allowed by pyproject.toml ('numpy>1.25');
 #    pandas 1.5.0 needs >=1.21, scipy 1.9.2 needs <1.26
 #  - scipy 1.9.2: first release with cp311 wheels
-#  - vtk 9.3.0: oldest the GUI supports (pyNastran.gui.utils.vtk.base_utils raises
-#    on <9.3); has cp311 wheels (PyPI, 2026-12-15)
+#  - vtk 9.4.0: oldest the GUI supports (pyNastran.gui.utils.vtk.base_utils raises
+#    on <9.4); has cp311 wheels (PyPI, 2026-12-15)
 #  - pillow 9.2.0: first release with cp311 wheels (PyPI, 2026-12-14)
 numpy==1.25.1
 scipy==1.9.2
 pandas==1.5.0
-vtk==9.3.0
+vtk==9.4.0
 pillow==9.2.0

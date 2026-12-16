@@ -13,9 +13,9 @@ import numpy as np
 from pyNastran.gui.vtk_common_core import vtkVersion, VTK_VERSION as vtk_version
 _VTK_VERSION = vtkVersion.GetVTKVersion()
 VTK_VERSION_SPLIT = [int(val) for val in _VTK_VERSION.split('.')]
-_VTK_ERROR_MESSAGE = f'VTK version={vtk_version!r} is not supported (use 9.3<=vtk<=9.7); VTK_VERSION_SPLIT={str(VTK_VERSION_SPLIT)}'
+_VTK_ERROR_MESSAGE = f'VTK version={vtk_version!r} is not supported (use 9.4<=vtk<=9.7); VTK_VERSION_SPLIT={str(VTK_VERSION_SPLIT)}'
 if VTK_VERSION_SPLIT[0] == 9:
-    if not(3 <= VTK_VERSION_SPLIT[1] <= 7):
+    if not(4 <= VTK_VERSION_SPLIT[1] <= 7):
         raise NotImplementedError(_VTK_ERROR_MESSAGE)
 else:  # pragma: no cover
     raise NotImplementedError(_VTK_ERROR_MESSAGE)
@@ -24,11 +24,7 @@ else:  # pragma: no cover
 #from vtk import vtkCellData, vtkPointData
 from vtkmodules.vtkCommonDataModel import vtkCellData, vtkPointData, vtkSelectionNode, vtkSelection
 from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
-try:
-    from vtkmodules.vtkFiltersCore import vtkIdFilter
-except ImportError:
-    # VTK 9.6+ renamed vtkIdFilter to vtkGenerateIds
-    from vtkmodules.vtkFiltersCore import vtkGenerateIds as vtkIdFilter
+from vtkmodules.vtkFiltersCore import vtkGenerateIds
 from vtkmodules.util.vtkConstants import VTK_ID_TYPE
 
 from pyNastran.gui.vtk_common_core import (
@@ -601,7 +597,7 @@ def update_axis_text_size(axis: vtkAxesActor,
         text.GetTextActor().SetTextScaleModeToNone()
         text.GetCaptionTextProperty().SetFontSize(font_size)
 
-def set_vtk_id_filter_name(ids: vtkIdFilter, name: str,
+def set_vtk_id_filter_name(ids: vtkGenerateIds, name: str,
                            is_points: bool=False,
                            is_cells: bool=False) -> None:
     """

@@ -41,7 +41,7 @@ pyNastran is tested against a range of package versions (lowest to highest based
 
  * **GUI**:
 
-   * vtk >= 9.3, < 10
+   * vtk >= 9.4, < 9.8
    * Qt **(pick one)**
 
       * PyQt5
