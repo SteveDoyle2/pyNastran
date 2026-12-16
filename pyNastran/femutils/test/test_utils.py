@@ -19,7 +19,8 @@ from pyNastran.femutils.matrix3d import (
 from pyNastran.femutils.utils import (
     augmented_identity, perpendicular_vector,
     perpendicular_vector2d, vstack_lists,
-    is_monotonic, duplicates, hstack_unique, pivot_table, ElementRowMap, get_rows)
+    is_monotonic, duplicates, hstack_unique, pivot_table, ElementRowMap, get_rows,
+    real_imag_to_complex)
 from pyNastran.femutils.coord_transforms import cylindrical_rotation_matrix
 
 from pyNastran.femutils.test.utils import is_array_close
@@ -381,6 +382,40 @@ class TestNumpyUtils(unittest.TestCase):
         assert_array_equal(blocked_ids[rows], ids)
         assert_array_equal(row_map.rows(np.array([99, 2])), [6, 3])
         assert len(row_map) == 6
+
+    def test_real_imag_to_complex(self):
+        """
+        Tests real_imag_to_complex on HDF5-style structured arrays.
+
+        Tested (exact equality; no tolerance):
+         - an inf/nan in either part does not leak into the other part
+           (``real + 1j * imag`` gives ``0 * inf = nan`` in the real part)
+         - no FloatingPointError under np.seterr(all='raise')
+         - float32 -> complex64, float64 -> complex128
+         - per-node (nnode,) shaped fields keep their shape
+        """
+        dtype = [('XR', '<f8'), ('XI', '<f8'),
+                 ('X1R', '<f4', (2,)), ('X1I', '<f4', (2,))]
+        group = np.zeros(3, dtype=dtype)
+        group['XR'] = [1., np.inf, 3.]
+        group['XI'] = [np.inf, 2., np.nan]
+        group['X1R'] = [[1., 2.], [3., 4.], [5., 6.]]
+        group['X1I'] = [[np.inf, -1.], [0., 1.], [2., 3.]]
+
+        old_settings = np.seterr(all='raise')
+        try:
+            x = real_imag_to_complex(group['XR'], group['XI'])
+            x1 = real_imag_to_complex(group['X1R'], group['X1I'])
+        finally:
+            np.seterr(**old_settings)
+
+        assert x.dtype == np.complex128, x.dtype
+        assert x1.dtype == np.complex64, x1.dtype
+        assert x1.shape == (3, 2), x1.shape
+        assert_array_equal(x.real, group['XR'])
+        assert_array_equal(x.imag, group['XI'])
+        assert_array_equal(x1.real, group['X1R'])
+        assert_array_equal(x1.imag, group['X1I'])
 
     def test_augmented_identity(self):
         """tests augmented_identity"""

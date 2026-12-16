@@ -6,6 +6,7 @@ import numpy as np
 #from numpy.lib import recfunctions as rfn  # random numpy package to merge arrays...
 from tables import Group, Node
 
+from pyNastran.femutils.utils import real_imag_to_complex
 from pyNastran.op2.op2_interface.op2_classes import (
     RealRodForceArray, RealRodStressArray, RealRodStrainArray,
     ComplexRodForceArray, ComplexRodStressArray, ComplexRodStrainArray,
@@ -467,39 +468,39 @@ def load_complex_element(result_name: str,
             #('EID', 'AFR', 'AFI', 'TRQR', 'TRQI', 'DOMAIN_ID')
             assert version == 0, version
             nresults = 2
-            A = group['AFR'] + group['AFI'] * 1j
-            T = group['TRQR'] + group['TRQI'] * 1j
+            A = real_imag_to_complex(group['AFR'], group['AFI'])
+            T = real_imag_to_complex(group['TRQR'], group['TRQI'])
             DATA = hstack_shape(nelements, A, T)
         elif 'celas' in result_name or 'cdamp' in result_name:
             #('EID', 'FR', 'FI', 'DOMAIN_ID')
             assert version == 0, version
             nresults = 1
-            F = group['FR'] + group['FI'] * 1j
+            F = real_imag_to_complex(group['FR'], group['FI'])
             DATA = hstack_shape(nelements, F)
         else:  # pragma: no cover
             raise NotImplementedError(result_name)
     elif 'crod_' in result_name or 'conrod_' in result_name:
         assert version == 0, version
         nresults = 2
-        A = group['AR'] + group['AI'] * 1j
-        T = group['TR'] + group['TI'] * 1j
+        A = real_imag_to_complex(group['AR'], group['AI'])
+        T = real_imag_to_complex(group['TR'], group['TI'])
         DATA = hstack_shape(nelements, A, T)
     elif 'ctube_' in result_name:
         assert version == 0, version
         nresults = 2
-        A = group['ASR'] + group['ASI'] * 1j
-        T = group['TSR'] + group['TSI'] * 1j  # elements/complex_elements.h5 (MSC 2020.0)
+        A = real_imag_to_complex(group['ASR'], group['ASI'])
+        T = real_imag_to_complex(group['TSR'], group['TSI'])  # elements/complex_elements.h5 (MSC 2020.0)
         DATA = hstack_shape(nelements, A, T)
     elif 'cshear_' in result_name:
         assert version == 0, version
         nresults = 2
-        tmax = group['TMAXR'] + group['TMAXI'] * 1j
-        tavg = group['TAVGR'] + group['TAVGI'] * 1j
+        tmax = real_imag_to_complex(group['TMAXR'], group['TMAXI'])
+        tavg = real_imag_to_complex(group['TAVGR'], group['TAVGI'])
         DATA = hstack_shape(nelements, tmax, tavg)
     elif 'celas' in result_name:
         assert version == 0, version
         nresults = 1
-        DATA = (group['SR'] + group['SI'] * 1j).reshape(nelements, 1)
+        DATA = real_imag_to_complex(group['SR'], group['SI']).reshape(nelements, 1)
     else:  # pragma: no cover
         raise RuntimeError(result_name)
 
@@ -1703,13 +1704,13 @@ def _complex_composite_shell(result_name: str,
     element_layer[:, 1] = group['PLY']
 
     ('EID', 'PLY', 'X1R', 'Y1R', 'T1R', 'L1R', 'L2R', 'X1I', 'Y1I', 'T1I', 'L1I', 'L2I', 'DOMAIN_ID')
-    X1 = group['X1R'] + 1j * group['X1I']
-    Y1 = group['Y1R'] + 1j * group['Y1I']
-    T1 = group['T1R'] + 1j * group['T1I']  # T12
+    X1 = real_imag_to_complex(group['X1R'], group['X1I'])
+    Y1 = real_imag_to_complex(group['Y1R'], group['Y1I'])
+    T1 = real_imag_to_complex(group['T1R'], group['T1I'])  # T12
 
     # interlaminar shear
-    L1 = group['L1R'] + 1j * group['L1I']  # TXZ-mat
-    L2 = group['L2R'] + 1j * group['L2I']  # TYZ-mat
+    L1 = real_imag_to_complex(group['L1R'], group['L1I'])  # TXZ-mat
+    L2 = real_imag_to_complex(group['L2R'], group['L2I'])  # TYZ-mat
     #angle = X1 * np.nan
     #major = X1 * np.nan
     #minor = X1 * np.nan
@@ -1844,13 +1845,13 @@ def _complex_shell_stress(result_name: str,
     #element_node[:, 0] = EID
 
     #names = group.dtype.names
-    X1 = group['X1R'] + group['X1I'] * 1j
-    Y1 = group['Y1R'] + group['Y1I'] * 1j
-    TXY1 = group['TXY1R'] + group['TXY1I'] * 1j
+    X1 = real_imag_to_complex(group['X1R'], group['X1I'])
+    Y1 = real_imag_to_complex(group['Y1R'], group['Y1I'])
+    TXY1 = real_imag_to_complex(group['TXY1R'], group['TXY1I'])
 
-    X2 = group['X2R'] + group['X2I'] * 1j
-    Y2 = group['Y2R'] + group['Y2I'] * 1j
-    TXY2 = group['TXY1R'] + group['TXY2I'] * 1j
+    X2 = real_imag_to_complex(group['X2R'], group['X2I'])
+    Y2 = real_imag_to_complex(group['Y2R'], group['Y2I'])
+    TXY2 = real_imag_to_complex(group['TXY2R'], group['TXY2I'])
 
     if X1.ndim == 1:
         nnodes_per_element = 1

@@ -6,6 +6,7 @@ This includes:
  - row_col_pairs, optional_index, optional_inverse = unique_rows(
        return_index=False, return_inverse=False):
  - augmented_identity(A)
+ - complex_array = real_imag_to_complex(real, imag)
 
 """
 from typing import Optional
@@ -270,6 +271,37 @@ def unique_rows(A: np.ndarray, return_index=False, return_inverse=False):
             + B[1:]
     else:
         return B.view(A.dtype).reshape((-1, A.shape[1]), order='C')
+
+
+def real_imag_to_complex(real: np.ndarray, imag: np.ndarray) -> np.ndarray:
+    """
+    Combines real and imaginary arrays into a complex array.
+
+    Parameters
+    ----------
+    real / imag : np.ndarray
+        the real/imaginary parts (broadcastable shapes)
+
+    Returns
+    -------
+    complex_array : np.ndarray
+        complex64 for float32 input; complex128 for float64 input
+
+    Notes
+    -----
+    Don't use ``real + 1j * imag``.  ``1j * imag`` evaluates ``0 * imag``
+    for the real part, so an ``inf`` in ``imag`` gives ``0 * inf = nan``.
+    That silently corrupts the real part, or raises FloatingPointError
+    when ``np.seterr(all='raise')`` is active (many test modules set it at
+    import, so the failure depends on test order).
+    """
+    real = np.asarray(real)
+    imag = np.asarray(imag)
+    dtype = np.result_type(real.dtype, imag.dtype, np.complex64)
+    complex_array = np.empty(np.broadcast_shapes(real.shape, imag.shape), dtype=dtype)
+    complex_array.real = real
+    complex_array.imag = imag
+    return complex_array
 
 
 def cross2d(a: np.ndarray, b: np.ndarray) -> np.ndarray:
