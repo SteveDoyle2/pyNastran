@@ -40,7 +40,11 @@ and on CI.  On CI (a clean checkout) an untracked file doesn't exist, so it
 is reported as "not found" from the files that import it; locally it is
 reported as untracked.
 
-Missing imports, untracked needed files, and failed files are each collected
+If ``REQUIRE_INIT_PY`` is set, a folder with a ``.py`` file but no
+``__init__.py`` is also an error.
+
+Missing imports, untracked needed files, failed files, and missing
+``__init__.py`` files are each collected
 (not raised as they are found), listed together in section 2 of the output,
 then raised together as one ``RuntimeError`` at the end, one group per kind
 (so CI stops and shows every problem in a single run).  The untracked files
@@ -72,6 +76,11 @@ GENERATED_MODULES = {
     'pyNastran._version',
 }
 
+# every folder under pyNastran/ with a .py file must have an __init__.py; a
+# folder without one is an implicit namespace package, which setuptools,
+# relative imports, and test discovery treat differently
+REQUIRE_INIT_PY = False
+
 # command line runners (no unittest tests) that are intentionally not imported
 SKIP_FILES = {
     'pyNastran/converters/abaqus/test_abaqus.py',
@@ -94,6 +103,10 @@ def _module_to_path(root: str, module: str) -> str | None:
     for path in (base + '.py', os.path.join(base, '__init__.py')):
         if os.path.exists(path):
             return path
+    if os.path.isdir(base):
+        # a folder without an __init__.py is an implicit namespace package,
+        # which imports fine; it has no code to follow
+        return base
     return None
 
 
@@ -284,7 +297,8 @@ def _follow_needed(root: str, path: str, needed: set[str], errors: list[str],
             if must_exist and module not in GENERATED_MODULES:
                 errors.append(f'{rel_path}:{lineno}: {module} not found')
             continue
-        _follow_needed(root, os.path.normpath(module_path), needed, errors, failed)
+        if module_path.endswith('.py'):  # not a namespace package folder
+            _follow_needed(root, os.path.normpath(module_path), needed, errors, failed)
 
 
 def find_orphan_tests(root: str = PKG_ROOT) -> tuple[
@@ -358,6 +372,32 @@ def find_untracked_py_files(root: str = PKG_ROOT) -> list[str]:
     return sorted(line.strip() for line in out.splitlines() if line.strip())
 
 
+def find_missing_init_py(root: str = PKG_ROOT) -> list[str]:
+    """
+    Finds folders under ``root/pyNastran`` with a ``.py`` file but no ``__init__.py``.
+
+    Parameters
+    ----------
+    root : str
+        the repository root (the folder containing the ``pyNastran`` package)
+
+    Returns
+    -------
+    folders : list[str]
+        relative paths (forward slashes), sorted; ``__pycache__`` is skipped
+    """
+    folders = []
+    for dirpath, dirnames, filenames in os.walk(os.path.join(root, 'pyNastran')):
+        dirnames[:] = [name for name in dirnames
+                       if name != '__pycache__' and not name.startswith('.')]
+        if '__init__.py' in filenames:
+            continue
+        if any(filename.endswith('.py') for filename in filenames):
+            folders.append(os.path.relpath(dirpath, root).replace('\\', '/'))
+    folders.sort()
+    return folders
+
+
 def main() -> None:
     """Command line interface."""
     parser = argparse.ArgumentParser(
@@ -371,6 +411,7 @@ def main() -> None:
     orphans, errors, failed, needed = find_orphan_tests(args.root)
     untracked = find_untracked_py_files(args.root)
     untracked_needed = [rel_path for rel_path in untracked if rel_path in needed]
+    missing_init = find_missing_init_py(args.root) if REQUIRE_INIT_PY else []
 
     # 1) test files that all_tests doesn't run
     print(f'1) test_*.py files NOT imported by {tops} (directly or via a child all_tests):')
@@ -385,7 +426,8 @@ def main() -> None:
         [f'{error}  (import not found)' for error in errors] +
         [f'{rel_path}  (untracked, but imported by the all_tests chain)'
          for rel_path in untracked_needed] +
-        [f'{error}  (failed file)' for error in failed])
+        [f'{error}  (failed file)' for error in failed] +
+        [f'{folder}/__init__.py  (missing)' for folder in missing_init])
     print('')
     print('2) files that cause a fatal (all_tests.py will fail on CI):')
     for line in fatal:
@@ -416,8 +458,12 @@ def main() -> None:
     if failed:
         sections.append(f'{len(failed)} failed file(s) that do not parse '
                         '(CI will raise SyntaxError):\n  ' + '\n  '.join(failed))
+    if missing_init:
+        sections.append(f'{len(missing_init)} folder(s) with .py files but no '
+                        '__init__.py (add an empty one):\n  ' + '\n  '.join(missing_init))
     if sections:
         raise RuntimeError('\n'.join(sections))
+
 
 if __name__ == '__main__':  # pragma: no cover
     main()

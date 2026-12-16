@@ -328,7 +328,7 @@ class ClickTreeView(QTreeView2):
             self.clear.triggered.connect(self.on_clear_results)
 
         if include_export_case:
-            self.export_case = right_click_menu.addAction('Export Case')
+            self.export_case = right_click_menu.addAction('Export Case to CSV...')
             self.export_case.triggered.connect(self.on_export_case)
 
         if include_results:
@@ -427,9 +427,9 @@ class ClickTreeView(QTreeView2):
         self.sidebar.on_clear_results()
 
     def on_export_case(self) -> None:
-        """exports the case to a file"""
+        """exports the case to a CSV (the shown fringe uses its current settings)"""
         unused_is_valid, icase, imethods = self.get_row()
-        self.gui.export_case_data(icase)
+        self.gui.on_export_case_csv(icase)
 
     def on_fringe(self) -> None:
         """applies a fringe result"""

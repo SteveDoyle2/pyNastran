@@ -342,6 +342,129 @@ def result_options(gui: MainWindow, icase: int | str,
     return kwargs
 
 
+def export_cases_csv(gui: MainWindow, csv_filename: str,
+                     cases: int | str | Iterable[int | str],
+                     transform: Optional[int | str]=None,
+                     methods: Optional[list[int | str]]=None,
+                     layers: Optional[Iterable[int]]=None,
+                     derivation: Optional[str]=None,
+                     nodal_combine: Optional[str]=None,
+                     include_components: bool=True) -> list[int]:
+    """
+    Writes one or more result cases to a CSV (one row per node/element)
+
+    Parameters
+    ----------
+    csv_filename : str
+        the CSV to write
+    cases : int, str, or list[int or str]
+        the cases (see ``find_cases``); e.g., 'Displacement' is every
+        displacement case (every mode/time/subcase), 'Eigenvector; Subcase 2'
+    transform, methods, layers, derivation, nodal_combine : default=None
+        the results-sidebar options applied to every case (see
+        ``result_options``); e.g., transform=1, methods=['Tx', 'Ty'].
+        If all are None, the case shown as the fringe uses its current
+        sidebar settings and the other cases use their defaults.
+    include_components : bool; default=True
+        vector results (displacement, SPC/MPC forces, ...) also get one
+        column per selected component in the transform frame
+
+    Returns
+    -------
+    icases : list[int]
+        the exported cases
+
+    Raises
+    ------
+    ValueError
+        no matching case, an unsupported option, or cases at different
+        locations (node vs. centroid)
+
+    Notes
+    -----
+    The file is written in the GUI's custom results format
+    (``# NodeID(%i),<name>(%g),...``), so it loads back in with
+    ``Load Custom Results`` / ``load_custom_results``.  Rows without a
+    result (e.g., SPC forces away from the SPCs) are NaN.
+
+    The sidebar options live on the result object (shared by several
+    cases), so the defaults are put back afterwards and the shown fringe
+    gets its sidebar settings back.
+    """
+    if isinstance(cases, (int, np.integer)):
+        cases = [int(cases)]
+    icases = find_cases(gui, cases)
+    options = {'transform': transform, 'methods': methods, 'layers': layers,
+               'derivation': derivation, 'nodal_combine': nodal_combine}
+    is_options = any(value is not None for value in options.values())
+    icase_current = gui.icase_fringe
+
+    # check the locations before computing anything
+    locations = {}
+    for icase in icases:
+        obj, (i, resname) = gui.result_cases[icase]
+        locations[icase] = obj.get_location(i, resname)
+    bad = {icase: loc for icase, loc in locations.items() if loc not in {'node', 'centroid'}}
+    if bad:
+        raise ValueError(f"only 'node' and 'centroid' results can be exported; {bad}")
+    if len(set(locations.values())) > 1:
+        raise ValueError(f'cases are at different locations (node vs. centroid); {locations}')
+    word, ids = gui.get_mapping_for_location(locations[icases[0]])
+
+    headers = [f'{word}(%i)']
+    columns = []
+    touched = []
+    try:
+        for icase in icases:
+            obj, (i, resname) = gui.result_cases[icase]
+            if is_options:
+                sidebar_kwargs = result_options(gui, icase, **options)
+            elif icase == icase_current:
+                sidebar_kwargs = None  # keep the current settings
+            else:
+                sidebar_kwargs = {}  # the defaults
+            if sidebar_kwargs is not None:
+                touched.append((obj, i, resname))
+                obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+
+            fringe = obj.get_fringe_vector_result(i, resname)[0]
+            if fringe is None:
+                gui.log.warning(f'icase={icase} has no fringe result; skipping')
+                continue
+            fringe = np.asarray(fringe).real.astype('float64')
+            if len(fringe) != len(ids):
+                raise ValueError(f'icase={icase}: nvalues={len(fringe)} != n{word}={len(ids)}')
+            headers.append(_csv_name(f'{icase}: {obj.get_annotation(i, resname)}'))
+            columns.append(fringe)
+
+            if include_components and hasattr(obj, 'get_component_result_dense'):
+                names, components = obj.get_component_result_dense(i, resname)
+                for name, component in zip(names, components.T):
+                    headers.append(_csv_name(f'{icase}: {name}'))
+                    columns.append(component)
+    finally:
+        for obj, i, resname in touched:
+            obj.set_sidebar_args(i, resname)
+        if icase_current in gui.result_cases:
+            obj, (i, resname) = gui.result_cases[icase_current]
+            obj.set_sidebar_args(i, resname, **gui.active_sidebar_kwargs)
+
+    if not columns:
+        raise ValueError(f'cases={cases!r} have no fringe results to export')
+    data = np.column_stack([np.asarray(ids, dtype='float64')] + columns)
+    fmt = ['%d'] + ['%.8g'] * len(columns)
+    np.savetxt(csv_filename, data, delimiter=',', fmt=fmt, header=','.join(headers),
+               encoding='utf-8')
+    gui.log.info(f'wrote {len(columns)} columns of icases={icases} to {csv_filename}')
+    return icases
+
+
+def _csv_name(name: str) -> str:
+    """a CSV header column '<name>(%g)'; commas/newlines would split the column"""
+    name = ' '.join(name.replace(',', ';').split())
+    return f'{name}(%g)'
+
+
 def get_group_cells(gui: MainWindow, element_ids: np.ndarray) -> np.ndarray:
     """gets the cell indices of the main grid for a set of element ids"""
     icells = np.where(np.isin(gui.element_ids, element_ids))[0]

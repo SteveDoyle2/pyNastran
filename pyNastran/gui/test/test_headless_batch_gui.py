@@ -17,9 +17,9 @@ import pyNastran
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.gui.headless import (
     create_headless_gui, load_model, save_views, save_cases, case_title,
-    load_custom_results, cmd_line)
+    load_custom_results, cmd_line, _apply_sidebar_options)
 from pyNastran.gui.headless_cases import (
-    find_case, find_cases, result_options, controlling_labels, envelope_case,
+    find_case, find_cases, result_options, export_cases_csv, controlling_labels, envelope_case,
     envelope_summary, envelope_values, get_case_info, calculator_case)
 from pyNastran.gui.headless_recipe import (
     read_recipe, run_recipe, recipe_files, watch_files)
@@ -175,6 +175,93 @@ class TestHeadlessBatch(unittest.TestCase):
         assert np.isclose(max(row['max_abs'] for row in rows), np.abs(values).max(), rtol=1e-12)
         assert [row['count'] for row in rows] == sorted((row['count'] for row in rows),
                                                         reverse=True)
+
+    def test_export_cases_csv(self) -> None:
+        """
+        export_cases_csv / gui.export_case_data on static_solid_shell_bar
+        (CORD2C 2):
+         - the SPC force and load vector cases in Coord 2 with
+           methods=['Fx', 'Fy'] -> one CSV with NodeID + 3 columns per case
+           (fringe = Magnitude, then Fx, Fy in Coord 2); the columns match
+           the GUI fringe with the same options (rtol=1e-6, atol=1e-12:
+           float32 results written with %.8g); NaN rows stay NaN
+         - the file loads back in as custom results (load_custom_results)
+         - no options: the shown fringe case uses its current sidebar
+           settings (Coord 2, Tx, Value) and its object keeps them after the
+           export; a case that isn't shown uses its defaults (Magnitude)
+         - node + centroid cases in one file / a bad transform raise
+         - export_case_data(csv_filename=None) writes '<icase>_<title>.csv'
+        """
+        gui = create_headless_gui(200, 150, default_settings=True)
+        load_model(gui, STATIC_BDF, STATIC_OP2)
+        icases = [find_case(gui, 'SPC Forces F_XYZ'), find_case(gui, 'LoadVectors F_XYZ')]
+        rtol = 1e-6
+        with tempfile.TemporaryDirectory() as dirname:
+            csv_filename = os.path.join(dirname, 'forces.csv')
+            out = export_cases_csv(gui, csv_filename, icases, transform=2,
+                                   methods=['Fx', 'Fy'])
+            assert out == icases, out
+            with open(csv_filename, 'r', encoding='utf-8') as csv_file:
+                header = csv_file.readline()
+            assert header.startswith('# NodeID(%i),'), header
+            assert header.count('(%g)') == 3 * len(icases), header
+            data = np.loadtxt(csv_filename, delimiter=',')
+            assert data.shape == (len(gui.node_ids), 1 + 3 * len(icases)), data.shape
+            assert np.array_equal(data[:, 0], gui.node_ids)
+            for jcase, icase in enumerate(icases):
+                magnitude = _fringe(gui, icase, transform=2, methods=['Fx', 'Fy'],
+                                    derivation='Magnitude')
+                radial = _fringe(gui, icase, transform=2, methods=['Fx'])
+                tangential = _fringe(gui, icase, transform=2, methods=['Fy'])
+                for kcol, expected in enumerate((magnitude, radial, tangential)):
+                    actual = data[:, 1 + 3 * jcase + kcol]
+                    assert np.allclose(actual, expected, rtol=rtol, atol=1e-12,
+                                       equal_nan=True), (icase, kcol)
+            icustom = load_custom_results(gui, csv_filename, 'node')
+            assert len(icustom) == 1 + 3 * len(icases), icustom  # +1: the NodeID column
+
+            # current settings for the shown case; defaults for the others
+            icase_shown = find_case(gui, 'Displacement T_XYZ')
+            icase_other = icases[1]
+            restore = []
+            _apply_sidebar_options(gui, restore, icase_shown,
+                                   result_options(gui, icase_shown, transform=2, methods=['Tx']))
+            assert gui.icase_fringe == icase_shown
+            csv_filename = os.path.join(dirname, 'current.csv')
+            export_cases_csv(gui, csv_filename, [icase_shown, icase_other],
+                             include_components=False)
+            data = np.loadtxt(csv_filename, delimiter=',')
+            assert data.shape == (len(gui.node_ids), 3), data.shape
+            radial = _fringe(gui, icase_shown, transform=2, methods=['Tx'])
+            assert np.allclose(data[:, 1], radial, rtol=rtol, atol=1e-12, equal_nan=True)
+            assert np.allclose(data[:, 2], _fringe(gui, icase_other), rtol=rtol,
+                               atol=1e-12, equal_nan=True)
+            obj, (i, resname) = gui.result_cases[icase_shown]
+            gui.active_sidebar_kwargs = result_options(
+                gui, icase_shown, transform=2, methods=['Tx'])
+            obj.set_sidebar_args(i, resname, **gui.active_sidebar_kwargs)
+            export_cases_csv(gui, csv_filename, [icase_other])
+            assert obj.transform == 'Coord 2' and obj.min_max_method == 'Value'
+
+            # errors
+            inode_id = find_case(gui, 'NodeID')
+            ielement_id = find_case(gui, 'ElementID')
+            with self.assertRaises(ValueError):
+                export_cases_csv(gui, csv_filename, [inode_id, ielement_id])
+            with self.assertRaises(ValueError):
+                export_cases_csv(gui, csv_filename, icases, transform=99)
+
+            # one file per case (the scripting version in the GUI)
+            cwd = os.getcwd()
+            os.chdir(dirname)
+            try:
+                csv_filenames = gui.export_case_data(icases=[icases[0], ielement_id])
+            finally:
+                os.chdir(cwd)
+            assert len(csv_filenames) == 2, csv_filenames
+            assert all(name.startswith(f'{icase}_') for name, icase in
+                       zip(csv_filenames, [icases[0], ielement_id])), csv_filenames
+            assert all(os.path.exists(os.path.join(dirname, name)) for name in csv_filenames)
 
     def test_recipe_watch_cmd_line(self) -> None:
         """

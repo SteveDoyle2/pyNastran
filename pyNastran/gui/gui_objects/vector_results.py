@@ -818,6 +818,36 @@ class DispForceVectorResults(VectorResultsCommon):
     def get_location_arrays(self) -> tuple[np.ndarray, np.ndarray]:
         return self.node_id, self.case.node_gridtype[:, 0]
 
+    def get_component_result_dense(self, itime: int,
+                                   res_name: str) -> tuple[list[str], np.ndarray]:
+        """
+        Gets the selected components (methods table rows) in the transform frame
+
+        Returns
+        -------
+        names : list[str]
+            the component names (e.g., ['Tx', 'Tz'] or ['X Real', 'X Imaginary'])
+        components : (nnodes, ncomponents) float np.ndarray
+            the component values; NaN where there is no result
+
+        Notes
+        -----
+        Unlike ``get_fringe_vector_result``, the vector stays in the
+        transform frame (e.g., R/theta/Z for a cylindrical 'Coord N').
+        """
+        vector, *unused_junk = self._get_vector_data_dense_local(itime, res_name)
+        methods = self.get_methods(itime, res_name)
+        names = []
+        components = np.full((vector.shape[0], len(self.component_indices)), np.nan)
+        for jcol, idx in enumerate(self.component_indices):
+            # methods[0] is 'Magnitude'
+            names.append(str(methods[idx + 1]))
+            if self.is_real or idx in IDX_REAL:
+                components[:, jcol] = vector[:, idx].real
+            else:
+                components[:, jcol] = vector[:, idx - IDX_IMAG[0]].imag
+        return names, components
+
     def get_fringe_result(self, itime: int, res_name: str) -> np.ndarray:
         fringe, vector = self.get_fringe_vector_result(itime, res_name)
         return fringe

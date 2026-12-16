@@ -17,6 +17,10 @@ PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'
 MODEL_PATH = PKG_PATH / '..' / 'models'
 
+# numpy < 2.0 silently wraps ids > int32 (DeprecationWarning, no OverflowError),
+# so the int32 -> int64 GRID fallback never triggers (e.g., sdr11se_s2dclg.bdf)
+IS_NUMPY1 = int(np.__version__.split('.')[0]) < 2
+
 import vtkmodules
 
 #from cpylog import SimpleLogger
@@ -318,6 +322,7 @@ class TestGuiModels(unittest.TestCase):
         bdf_filename = MODEL_PATH / 'other' / 'dbxdra2.bdf'
         run_nastran_gui(bdf_filename, debug=False)
 
+    @(unittest.expectedFailure if IS_NUMPY1 else lambda func: func)
     def test_other_3(self):
         # missing GRID card
         #bdf_filename = MODEL_PATH / 'other' / 'ofprand1.bdf'

@@ -34,6 +34,7 @@ from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.utils.qt.dialogs import save_file_dialog
 from pyNastran.gui.utils.vtk.vtk_utils import update_axis_text_size
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
+from pyNastran.gui.headless_cases import export_cases_csv, find_cases
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui import MainWindow
@@ -54,40 +55,96 @@ class ToolActions:
             icases = [icases]
         return icases
 
-    def export_case_data(self, icases: Optional[list[int]]=None) -> None:
-        """exports CSVs of the requested cases"""
+    def export_case_data(self, icases: int | str | list[int | str] | None=None,
+                         csv_filename: Optional[str]=None,
+                         transform: Optional[int | str]=None,
+                         methods: Optional[list[str]]=None,
+                         layers: Optional[list[int]]=None,
+                         derivation: Optional[str]=None,
+                         nodal_combine: Optional[str]=None,
+                         include_components: bool=True) -> list[str]:
+        """
+        Exports result cases to CSV (scripting version of right click -> Export Case)
+
+        Parameters
+        ----------
+        icases : int, str, list[int or str]; default=None -> all cases
+            the cases (see ``headless_cases.find_cases``); e.g.,
+            'Displacement' is every displacement case
+        csv_filename : str; default=None
+            str  : write all the cases to one CSV (one column per case)
+            None : write one '<icase>_<title>.csv' per case
+        transform, methods, layers, derivation, nodal_combine : default=None
+            the sidebar options for every case (see
+            ``headless_cases.result_options``); e.g., transform=1,
+            methods=['Tx', 'Ty'], derivation='Value'.
+            If all are None, the shown fringe case uses its current
+            sidebar settings and the other cases use their defaults.
+        include_components : bool; default=True
+            write the selected components of vector results too
+
+        Returns
+        -------
+        csv_filenames : list[str]
+            the written files
+        """
         gui = self.gui
-        log = self.gui.log
-        icases2 = self.get_icases(icases)
+        icases_text = icases
+        if icases is None:
+            icases = list(gui.result_cases)
+        icases2 = find_cases(gui, [icases] if isinstance(icases, integer_types) else icases)
+        options = {'transform': transform, 'methods': methods, 'layers': layers,
+                   'derivation': derivation, 'nodal_combine': nodal_combine,
+                   'include_components': include_components}
 
-        csv_filename = 'None'
-        for icase in icases2:
-            (obj, (i, name)) = gui.result_cases[icase]
-            subcase_id = obj.subcase_id
-            location = obj.get_location(i, name)
+        csv_filenames = []
+        if csv_filename is not None:
+            export_cases_csv(gui, csv_filename, icases2, **options)
+            csv_filenames.append(csv_filename)
+        else:
+            for icase in icases2:
+                obj, (i, resname) = gui.result_cases[icase]
+                if obj.get_location(i, resname) not in {'node', 'centroid'}:
+                    continue  # normals, grid point forces
+                title = str(obj.get_legend_title(i, resname)).replace('\n', '_')
+                csv_filenamei = f'{icase}_{remove_invalid_filename_characters(title)}.csv'
+                export_cases_csv(gui, csv_filenamei, [icase], **options)
+                csv_filenames.append(csv_filenamei)
 
-            #method = obj.get_methods(i, name)[0]
-            fringe, vector = obj.get_fringe_vector_result(i, name)
-            case = vector if vector is not None else fringe
-            if case is None:
-                continue # normals, grid point forces
-            subtitle, label = gui.get_subtitle_label(subcase_id)
-            label2 = obj.get_annotation(i, name)
-            data_format = obj.get_data_format(i, name)
-            unused_vector_size = obj.get_vector_size(i, name)
-            title = obj.get_legend_title(i, name)
-            print(subtitle, label, label2, location, name, title)
+        kwargs = ''.join(f', {key}={value!r}' for key, value in options.items()
+                         if value is not None and key != 'include_components')
+        if not include_components:
+            kwargs += ', include_components=False'
+        gui.log_command(f'self.export_case_data(icases={icases_text!r}, '
+                        f'csv_filename={csv_filename!r}{kwargs})')
+        return csv_filenames
 
-            word, eids_nids = gui.get_mapping_for_location(location)
-            is_failed, csv_filename = _export_case(
-                title, eids_nids, case, icase,
-                word, label2, data_format, log)
-            if not is_failed:
-                print(csv_filename)
+    def on_export_case_csv(self, icase: int) -> str:
+        """
+        Right click -> Export Case: writes a case to a CSV picked in a dialog
 
-        if icases:
-            gui.log_command(f'self.export_case_data(icases={icases})\n'
-                            f'# -> {csv_filename}')
+        The shown fringe case uses the current sidebar settings
+        (coordinate system, components, derivation, ...); other cases use
+        their defaults.
+        """
+        gui = self.gui
+        obj, (i, resname) = gui.result_cases[icase]
+        title = str(obj.get_legend_title(i, resname)).replace('\n', '_')
+        default_filename = os.path.join(
+            gui.last_dir, f'{icase}_{remove_invalid_filename_characters(title)}.csv')
+        csv_filename, unused_flt = save_file_dialog(
+            gui, 'Export Case to CSV', default_filename,
+            'Comma Separated Values (*.csv);;All files (*)')
+        if not csv_filename:
+            return ''
+        gui.load_actions._set_last_dir(csv_filename)
+        try:
+            self.export_case_data(icase, csv_filename=csv_filename)
+        except ValueError as error:
+            # an unsupported case (e.g., normals); tell the user, don't crash the GUI
+            gui.log_error(str(error))
+            return ''
+        return csv_filename
 
     #---------------------------------------------------------------------------
     def create_corner_axis(self) -> None:
@@ -735,45 +792,6 @@ def _set_base_axes(axes: vtkAxesActor,
     xaxis.SetLineWidth(linewidth)
     yaxis.SetLineWidth(linewidth)
     zaxis.SetLineWidth(linewidth)
-
-
-def _export_case(name: str,
-                 eids_nids: np.ndarray,
-                 case: np.ndarray,
-                 icase: int,
-                 word: str, label2: str,
-                 data_format: str,
-                 log: SimpleLogger) -> tuple[bool, str]:
-    """
-    Writes a csv of a gui result in a form that you can load back in.
-    """
-    # handles 'Force\nIsElementOn', which would mess up the csv_filename
-    name = name.replace('\n', '_')
-
-    is_failed = True
-    # fixing cast int data
-    header = '%s(%%i),"%s(%s)"' % (word, label2, data_format)
-    if 'i' in data_format and isinstance(case.dtype, np.floating):
-        header = '%s(%%i),"%s"' % (word, label2)
-
-    fname = '%s_%s.csv' % (icase, remove_invalid_filename_characters(name))
-    try:
-        out_data = np.column_stack([eids_nids, case])
-    except ValueError:
-        log.error(f'nodes/elements.shape={str(eids_nids.shape)} and '
-                  f'case.shape={str(case.shape)} are not the same '
-                  f'for {fname!r}')
-        return is_failed, ''
-    try:
-        np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-    except UnicodeEncodeError:  # pragma: no cover
-        try:
-            np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-        except UnicodeEncodeError:  # pragma: no cover
-            header = 'word,unicode_strikes_again'
-            np.savetxt(fname, out_data, delimiter=',', header=header, fmt='%s')
-    is_failed = False
-    return is_failed, fname
 
 
 def _screenshot_writer_name(fname: str, dialog_filter: str) -> str:

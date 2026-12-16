@@ -1572,9 +1572,21 @@ class GuiAttributes:
         self.tool_actions.turn_corner_text_on()
 
     @start_stop_performance_mode
-    def export_case_data(self, icases=None) -> None:
-        """exports CSVs of the requested cases"""
-        self.tool_actions.export_case_data(icases=icases)
+    def export_case_data(self, icases: int | str | list[int | str] | None=None,
+                         csv_filename: Optional[str]=None,
+                         **options: Any) -> list[str]:
+        """
+        Exports result cases to CSV; see ``ToolActions.export_case_data``
+
+        >>> self.export_case_data('Displacement', 'disp.csv', transform=1,
+        ...                       methods=['Tx', 'Ty'], derivation='Magnitude')
+        """
+        return self.tool_actions.export_case_data(
+            icases=icases, csv_filename=csv_filename, **options)
+
+    def on_export_case_csv(self, icase: int) -> str:
+        """right click -> Export Case; see ``ToolActions.on_export_case_csv``"""
+        return self.tool_actions.on_export_case_csv(icase)
 
     @start_stop_performance_mode
     def on_load_user_geom(self, csv_filename=None, name=None, color=None) -> None:

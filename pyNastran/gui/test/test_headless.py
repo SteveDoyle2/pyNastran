@@ -2252,7 +2252,8 @@ class TestHeadlessShrink(unittest.TestCase):
                 'shots': shots,
                 'queries': [
                     {'output': 'stats.json', 'stats': {'icase': 'env'}},
-                    {'output': 'probe.json', 'probe': {'icase': idisp[1], 'node_ids': '1:3',
+                    {'output':
+                         'probe.json', 'probe': {'icase': idisp[1], 'node_ids': '1:3',
                                                        'xyz': [0., 0., 0.]}}],
             }
             out = run_recipe(recipe, gui=gui)
