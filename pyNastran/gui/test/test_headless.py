@@ -10,7 +10,8 @@ import unittest
 from typing import TYPE_CHECKING
 
 import numpy as np
-from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.util.numpy_support import vtk_to_numpy, numpy_to_vtk
+from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkIOImage import vtkPNGReader
 from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
 
@@ -43,9 +44,10 @@ from pyNastran.gui.utils.vtk.point_scaling import (
     set_point_scaling, is_point_scaled, point_scaling_options, sphere_diameters,
     validate_scale, GLYPH_SCALE_ARRAY, ID_ARRAY, POINT_SIZE_TO_SIZE, VALUE_ARRAY)
 from pyNastran.gui.utils.colormaps import colormap_dict
+from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.gui.qt_files.scalar_bar import (
     fill_color_function, discretize_color_function, get_nlabels_ncolors, NCOLORS_CONTINUOUS,
-    get_contrast_text_color)
+    get_contrast_text_color, indexed_color_function_to_lookup_table)
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -1125,6 +1127,67 @@ class TestHeadless(unittest.TestCase):
                 save_views(gui, os.path.join(dirname, 'bad.png'), quality='best')
             with self.assertRaises(ValueError):
                 save_views(gui, os.path.join(dirname, 'bad.jpg'), jpeg_quality=101)
+
+    def test_categorical_legend(self):
+        """
+        A string (labeled) result with non-consecutive codes (1, 4, 7):
+         - the legend has one swatch per label (IndexedLookup), not one
+           color per integer from min to max (7 colors, 3 labels)
+         - the swatches are low code at the bottom (exact color order), the
+           middle one is green for jet (no HSV wrap through magenta)
+         - the model's cells get their label's color (exact 8-bit RGB), a
+           code without a label gets the NaN color; a translucent NaN
+           table (nan_opacity < 1) is indexed too
+         - a numeric result afterwards turns IndexedLookup off and refills
+           the colormap (blue -> red)
+        Tolerances: 1e-12 on the colors.
+        """
+        bdf_filename = os.path.join(MODEL_PATH, 'plate', 'plate.bdf')
+        gui = create_headless_gui(300, 400, default_settings=True)
+        load_model(gui, bdf_filename)
+        icase = [i for i, (unused_res, (unused_j, name)) in gui.result_cases.items()
+                 if name == 'ElementID'][0]
+        icase_numeric = [i for i, (unused_res, (unused_j, name)) in gui.result_cases.items()
+                         if name == 'NodeID'][0]
+        nelements = len(gui.result_cases[icase][0].scalar)
+        codes = np.array([1, 4, 7], dtype='int32')[np.arange(nelements) % 3]
+        labels = {1: 'Airframe', 4: 'Landing Gear', 7: 'Fuel System'}
+        res = GuiResult(0, header='Subsystem', title='Subsystem', location='centroid',
+                        scalar=codes, labels=labels)
+        gui.result_cases[icase] = (res, (0, 'Subsystem'))
+        gui.settings.set_discrete_colors(True, render=False)
+        gui.cycle_results_explicit(icase, explicit=True, show_msg=False)
+
+        color_function = gui.scalar_bar.color_function
+        assert color_function.GetIndexedLookup()
+        assert color_function.GetNumberOfAnnotatedValues() == 3
+        # vertical: top down = high code first
+        annotated = [color_function.GetAnnotatedValue(i).ToInt() for i in range(3)]
+        assert annotated == [7, 4, 1], annotated
+        rgba = [0., 0., 0., 0.]
+        expected = {7: (1., 0., 0.), 4: (0., 1., 0.), 1: (0., 0., 1.)}
+        for i, code in enumerate(annotated):
+            color_function.GetIndexedColor(i, rgba)
+            assert np.allclose(rgba[:3], expected[code], atol=1e-12), (code, rgba)
+        # what the model's cells get (8-bit RGBA); 5 has no label -> NaN color
+        mapped = vtk_to_numpy(color_function.MapScalars(
+            numpy_to_vtk(np.array([7, 4, 1, 5], dtype='int32')), 1, -1))
+        assert np.array_equal(mapped[:3, :3], [[255, 0, 0], [0, 255, 0], [0, 0, 255]]), mapped
+        nan_color = [round(255 * value) for value in gui.settings.nan_color]
+        assert np.array_equal(mapped[3, :3], nan_color), mapped
+        lookup_table = vtkLookupTable()
+        indexed_color_function_to_lookup_table(color_function, lookup_table, nan_opacity=0.5)
+        assert lookup_table.GetIndexedLookup()
+        assert lookup_table.GetNumberOfTableValues() == 3
+        assert np.allclose(lookup_table.GetTableValue(0)[:3], (1., 0., 0.), atol=1e-12)
+
+        gui.cycle_results_explicit(icase_numeric, explicit=True, show_msg=False)
+        assert not color_function.GetIndexedLookup()
+        assert color_function.GetNumberOfAnnotatedValues() == 0
+        assert color_function.GetSize() > 3
+        cmin, cmax = color_function.GetRange()
+        assert np.allclose(color_function.GetColor(cmin), (0., 0., 1.), atol=1e-12)
+        assert np.allclose(color_function.GetColor(cmax), (1., 0., 0.), atol=1e-12)
 
     def test_discrete_color_function(self):
         """

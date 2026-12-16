@@ -562,13 +562,16 @@ class PreferencesWindow(PyDialog):
 
         self.legend_text_color_label = QLabel('Text Color:')
         self.legend_text_color_edit = QPushButtonColor(self.legend_text_color_int)
-        self.legend_text_color_edit.setToolTip('The legend title and label color (when Auto is off)')
-        self.legend_text_color_edit.setEnabled(not self._legend_text_color_auto)
+        self.legend_text_color_edit.setToolTip(
+            'The legend title and label color (picking one turns Auto off)')
         self.legend_text_color_auto_checkbox = QCheckBox('Auto')
         self.legend_text_color_auto_checkbox.setChecked(self._legend_text_color_auto)
         self.legend_text_color_auto_checkbox.setToolTip(
             'Checked: black text on a light background, white on a dark one (default)\n'
             'Unchecked: use the Text Color')
+        if self._legend_text_color_auto:
+            # show the color that Auto picked
+            self._set_auto_legend_text_color_button()
 
         self.legend_text_shadow_label = QLabel('Text Shadow:')
         self.legend_text_shadow_checkbox = QCheckBox()
@@ -904,9 +907,9 @@ class PreferencesWindow(PyDialog):
         General tab: titled groups in two columns
 
         Window           Camera
-        Background       Fringe
-        Highlight        Legend
-        Text             Coordinate Systems
+        Background       Legend (legend, then fringe colors)
+        Highlight        Coordinate Systems
+        Text
         Edges
         Animation
         """
@@ -940,19 +943,10 @@ class PreferencesWindow(PyDialog):
             (self.lighting_label, self.lighting_pulldown),
             (self.picker_size_label, self.picker_size_edit),
         ])
-        fringe = _make_group_box('Fringe', [
-            (self.colormap_label, self.colormap_pulldown),
-            (self.discrete_colors_label, self.discrete_colors_checkbox),
-            (self.nan_color_label, self.nan_color_edit),
-            (self.nan_opacity_label, self.nan_opacity_edit, self.nan_opacity_button),
-            (self.min_visible_label, self.min_visible_checkbox),
-            (self.max_visible_label, self.max_visible_checkbox),
-        ])
+        # the legend's look first, then the fringe colors it shows
         legend = _make_group_box('Legend', [
             (self.horizontal_legend_label, self.horizontal_legend_checkbox),
             (self.legend_text_size_label, self.legend_text_size_edit),
-            (self.above_range_checkbox, self.above_range_color_edit),
-            (self.below_range_checkbox, self.below_range_color_edit),
             (self.legend_text_color_label, self.legend_text_color_edit,
              self.legend_text_color_auto_checkbox),
             (self.legend_text_shadow_label, self.legend_text_shadow_checkbox),
@@ -960,6 +954,14 @@ class PreferencesWindow(PyDialog):
             (self.legend_bar_ratio_label, self.legend_bar_ratio_edit,
              self.legend_bar_ratio_button),
             (self.legend_background_checkbox, self.legend_background_color_edit),
+            (self.colormap_label, self.colormap_pulldown),
+            (self.discrete_colors_label, self.discrete_colors_checkbox),
+            (self.above_range_checkbox, self.above_range_color_edit),
+            (self.below_range_checkbox, self.below_range_color_edit),
+            (self.nan_color_label, self.nan_color_edit),
+            (self.nan_opacity_label, self.nan_opacity_edit, self.nan_opacity_button),
+            (self.min_visible_label, self.min_visible_checkbox),
+            (self.max_visible_label, self.max_visible_checkbox),
         ])
         coords = _make_group_box('Coordinate Systems', [
             (self.corner_coord_label, self.corner_coord_checkbox),
@@ -983,7 +985,7 @@ class PreferencesWindow(PyDialog):
 
         self._general_group_columns = [
             [window, background, highlight, text, edges, animation],
-            [camera, fringe, legend, coords],
+            [camera, legend, coords],
         ]
         left, right = [_stack_group_boxes(groups)
                        for groups in self._general_group_columns]
@@ -1942,6 +1944,8 @@ class PreferencesWindow(PyDialog):
         if passed:
             self.legend_text_color_int = color_int
             self.legend_text_color_float = color_float
+            # an explicit color wins over Auto
+            self.legend_text_color_auto_checkbox.setChecked(False)
             self.on_legend_style()
 
     def on_legend_background_color(self) -> None:
@@ -1957,7 +1961,6 @@ class PreferencesWindow(PyDialog):
     def on_legend_style(self, *unused_args) -> None:
         """applies the legend text color/shadow, length, bar width, and background"""
         self._legend_text_color_auto = self.legend_text_color_auto_checkbox.isChecked()
-        self.legend_text_color_edit.setEnabled(not self._legend_text_color_auto)
         self._legend_text_shadow = self.legend_text_shadow_checkbox.isChecked()
         self._use_legend_background = self.legend_background_checkbox.isChecked()
         self._legend_length = self.legend_length_edit.value() / 100.
@@ -1971,6 +1974,18 @@ class PreferencesWindow(PyDialog):
                 bar_ratio=self._legend_bar_ratio,
                 use_background=self._use_legend_background,
                 background_color=self.legend_background_color_float)
+        if self._legend_text_color_auto:
+            self._set_auto_legend_text_color_button()
+        else:
+            set_pushbutton_color(self.legend_text_color_edit, self.legend_text_color_int)
+
+    def _set_auto_legend_text_color_button(self) -> None:
+        """shows the legend text color Auto picked on the Text Color button"""
+        if self.win_parent is None:
+            return
+        rgb = self.win_parent.scalar_bar.scalar_bar.GetLabelTextProperty().GetColor()
+        set_pushbutton_color(self.legend_text_color_edit,
+                             tuple(int(round(value * 255)) for value in rgb))
 
     def on_min_max_visible(self) -> None:
         """shows/hides the min/max value labels"""

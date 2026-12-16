@@ -183,12 +183,24 @@ class TestHeadlessBatch(unittest.TestCase):
         - run_recipe writes every shot (geometry, envelope, controlling,
           calculator with a derived name, plies, a case loop, tiles) into
           output_dir; recipe_files lists the recipe, model, and results
+        - queries (probe / stats / envelope_summary / list_cases) write JSON:
+          probed element ids are the requested ones; stats n = the region
+          size and min <= mean <= max; the envelope_summary fractions sum to 1
+          (rtol=1e-12); list_cases is filtered by text; bad queries are
+          rejected by read_recipe
         - watch_files: runs once, reruns after a watched file changes (a
           fake sleep rewrites it), and keeps going when the run raises
         - cmd_line: --layer/--derivation, --transform/--component,
           --cases, --envelope_controlling, --recipe/--output_dir, and the
           argument checks
         """
+        model = read_bdf(STATIC_BDF, debug=None)
+        # composite shells (the composite envelope is NaN elsewhere)
+        eids = sorted(eid for eid, elem in model.elements.items()
+                      if elem.type in {'CQUAD4', 'CTRIA3'}
+                      and model.properties[elem.pid].type == 'PCOMP')[:3]
+        assert len(eids) == 3, eids
+        eids_str = ','.join(str(eid) for eid in eids)
         with tempfile.TemporaryDirectory() as dirname:
             for bad in ({'shots': []}, {'bad': 1, 'shots': [{'output': 'a.png'}]},
                         {'shots': [{'output': 'a.png', 'bad_keyword': 1}]},
@@ -196,7 +208,17 @@ class TestHeadlessBatch(unittest.TestCase):
                         {'cases': {'a': {'envelope': 'bad', 'cases': '1:2'}},
                          'shots': [{'output': 'a.png'}]},
                         {'cases': {'a': {'calc': 'x', 'envelope': 'max'}},
-                         'shots': [{'output': 'a.png'}]}):
+                         'shots': [{'output': 'a.png'}]},
+                        {'queries': [{'probe': {'icase': 1, 'node_ids': [1]}}]},
+                        {'queries': [{'output': 'a.json', 'probe': {'icase': 1}}]},
+                        {'queries': [{'output': 'a.json', 'stats': {'element_ids': [1]}}]},
+                        {'queries': [{'output': 'a.json', 'stats': {'icase': 1, 'bad': 1}}]},
+                        {'queries': [{'output': 'a.json', 'stats': {'icase': 1},
+                                      'list_cases': {}}]},
+                        {'queries': [{'output': 'a.json',
+                                      'envelope_summary': {'envelope': 'nope'}}]},
+                        {'queries': [{'output': 'a.json',
+                                      'envelope_summary': {'cases': '1:2', 'mode': 'bad'}}]}):
                 with self.assertRaises(ValueError):
                     read_recipe(bad)
 
@@ -219,6 +241,13 @@ class TestHeadlessBatch(unittest.TestCase):
                     {'output': 'tiles.png', 'tiles': [{'icase': 'env'}, {'icase': 'twice'}],
                      'tile_size': [100, 80]},
                 ],
+                'queries': [
+                    {'output': 'probe.json', 'probe': {'icase': 'env', 'element_ids': eids_str}},
+                    {'output': 'stats.json', 'stats': {'icase': 'twice', 'element_ids': eids,
+                                                       'top': 2}},
+                    {'output': 'governs.json', 'envelope_summary': {'envelope': 'env'}},
+                    {'output': 'cases.json', 'list_cases': {'contains': 'composite'}},
+                ],
             }
             recipe_filename = os.path.join(dirname, 'recipe.json')
             with open(recipe_filename, 'w', encoding='utf-8') as json_file:
@@ -229,8 +258,25 @@ class TestHeadlessBatch(unittest.TestCase):
             out_dir = os.path.join(dirname, 'out')
             names = sorted(os.path.basename(filename) for filename in out)
             assert names == sorted(os.listdir(out_dir)), (names, os.listdir(out_dir))
-            assert len(names) == 7, names  # one 'Stress 11; Composite' case
+            assert len(names) == 11, names  # one 'Stress 11; Composite' case + 4 queries
             assert all(os.path.getsize(filename) > 0 for filename in out)
+
+            def load(name: str) -> dict:
+                with open(os.path.join(out_dir, name), 'r', encoding='utf-8') as json_file:
+                    return json.load(json_file)
+            probe = load('probe.json')
+            assert probe['query'] == 'probe' and probe['case'], probe
+            assert sorted(row['element_id'] for row in probe['rows']) == eids, probe
+            stats = load('stats.json')['stats']
+            assert stats['n'] == len(eids), stats
+            assert stats['min']['value'] <= stats['mean'] <= stats['max']['value'], stats
+            assert len(stats['largest']) == 2, stats
+            governs = load('governs.json')
+            assert governs['mode'] == 'absmax'
+            assert np.isclose(sum(row['fraction'] for row in governs['rows']), 1., rtol=1e-12)
+            cases = load('cases.json')['cases']
+            assert cases and all('composite' in (info['path'] or info['title']).lower()
+                                 for info in cases.values()), cases
 
             # watch
             watched = os.path.join(dirname, 'watched.txt')
@@ -274,7 +320,7 @@ class TestHeadlessBatch(unittest.TestCase):
             out_dir2 = os.path.join(dirname, 'rev_b')
             out = cmd_line(['headless', STATIC_BDF, STATIC_OP2, '--recipe', recipe_filename,
                             '--output_dir', out_dir2], quiet=True)
-            assert len(out) == 7 and all(filename.startswith(out_dir2) for filename in out)
+            assert len(out) == 11 and all(filename.startswith(out_dir2) for filename in out)
             for argv in (['headless'],
                          base + ['--layer', '1'],
                          base + ['--case', '1', '--cases', '1:2'],

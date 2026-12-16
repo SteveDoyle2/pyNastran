@@ -346,7 +346,7 @@ class TestPreferences(UsesQApplication):
          - text color/shadow, length, bar width, and background reach the
            settings and the vtkScalarBarActor
          - Auto text color: black/no shadow on a white background, white on
-           black, follows background changes; greys out the color button
+           black, follows background changes; the color button stays usable
          - the length sizes the vertical (height) and horizontal (width) legend
          - set_legend_style rejects out-of-range values
          - the style round trips through QSettings
@@ -360,7 +360,7 @@ class TestPreferences(UsesQApplication):
 
         # auto (default): the text follows the background
         self.assertTrue(window.legend_text_color_auto_checkbox.isChecked())
-        self.assertFalse(window.legend_text_color_edit.isEnabled())
+        self.assertTrue(window.legend_text_color_edit.isEnabled())
         settings.set_background_color((1., 1., 1.), render=False, quiet=True)
         self.assertEqual(actor.GetLabelTextProperty().GetColor(), (0., 0., 0.))
         self.assertFalse(actor.GetLabelTextProperty().GetShadow())
@@ -369,7 +369,6 @@ class TestPreferences(UsesQApplication):
         self.assertTrue(actor.GetTitleTextProperty().GetShadow())
         window.legend_text_color_auto_checkbox.click()
         self.assertFalse(settings.legend_text_color_auto)
-        self.assertTrue(window.legend_text_color_edit.isEnabled())
 
         window.legend_text_color_float = (1., 1., 0.)
         window.legend_background_color_float = (0., 0., 1.)

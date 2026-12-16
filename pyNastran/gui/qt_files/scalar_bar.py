@@ -365,6 +365,12 @@ class ScalarBar:
         colormap = settings.colormap if colormap == '' else colormap
         is_discrete = settings.is_discrete_colors
 
+        if self.color_function.GetIndexedLookup():
+            # the last result was categorical (update_labels replaced the
+            # colormap points), so the color function must be refilled
+            self.color_function.IndexedLookupOff()
+            self.color_function_ncolors = -1
+
         # the model and the legend bar get the same number of bands
         unused_format, unused_nvalues, ncolors_model = get_nlabels_ncolors(
             min_value, max_value, '%g' if data_format is None else data_format,
@@ -397,9 +403,11 @@ class ScalarBar:
                                     is_discrete=is_discrete)
 
         self.update_labels(labels, min_value, max_value)
+        # a categorical legend has no range, so no above/below swatches
+        is_numeric = not self.color_function.GetIndexedLookup()
         self.set_out_of_range_colors(
-            settings.above_range_color if settings.use_above_range_color else None,
-            settings.below_range_color if settings.use_below_range_color else None)
+            settings.above_range_color if settings.use_above_range_color and is_numeric else None,
+            settings.below_range_color if settings.use_below_range_color and is_numeric else None)
         self.min_value = min_value
         self.max_value = max_value
         self.update_lookup_table()
@@ -474,6 +482,11 @@ class ScalarBar:
 
     def update_lookup_table(self) -> None:
         """resamples ``lookup_table`` from the color function"""
+        if self.color_function.GetIndexedLookup():
+            indexed_color_function_to_lookup_table(
+                self.color_function, self.lookup_table,
+                nan_color=self.settings.nan_color, nan_opacity=self.settings.nan_opacity)
+            return
         min_value = getattr(self, 'min_value', None)
         max_value = getattr(self, 'max_value', None)
         if min_value is None or max_value is None:
@@ -524,17 +537,43 @@ class ScalarBar:
         """
         Shows string labels instead of numbers (None = numeric legend).
 
-        Only codes inside [min_value, max_value] are annotated, so a user
-        range on the legend also limits the labels.
+        A string (categorical) result gets one color swatch per label, with
+        the label next to it; the colors are spread evenly over the colormap.
+        Only codes inside [min_value, max_value] are shown, so a user range
+        on the legend also limits the labels.
+
+        Notes
+        -----
+        Called after ``update_position`` (the swatch order depends on the
+        orientation).  The codes don't have to be consecutive (e.g., 1, 4, 7), so the color
+        function uses VTK's IndexedLookup: the i-th annotated value gets the
+        i-th point's color, and any other value (e.g., a masked one) gets
+        the NaN color.  Number of Colors/Labels and Discrete Colors don't
+        apply.  ``update`` turns IndexedLookup back off for a numeric result.
         """
-        self.color_function.ResetAnnotations()
+        color_function = self.color_function
+        color_function.ResetAnnotations()
         if not labels:
             self.scalar_bar.SetDrawTickLabels(True)
             return
         lo, hi = sorted([min_value, max_value])
-        for code, label in sorted(labels.items()):
-            if lo <= code <= hi:
-                self.color_function.SetAnnotation(vtkVariant(int(code)), label)
+        codes = [code for code in sorted(labels) if lo <= code <= hi]
+        colors = sample_colormap(len(codes), self.colormap, self.colormap_space,
+                                 self.is_low_to_high)
+        if not self.is_horizontal:
+            # VTK draws the swatches top down; put the low codes at the bottom
+            # like a numeric legend (horizontal: low on the left)
+            codes = codes[::-1]
+            colors = colors[::-1]
+        color_function.RemoveAllPoints()
+        color_function.SetColorSpaceToRGB()
+        for i, (code, color) in enumerate(zip(codes, colors)):
+            color_function.AddRGBPoint(float(i), *color)
+            color_function.SetAnnotation(vtkVariant(int(code)), labels[code])
+        color_function.IndexedLookupOn()
+        color_function.Modified()
+        # the colormap points were replaced; refill them for the next result
+        self.color_function_ncolors = -1
         self.scalar_bar.SetDrawAnnotations(True)
         self.scalar_bar.SetDrawTickLabels(False)
 
@@ -729,6 +768,52 @@ def get_nlabels_ncolors(min_value: float, max_value: float,
     return data_format_display, nvalues, ncolors
 
 
+def sample_colormap(ncolors: int, colormap: str, colormap_space: str='',
+                    is_low_to_high: bool=True) -> list[tuple[float, float, float]]:
+    """
+    ncolors colors spread evenly over a colormap (low value first)
+
+    Used for the categorical (string label) legend.
+    """
+    if ncolors == 0:
+        return []
+    temp = vtkColorTransferFunction()
+    # like the legend's color function; jet would wrap through magenta
+    temp.HSVWrapOff()
+    if ncolors == 1:
+        # the middle of the colormap
+        _fill_continuous_color_function(temp, 0., 2., 3, colormap, colormap_space, is_low_to_high)
+        return [temp.GetColor(1.)]
+    _fill_continuous_color_function(temp, 0., float(ncolors - 1), ncolors,
+                                    colormap, colormap_space, is_low_to_high)
+    return [temp.GetColor(float(i)) for i in range(ncolors)]
+
+
+def indexed_color_function_to_lookup_table(color_function: vtkColorTransferFunction,
+                                           lookup_table: vtkLookupTable,
+                                           nan_color: tuple[float, float, float]=(1., 1., 1.),
+                                           nan_opacity: float=1.0) -> vtkLookupTable:
+    """
+    Copies a categorical (IndexedLookup) color function into a vtkLookupTable
+    (one table value per annotation, plus a translucent NaN color)
+    """
+    nannotations = color_function.GetNumberOfAnnotatedValues()
+    lookup_table.SetNumberOfTableValues(max(nannotations, 1))
+    lookup_table.ResetAnnotations()
+    rgba = [0., 0., 0., 0.]
+    for i in range(nannotations):
+        color_function.GetIndexedColor(i, rgba)
+        lookup_table.SetTableValue(i, *rgba[:3], 1.0)
+        lookup_table.SetAnnotation(color_function.GetAnnotatedValue(i),
+                                   color_function.GetAnnotation(i))
+    lookup_table.SetUseAboveRangeColor(False)
+    lookup_table.SetUseBelowRangeColor(False)
+    lookup_table.SetNanColor(*nan_color, nan_opacity)
+    lookup_table.IndexedLookupOn()
+    lookup_table.Modified()
+    return lookup_table
+
+
 def color_function_to_lookup_table(color_function: vtkColorTransferFunction,
                                    min_value: float, max_value: float,
                                    lookup_table: Optional[vtkLookupTable]=None,
@@ -746,6 +831,8 @@ def color_function_to_lookup_table(color_function: vtkColorTransferFunction,
     """
     if lookup_table is None:
         lookup_table = vtkLookupTable()
+    lookup_table.IndexedLookupOff()
+    lookup_table.ResetAnnotations()
     if not max_value > min_value:
         max_value = min_value + 1.0
     lookup_table.SetNumberOfTableValues(nvalues)

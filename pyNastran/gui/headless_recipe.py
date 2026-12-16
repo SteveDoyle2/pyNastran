@@ -27,6 +27,13 @@ A recipe::
          "result_options": {"layers": [1, 2], "derivation": "Max"}},
         {"output": "modes.png", "cases": "Eigenvector", "title": "{legend}; {label}"},
         {"output": "tiles.png", "tiles": [{"icase": 5}, {"icase": 9}], "ncols": 2}
+      ],
+      "queries": [                     # numbers, written as JSON next to the images
+        {"output": "probe.json", "probe": {"icase": "vm_env", "element_ids": "100:110"}},
+        {"output": "stats.json", "stats": {"icase": "ms", "property_ids": [10, 11],
+                                           "clip": ["y>0"]}},
+        {"output": "governs.json", "envelope_summary": {"envelope": "vm_env"}},
+        {"output": "cases.json", "list_cases": {"contains": "Stress"}}
       ]
     }
 
@@ -35,6 +42,21 @@ picture per case, see ``headless.save_cases``), or 'tiles' (see
 ``headless.save_tiles``; with 'ncols', 'tile_size').  A case anywhere in the
 recipe is an icase, case text (``find_case``), or a name from "cases"
 ('<envelope name>:controlling' is the controlling-case fringe).
+
+A query is 'output' (a .json file) plus one of (see ``QUERY_KEYS``):
+
+- probe : ``probe_case`` values at node_ids / element_ids / xyz points
+- stats : ``case_stats`` over element_ids / property_ids / clip planes
+- envelope_summary : ``envelope_summary`` (which case governs how much);
+  'envelope' (a name from "cases") or 'cases' + 'mode'
+- list_cases : ``get_case_info`` of every case ('contains' filters by text)
+
+Ids are a list or Patran syntax ('100:110,120').  A recipe needs 'shots',
+'queries', or both.
+
+Notes
+-----
+JSON has no comments: the '#' notes above are for reading only.
 """
 from __future__ import annotations
 import os
@@ -44,19 +66,23 @@ import time
 import inspect
 from typing import Any, Callable, Optional, TYPE_CHECKING
 
+import numpy as np
+
+from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.headless import (
     create_headless_gui, load_model, load_results, load_custom_results, save_views,
     save_cases, save_tiles)
 from pyNastran.gui.headless_cases import (
     ENVELOPE_MODES, find_case, find_cases, match_case, envelope_case,
-    calculator_case, difference_case)
+    calculator_case, difference_case, probe_case, case_stats, envelope_summary,
+    get_case_info)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
 # the top-level recipe keys
 RECIPE_KEYS = ('input', 'results', 'results_b', 'format', 'custom_results', 'size',
-               'output_dir', 'cases', 'defaults', 'shots')
+               'output_dir', 'cases', 'defaults', 'shots', 'queries')
 # the save_views keywords a shot may use
 SAVE_VIEWS_KEYS = tuple(name for name in inspect.signature(save_views).parameters
                         if name not in {'gui', 'png_filename'})
@@ -70,6 +96,13 @@ DERIVED_KEYS = {
 }
 # the case keywords in a shot that are resolved through the derived names
 CASE_KEYWORDS = ('icase', 'icase_disp', 'icase_vector')
+# {query type: its keys} (one type per "queries" entry, plus 'output')
+QUERY_KEYS = {
+    'probe': ('icase', 'node_ids', 'element_ids', 'xyz', 'nnearest'),
+    'stats': ('icase', 'element_ids', 'property_ids', 'clip', 'percentiles', 'top'),
+    'envelope_summary': ('envelope', 'cases', 'mode', 'element_ids', 'by'),
+    'list_cases': ('contains',),
+}
 
 
 def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -105,9 +138,12 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
     bad = sorted(set(recipe) - set(RECIPE_KEYS))
     if bad:
         raise ValueError(f'recipe keys {bad} not in {RECIPE_KEYS}')
-    shots = recipe.get('shots')
-    if not shots or not isinstance(shots, list):
-        raise ValueError("the recipe needs a 'shots' list")
+    shots = recipe.get('shots', [])
+    queries = recipe.get('queries', [])
+    if not isinstance(shots, list) or not isinstance(queries, list):
+        raise ValueError("the recipe's 'shots' and 'queries' must be lists")
+    if not shots and not queries:
+        raise ValueError("the recipe needs a 'shots' or 'queries' list")
 
     for name, derived in recipe.get('cases', {}).items():
         kinds = [kind for kind in DERIVED_KEYS if kind in derived]
@@ -139,7 +175,43 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
     bad = sorted(set(recipe.get('defaults', {})) - set(SAVE_VIEWS_KEYS))
     if bad:
         raise ValueError(f'defaults keys {bad} are not save_views keywords')
+    _check_queries(queries, recipe.get('cases', {}))
     return recipe, dirname
+
+
+def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, Any]]) -> None:
+    """checks the recipe's "queries" (see ``QUERY_KEYS``)"""
+    for iquery, query in enumerate(queries):
+        if not isinstance(query, dict) or 'output' not in query:
+            raise ValueError(f"query {iquery} needs an 'output' .json file")
+        kinds = [kind for kind in QUERY_KEYS if kind in query]
+        bad = sorted(set(query) - set(QUERY_KEYS) - {'output'})
+        if len(kinds) != 1 or bad:
+            raise ValueError(f'query {iquery} needs one of {list(QUERY_KEYS)} '
+                             f"(and 'output'); got {sorted(query)}")
+        kind = kinds[0]
+        options = query[kind]
+        if not isinstance(options, dict):
+            raise ValueError(f'query {iquery}: {kind} must be a dict of {QUERY_KEYS[kind]}')
+        bad = sorted(set(options) - set(QUERY_KEYS[kind]))
+        if bad:
+            raise ValueError(f'query {iquery} ({kind}) keys {bad} not in {QUERY_KEYS[kind]}')
+        if kind in ('probe', 'stats') and 'icase' not in options:
+            raise ValueError(f"query {iquery} ({kind}) needs an 'icase'")
+        if kind == 'probe' and not any(key in options for key in
+                                       ('node_ids', 'element_ids', 'xyz')):
+            raise ValueError(f"query {iquery} (probe) needs node_ids, element_ids, or xyz")
+        if kind == 'envelope_summary':
+            if ('envelope' in options) == ('cases' in options):
+                raise ValueError(f"query {iquery} (envelope_summary) needs 'envelope' "
+                                 "(a name from 'cases') or 'cases', not both")
+            name = options.get('envelope')
+            if name is not None and 'envelope' not in derived.get(name, {}):
+                raise ValueError(f'query {iquery}: {name!r} is not an envelope in the '
+                                 "recipe's 'cases'")
+            if options.get('mode', 'absmax') not in ENVELOPE_MODES:
+                raise ValueError(f"query {iquery}: mode={options['mode']!r} not in "
+                                 f'{ENVELOPE_MODES}')
 
 
 def _resolve(dirname: str, filename: Optional[str]) -> Optional[str]:
@@ -156,6 +228,89 @@ def _case(gui: MainWindow, case: Any, names: dict[str, int]) -> Any:
     if case is None:
         return None
     return find_case(gui, case)
+
+
+def _query_ids(ids: Optional[str | list[int]]) -> Optional[np.ndarray]:
+    """a query's ids: a list or Patran syntax ('100:110,120')"""
+    if ids is None:
+        return None
+    if isinstance(ids, str):
+        return parse_patran_syntax(ids.replace(',', ' '))
+    return np.asarray(ids, dtype='int64')
+
+
+def _json_default(value: Any) -> Any:
+    """json.dump fallback for numpy scalars/arrays"""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f'{type(value).__name__} is not JSON serializable')
+
+
+def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
+              derived: Optional[dict[str, dict[str, Any]]]=None) -> dict[str, Any]:
+    """
+    Runs one recipe query (see the module docstring).
+
+    Parameters
+    ----------
+    query : dict
+        {'output': ..., <kind>: {options}}; kind is one of ``QUERY_KEYS``
+    names : dict[str, int]
+        the derived case names (``add_derived_cases``)
+    derived : dict[name, dict]; default=None
+        the recipe's "cases" (for envelope_summary 'envelope')
+
+    Returns
+    -------
+    out : dict
+        {'query': kind, ...}; probe/stats add 'icase' and 'case' (the
+        results-sidebar path), then 'rows' (probe), 'stats', or 'rows'
+        (envelope_summary), or 'cases' (list_cases: {icase: info})
+    """
+    kind = next(kind for kind in QUERY_KEYS if kind in query)
+    options = query[kind]
+    out: dict[str, Any] = {'query': kind}
+    if kind in ('probe', 'stats'):
+        icase = _case(gui, options['icase'], names)
+        icase = find_case(gui, icase)
+        info = get_case_info(gui)[icase]
+        out['icase'] = icase
+        out['case'] = info['path'] or info['title']
+        if kind == 'probe':
+            xyz = options.get('xyz')
+            out['rows'] = probe_case(
+                gui, icase, node_ids=_query_ids(options.get('node_ids')),
+                element_ids=_query_ids(options.get('element_ids')),
+                xyz=None if xyz is None else np.atleast_2d(np.asarray(xyz, dtype='float64')),
+                nnearest=options.get('nnearest', 1))
+        else:
+            kwargs = {key: options[key] for key in ('top',) if key in options}
+            if 'percentiles' in options:
+                kwargs['percentiles'] = tuple(options['percentiles'])
+            out['stats'] = case_stats(
+                gui, icase, element_ids=_query_ids(options.get('element_ids')),
+                property_ids=_query_ids(options.get('property_ids')),
+                clips=options.get('clip'), **kwargs)
+    elif kind == 'envelope_summary':
+        if 'envelope' in options:
+            envelope = (derived or {})[options['envelope']]
+            spec, mode = envelope['cases'], envelope['envelope']
+        else:
+            spec, mode = options['cases'], options.get('mode', 'absmax')
+        icases = (find_cases(gui, spec) if isinstance(spec, str) else
+                  [_case(gui, case, names) for case in spec])
+        out['mode'] = mode
+        out['rows'] = envelope_summary(
+            gui, icases, mode=mode, element_ids=_query_ids(options.get('element_ids')),
+            by=options.get('by', 'auto'))
+    else:
+        contains = options.get('contains', '').lower()
+        out['cases'] = {
+            icase: info for icase, info in get_case_info(gui).items()
+            if contains in (info['path'] or info['title'] or '').lower()}
+    return out
 
 
 def add_derived_cases(gui: MainWindow, derived: dict[str, dict[str, Any]],
@@ -213,7 +368,8 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
                results_filename: Optional[str]=None,
                output_dir: Optional[str]=None,
                gui: Optional[MainWindow]=None,
-               quiet: bool=True) -> list[str]:
+               quiet: bool=True,
+               load: bool=True) -> list[str]:
     """
     Makes every picture of a recipe (see the module docstring).
 
@@ -230,18 +386,24 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         an existing GUI (its model is replaced)
     quiet : bool; default=True
         False: print each image
+    load : bool; default=True
+        False: ``gui`` already has input_filename/results_filename loaded
+        (e.g., a cached GUI), so they aren't loaded again; results_b and
+        custom_results are still loaded on top
 
     Returns
     -------
     filenames : list[str]
-        the images that were written
+        the images and query .json files that were written
 
     Notes
     -----
-    Everything is checked before the model is loaded (keys, shot keywords),
-    so a typo fails fast; case text is checked when it's used.
+    Everything is checked before the model is loaded (keys, shot keywords,
+    query keys), so a typo fails fast; case text is checked when it's used.
     """
     recipe, dirname = read_recipe(recipe)
+    if not load and gui is None:
+        raise ValueError('load=False needs a gui with the model loaded')
     if input_filename is None:
         input_filename = _resolve(dirname, recipe.get('input'))
         if results_filename is None:
@@ -257,8 +419,9 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         gui = create_headless_gui(width, height)
     else:
         gui.render_window.SetSize(width, height)
-    load_model(gui, input_filename, output_filename=results_filename,
-               input_format=recipe.get('format'))
+    if load:
+        load_model(gui, input_filename, output_filename=results_filename,
+                   input_format=recipe.get('format'))
     icases_b = None
     if recipe.get('results_b') is not None:
         icases_b = load_results(gui, _resolve(dirname, recipe['results_b']))
@@ -269,7 +432,7 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
 
     defaults = recipe.get('defaults', {})
     filenames: list[str] = []
-    for shot in recipe['shots']:
+    for shot in recipe.get('shots', []):
         options = {**defaults, **shot}
         output = os.path.join(output_dir, options.pop('output'))
         for key in CASE_KEYWORDS:
@@ -288,6 +451,12 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
                                         width=tile_width, height=tile_height, **options))
         else:
             filenames.extend(save_views(gui, output, **options))
+    for query in recipe.get('queries', []):
+        output = os.path.join(output_dir, query['output'])
+        out = run_query(gui, query, names, derived=recipe.get('cases', {}))
+        with open(output, 'w', encoding='utf-8') as json_file:
+            json.dump(out, json_file, indent=2, default=_json_default)
+        filenames.append(output)
     if not quiet:
         for filename in filenames:
             print(f'wrote {filename}')

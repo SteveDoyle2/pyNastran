@@ -9,16 +9,16 @@ from cpylog import SimpleLogger
 try:
     from cpylog import capture_log
 except ImportError:
+    # cpylog < 1.6.1; SimpleLogger has no _stream (it prints to stdout),
+    # so capture through log_func, as cpylog.capture_log does
     def capture_log(level: str = 'info') -> tuple[SimpleLogger, list[str]]:
+        """logger whose messages are appended to the returned list"""
         msgs: list[str] = []
-        class LogHandler:
-            def write(self, msg: str) -> None:
-                if msg.strip():
-                    msgs.append(msg.strip())
-            def flush(self) -> None:
-                pass
-        log = SimpleLogger(level=level)
-        log._stream = LogHandler()
+
+        def _log_func(typ: str, filename: str, lineno: int, msg: str) -> None:
+            msgs.append(msg)
+
+        log = SimpleLogger(level=level, log_func=_log_func)
         return log, msgs
 
 import pyNastran
