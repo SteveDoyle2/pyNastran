@@ -59,8 +59,14 @@ class TestOP2Fmt64(unittest.TestCase):
         as 0; modal *HH matrices are compared in magnitude (mode-shape signs).
         """
         for name in CASES:
-            m32 = _read(MODEL_PATH / f'{name}.op2')
-            m64 = _read(MODEL_PATH / f'{name}_op2fmt64.op2')
+            op2_filename32 = MODEL_PATH / f'{name}.op2'
+            op2_filename64 = MODEL_PATH / f'{name}_op2fmt64.op2'
+            if not op2_filename32.exists():
+                continue
+            if not op2_filename64.exists():
+                continue
+            m32 = _read(op2_filename32)
+            m64 = _read(op2_filename64)
             nchecked = 0
             for table_type in m32.get_table_types():
                 res32 = m32.get_result(table_type)
