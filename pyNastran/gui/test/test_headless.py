@@ -20,8 +20,7 @@ from pyNastran.bdf.bdf import read_bdf
 from pyNastran.op2.op2 import read_op2
 from pyNastran.bdf.bdf import BDF, CaseControlDeck
 from pyNastran.gui.headless import (
-    create_headless_gui, take_screenshots, load_model, load_results, save_views, cmd_line,
-    save_tiles)
+    create_headless_gui, load_model, load_results, save_views, cmd_line, save_tiles)
 from pyNastran.gui.headless_cases import (
     get_case_titles, get_case_info, find_case, probe_case, case_stats,
     get_element_centroids, add_fringe_case, get_neighbor_cells, get_point_cells,
@@ -33,6 +32,7 @@ from pyNastran.gui.headless_view import (
 from pyNastran.gui.headless_draw import (
     highlight_ids, mark_min_max, draw_load_arrows, draw_patches, draw_spheres,
     draw_free_edges, show_coords, draw_exploded, draw_boundary_conditions, label_region)
+from pyNastran.gui.headless_recipe import run_recipe
 from pyNastran.gui import headless as headless_module
 from pyNastran.gui.menus.legend.write_gif import IS_IMAGEIO
 if IS_IMAGEIO:
@@ -157,16 +157,17 @@ class TestHeadless(unittest.TestCase):
          - opacity/hidden actors are applied, groups (element & property ids)
            write one image each, and the min/max labels are removed after
          - groups_by_property writes one image per property id
-         - the command line writes the -o image at --size
+         - the command line writes the -o image at --size, and --case plots a case
         Tolerances: none (file existence and exact pixel sizes).
         """
         with tempfile.TemporaryDirectory() as dirname:
             bdf_filename, op2_filename = _shell_bar_aero(dirname)
             gui = create_headless_gui(default_settings=True)
             png_filename = os.path.join(dirname, 'model.png')
-            png_filenames = take_screenshots(
-                bdf_filename, png_filename, views=['iso', '+z', '-y'],
-                width=400, height=300, magnify=2, gui=gui)
+            load_model(gui, bdf_filename)
+            png_filenames = save_views(
+                gui, png_filename, views=['iso', '+z', '-y'], icase=None,
+                width=400, height=300, magnify=2)
             assert len(png_filenames) == 3, png_filenames
             assert png_filenames[0].endswith('model_iso.png'), png_filenames
             for fname in png_filenames:
@@ -174,15 +175,14 @@ class TestHeadless(unittest.TestCase):
                 assert _png_size(fname) == (800, 600), (fname, _png_size(fname))
 
             png_filename = os.path.join(dirname, 'model_disp.png')
-            take_screenshots(bdf_filename, png_filename, output_filename=op2_filename,
-                             width=400, height=300, gui=gui, icase=0)
+            load_model(gui, bdf_filename, output_filename=op2_filename)
+            save_views(gui, png_filename, width=400, height=300, icase=0)
             titles = get_case_titles(gui)
             icases = [icase for icase, title in titles.items()
                       if title.startswith('Displacement')]
             assert len(icases), titles
-            take_screenshots(bdf_filename, png_filename, output_filename=op2_filename,
-                             icase=icases[0], show_text=True,
-                             width=400, height=300, gui=gui)
+            save_views(gui, png_filename, icase=icases[0], show_text=True,
+                       width=400, height=300)
             assert _png_size(png_filename) == (400, 300)
 
             # min/max markers: the max node matches the fringe argmax (exact)
@@ -201,13 +201,12 @@ class TestHeadless(unittest.TestCase):
             upids = np.unique(pids)
             png_filename = os.path.join(dirname, 'model_grp.png')
             n_annotations0 = _count_billboards(gui)
-            png_filenames = take_screenshots(
-                bdf_filename, png_filename, output_filename=op2_filename,
-                icase=icase, show_min_max=True,
+            png_filenames = save_views(
+                gui, png_filename, icase=icase, show_min_max=True,
                 opacity={'main': 0.5, 'caero': 0.3}, hidden_actors=['caero'],
                 groups={'eids': gui.element_ids[:100]},
                 group_property_ids={'two_pids': upids[:2]},
-                width=400, height=300, gui=gui)
+                width=400, height=300)
             assert [os.path.basename(fname) for fname in png_filenames] == [
                 'model_grp_eids.png', 'model_grp_two_pids.png'], png_filenames
             # the opacity/visibility are restored, so the GUI is reusable
@@ -219,27 +218,26 @@ class TestHeadless(unittest.TestCase):
             assert n_annotations == n_annotations0, (n_annotations, n_annotations0)
 
             png_filename = os.path.join(dirname, 'model_pid.png')
-            png_filenames = take_screenshots(
-                bdf_filename, png_filename, groups_by_property=True,
-                width=200, height=100, gui=gui)
+            png_filenames = save_views(
+                gui, png_filename, icase=None, groups_by_property=True,
+                width=200, height=100)
             assert len(png_filenames) == len(upids), (len(png_filenames), len(upids))
 
             with self.assertRaises(ValueError):
-                take_screenshots(bdf_filename, png_filename, views=['bad'], gui=gui)
+                save_views(gui, png_filename, views=['bad'])
             with self.assertRaises(ValueError):
-                take_screenshots(bdf_filename, png_filename, opacity={'bad': 0.5}, gui=gui)
+                save_views(gui, png_filename, opacity={'bad': 0.5})
             with self.assertRaises(ValueError):
-                take_screenshots(bdf_filename, png_filename, show_min_max=True, gui=gui)
+                save_views(gui, png_filename, icase=None, show_min_max=True)
 
             # command line; a leading '-' view needs '--view=-x'
             png_filename = os.path.join(dirname, 'model_cmd.png')
-            png_filename_g1 = os.path.join(dirname, 'model_cmd_g1.png')
             png_filenames = cmd_line(
-                ['pyNastranGUI_headless', bdf_filename, '-o', png_filename,
-                 '--view=-x', '--size', '200', '100', '--opacity', '0.5',
-                 '--opacity', 'caero=0.2', '--group', 'g1=1:100000', '--hide', 'caero'],
+                ['pyNastranGUI_headless', bdf_filename, op2_filename, '-o', png_filename,
+                 '--view=-x,+z', '--size', '200', '100', '--case', str(icase)],
                 quiet=True)
-            assert png_filenames == [png_filename_g1], png_filenames
+            assert [os.path.basename(fname) for fname in png_filenames] == [
+                'model_cmd_-x.png', 'model_cmd_+z.png'], png_filenames
             assert _png_size(png_filenames[0]) == (200, 100)
 
     def test_headless_reuse(self):
@@ -317,8 +315,7 @@ class TestHeadless(unittest.TestCase):
          - highlight_ids: actor/label counts, nodal values in the node labels,
            missing ids skipped; save_views removes the highlight actors
          - bad inputs raise ValueError before the GUI is changed
-         - the command line takes case text, --scale, --min/--max,
-           --colormap, --above_color, and --highlight_*
+         - the command line takes case text and --size
         Tolerances: rtol=1e-5 on the deflection; everything else exact.
         """
         with tempfile.TemporaryDirectory() as dirname:
@@ -448,10 +445,7 @@ class TestHeadless(unittest.TestCase):
             png_filename = os.path.join(dirname, 'model_cmd.png')
             png_filenames = cmd_line(
                 ['pyNastranGUI_headless', bdf_filename, op2_filename, '-o', png_filename,
-                 '--case', 'Displacement T_XYZ; Subcase 1', '--scale', '1.0',
-                 '--min', '0', '--max', '2', '--colormap', 'viridis',
-                 '--above_color', '1', '0', '1',
-                 '--highlight_nodes', f'{nids[0]}:{nids[1]}', '--size', '200', '100'],
+                 '--case', 'Displacement T_XYZ; Subcase 1', '--size', '200', '100'],
                 quiet=True)
             assert png_filenames == [png_filename], png_filenames
             assert _png_size(png_filename) == (200, 100)
@@ -721,8 +715,9 @@ class TestHeadless(unittest.TestCase):
                 gui.settings.format_enabled.update({'nastran3': True, 'obj': True})
                 gui.update_formats()
                 png_filename = os.path.join(dirname, f'{name}.png')
-                take_screenshots(geom_filename, png_filename, output_filename=results_filename,
-                                 input_format=input_format, width=200, height=100, gui=gui)
+                load_model(gui, geom_filename, output_filename=results_filename,
+                           input_format=input_format)
+                save_views(gui, png_filename, icase=None, width=200, height=100)
                 assert os.path.exists(png_filename), name
                 nelements[name] = gui.grid.GetNumberOfCells()
             assert nelements['bdf_h5'] == nelements['bdf_op2'], nelements
@@ -751,7 +746,6 @@ class TestHeadless(unittest.TestCase):
            leaves the right one unchanged; the planes are removed after
          - highlight_color colors the highlight, and the save_views
            highlight set is cleared afterwards
-         - the command line --camera/--save_camera/--clip/--highlight_color
         """
         black = (0., 0., 0.)
         with tempfile.TemporaryDirectory() as tmp:
@@ -814,19 +808,6 @@ class TestHeadless(unittest.TestCase):
             self.assertGreater(int(((rgb[:, 1] > 200) & (rgb[:, 0] < 60) & (rgb[:, 2] < 60)).sum()), 50)
             self.assertEqual(gui.mark_actions.highlights, {})
 
-            bdf = os.path.join(tmp, 'plates.bdf')
-            _two_plates().write_bdf(bdf)
-            cam2 = os.path.join(tmp, 'cam2.json')
-            out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd.png'), '--view=+z',
-                            '--save_camera', cam2, '--size', '200', '150'], quiet=True)
-            self.assertTrue(os.path.exists(cam2))
-            out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd2.png'),
-                            '--camera', cam2, '--clip', 'x>1', '--clip', 'y<0.5',
-                            '--highlight_elements', '2', '--highlight_color', '0', '1', '0',
-                            '--size', '200', '150'], quiet=True)
-            self.assertEqual(len(out), 1)
-            self.assertTrue(os.path.exists(out[0]))
-
     def test_headless_clip_box(self):
         """
         Tests the save_views clip box/mode on two plates (eid 1 x=0-1, eid 2 x=1-2):
@@ -845,10 +826,6 @@ class TestHeadless(unittest.TestCase):
            orbits a box around the right plate to the left plate; about the
            box center (default) it stays on the right plate; rotations
            without a box, with clip_box_axes, or a bad pivot raise ValueError
-         - the command line --clip_box/--clip_box_rotate/--clip_mode and
-           --clip_box_angles/--clip_box_pivot (model, x,y,z); a rotation or
-           pivot without a box, or --clip_box_angles with --clip_box_rotate,
-           raises ValueError
         """
         black = (0., 0., 0.)
         with tempfile.TemporaryDirectory() as tmp:
@@ -940,28 +917,6 @@ class TestHeadless(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_views(gui, cut, icase=None, clip_box=[0., 1.])
 
-            bdf = os.path.join(tmp, 'plates.bdf')
-            _two_plates().write_bdf(bdf)
-            out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd.png'),
-                            '--clip_box', '0,2,0,1,-1,1', '--clip_box_rotate', '0,0,1,90',
-                            '--clip_box_rotate', '1,0,0,10', '--clip_mode', 'elements',
-                            '--no_clip_outlines',
-                            '--size', '200', '150'], quiet=True)
-            self.assertEqual(len(out), 1)
-            self.assertTrue(os.path.exists(out[0]))
-            for pivot in ('model', '1,0.5,0'):
-                out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd_angles.png'),
-                                '--clip_box', '1.2,5,-1,2,-1,1', '--clip_box_angles', '0,0,180',
-                                '--clip_box_pivot', pivot, '--size', '200', '150'], quiet=True)
-                self.assertTrue(os.path.exists(out[0]))
-            for bad_args in (['--clip_box_rotate', '0,0,1,90'],
-                             ['--clip_box_pivot', 'model'],
-                             ['--clip_box', '0,1,0,1,0,1', '--clip_box_angles', '0,0,1',
-                              '--clip_box_rotate', '0,0,1,90']):
-                with self.assertRaises(ValueError):
-                    cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd2.png')] + bad_args,
-                             quiet=True)
-
     def test_headless_camera_options(self):
         """
         Tests (exact unless noted, offscreen):
@@ -976,7 +931,7 @@ class TestHeadless(unittest.TestCase):
            bad camera or fit_camera without a camera raises before drawing
          - camera + zoom=2 lights more pixels; camera + group keeps the
            saved framing, fit_camera fits the group (more lit pixels)
-         - the command line --view=dx:dy:dz and --fit_camera
+         - the command line --view=dx:dy:dz
         """
         black = (0., 0., 0.)
         self.assertEqual(parse_view('iso'), VIEWS['iso'])
@@ -1060,11 +1015,6 @@ class TestHeadless(unittest.TestCase):
                             '--view=1:-2:0.5,+z', '--size', '200', '150'], quiet=True)
             self.assertEqual([os.path.basename(fname) for fname in out],
                              ['cmd_1_-2_0.5.png', 'cmd_+z.png'])
-            out = cmd_line(['headless', bdf, '-o', os.path.join(tmp, 'cmd_fit.png'),
-                            '--camera', cam, '--fit_camera', '--group', 'right=2',
-                            '--size', '200', '150'], quiet=True)
-            self.assertEqual(len(out), 1)
-            self.assertTrue(os.path.exists(out[0]))
 
     def test_headless_render_quality(self):
         """
@@ -1482,7 +1432,6 @@ class TestPointScaling(unittest.TestCase):
            puts the values on the spheres (exact) with a point legend that
            goes away with scale=None; unknown ids raise
          - point_scaling_options converts JSON (string keys, lists)
-         - CLI: --point_values CSV (id,value,color) + --point_colormap
         """
         model = _two_plates()
         for eid, (nid, mass) in enumerate([(1, 1.), (3, 8.), (6, 64.)], start=10):
@@ -1666,16 +1615,6 @@ class TestPointScaling(unittest.TestCase):
         with self.assertRaises(ValueError):
             point_scaling_options({'scale': 'cbrt', 'bad': 1})
 
-        csv_filename = os.path.join(dirname0, 'values.csv')
-        with open(csv_filename, 'w') as csv_file:
-            csv_file.write('id,value,color\n10,1.0,5.0\n12,3.0,7.0\n')
-        png_filename = os.path.join(dirname0, 'values.png')
-        out = cmd_line(['headless', bdf_filename, '--point_scale', 'expr:sqrt(v)',
-                        '--point_values', csv_filename, '--point_colormap', 'jet',
-                        '-o', png_filename], quiet=True)
-        assert out == [png_filename], out
-        os.remove(png_filename)
-        os.remove(csv_filename)
         os.remove(bdf_filename)
         os.rmdir(dirname0)
 
@@ -2022,7 +1961,7 @@ class TestHeadlessAnimationEnvelope(unittest.TestCase):
     def test_difference_calculator(self) -> None:
         """
         load_results, find_case(icases=), match_case, difference_case,
-        calculator_case and the --results_b/--diff/--calc flags on
+        calculator_case and a recipe's results_b/diff/calc cases on
         static_solid_shell_bar, with a B op2 whose displacements are 2x A's.
 
         Tests:
@@ -2033,7 +1972,8 @@ class TestHeadlessAnimationEnvelope(unittest.TestCase):
          - relative: max = 100% of max |A| (rtol=1e-6)
          - calculator_case with named variables = numpy (rtol=1e-12); bad
            expressions and nodal/elemental mixes raise ValueError
-         - --diff prints the B - A stats; --calc writes a png
+         - a recipe 'diff' case's stats query = the B - A max (rtol=1e-6);
+           its 'calc' case writes a png; a 'diff' without results_b raises
         """
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
         op2_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2')
@@ -2079,18 +2019,23 @@ class TestHeadlessAnimationEnvelope(unittest.TestCase):
             with self.assertRaises(ValueError):
                 calculator_case(gui, 'a + eid', 'bad', variables={'a': idisp_a})
 
-            base = ['headless', bdf_filename, op2_filename, '--size', '200', '150', '--quality', 'draft']
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                assert cmd_line(base + ['--results_b', op2_b, '--diff', '--case',
-                                        'Displacement T_XYZ', '--stats'], quiet=True) == []
-            stats = json.loads(stdout.getvalue())['stats']
+            recipe = {
+                'input': bdf_filename, 'results': op2_filename, 'results_b': op2_b,
+                'size': [200, 150], 'output_dir': tmp, 'defaults': {'quality': 'draft'},
+                'cases': {'dz': {'diff': 'Displacement T_XYZ'},
+                          'x2': {'calc': 'x * 2'}},
+                'shots': [{'output': 'calc.png', 'icase': 'x2'}],
+                'queries': [{'output': 'stats.json', 'stats': {'icase': 'dz'}}],
+            }
+            out = run_recipe(recipe, gui=gui)
+            png, stats_json = (os.path.join(tmp, name) for name in ('calc.png', 'stats.json'))
+            assert out == [png, stats_json] and os.path.getsize(png) > 0, out
+            with open(stats_json, 'r', encoding='utf-8') as json_file:
+                stats = json.load(json_file)['stats']
             assert np.isclose(stats['max']['value'], np.nanmax(fringe_a), rtol=1e-6), stats['max']
-            png = os.path.join(tmp, 'calc.png')
-            out = cmd_line(base + ['--calc', 'x * 2', '--calc_name', 'x2', '-o', png], quiet=True)
-            assert out == [png] and os.path.getsize(png) > 0, out
+            del recipe['results_b']
             with self.assertRaises(ValueError):
-                cmd_line(base + ['--diff', '--case', '1'], quiet=True)
+                run_recipe(recipe, gui=gui)
 
     def test_free_edges_coords_mass_setting(self) -> None:
         """
@@ -2255,101 +2200,111 @@ class TestHeadlessShrink(unittest.TestCase):
         os.remove(bdf_filename)
         os.rmdir(dirname0)
 
-    def test_cmd_line_options(self) -> None:
+    def test_recipe_options(self) -> None:
         """
-        The command line flags for the save_views display options, gifs,
-        exploded views, envelopes, tiles, and the probe/stats queries
-        (mode_solid_shell_bar, 6 modes).
+        The save_views display options, gifs, exploded views, envelopes,
+        tiles, and the probe/stats queries through a recipe, plus the
+        command line (mode_solid_shell_bar, 6 modes).
 
         Tests:
-         - display flags (title, legend, edges, projection, free edges,
+         - display keywords (title, legend, edges, projection, free edges,
            coords, undeformed, ...) write one png
-         - --gif and an --anim_* option alone write a .gif (needs imageio)
-         - --explode material writes one png
-         - --envelope max fringes the envelope; --stats of it matches
-           envelope_values (max, rtol=1e-12)
-         - --probe_nodes/--probe_xyz print the probe_case rows (exact)
-         - --tile_cases/--tile_views write one image of ncols tiles
+         - animation={} writes a .gif (needs imageio)
+         - explode={'by': 'material'} writes one png
+         - an envelope case's stats query matches envelope_values
+           (max, rtol=1e-12)
+         - a probe query gives the probe_case rows (exact)
+         - case/view tiles write one image of ncols tiles
            (width >= ncols * tile width)
-         - bad flag combinations raise ValueError before loading the model
+         - cmd_line: --list_cases prints every case (first/last icase); --case
+           and --view write one png per view; --recipe with --case/-o/
+           --list_cases, --output_dir without --recipe, and no input raise
+           ValueError before loading the model
         """
         bdf = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.bdf')
         op2 = os.path.join(MODEL_PATH, 'sol_101_elements', 'mode_solid_shell_bar.op2')
-        # built like cmd_line builds it, so the icase numbers match
         gui = create_headless_gui(200, 150)
         load_model(gui, bdf, op2)
         info = get_case_info(gui)
         idisp = [icase for icase, value in info.items() if value['is_displacement']]
         assert len(idisp) == 6, idisp
-        base = ['headless', bdf, op2, '--size', '200', '150', '--quality', 'draft']
-
-        def run_json(argv: list[str]) -> dict:
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                assert cmd_line(argv, quiet=True) == []
-            return json.loads(stdout.getvalue())
 
         with tempfile.TemporaryDirectory() as tmp:
-            png = os.path.join(tmp, 'disp.png')
-            out = cmd_line(base + [
-                '-o', png, '--case', str(idisp[0]), '--disp_case', str(idisp[0]),
-                '--title', 'mode 1', '--legend_title', 'disp', '--legend_horizontal',
-                '--legend_reverse', '--labelsize', '10', '--legend_text_size', '12',
-                '--smooth_colors', '--no_edges', '--line_width', '2', '--roll', '30',
-                '--parallel', '--free_edges', '--coords', 'all', '--undeformed'], quiet=True)
-            assert out == [png] and os.path.exists(png), out
-
-            out = cmd_line(base + ['-o', os.path.join(tmp, 'exp.png'), '--case', 'NodeID',
-                                   '--explode', 'material', '--explode_factor', '0.3',
-                                   '--no_explode_labels'], quiet=True)
-            assert len(out) == 1 and os.path.exists(out[0]), out
-
-            out = cmd_line(base + ['-o', os.path.join(tmp, 'env.png'), '--envelope', 'max',
-                                   '--envelope_cases', f'{idisp[0]}:{idisp[2]}'], quiet=True)
-            assert len(out) == 1 and os.path.exists(out[0]), out
+            shots = [
+                {'output': 'disp.png', 'icase': idisp[0], 'icase_disp': idisp[0],
+                 'title': 'mode 1', 'legend_title': 'disp', 'legend_horizontal': True,
+                 'legend_reverse': True, 'labelsize': 10, 'legend_text_size': 12,
+                 'discrete_colors': False, 'edges': False, 'line_width': 2, 'roll': 30,
+                 'parallel_projection': True, 'free_edges': True, 'coords': 'all',
+                 'undeformed': True},
+                {'output': 'exp.png', 'icase': 'NodeID',
+                 'explode': {'by': 'material', 'factor': 0.3, 'labels': False}},
+                {'output': 'env.png', 'icase': 'env'},
+                {'output': 'tiles_cases.png', 'ncols': 2, 'tile_size': [200, 150],
+                 'tiles': [{'icase': idisp[0]}, {'icase': idisp[1]}]},
+                {'output': 'tiles_views.png', 'ncols': 2, 'tile_size': [200, 150],
+                 'icase': idisp[0], 'tiles': [{'views': ['iso']}, {'views': ['+z']}]},
+            ]
+            if IS_IMAGEIO:
+                shots.append({'output': 'mode.png', 'icase': idisp[0],
+                              'animation': {'time': 0.5, 'fps': 4}})
+            recipe = {
+                'input': bdf, 'results': op2, 'size': [200, 150], 'output_dir': tmp,
+                'defaults': {'quality': 'draft'},
+                'cases': {'env': {'envelope': 'max', 'cases': idisp[:3]}},
+                'shots': shots,
+                'queries': [
+                    {'output': 'stats.json', 'stats': {'icase': 'env'}},
+                    {'output': 'probe.json', 'probe': {'icase': idisp[1], 'node_ids': '1:3',
+                                                       'xyz': [0., 0., 0.]}}],
+            }
+            out = run_recipe(recipe, gui=gui)
+            names = [os.path.basename(filename) for filename in out]
+            expected_names = ['disp.png', 'exp.png', 'env.png', 'tiles_cases.png',
+                              'tiles_views.png'] + (['mode.gif'] if IS_IMAGEIO else []) + [
+                              'stats.json', 'probe.json']
+            assert names == expected_names, names
+            assert all(os.path.exists(filename) for filename in out), out
+            for name in ('tiles_cases.png', 'tiles_views.png'):
+                width, height = _png_size(os.path.join(tmp, name))
+                assert width >= 400 and height >= 150, (name, width, height)
 
             unused_location, env_values, unused_controlling = envelope_values(
                 gui, idisp[:3], mode='max')
-            stats = run_json(base + ['--envelope', 'max', '--stats',
-                                     '--envelope_cases', f'{idisp[0]}:{idisp[2]}'])['stats']
+            with open(os.path.join(tmp, 'stats.json'), 'r', encoding='utf-8') as json_file:
+                stats = json.load(json_file)['stats']
             assert np.isclose(stats['max']['value'], np.nanmax(env_values), rtol=1e-12), stats
-
-            probe = run_json(base + ['--case', str(idisp[1]), '--probe_nodes', '1:3',
-                                     '--probe_xyz', '0,0,0'])
+            with open(os.path.join(tmp, 'probe.json'), 'r', encoding='utf-8') as json_file:
+                probe = json.load(json_file)
             expected = probe_case(gui, idisp[1], node_ids=np.array([1, 2, 3]),
                                   xyz=np.array([[0., 0., 0.]]))
             assert probe['icase'] == idisp[1], probe['icase']
-            assert probe['probe'] == json.loads(json.dumps(expected)), probe['probe']
+            assert probe['rows'] == json.loads(json.dumps(expected)), probe['rows']
 
-            tiles_png = os.path.join(tmp, 'tiles.png')
-            for tile_args in (['--tile_cases', f'{idisp[0]}:{idisp[1]}'],
-                              ['--case', str(idisp[0]), '--tile_views=iso,+z']):
-                out = cmd_line(base + ['-o', tiles_png, '--tile_size', '200', '150',
-                                       '--ncols', '2'] + tile_args, quiet=True)
-                assert out == [tiles_png], out
-                width, height = _png_size(tiles_png)
-                assert width >= 400 and height >= 150, (width, height)
-
-            if IS_IMAGEIO:
-                for gif_args in (['--gif'], ['--anim_fps', '4']):
-                    out = cmd_line(base + ['-o', os.path.join(tmp, 'mode.png'),
-                                           '--case', str(idisp[0]), '--anim_time', '0.5']
-                                   + gif_args, quiet=True)
-                    assert out == [os.path.join(tmp, 'mode.gif')], out
+            # the command line
+            base = ['headless', bdf, op2, '--size', '200', '150']
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                assert cmd_line(base + ['--list_cases'], quiet=True) == []
+            lines = stdout.getvalue().splitlines()
+            assert lines[0].startswith('   0: NodeID'), lines[0]
+            assert lines[-1].startswith(f'{len(info) - 1:4d}: '), lines[-1]
+            png = os.path.join(tmp, 'cmd.png')
+            out = cmd_line(base + ['-o', png, '--case', str(idisp[0]), '--view=iso,-y'],
+                           quiet=True)
+            assert [os.path.basename(filename) for filename in out] == [
+                'cmd_iso.png', 'cmd_-y.png'], out
 
             bad = os.path.join(tmp, 'does_not_exist.bdf')  # raises before loading
-            for bad_args in (['--envelope_cases', '1:2'],
-                             ['--envelope', 'max'],
-                             ['--envelope', 'max', '--envelope_cases', '1:2', '--case', '1'],
-                             ['--stats'],
-                             ['--probe_nodes', '1'],
-                             ['--min_max'],
-                             ['--tile_cases', '1', '--tile_views', 'iso'],
-                             ['--tile_cases', '1', '--gif'],
-                             ['--explode_factor', '0.5'],
-                             ['--point_scale', 'conm2=bad']):
+            recipe_json = os.path.join(tmp, 'does_not_exist.json')
+            for bad_args in (['headless', '--recipe', recipe_json, '--case', '1'],
+                             ['headless', '--recipe', recipe_json, '-o', png],
+                             ['headless', '--recipe', recipe_json, '--list_cases'],
+                             ['headless', bad, '--output_dir', tmp],
+                             ['headless', bad, '--list_cases', '--watch'],
+                             ['headless', '--view=iso']):
                 with self.assertRaises(ValueError, msg=str(bad_args)):
-                    cmd_line(['headless', bad] + bad_args, quiet=True)
+                    cmd_line(bad_args, quiet=True)
 
 
 def _bc_plate_web() -> BDF:
@@ -2394,7 +2349,7 @@ class TestHeadlessLabelsBcsNormals(unittest.TestCase):
     def test_labels_bcs_shell_normals(self) -> None:
         """
         shell_normal_check, draw_boundary_conditions, label_region, and the
-        save_views / command line options on ``_bc_plate_web``.
+        save_views options on ``_bc_plate_web``.
 
         Tests (exact; ids and counts):
          - shell normals: 3 patches (the T-joint splits the plate) and
@@ -2407,8 +2362,8 @@ class TestHeadlessLabelsBcsNormals(unittest.TestCase):
            whole model with max_labels=5 is not labeled; a clip keeps the
            x < 0.5 nodes only
          - save_views(label_ids=, boundary_conditions=) writes an image and
-           leaves no extra actors; bad label_ids raises
-         - the --bcs/--label_ids/--group and --shell_normals flags write images
+           leaves no extra actors; bad label_ids raises; with a group, the
+           image is named by the group
         """
         model = _bc_plate_web()
         gui = _create_gui(200, 150)
@@ -2466,16 +2421,11 @@ class TestHeadlessLabelsBcsNormals(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_views(gui, png, icase=None, boundary_conditions=['bad'])
 
-            bdf_filename = os.path.join(tmp, 'plate_web.bdf')
-            model.write_bdf(bdf_filename)
-            base = ['headless', bdf_filename, '--size', '200', '150', '--quality', 'draft']
-            png = os.path.join(tmp, 'cli_bcs.png')
-            out = cmd_line(base + ['-o', png, '--bcs', 'all', '--label_ids', 'both',
-                                   '--group', 'g=1:3'], quiet=True)
+            png = os.path.join(tmp, 'grp_bcs.png')
+            out = save_views(gui, png, icase=None, label_ids='both',
+                             boundary_conditions=['spc', 'suport', 'rbe', 'conm2'],
+                             groups={'g': np.array([1, 2, 3])}, quality='draft')
             assert out == [png.replace('.png', '_g.png')], out
-            png = os.path.join(tmp, 'cli_normals.png')
-            out = cmd_line(base + ['-o', png, '--shell_normals'], quiet=True)
-            assert out == [png] and os.path.getsize(png) > 0, out
 
 
 if __name__ == '__main__':  # pragma: no cover

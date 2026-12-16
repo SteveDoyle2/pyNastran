@@ -11,6 +11,7 @@ from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
 from pyNastran.converters.cart3d.cart3d import Cart3D
 from pyNastran.converters.nastran.nastran_to_cart3d import (
     nastran_to_cart3d, nastran_to_cart3d_filename)
+from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid, write_vtk_ugrid
 
 # quiet on CI; show warnings when running locally
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
@@ -55,6 +56,40 @@ class TestCart3dGUI(unittest.TestCase):
         test = Cart3dGUI()
         test.log = log
         test.model.load_cart3d_geometry(geometry_filename)
+
+    def test_cart3d_vtk(self):
+        """
+        tests vtu export of a non-Nastran format (Cart3dGeometry results)
+
+        Tests:
+         - every Cart3dGeometry case is exported (NodeID/ElementID/Region/Area/Normals)
+         - the 'Area' array matches the result case exactly (tol=0.0)
+        """
+        from vtkmodules.util.numpy_support import vtk_to_numpy
+        log = get_logger(level=LOG_LEVEL, encoding='utf-8')
+        geometry_filename = os.path.join(MODEL_PATH, 'threePlugs.a.tri')
+
+        test = Cart3dGUI()
+        test.log = log
+        test.on_load_geometry(geometry_filename, geometry_format='cart3d', stop_on_failure=True)
+        vtk_ugrid = get_results_ugrid(test)
+        point_data = vtk_ugrid.GetPointData()
+        cell_data = vtk_ugrid.GetCellData()
+        narrays = point_data.GetNumberOfArrays() + cell_data.GetNumberOfArrays()
+        assert narrays == len(test.result_cases), (narrays, len(test.result_cases))
+
+        cell_names = [cell_data.GetArrayName(i) for i in range(cell_data.GetNumberOfArrays())]
+        area_names = [name for name in cell_names if name.endswith('; Area')]
+        assert len(area_names) == 1, cell_names
+        area = vtk_to_numpy(cell_data.GetArray(area_names[0]))
+        case = [case for case, unused_index in test.result_cases.values()
+                if hasattr(case, 'area')][0]
+        assert np.array_equal(area, case.area)
+
+        with tempfile.TemporaryDirectory() as dirname:
+            vtu_filename = os.path.join(dirname, 'three_plugs.vtu')
+            write_vtk_ugrid(vtk_ugrid, vtu_filename)
+            assert os.path.exists(vtu_filename)
 
     def test_cart3d_bcs(self):
         """tests the power cube model"""

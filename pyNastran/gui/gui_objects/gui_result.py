@@ -294,8 +294,6 @@ class GridPointForceResult(GuiResultCommon):
     def get_min_max(self, i: int, name: str) -> tuple[float, float]:
         return np.nan, np.nan
 
-    #def save_vtk_result(self, used_titles: set[str]) -> None:
-
     def __repr__(self) -> str:
         msg = '<GridPointForceResult>'
         return msg
@@ -889,20 +887,6 @@ class GuiResult(GuiResultCommon):
             ##
             #phase = self.phase
         #return self.xyz, xyz
-
-    def save_vtk_result(self, icase: int, used_titles: set[str]):
-        titlei = f'icase={icase}; {self.title}'
-        if self.subcase_id > 0:
-            titlei = f'icase={icase}; {self.title}_subcase={self.subcase_id:d}'
-
-        from pyNastran.gui.utils.vtk.base_utils import numpy_to_vtk
-        vtk_array = numpy_to_vtk(self.scalar, deep=0, array_type=None)
-
-        #if i != 1:
-            #log.warning(f'duplicate GuiResult {titlei} because it is already used -> {title_out}')
-        titlei = check_title(titlei, used_titles)
-        vtk_array.SetName(titlei)
-        return vtk_array
 
     def __repr__(self) -> str:
         msg = 'GuiResult\n'

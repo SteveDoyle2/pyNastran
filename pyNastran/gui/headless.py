@@ -8,10 +8,6 @@ the interactive GUI.
 
 Example
 -------
->>> from pyNastran.gui.headless import take_screenshots
->>> take_screenshots('bwb_saero.bdf', 'bwb.png', views=['iso', '+z'])
-['bwb_iso.png', 'bwb_+z.png']
-
 Load once, then make as many pictures as you want without rebuilding
 the GUI or reloading the model:
 
@@ -28,42 +24,15 @@ Difference of two runs (Result Calculator; see ``headless_cases``):
 >>> icase_diff = difference_case(gui, icase_a, match_case(gui, icase_a, icases_b))
 >>> save_views(gui, 'diff.png', icase=icase_diff)
 
-Command line::
+Command line (a quick look at one case; everything else -- groups, clips,
+envelopes, differences, tiles, gifs, probes -- goes in a JSON recipe, see
+``headless_recipe``)::
 
     python -m pyNastran.gui.headless bwb_saero.bdf -o bwb.png --view=iso,+z,-y
     python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --list_cases
-    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --min_max
-    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case "Displacement T_XYZ; Subcase 1" --scale 50 --min 0 --max 2 --above_color 1 0 1
-    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 78 --highlight_nodes 10:20 --highlight_elements 100:110
-    python -m pyNastran.gui.headless bwb_saero.bdf --opacity 0.3 --opacity caero=0.5
-    python -m pyNastran.gui.headless bwb_saero.bdf --group skin=1:5000 --group_pid spar=10,11
-    python -m pyNastran.gui.headless bwb_saero.bdf --groups_by_property
+    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case "von Mises; Subcase 1" --size 800 500
     python -m pyNastran.gui.headless model.h5               # pyNastran BDF h5, fluent h5, or MSC h5
-    python -m pyNastran.gui.headless bwb_saero.bdf --view=-y --save_camera cam.json
-    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --camera cam.json --clip "y>0" --clip "z<50"
-    python -m pyNastran.gui.headless solid.bdf --clip_box 0,10,-5,5,0,2 --clip_box_rotate 0,0,1,30 --clip_mode elements
-    python -m pyNastran.gui.headless solid.bdf --clip_box 0,10,-5,5,0,2 --clip_box_angles 0,0,30 --clip_box_pivot model
-    python -m pyNastran.gui.headless bwb_saero.bdf --highlight_elements 100:110 --highlight_color 0 1 0
-    python -m pyNastran.gui.headless bwb_saero.bdf --view=1:-2:0.5                      # a direction to the camera
-    python -m pyNastran.gui.headless bwb_saero.bdf --camera cam.json --fit_camera --groups_by_property
-    python -m pyNastran.gui.headless bwb_saero.bdf bwb_saero.op2 --case 12 --disp_case 3 --undeformed --title "pullup" --legend_horizontal --parallel
-    python -m pyNastran.gui.headless model.bdf modes.op2 --case 5 --gif --anim_time 2 --anim_fps 15
-    python -m pyNastran.gui.headless model.bdf --explode material --explode_factor 0.3 --free_edges --coords all
-    python -m pyNastran.gui.headless model.bdf model.op2 --envelope absmax --envelope_cases 10:20 --min_max
-    python -m pyNastran.gui.headless model.bdf rev_a.op2 --results_b rev_b.op2 --diff --case "von Mises; Subcase 1"
-    python -m pyNastran.gui.headless model.bdf model.op2 --calc "sqrt(r12**2 + r13**2)" --calc_name resultant
-    python -m pyNastran.gui.headless model.bdf --bcs all --bc_subcase 1 --view=-y
-    python -m pyNastran.gui.headless model.bdf --group fitting=100:140 --label_ids both
-    python -m pyNastran.gui.headless model.bdf --shell_normals
-    python -m pyNastran.gui.headless model.bdf modes.op2 --tile_cases 5:8 --ncols 2 --tile_size 800 500
-    python -m pyNastran.gui.headless model.bdf model.op2 --case 12 --probe_nodes 10:20 --probe_xyz 0,0,0 > probe.json
-    python -m pyNastran.gui.headless model.bdf model.op2 --case 12 --stats --group_pid spar=10,11 --clip "y>0"
-    python -m pyNastran.gui.headless model.bdf model.op2 --case "Displacement T_XYZ" --transform 5 --component Tx   # radial (cid 5 cylindrical)
-    python -m pyNastran.gui.headless model.bdf model.op2 --case "Stress 11; Composite" --layer 1:10,12 --derivation Max
-    python -m pyNastran.gui.headless model.bdf modes.op2 --cases Eigenvector --cases_title "{legend}; {label}" --camera cam.json
-    python -m pyNastran.gui.headless model.bdf model.op2 --envelope absmax --envelope_cases "von Mises; Plate" --envelope_controlling
-    python -m pyNastran.gui.headless model.bdf model.op2 --custom_results centroid:allow.csv --calc "r200 / (1.5 * r150) - 1" --calc_name MS
-    python -m pyNastran.gui.headless --recipe report.json                      # see headless_recipe
+    python -m pyNastran.gui.headless --recipe report.json
     python -m pyNastran.gui.headless rev_b.bdf rev_b.op2 --recipe report.json --output_dir rev_b
     python -m pyNastran.gui.headless --recipe report.json --watch              # remake when the op2 changes
 
@@ -76,7 +45,6 @@ from __future__ import annotations
 import os
 import sys
 import argparse
-import json
 import contextlib
 import tempfile
 from typing import Any, Callable, Optional, TYPE_CHECKING
@@ -98,16 +66,13 @@ from pyNastran.gui.gui_objects.settings import NASTRAN_BOOL_KEYS
 from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.utils.colormaps import colormap_keys
 from pyNastran.gui.utils.vtk.point_scaling import (
-    COLOR_SCALES, SCALE_NAMES, is_point_scaled, point_scaling_options, set_point_scaling,
-    validate_scale)
+    is_point_scaled, point_scaling_options, set_point_scaling)
 from pyNastran.gui.utils.vtk.lighting import LIGHTING_MODES
 from pyNastran.gui.menus.clipping.clip_utils import (
-    CLIP_MODES, parse_clip, box_clips, check_box, rotate_box, euler_rotations)
+    CLIP_MODES, parse_clip, box_clips, check_box, rotate_box)
 from pyNastran.gui.headless_cases import (
-    ENVELOPE_MODES, CONTROLLING_BY, find_case, find_cases, get_case_info, get_case_titles,
-    get_current_fringe_case, get_group_cells, get_id_groups, get_property_element_ids,
-    probe_case, case_stats, envelope_case, envelope_summary, controlling_labels, match_case,
-    calculator_case, difference_case, add_fringe_case, shell_normal_check)
+    find_case, find_cases, get_case_info, get_current_fringe_case, get_group_cells,
+    get_id_groups, get_property_element_ids)
 from pyNastran.gui.headless_cases import result_options as result_options_kwargs
 from pyNastran.gui.headless_view import (
     RENDER_QUALITIES, VIEWS, _actor_labels, _sanitize, _view_name, get_group_bounds,
@@ -118,8 +83,7 @@ from pyNastran.gui.headless_draw import (
     draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
     draw_load_arrows, draw_patches, draw_spheres, highlight_ids, label_region, mark_min_max,
     show_coords)
-from pyNastran.gui.headless_animation import (
-    ANIMATION_DEFAULTS, ANIMATION_PROFILES, _check_animation, _save_animation)
+from pyNastran.gui.headless_animation import _check_animation, _save_animation
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -1766,122 +1730,6 @@ def _join_images(filenames: list[str], out_filename: str, ncols: int, padding: i
     writer.Write()
 
 
-def take_screenshots(input_filename: str | Any,
-                     png_filename: str,
-                     output_filename: Optional[str]=None,
-                     input_format: Optional[str]=None,
-                     views: Optional[list[str]]=None,
-                     icase: Optional[int | str]=None,
-                     zoom: float=1.0,
-                     width: int=1600, height: int=1000,
-                     magnify: int=1,
-                     background: Optional[tuple[float, float, float]]=None,
-                     show_text: bool=False,
-                     opacity: Optional[float | dict[str, float]]=None,
-                     show_min_max: bool=False,
-                     groups: Optional[dict[str, np.ndarray]]=None,
-                     groups_by_property: bool=False,
-                     group_property_ids: Optional[dict[str, np.ndarray]]=None,
-                     hidden_actors: Optional[list[str]]=None,
-                     gui: Optional[MainWindow]=None,
-                     **kwargs: Any) -> list[str]:
-    """
-    Loads a model (and optionally results) and saves a picture per view.
-
-    ``load_model`` + ``save_views`` in one call; see them for the
-    parameters.  To make more pictures of the same model without
-    reloading it, call ``save_views`` on the returned/passed ``gui``.
-
-    Parameters
-    ----------
-    input_filename / output_filename / input_format
-        see ``load_model`` (input_filename may be a model object)
-    width / height : int; default=1600/1000
-        the image size in pixels (before magnification)
-    gui : MainWindow; default=None
-        reuse an existing (headless) GUI; the model is reloaded
-    kwargs : dict
-        more ``save_views`` arguments (legend range/colormap, icase_disp,
-        deflection_scale, icase_vector, arrow_scale, highlights, camera,
-        clip, clip_box, clip_box_axes, clip_box_origin, clip_box_rotations,
-        clip_box_pivot, clip_mode, show_clip_outlines)
-    other parameters
-        see ``save_views``
-
-    Returns
-    -------
-    png_filenames : list[str]
-        the images that were written
-
-    """
-    if views is None:
-        views = ['iso']
-    for view in views:
-        parse_view(view)
-    if show_min_max and icase is None:
-        raise ValueError('show_min_max=True requires icase')
-
-    if gui is None:
-        gui = create_headless_gui(width=width, height=height)
-    load_model(gui, input_filename, output_filename=output_filename,
-               input_format=input_format)
-    return save_views(
-        gui, png_filename, views=views, icase=icase, zoom=zoom,
-        width=width, height=height, magnify=magnify, background=background,
-        show_text=show_text, opacity=opacity, show_min_max=show_min_max,
-        groups=groups, groups_by_property=groups_by_property,
-        group_property_ids=group_property_ids, hidden_actors=hidden_actors,
-        **kwargs)
-
-
-def _float_list(nvalues: int) -> Callable[[str], list[float]]:
-    """an argparse type for 'a,b,c' with nvalues floats"""
-    def parse(text: str) -> list[float]:
-        try:
-            values = [float(value) for value in text.split(',')]
-        except ValueError:
-            raise argparse.ArgumentTypeError(f'{text!r} must be {nvalues} comma-separated floats')
-        if len(values) != nvalues:
-            raise argparse.ArgumentTypeError(f'{text!r} must be {nvalues} comma-separated floats')
-        return values
-    return parse
-
-
-def _clip_box_kwargs(args: argparse.Namespace) -> dict[str, Any]:
-    """
-    the save_views clip box arguments from --clip_box, --clip_box_angles,
-    --clip_box_rotate, and --clip_box_pivot
-    """
-    is_rotated = bool(args.clip_box_rotate) or args.clip_box_angles is not None
-    if args.clip_box is None:
-        if is_rotated or args.clip_box_pivot != 'box':
-            raise ValueError('--clip_box_angles/--clip_box_rotate/--clip_box_pivot '
-                             'require --clip_box')
-        return {}
-    if args.clip_box_rotate and args.clip_box_angles is not None:
-        raise ValueError('use --clip_box_angles or --clip_box_rotate, not both')
-    if args.clip_box_angles is not None:
-        rotations = euler_rotations(args.clip_box_angles)
-    else:
-        rotations = [(values[:3], values[3]) for values in args.clip_box_rotate or []]
-    pivot: str | list[float] = args.clip_box_pivot
-    if pivot not in ('box', 'model'):
-        pivot = _float_list(3)(pivot)
-    return {'clip_box': args.clip_box, 'clip_box_rotations': rotations,
-            'clip_box_pivot': pivot}
-
-
-def _parse_opacity(opacity_strs: Optional[list[str]]) -> Optional[dict[str, float]]:
-    """parses ['0.3', 'caero=0.5'] into {'main': 0.3, 'caero': 0.5}"""
-    if not opacity_strs:
-        return None
-    opacity = {}
-    for opacity_str in opacity_strs:
-        name, sep, value = opacity_str.rpartition('=')
-        opacity[name if sep else 'main'] = float(value)
-    return opacity
-
-
 def parse_groups(group_strs: Optional[list[str]]) -> Optional[dict[str, np.ndarray]]:
     """parses ['skin=1:5000,6000'] into {'skin': array([1, ..., 5000, 6000])}"""
     if not group_strs:
@@ -1900,202 +1748,12 @@ def _case_type(value: str) -> int | str:
     return int(value) if value.strip().lstrip('-').isdigit() else value
 
 
-def _parse_ids(ids_str: Optional[str]) -> Optional[np.ndarray]:
-    """parses '10:20,35' (Patran syntax) into ids"""
-    if not ids_str:
-        return None
-    return parse_patran_syntax(ids_str.replace(',', ' '))
-
-
-def _read_point_values(csv_filename: str) -> tuple[dict[int, float], dict[int, float]]:
-    """
-    Reads 'id,value[,color]' rows (a header row and '#' comments are skipped)
-
-    Returns
-    -------
-    values : dict[int, float]
-        {id: value}
-    colors : dict[int, float]
-        {id: color value}; empty without a third column
-    """
-    values = {}
-    colors = {}
-    with open(csv_filename, 'r', encoding='utf-8') as csv_file:
-        for iline, line in enumerate(csv_file):
-            line = line.split('#')[0].strip()
-            if not line:
-                continue
-            fields = [field.strip() for field in line.replace(';', ',').split(',')]
-            try:
-                key = int(fields[0])
-                vals = [float(field) for field in fields[1:3]]
-            except ValueError:
-                if iline == 0:
-                    continue  # a header
-                raise ValueError(f'{csv_filename}: line {iline + 1} {line!r} is not id,value[,color]')
-            if not vals:
-                raise ValueError(f'{csv_filename}: line {iline + 1} {line!r} has no value')
-            values[key] = vals[0]
-            if len(vals) > 1:
-                colors[key] = vals[1]
-    if not values:
-        raise ValueError(f'{csv_filename} has no id,value rows')
-    if colors and len(colors) != len(values):
-        raise ValueError(f'{csv_filename}: the color column must be on every row or none')
-    return values, colors
-
-
-def _parse_point_scales(scale_strs: Optional[list[str]],
-                        args: Optional[argparse.Namespace]=None) -> Optional[dict[str, dict]]:
-    """
-    parses ['cbrt', 'conm2=log'] into {'conm2': {'scale': 'cbrt'}, ...}; no
-    name -> 'conm2'; the --point_* options apply to every actor
-    """
-    if not scale_strs:
-        if args is not None and _has_point_options(args):
-            raise ValueError('the --point_* options need --point_scale')
-        return None
-    point_scales = {}
-    for scale_str in scale_strs:
-        # the name is before the first '=' (an 'expr:' scale may contain '=')
-        name, sep, scale = scale_str.partition('=')
-        if not sep or ':' in name or not name.isidentifier():
-            name, scale = 'conm2', scale_str
-        try:
-            validate_scale(scale)
-        except ValueError as error:
-            raise ValueError(f'point_scale={scale_str!r}: {error}') from error
-        point_scales[name] = {'scale': scale}
-    if args is None:
-        return point_scales
-    options = {}
-    if args.point_size is not None:
-        options['size'] = args.point_size
-    if args.point_min_size is not None:
-        options['min_size'] = args.point_min_size
-    if args.point_value_range is not None:
-        options['value_range'] = tuple(args.point_value_range)
-    if args.point_values is not None:
-        values, colors = _read_point_values(args.point_values)
-        options['value'] = values
-        if colors:
-            options['color'] = colors
-    if args.point_color is not None:
-        if args.point_color == 'value':
-            options['color'] = 'value'
-        elif args.point_color == 'none':
-            options.pop('color', None)
-    if args.point_colormap is not None:
-        options['colormap'] = args.point_colormap
-    if args.point_color_range is not None:
-        options['color_range'] = tuple(args.point_color_range)
-    if args.point_color_scale is not None:
-        options['color_scale'] = args.point_color_scale
-    if args.point_legend_title is not None:
-        options['legend_title'] = args.point_legend_title
-    if args.no_point_legend:
-        options['show_legend'] = False
-    for name in point_scales:
-        point_scales[name].update(options)
-        point_scales[name] = point_scaling_options(point_scales[name])
-    return point_scales
-
-
-def _has_point_options(args: argparse.Namespace) -> bool:
-    """were any --point_* options (other than --point_scale) used"""
-    return any(getattr(args, key) is not None for key in (
-        'point_size', 'point_min_size', 'point_value_range', 'point_values', 'point_color',
-        'point_colormap', 'point_color_range', 'point_color_scale',
-        'point_legend_title')) or args.no_point_legend
-
-
-def _parse_bcs(bcs_str: Optional[str]) -> Optional[list[str]]:
-    """'all' or 'spc,rbe' -> the save_views boundary_conditions"""
-    if not bcs_str:
-        return None
-    if bcs_str == 'all':
-        return list(BOUNDARY_CONDITIONS)
-    return [kind.strip() for kind in bcs_str.split(',') if kind.strip()]
-
-
-def _merge_ids(ids1: Optional[np.ndarray], ids2: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    """the union of two optional id arrays (None if both are None)"""
-    if ids1 is None:
-        return ids2
-    if ids2 is None:
-        return ids1
-    return np.union1d(ids1, ids2)
-
-
-def _parse_coords(coords_str: Optional[str]) -> Optional[list[int] | str]:
-    """parses 'all' or '0,1,5' (Patran syntax) into the save_views coords"""
-    if not coords_str:
-        return None
-    if coords_str == 'all':
-        return 'all'
-    return [int(cid) for cid in _parse_ids(coords_str)]
-
-
-def _animation_kwargs(args: argparse.Namespace) -> Optional[dict[str, Any]]:
-    """the save_views animation dict from --gif and the --anim_* options"""
-    animation = {
-        'profile': args.anim_profile, 'time': args.anim_time, 'fps': args.anim_fps,
-        'nrepeat': args.anim_nrepeat, 'icase_disp_end': args.anim_disp_end,
-        'icase_fringe_end': args.anim_case_end, 'delta': args.anim_delta,
-    }
-    animation = {key: value for key, value in animation.items() if value is not None}
-    if args.anim_phase:
-        animation['phase'] = True
-    if args.anim_fringe:
-        animation['animate_fringe'] = True
-    # any --anim_* option implies --gif
-    if not args.gif and not animation:
-        return None
-    return animation
-
-
-def _explode_kwargs(args: argparse.Namespace) -> Optional[dict[str, Any]]:
-    """the save_views explode dict from --explode and the --explode_* options"""
-    is_option = (args.explode_factor is not None or args.explode_axis is not None or
-                 args.no_explode_labels)
-    if args.explode is None:
-        if is_option:
-            raise ValueError('--explode_factor/--explode_axis/--no_explode_labels '
-                             'require --explode')
-        return None
-    explode: dict[str, Any] = {'by': args.explode, 'labels': not args.no_explode_labels}
-    if args.explode_factor is not None:
-        explode['factor'] = args.explode_factor
-    if args.explode_axis is not None:
-        explode['axis'] = args.explode_axis
-    return explode
-
-
-def _json_default(value: Any) -> Any:
-    """json.dumps fallback for numpy scalars/arrays"""
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, np.generic):
-        return value.item()
-    raise TypeError(f'{type(value).__name__} is not JSON serializable')
-
-
-def _region_element_ids(gui: MainWindow,
-                        groups_eid: Optional[dict[str, np.ndarray]],
-                        groups_pid: Optional[dict[str, np.ndarray]]) -> Optional[np.ndarray]:
-    """the union of the --group/--group_pid element ids (None: no groups)"""
-    eids = list((groups_eid or {}).values())
-    eids += [get_property_element_ids(gui, pids) for pids in (groups_pid or {}).values()]
-    if not eids:
-        return None
-    return np.unique(np.hstack(eids))
-
-
 def _build_parser() -> argparse.ArgumentParser:
     """the ``python -m pyNastran.gui.headless`` arguments"""
     parser = argparse.ArgumentParser(
         prog='pyNastranGUI_headless',
-        description='Saves pictures of a model without opening the GUI.')
+        description='Saves pictures of a model without opening the GUI.  '
+        'Use a --recipe for anything beyond a view of one case.')
     parser.add_argument('input', nargs='?', default=None,
                         help='geometry file (e.g., model.bdf); optional with --recipe')
     parser.add_argument('results', nargs='?', default=None,
@@ -2113,302 +1771,14 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--case', type=_case_type, default=None,
                         help="result case to fringe: icase or text, e.g. 'von Mises; Subcase 2' "
                         '(default=geometry only)')
-    parser.add_argument('--disp_case', type=_case_type, default=None,
-                        help='displacement case (icase or text) that deflects the model')
-    parser.add_argument('--scale', type=float, default=None,
-                        help='true deflection scale factor (default=GUI auto scale)')
-    parser.add_argument('--vector_case', type=_case_type, default=None,
-                        help='3-component case (icase or text) drawn as arrows')
-    parser.add_argument('--arrow_scale', type=float, default=None,
-                        help='arrow scale factor (default=GUI auto scale)')
-    parser.add_argument('--min', type=float, default=None, dest='min_value',
-                        help='legend min of --case')
-    parser.add_argument('--max', type=float, default=None, dest='max_value',
-                        help='legend max of --case')
-    parser.add_argument('--colormap', default='viridis', choices=colormap_keys,
-                        help='legend colormap of --case (default=viridis)')
-    parser.add_argument('--above_color', nargs=3, type=float, default=None,
-                        metavar=('R', 'G', 'B'),
-                        help='color in [0, 1] of values above --max (default=clip to the end color)')
-    parser.add_argument('--below_color', nargs=3, type=float, default=None,
-                        metavar=('R', 'G', 'B'),
-                        help='color in [0, 1] of values below --min (default=clip to the end color)')
-    parser.add_argument('--nlabels', type=int, default=None, help='number of legend labels')
-    parser.add_argument('--ncolors', type=int, default=None, help='number of legend colors')
-    parser.add_argument('--data_format', default=None,
-                        help="legend value format; e.g., '%%.3f'")
-    parser.add_argument('--highlight_nodes', default=None, metavar='NIDS',
-                        help="nodes to highlight/label using Patran syntax; e.g., '10:20,35'")
-    parser.add_argument('--highlight_elements', default=None, metavar='EIDS',
-                        help="elements to highlight/label using Patran syntax; e.g., '100:110'")
-    parser.add_argument('--no_highlight_labels', action='store_true',
-                        help='highlight without the id labels')
-    parser.add_argument('--highlight_color', nargs=3, type=float, default=[1., 0., 1.],
-                        metavar=('R', 'G', 'B'),
-                        help='highlight/label color in [0, 1] (default=1 0 1, magenta)')
-    parser.add_argument('--camera', default=None, metavar='JSON',
-                        help='use a saved camera (see --save_camera) instead of --view')
-    parser.add_argument('--fit_camera', action='store_true',
-                        help="keep --camera's direction, but fit each group/clipped region")
-    parser.add_argument('--save_camera', default=None, metavar='JSON',
-                        help='write the camera of the first image to a json file')
-    parser.add_argument('--clip', action='append', default=None,
-                        help="section plane; keep 'x>100', 'z<0', or 'ox,oy,oz,nx,ny,nz' "
-                        '(the normal side) (repeatable)')
-    parser.add_argument('--clip_box', type=_float_list(6), default=None,
-                        metavar='XMIN,XMAX,YMIN,YMAX,ZMIN,ZMAX',
-                        help='keep the inside of a box (global frame; its outline is drawn)')
-    parser.add_argument('--clip_box_angles', type=_float_list(3), default=None,
-                        metavar='RX,RY,RZ',
-                        help="rotate --clip_box like the Clipping menu's Rotate X/Y/Z: "
-                        'absolute angles (deg) about the global X, then Y, then Z axes '
-                        'through --clip_box_pivot')
-    parser.add_argument('--clip_box_pivot', default='box', metavar='box|model|X,Y,Z',
-                        help="what the box rotations turn about: 'box' (its center; "
-                        "default), 'model' (the middle of the model bounds), or a point")
-    parser.add_argument('--clip_box_rotate', type=_float_list(4), action='append', default=None,
-                        metavar='AX,AY,AZ,ANGLE',
-                        help='rotate --clip_box about --clip_box_pivot by ANGLE (deg) about the '
-                        '(AX,AY,AZ) axis (repeatable; applied in order)')
-    parser.add_argument('--no_clip_outlines', action='store_true',
-                        help="don't draw the --clip/--clip_box outlines (they still clip)")
-    parser.add_argument('--clip_mode', choices=CLIP_MODES, default='cut',
-                        help="'cut' slices through the elements; 'elements' shows whole "
-                        'elements by centroid (shows solid faces inside the model) (default=cut)')
-    parser.add_argument('--zoom', type=float, default=1.0,
-                        help='zoom after fitting the model; >1 is closer (default=1.0)')
-    parser.add_argument('--list_cases', action='store_true',
-                        help='print the result cases and exit')
     parser.add_argument('--size', nargs=2, type=int, default=[1600, 1000],
                         metavar=('WIDTH', 'HEIGHT'), help='image size (default=1600 1000)')
-    parser.add_argument('--magnify', type=int, default=1, help='resolution multiplier')
-    parser.add_argument('--quality', choices=list(RENDER_QUALITIES), default='normal',
-                        help="render preset: draft (fast, no anti-aliasing), normal "
-                             "(GUI settings), high (8x multisampling, magnify>=2)")
-    parser.add_argument('--shrink', type=float, default=None,
-                        help='draw each element shrunk about its centroid by this factor '
-                             'in (0, 1], e.g. 0.8; default: no shrink')
-    parser.add_argument('--lighting', choices=list(LIGHTING_MODES), default=None,
-                        help="'shaded' (headlight), 'auto' (flat when a fringe is shown, "
-                             "so colors match the legend), 'flat' (exact colors); "
-                             "default: the GUI's setting")
-    parser.add_argument('--jpeg_quality', type=int, default=None,
-                        help='JPEG quality in [0, 100] for .jpg output (default: the preset)')
-    parser.add_argument('--background', nargs=3, type=float, default=None,
-                        metavar=('R', 'G', 'B'),
-                        help="background color in [0, 1] (default=GUI setting); e.g., 1 1 1 is white")
-    parser.add_argument('--text', action='store_true',
-                        help='show the corner text when plotting a case')
-    parser.add_argument('--min_max', action='store_true',
-                        help='label the min/max locations of --case')
-    parser.add_argument('--opacity', action='append', default=None,
-                        help="opacity in [0, 1]: '0.3' (main model) or 'caero=0.5' (repeatable)")
-    parser.add_argument('--group', action='append', default=None, metavar='NAME=EIDS',
-                        help="element group using Patran syntax; e.g., 'skin=1:5000,6000' (repeatable)")
-    parser.add_argument('--group_pid', action='append', default=None, metavar='NAME=PIDS',
-                        help="property group using Patran syntax; e.g., 'spar=10:12' (repeatable)")
-    parser.add_argument('--hide', default=None,
-                        help="comma separated actors to hide; e.g., 'caero,conm2'")
-    parser.add_argument('--groups_by_property', action='store_true',
-                        help='one image per property id')
-
-    display = parser.add_argument_group('display')
-    display.add_argument('--title', default=None, help='caption text on each image')
-    display.add_argument('--title_size', type=int, default=18,
-                         help='caption font size in pixels (default=18)')
-    display.add_argument('--legend_title', default=None,
-                         help="legend title of --case (default: the result's)")
-    legend_dir = display.add_mutually_exclusive_group()
-    legend_dir.add_argument('--legend_horizontal', dest='legend_horizontal',
-                            action='store_true', default=None,
-                            help='legend along the bottom (default: the GUI setting)')
-    legend_dir.add_argument('--legend_vertical', dest='legend_horizontal',
-                            action='store_false', help='legend up the right side')
-    display.add_argument('--legend_reverse', action='store_true',
-                         help='flip the colormap (high values get the low-end color)')
-    display.add_argument('--labelsize', type=int, default=None,
-                         help='legend label size of --case')
-    display.add_argument('--legend_text_size', type=int, default=None,
-                         help='legend font size in pixels in [0, 72]; 0 fits the bar '
-                         "(default: the GUI's)")
-    colors = display.add_mutually_exclusive_group()
-    colors.add_argument('--discrete_colors', dest='discrete_colors',
-                        action='store_true', default=None,
-                        help='fringe in --ncolors constant bands (default: the GUI setting)')
-    colors.add_argument('--smooth_colors', dest='discrete_colors', action='store_false',
-                        help='smoothly blended fringe')
-    edges = display.add_mutually_exclusive_group()
-    edges.add_argument('--edges', dest='edges', action='store_true', default=None,
-                       help='draw the element edges (default: the GUI setting)')
-    edges.add_argument('--no_edges', dest='edges', action='store_false',
-                       help="don't draw the element edges")
-    display.add_argument('--line_width', type=float, default=None,
-                         help="line width in pixels of the main model (default: the GUI's)")
-    display.add_argument('--roll', type=float, default=0.,
-                         help='degrees to turn the camera about its view direction (default=0)')
-    projection = display.add_mutually_exclusive_group()
-    projection.add_argument('--parallel', dest='parallel_projection',
-                            action='store_true', default=None,
-                            help='orthographic projection (default: the camera setting)')
-    projection.add_argument('--perspective', dest='parallel_projection',
-                            action='store_false', help='perspective projection')
-    display.add_argument('--free_edges', action='store_true',
-                         help='draw the free edges of the model in red')
-    display.add_argument('--coords', default=None, metavar='all|CIDS',
-                         help="coordinate system triads to show: 'all' or Patran syntax, "
-                         "e.g. '0,1,5'")
-    display.add_argument('--label_ids', choices=AUTO_LABEL_MODES, default=None,
-                         help='label every node/element id in each image region (a --group '
-                         'and the --clip side) when it holds at most --max_auto_labels ids')
-    display.add_argument('--max_auto_labels', type=int, default=200,
-                         help='the largest region --label_ids labels (default=200)')
-    display.add_argument('--bcs', default=None, metavar='KINDS',
-                         help=f"boundary conditions from the deck: comma separated "
-                         f"{list(BOUNDARY_CONDITIONS)} or 'all' (SPC/SUPORT grids with DOFs, "
-                         'RBE lines, CONM2 points)')
-    display.add_argument('--bc_subcase', type=int, default=None,
-                         help='the subcase whose SPC=/SUPORT1= sets --bcs draws '
-                         '(default: every set in case control)')
-    display.add_argument('--shell_normals', action='store_true',
-                         help='fringe shells whose normal is flipped relative to their '
-                         'neighbors (1) and highlight them (unless --case is given)')
-    display.add_argument('--undeformed', action='store_true',
-                         help='draw the undeformed shape (gray wireframe) behind the deflected one')
-    display.add_argument('--point_scale', action='append', default=None,
-                         metavar='[NAME=]SCALE',
-                         help=f'draw a point actor as spheres sized by its value; SCALE in '
-                         f"{SCALE_NAMES}; NAME defaults to conm2 (mass), e.g. 'cbrt', "
-                         f"'power:0.5', 'expr:sqrt(abs(v))' (repeatable)")
-    display.add_argument('--point_size', type=float, default=None,
-                         help='largest sphere radius / model size (default: 0.03)')
-    display.add_argument('--point_min_size', type=float, default=None,
-                         help='smallest drawn radius / largest radius in [0, 1] '
-                         '(default: 0.1 for range, else 0)')
-    display.add_argument('--point_value_range', type=float, nargs=2, default=None,
-                         metavar=('VMIN', 'VMAX'),
-                         help='clip the point values to this range (the ends of the range scale)')
-    display.add_argument('--point_values', default=None, metavar='CSV',
-                         help='id,value[,color] rows (e.g. CONM2 ids); points without a row '
-                         'are not drawn; a third column colors the spheres')
-    display.add_argument('--point_color', choices=('value', 'none'), default=None,
-                         help='color the spheres by their value (or not)')
-    display.add_argument('--point_colormap', default=None,
-                         help="the point colormap (default: the GUI's)")
-    display.add_argument('--point_color_range', type=float, nargs=2, default=None,
-                         metavar=('MIN', 'MAX'), help='the point color range')
-    display.add_argument('--point_color_scale', choices=COLOR_SCALES, default=None,
-                         help='linear or log (log10) point colors')
-    display.add_argument('--point_legend_title', default=None,
-                         help='the point legend title (default: the actor name)')
-    display.add_argument('--no_point_legend', action='store_true',
-                         help="don't draw the point color legend")
-
-    anim = parser.add_argument_group('animation (any --anim_* option implies --gif)')
-    anim.add_argument('--gif', action='store_true',
-                      help='write an animated .gif per view/group of --disp_case '
-                      '(or a displacement --case); needs imageio')
-    anim.add_argument('--anim_profile', choices=ANIMATION_PROFILES, default=None,
-                      help=f"deflection cycle (default={ANIMATION_DEFAULTS['profile']!r})")
-    anim.add_argument('--anim_time', type=float, default=None,
-                      help=f"gif length in seconds (default={ANIMATION_DEFAULTS['time']})")
-    anim.add_argument('--anim_fps', type=int, default=None,
-                      help=f"frames per second (default={ANIMATION_DEFAULTS['fps']})")
-    anim.add_argument('--anim_nrepeat', type=int, default=None,
-                      help='0 loops forever; n plays n times (default=0)')
-    anim.add_argument('--anim_phase', action='store_true',
-                      help='animate a complex result through 0-360 degrees of phase')
-    anim.add_argument('--anim_fringe', action='store_true',
-                      help='scale the fringe with the deflection')
-    anim.add_argument('--anim_disp_end', type=_case_type, default=None,
-                      help='time steps: animate from --disp_case to this case')
-    anim.add_argument('--anim_case_end', type=_case_type, default=None,
-                      help='time steps: the fringe goes from --case to this case')
-    anim.add_argument('--anim_delta', type=int, default=None,
-                      help='time steps: the icase stride (default: the next case with the same title)')
-
-    explode = parser.add_argument_group('exploded view')
-    explode.add_argument('--explode', nargs='?', const='property', default=None,
-                         choices=['property', 'material'],
-                         help='move the property (default) or material groups apart')
-    explode.add_argument('--explode_factor', type=float, default=None,
-                         help=f"how far apart (default={EXPLODE_DEFAULTS['factor']})")
-    explode.add_argument('--explode_axis', type=_float_list(3), default=None, metavar='X,Y,Z',
-                         help='stack the groups along this axis (default: out from the center)')
-    explode.add_argument('--no_explode_labels', action='store_true',
-                         help="don't label the groups")
-
-    envelope = parser.add_argument_group('envelope')
-    envelope.add_argument('--envelope', choices=ENVELOPE_MODES, default=None,
-                          help='fringe the envelope of --envelope_cases instead of --case '
-                          '(also adds a controlling-case case)')
-    envelope.add_argument('--envelope_controlling', action='store_true',
-                          help='fringe which case controls the envelope and print the '
-                          'count per case')
-    envelope.add_argument('--controlling_by', choices=CONTROLLING_BY, default='auto',
-                          help="--envelope_controlling numbers: subcase id, 1-based index, "
-                          "or icase (default=auto: subcase if they differ, else index)")
-    envelope.add_argument('--envelope_cases', default=None, metavar='ICASES',
-                          help="the cases to envelope: icases using Patran syntax (e.g., '10:20,25') "
-                          "or case text matching several cases (e.g., 'von Mises; Plate')")
-
-    calc = parser.add_argument_group('difference / calculator (Result Calculator fringes)')
-    calc.add_argument('--results_b', default=None, metavar='RESULTS_B',
-                      help='a second results file of the same model (e.g., rev B); '
-                      'its cases are added after the first file\'s')
-    calc.add_argument('--diff', action='store_true',
-                      help='fringe B - A: --case is found in the first results file and '
-                      'matched by title/path in --results_b')
-    calc.add_argument('--diff_relative', action='store_true',
-                      help='with --diff: 100 * (B - A) / max(|A|)')
-    calc.add_argument('--calc', default=None, metavar='EXPRESSION',
-                      help="fringe a calculator expression of r<icase>, x, y, z, nid, eid; "
-                      "e.g., 'sqrt(r12**2 + r13**2)' or 'r200 - r53'")
-    calc.add_argument('--calc_name', default='result',
-                      help='legend title of --calc (default=result)')
-
-    tiles = parser.add_argument_group('tiles (one image with a picture per case or view)')
-    tiles.add_argument('--tile_cases', default=None, metavar='ICASES',
-                       help="one tile per case using Patran syntax; e.g., '5,9,12' "
-                       '(titled by the case; first --view)')
-    tiles.add_argument('--tile_views', default=None, metavar='VIEWS',
-                       help="one tile per view; e.g., 'iso,+z,-y' (with --case); "
-                       "use --tile_views=-y,iso for a leading '-'")
-    tiles.add_argument('--ncols', type=int, default=2, help='tiles per row (default=2)')
-    tiles.add_argument('--tile_size', nargs=2, type=int, default=[800, 500],
-                       metavar=('WIDTH', 'HEIGHT'), help='size of each tile (default=800 500)')
-
-    options = parser.add_argument_group(
-        'result options (the results sidebar: coordinate system, components, plies)')
-    options.add_argument('--transform', default=None, metavar='CID|NAME',
-                         help="coordinate system of the --case components: a coord id "
-                         "(0=Global; cylindrical -> R/theta/Z), 'Material', or 'Coord N'")
-    options.add_argument('--component', default=None, metavar='NAMES',
-                         help="comma separated methods of --case; e.g., 'Tx' (with "
-                         "--transform <cylindrical cid>: the radial deflection), 'Top'")
-    options.add_argument('--layer', default=None, metavar='PLIES',
-                         help="composite ply ids of --case using Patran syntax; e.g., "
-                         "'1:10,12' (missing plies are skipped)")
-    options.add_argument('--derivation', default=None, metavar='METHOD',
-                         help="how layers/components reduce to one value; e.g., 'Max', "
-                         "'Absolute Max', 'Mean'")
-    options.add_argument('--nodal_combine', default=None, metavar='METHOD',
-                         help="'Centroid' or a nodal averaging; e.g., 'Mean'")
-    options.add_argument('--custom_results', action='append', default=None,
-                         metavar='node|centroid:CSV',
-                         help="load a CSV of id,value columns as fringe cases (repeatable); "
-                         "e.g., 'centroid:allowables.csv' (use them in --calc)")
-
-    loop = parser.add_argument_group('several cases (one image per case)')
-    loop.add_argument('--cases', default=None, metavar='ICASES|TEXT',
-                      help="icases using Patran syntax ('12:20') or case text matching "
-                      "several cases ('Eigenvector'); the images are <png>_case<icase>")
-    loop.add_argument('--cases_title', default='{path}', metavar='FORMAT',
-                      help="caption of each --cases image: {title}, {path}, {legend}, "
-                      "{label}, {subcase}, {subtitle}, {icase} (default='{path}')")
+    parser.add_argument('--list_cases', action='store_true',
+                        help='print the result cases and exit')
 
     batch = parser.add_argument_group('recipes and watching')
     batch.add_argument('--recipe', default=None, metavar='JSON',
-                       help='make every picture of a JSON recipe (see headless_recipe); '
+                       help='make every picture/query of a JSON recipe (see headless_recipe); '
                        'input/results replace the recipe\'s (e.g., rev B)')
     batch.add_argument('--output_dir', default=None,
                        help="--recipe image folder (default=the recipe's output_dir, else cwd)")
@@ -2417,102 +1787,22 @@ def _build_parser() -> argparse.ArgumentParser:
                        '(Ctrl+C to stop)')
     batch.add_argument('--watch_interval', type=float, default=2.0,
                        help='seconds between --watch checks (default=2.0)')
-
-    query = parser.add_argument_group('queries (print JSON for --case and exit)')
-    query.add_argument('--probe_nodes', default=None, metavar='NIDS',
-                       help="values at nodes using Patran syntax; e.g., '10:20'")
-    query.add_argument('--probe_elements', default=None, metavar='EIDS',
-                       help="values at elements using Patran syntax; e.g., '100:110'")
-    query.add_argument('--probe_xyz', type=_float_list(3), action='append', default=None,
-                       metavar='X,Y,Z', help='values nearest a point (repeatable)')
-    query.add_argument('--stats', action='store_true',
-                       help='statistics of --case over the --group/--group_pid elements '
-                       '(union) and the --clip side (default: the whole model)')
     return parser
 
 
 def _check_args(args: argparse.Namespace) -> None:
     """argument combinations argparse can't check"""
-    is_probe = (args.probe_nodes is not None or args.probe_elements is not None or
-                args.probe_xyz is not None)
-    is_case = args.case is not None or args.envelope is not None or args.calc is not None
     if args.input is None and args.recipe is None:
         raise ValueError('the input file is required (unless --recipe has one)')
     if args.recipe is not None:
-        used = [flag for flag, value in (
-            ('--case', args.case), ('--cases', args.cases), ('--envelope', args.envelope),
-            ('--calc', args.calc), ('--tile_cases', args.tile_cases),
-            ('--tile_views', args.tile_views), ('--png', args.png),
-            ('--results_b', args.results_b), ('--custom_results', args.custom_results))
-            if value is not None]
-        if used or args.list_cases or args.stats or is_probe:
-            raise ValueError(f'--recipe sets the pictures; remove {used or "the query"}')
+        used = [flag for flag, value in (('--case', args.case), ('--png', args.png))
+                if value is not None]
+        if used or args.list_cases:
+            raise ValueError(f'--recipe sets the pictures; remove {used or "--list_cases"}')
     elif args.output_dir is not None:
         raise ValueError('--output_dir requires --recipe (use -o otherwise)')
-    if args.watch and (args.list_cases or args.stats or is_probe):
-        raise ValueError('--watch makes images; it can not be used with queries')
-    if args.cases is not None:
-        if is_case or args.diff:
-            raise ValueError('use --cases or --case/--envelope/--calc/--diff, not several')
-        if args.tile_cases is not None or args.tile_views is not None:
-            raise ValueError('use --cases or tiles, not both')
-        if args.stats or is_probe:
-            raise ValueError('--probe_*/--stats need one --case, not --cases')
-    is_options = any(value is not None for value in (
-        args.transform, args.component, args.layer, args.derivation, args.nodal_combine))
-    if is_options and not (is_case or args.cases is not None):
-        raise ValueError('--transform/--component/--layer/--derivation/--nodal_combine '
-                         'require --case or --cases')
-    if args.envelope_controlling and args.envelope is None:
-        raise ValueError('--envelope_controlling requires --envelope')
-    if args.diff and (args.results_b is None or args.case is None):
-        raise ValueError('--diff requires --case and --results_b')
-    if args.diff_relative and not args.diff:
-        raise ValueError('--diff_relative requires --diff')
-    if args.calc is not None and (args.case is not None or args.envelope is not None):
-        raise ValueError('use --calc, --case, or --envelope, not several')
-    if args.envelope is None and args.envelope_cases is not None:
-        raise ValueError('--envelope_cases requires --envelope')
-    if args.envelope is not None:
-        if args.envelope_cases is None:
-            raise ValueError('--envelope requires --envelope_cases')
-        if args.case is not None:
-            raise ValueError('use --case or --envelope, not both')
-    if args.tile_cases is not None and args.tile_views is not None:
-        raise ValueError('use --tile_cases or --tile_views, not both')
-    if (is_probe or args.stats) and not is_case:
-        raise ValueError('--probe_nodes/--probe_elements/--probe_xyz/--stats require --case')
-    if args.min_max and not is_case:
-        raise ValueError('--min_max requires --case')
-
-
-def _result_options_args(args: argparse.Namespace) -> Optional[dict[str, Any]]:
-    """--transform/--component/--layer/... -> save_views(result_options=...)"""
-    options: dict[str, Any] = {}
-    if args.transform is not None:
-        transform = args.transform.strip()
-        options['transform'] = int(transform) if transform.lstrip('-').isdigit() else transform
-    if args.component is not None:
-        options['methods'] = [name.strip() for name in args.component.split(',') if name.strip()]
-    if args.layer is not None:
-        options['layers'] = [int(ply) for ply in _parse_ids(args.layer)]
-    if args.derivation is not None:
-        options['derivation'] = args.derivation
-    if args.nodal_combine is not None:
-        options['nodal_combine'] = args.nodal_combine
-    return options or None
-
-
-def _parse_custom_results(custom_strs: Optional[list[str]]) -> list[tuple[str, str]]:
-    """['centroid:allow.csv', ...] -> [(location, filename), ...]"""
-    out = []
-    for custom_str in custom_strs or []:
-        location, sep, filename = custom_str.partition(':')
-        # a Windows drive (C:\...) has no location
-        if not sep or location not in {'node', 'centroid'}:
-            raise ValueError(f'--custom_results {custom_str!r}; use node:<csv> or centroid:<csv>')
-        out.append((location, filename))
-    return out
+    if args.watch and args.list_cases:
+        raise ValueError('--watch makes images; it can not be used with --list_cases')
 
 
 def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
@@ -2522,15 +1812,13 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     Returns
     -------
     filenames : list[str]
-        the images/gifs written ([] for --list_cases, --probe_*, and --stats,
-        which print instead)
+        the images written ([] for --list_cases, which prints instead)
     """
     if argv is None:
         argv = sys.argv
     parser = _build_parser()
     args = parser.parse_args(argv[1:])
     _check_args(args)
-    custom_results = _parse_custom_results(args.custom_results)
     cache: dict[str, MainWindow] = {}
     if args.recipe is not None:
         # function-level import: headless_recipe imports this module
@@ -2543,12 +1831,10 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
             return run_recipe(args.recipe, args.input, args.results,
                               output_dir=args.output_dir, gui=cache['gui'], quiet=quiet)
     else:
-        watched = [filename for filename in (args.input, args.results, args.results_b,
-                                             args.point_values) if filename is not None]
-        watched.extend(filename for unused_location, filename in custom_results)
+        watched = [filename for filename in (args.input, args.results) if filename is not None]
 
         def run() -> list[str]:
-            return _run_args(args, custom_results, cache, quiet)
+            return _run_args(args, cache, quiet)
     if not args.watch:
         return run()
 
@@ -2562,194 +1848,42 @@ def cmd_line(argv: Optional[list[str]]=None, quiet: bool=False) -> list[str]:
     return filenames
 
 
-def _run_args(args: argparse.Namespace, custom_results: list[tuple[str, str]],
-              cache: dict[str, MainWindow], quiet: bool) -> list[str]:
+def _run_args(args: argparse.Namespace, cache: dict[str, MainWindow],
+              quiet: bool) -> list[str]:
     """
-    Makes the images (or prints the queries) of the command line arguments.
+    Makes the images (or prints the cases) of the command line arguments.
 
     Parameters
     ----------
-    custom_results : list[(location, csv)]
-        the parsed --custom_results
     cache : dict[str, MainWindow]
         {'gui': the GUI} to reuse (e.g., --watch); filled on the first call
     """
-    is_probe = (args.probe_nodes is not None or args.probe_elements is not None or
-                args.probe_xyz is not None)
-    is_tiles = args.tile_cases is not None or args.tile_views is not None
-    animation = _animation_kwargs(args)
-    explode = _explode_kwargs(args)
-    point_scales = _parse_point_scales(args.point_scale, args)
-    coords = _parse_coords(args.coords)
-    groups_eid = parse_groups(args.group)
-    groups_pid = parse_groups(args.group_pid)
     views = args.view.split(',')
     for view in views:
         parse_view(view)
-    if is_tiles and (animation is not None or args.groups_by_property or
-                     groups_eid or groups_pid):
-        raise ValueError('tiles can not be combined with --gif or groups')
-
-    # the queries print to stdout (e.g., piped JSON), so the GUI's
-    # loading chatter goes to stderr
-    is_query = args.list_cases or is_probe or args.stats
-    width, height = args.tile_size if is_tiles else args.size
-    quiet_load = contextlib.redirect_stdout(sys.stderr) if is_query else contextlib.nullcontext()
+    width, height = args.size
+    # --list_cases prints to stdout (e.g., piped), so the GUI's loading
+    # chatter goes to stderr
+    quiet_load = (contextlib.redirect_stdout(sys.stderr) if args.list_cases
+                  else contextlib.nullcontext())
     with quiet_load:
         if 'gui' not in cache:
             cache['gui'] = create_headless_gui(width, height)
         gui = cache['gui']
         gui.render_window.SetSize(width, height)
         load_model(gui, args.input, output_filename=args.results, input_format=args.format)
-        for location, csv_filename in custom_results:
-            load_custom_results(gui, csv_filename, location)
-
-        icase = args.case
-        icases_b: list[int] = []
-        if args.results_b is not None:
-            icases_b = load_results(gui, args.results_b)
-        if args.diff:
-            set_b = set(icases_b)
-            icases_a = [icasei for icasei in gui.result_cases if icasei not in set_b]
-            icase_a = find_case(gui, args.case, icases=icases_a)
-            icase_b = match_case(gui, icase_a, icases_b)
-            icase = difference_case(gui, icase_a, icase_b, relative=args.diff_relative)
-            if not quiet:
-                print(f'difference case {icase} = case {icase_b} - case {icase_a}')
-        elif args.calc is not None:
-            icase = calculator_case(gui, args.calc, args.calc_name)
-            if not quiet:
-                print(f'calculator case {icase}')
-        flipped_ids = None
-        if args.shell_normals:
-            check = shell_normal_check(gui)
-            flipped_ids = check['flipped_element_ids']
-            if not quiet:
-                print(f"shell normals: {check['nshells']} shells in {check['npatches']} patches; "
-                      f"{len(flipped_ids)} flipped")
-            if icase is None:
-                icase = add_fringe_case(gui, 'flipped normal', check['is_flipped'], 'centroid',
-                                        data_format='%.0f')
-        if args.envelope is not None:
-            icases = find_cases(gui, args.envelope_cases)
-            icase, icase_controlling = envelope_case(
-                gui, icases, mode=args.envelope, controlling_by=args.controlling_by)
-            if not quiet:
-                print(f'envelope case {icase}; controlling case {icase_controlling}')
-            if args.envelope_controlling:
-                icase = icase_controlling
-                # one legend color per controlling case
-                by, labels = controlling_labels(gui, icases, by=args.controlling_by)
-                label_values = sorted(set(labels.values()))
-                nlabels = len(label_values)
-                if args.discrete_colors is None:
-                    args.discrete_colors = True
-                for name, value in (('nlabels', nlabels), ('ncolors', nlabels),
-                                    ('min_value', label_values[0]),
-                                    ('max_value', label_values[-1]),
-                                    ('legend_title', f'controlling {by}')):
-                    if getattr(args, name) is None:
-                        setattr(args, name, value)
-                if not quiet:
-                    rows = envelope_summary(gui, icases, mode=args.envelope,
-                                            by=args.controlling_by)
-                    print(f'{"label":>6} {"icase":>6} {"count":>7} {"%":>6}  case')
-                    for row in rows:
-                        print(f"{row['label']:6d} {row['icase']:6d} {row['count']:7d} "
-                              f"{100. * row['fraction']:6.1f}  {row['path'] or row['title']}")
-
-        out: dict[str, Any] = {}
-        if is_probe or args.stats:
-            out['icase'] = find_case(gui, icase)
-        if is_probe:
-            xyz = None if args.probe_xyz is None else np.array(args.probe_xyz)
-            out['probe'] = probe_case(
-                gui, icase, node_ids=_parse_ids(args.probe_nodes),
-                element_ids=_parse_ids(args.probe_elements), xyz=xyz)
-        if args.stats:
-            out['stats'] = case_stats(
-                gui, icase, element_ids=_region_element_ids(gui, groups_eid, groups_pid),
-                clips=args.clip)
 
     if args.list_cases:
         for icase, info in get_case_info(gui).items():
             flags = ' [disp]' if info['is_displacement'] else (' [vector]' if info['is_vector'] else '')
             print(f"{icase:4d}: {info['title']} (subcase {info['subcase_id']}){flags}")
         return []
-    if out:
-        print(json.dumps(out, indent=2, default=_json_default))
-        return []
 
     png_filename = args.png
     if png_filename is None:
         png_filename = os.path.splitext(args.input)[0] + '.png'
-    is_fringe = icase is not None or args.tile_cases is not None or args.cases is not None
-    kwargs: dict[str, Any] = dict(
-        zoom=args.zoom, magnify=args.magnify,
-        quality=args.quality, jpeg_quality=args.jpeg_quality, lighting=args.lighting,
-        shrink=args.shrink, show_text=args.text,
-        opacity=_parse_opacity(args.opacity), show_min_max=args.min_max,
-        hidden_actors=args.hide.split(',') if args.hide else None,
-        min_value=args.min_value, max_value=args.max_value,
-        colormap=args.colormap if is_fringe else None,
-        above_color=args.above_color, below_color=args.below_color,
-        nlabels=args.nlabels, ncolors=args.ncolors, data_format=args.data_format,
-        labelsize=args.labelsize, legend_text_size=args.legend_text_size,
-        discrete_colors=args.discrete_colors,
-        icase_disp=args.disp_case, deflection_scale=args.scale,
-        icase_vector=args.vector_case, arrow_scale=args.arrow_scale,
-        highlight_node_ids=_parse_ids(args.highlight_nodes),
-        highlight_element_ids=_merge_ids(_parse_ids(args.highlight_elements), flipped_ids),
-        highlight_labels=not args.no_highlight_labels,
-        highlight_color=tuple(args.highlight_color),
-        camera=args.camera, fit_camera=args.fit_camera,
-        save_camera_filename=args.save_camera, clip=args.clip,
-        clip_mode=args.clip_mode, show_clip_outlines=not args.no_clip_outlines,
-        title_size=args.title_size, legend_title=args.legend_title,
-        legend_horizontal=args.legend_horizontal,
-        legend_reverse=True if args.legend_reverse else None,
-        edges=args.edges, line_width=args.line_width, roll=args.roll,
-        parallel_projection=args.parallel_projection,
-        free_edges=args.free_edges, coords=coords, undeformed=args.undeformed,
-        label_ids=args.label_ids, max_auto_labels=args.max_auto_labels,
-        boundary_conditions=_parse_bcs(args.bcs), bc_subcase_id=args.bc_subcase,
-        point_scales=point_scales, explode=explode,
-        result_options=_result_options_args(args),
-        **_clip_box_kwargs(args))
-
-    if args.cases is not None:
-        filenames = save_cases(
-            gui, png_filename, args.cases,
-            title=args.cases_title if args.title is None else args.title,
-            views=None if args.camera else views,
-            width=width, height=height, background=args.background,
-            groups=groups_eid, groups_by_property=args.groups_by_property,
-            group_property_ids=groups_pid, animation=animation, **kwargs)
-    elif is_tiles:
-        if args.tile_cases is not None:
-            titles = get_case_titles(gui)
-            tile_icases = find_cases(gui, args.tile_cases)
-            tiles = [{'icase': icase_tile, 'title': titles[find_case(gui, icase_tile)]}
-                     for icase_tile in tile_icases]
-            kwargs['views'] = None if args.camera else views[:1]
-        else:
-            tiles = [{'views': [view], 'title': view}
-                     for view in args.tile_views.split(',')]
-            kwargs['icase'] = icase
-        if args.title is not None:
-            for tile in tiles:
-                tile['title'] = f"{args.title}: {tile['title']}"
-        tile_kwargs = {} if args.background is None else {'background': tuple(args.background)}
-        filename = save_tiles(gui, png_filename, tiles, ncols=args.ncols,
-                              width=width, height=height, **tile_kwargs, **kwargs)
-        filenames = [filename]
-    else:
-        filenames = save_views(
-            gui, png_filename, views=None if args.camera else views, icase=icase,
-            width=width, height=height, background=args.background,
-            groups=groups_eid, groups_by_property=args.groups_by_property,
-            group_property_ids=groups_pid, animation=animation, title=args.title,
-            **kwargs)
+    filenames = save_views(gui, png_filename, views=views, icase=args.case,
+                           width=width, height=height)
     if not quiet:
         for fname in filenames:
             print(f'wrote {fname}')

@@ -516,7 +516,7 @@ class ToolActions:
         if not str(vtk_filename).lower().endswith(('.vtu', '.vtk')):
             vtk_filename = f'{vtk_filename}.vtu'
 
-        from pyNastran.converters.nastran.nastran_to_vtk import get_results_ugrid, write_vtk_ugrid
+        from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid, write_vtk_ugrid
         vtk_ugrid = get_results_ugrid(gui)
         write_vtk_ugrid(vtk_ugrid, vtk_filename, compression_level=5)
         gui.log_command(f'self.on_save_vtk({str(vtk_filename)!r})')

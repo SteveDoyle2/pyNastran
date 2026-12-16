@@ -46,7 +46,8 @@ from pyNastran.gui.testing_methods import FakeGUIMethods
 from pyNastran.gui.gui_common import GuiCommon
 
 from pyNastran.converters.nastran.gui.nastran_io import NastranIO
-from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk, save_nastran_results
+from pyNastran.converters.nastran.nastran_to_vtk import nastran_to_vtk
+from pyNastran.gui.utils.vtk.vtk_export import get_results_ugrid
 from pyNastran.converters.nastran.gui.stress import get_composite_sort
 from pyNastran.converters.nastran.gui.beams3d import BEAM_SETUP_MAP
 from pyNastran.converters.nastran.gui.acoustic_results import get_acoustic_reference_pressure
@@ -148,8 +149,7 @@ class NastranGUI(NastranIO, FakeGUIMethods):
         self.stop_on_failure = True
         super().load_nastran_results(op2_filename)
         self.validate_result_object_methods()
-        vtk_ugrid = self.grid
-        save_nastran_results(self.gui, vtk_ugrid)
+        get_results_ugrid(self.gui)
 
     def write_result_cases(self):  # pramga: no cover
         case_id0 = 0
@@ -2006,6 +2006,57 @@ class TestNastranGUI(unittest.TestCase):
 
         vtu_filename = MODEL_PATH / 'elements' / 'static_elements0.vtu'
         nastran_to_vtk(op2_filename, op2_filename, vtu_filename, compression_level=0)
+
+    def test_gui_vtk_complex_legacy(self):
+        """
+        tests vtu/vtk export of a SOL 111 model (complex results)
+
+        Tests:
+         - complex cases are split into '_real'/'_imag' arrays
+         - the vtu file matches the in-memory grid
+         - the first displacement matches the OP2 exactly (tol=0.0)
+         - the legacy *.vtk writes to the requested filename
+         - the source GUI grid is not modified by the export
+        """
+        from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'freq_solid_shell_bar.op2'
+        with tempfile.TemporaryDirectory() as dirname:
+            vtu_filename = os.path.join(dirname, 'freq.vtu')
+            vtk_filename = os.path.join(dirname, 'freq.vtk')
+            vtk_ugrid = nastran_to_vtk(op2_filename, op2_filename, vtu_filename, log_level='error')
+            nastran_to_vtk(op2_filename, op2_filename, vtk_filename, log_level='error')
+            assert os.path.exists(vtk_filename), os.listdir(dirname)
+
+            reader = vtkXMLUnstructuredGridReader()
+            reader.SetFileName(vtu_filename)
+            reader.Update()
+            out = reader.GetOutput()
+            point_data = out.GetPointData()
+            cell_data = out.GetCellData()
+            assert point_data.GetNumberOfArrays() == vtk_ugrid.GetPointData().GetNumberOfArrays()
+            assert cell_data.GetNumberOfArrays() == vtk_ugrid.GetCellData().GetNumberOfArrays()
+
+            names = [point_data.GetArrayName(i) for i in range(point_data.GetNumberOfArrays())]
+            real_names = [name for name in names
+                          if 'Displacement' in name and name.endswith('_real')]
+            assert len(real_names) > 0, names
+            real = vtk_to_numpy(point_data.GetArray(real_names[0]))
+            imag = vtk_to_numpy(point_data.GetArray(real_names[0][:-5] + '_imag'))
+
+        model = read_op2(op2_filename, debug=None)
+        disp = model.displacements[1].data[0, :, :3]
+        assert np.array_equal(real, disp.real)
+        assert np.array_equal(imag, disp.imag)
+
+        gui = NastranGUI()
+        gui.log.level = 'error'
+        gui.load_nastran_geometry(op2_filename)
+        gui.load_nastran_results(op2_filename)
+        narrays0 = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        vtk_ugrid = get_results_ugrid(gui)
+        assert vtk_ugrid.GetCellData().GetNumberOfArrays() > 0
+        narrays = gui.grid.GetPointData().GetNumberOfArrays() + gui.grid.GetCellData().GetNumberOfArrays()
+        assert narrays == narrays0, (narrays, narrays0)
 
     def test_bdf_op2_64_bit(self):
         """

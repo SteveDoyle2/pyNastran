@@ -190,9 +190,9 @@ class TestHeadlessBatch(unittest.TestCase):
           rejected by read_recipe
         - watch_files: runs once, reruns after a watched file changes (a
           fake sleep rewrites it), and keeps going when the run raises
-        - cmd_line: --layer/--derivation, --transform/--component,
-          --cases, --envelope_controlling, --recipe/--output_dir, and the
-          argument checks
+        - save_views(result_options=) plies/derivation and transform/methods
+          write an image
+        - cmd_line: --recipe/--output_dir (rev B) and the argument checks
         """
         model = read_bdf(STATIC_BDF, debug=None)
         # composite shells (the composite envelope is NaN elsewhere)
@@ -302,33 +302,26 @@ class TestHeadlessBatch(unittest.TestCase):
             with self.assertRaises(ValueError):
                 watch_files([watched], func, interval=0.)
 
+            # result options (the results sidebar)
+            png = os.path.join(dirname, 'options.png')
+            assert save_views(gui, png, icase='Stress 11; Composite Plate Stress 11',
+                              result_options={'layers': list(range(1, 11)) + [12],
+                                              'derivation': 'Max'},
+                              quality='draft') == [png]
+            assert save_views(gui, png, icase='Displacement T_XYZ; Subcase 1',
+                              result_options={'transform': 2, 'methods': ['Tx']},
+                              quality='draft') == [png]
+
             # command line
-            base = ['headless', STATIC_BDF, STATIC_OP2, '--size', '200', '150',
-                    '--quality', 'draft']
-            png = os.path.join(dirname, 'cli.png')
-            assert cmd_line(base + ['-o', png, '--case', 'Stress 11; Composite Plate Stress 11',
-                                    '--layer', '1:10,12', '--derivation', 'Max'],
-                            quiet=True) == [png]
-            assert cmd_line(base + ['-o', png, '--case', 'Displacement T_XYZ; Subcase 1',
-                                    '--transform', '2', '--component', 'Tx'],
-                            quiet=True) == [png]
-            out = cmd_line(base + ['-o', png, '--cases', 'Stress 11; Composite'], quiet=True)
-            assert len(out) == 1 and out[0].endswith('.png') and '_case' in out[0], out
-            assert cmd_line(base + ['-o', png, '--envelope', 'max', '--envelope_cases',
-                                    'Composite Plate Stress', '--envelope_controlling'],
-                            quiet=True) == [png]
+            base = ['headless', STATIC_BDF, STATIC_OP2, '--size', '200', '150']
             out_dir2 = os.path.join(dirname, 'rev_b')
             out = cmd_line(['headless', STATIC_BDF, STATIC_OP2, '--recipe', recipe_filename,
                             '--output_dir', out_dir2], quiet=True)
             assert len(out) == 11 and all(filename.startswith(out_dir2) for filename in out)
             for argv in (['headless'],
-                         base + ['--layer', '1'],
-                         base + ['--case', '1', '--cases', '1:2'],
                          base + ['--recipe', recipe_filename, '--case', '1'],
                          base + ['--output_dir', dirname],
-                         base + ['--envelope_controlling'],
-                         base + ['--watch', '--list_cases'],
-                         base + ['--custom_results', 'allow.csv', '--case', '1']):
+                         base + ['--watch', '--list_cases']):
                 with self.assertRaises(ValueError):
                     cmd_line(argv, quiet=True)
 

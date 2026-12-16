@@ -15,11 +15,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkDataSetMapper, vtkPolyDataM
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkFeatureEdges
 from vtkmodules.vtkFiltersGeometry import vtkGeometryFilter
-import vtkmodules.vtkFiltersCore
-if hasattr(vtkmodules.vtkFiltersCore, 'vtkExtractCells'):
-    from vtkmodules.vtkFiltersCore import vtkExtractCells  # 9.3.0+
-else:  # pragma: no cover
-    from vtkmodules.vtkFiltersExtraction import vtkExtractCells  # 9.0.3 - 9.2.6
+from vtkmodules.vtkFiltersCore import vtkExtractCells  # 9.3.0+
 from vtkmodules.vtkFiltersGeneral import vtkTransformFilter, vtkTransformPolyDataFilter
 from vtkmodules.vtkFiltersSources import vtkArrowSource
 
