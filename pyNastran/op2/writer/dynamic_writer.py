@@ -124,8 +124,8 @@ def write_dynamic(op2_file: BinaryIO,
             del out['TLOAD1']
 
     if nastran_format != 'nx':
-        # only the NX layouts are written
-        for card_type in ['RLOAD1', 'RLOAD2', 'RANDPS', 'TLOAD1', 'TLOAD2', 'ACSRCE']:
+        # only the NX layouts are written (TLOAD1, RLOAD2, RANDPS have MSC branches)
+        for card_type in ['RLOAD1', 'TLOAD2', 'ACSRCE']:
             if card_type in out:
                 del out[card_type]
                 model.log.warning(f'removing {card_type} in OP2 writer for nastran_format={nastran_format!r}')
@@ -383,6 +383,19 @@ def write_randps(model: BDF | OP2Geom, name: str,
     7 TIDR RS If TIDI = 0, constant value for G(f)
     """
     key = (2107, 21, 195)
+    if nastran_format == 'msc':
+        # MSC: SID, J, K, X, Y, TID (6 words; no constant G(f) slot)
+        structi = struct_size(endian + b'3i 2f i', size)
+        nbytes = write_block(op2_file, op2_ascii, 6 * ncards + 3, key, size=size)
+        for randps in randpss:
+            if not isinstance(randps.tid, integer_types):  # pragma: no cover
+                raise NotImplementedError(f'RANDPS sid={randps.sid}: constant G(f)={randps.tid} '
+                                          'is not supported by the MSC OP2 record')
+            data = [randps.sid, randps.j, randps.k, randps.x, randps.y, randps.tid]
+            op2_ascii.write(f'  RANDPS data={data}\n')
+            op2_file.write(structi.pack(*data))
+        return nbytes
+
     structi = struct_size(endian + b'3i 2f if', size)
     nbytes = write_block(op2_file, op2_ascii, 7 * ncards + 3, key, size=size)
     for randps in randpss:
@@ -891,6 +904,22 @@ def write_rload2(model: BDF | OP2Geom, name: str,
     11 TPR    RS If TPI = 0, constant value for PHI(f)
     """
     key = (5207, 52, 132)
+    if nastran_format == 'msc':
+        # MSC: SID, DAREA, DPHASE, DELAY, TB, TP, TYPE, T, PH (9 words)
+        structi = struct_size(endian + b'7i 2f', size)
+        nbytes = write_block(op2_file, op2_ascii, 9 * ncards + 3, key, size=size)
+        for rload2 in rload2s:
+            delayi, delayr = _int_or_float(rload2.delay)
+            dphasei, dphaser = _int_or_float(rload2.dphase)
+            tbi = rload2.tb if isinstance(rload2.tb, integer_types) else 0
+            tpi = rload2.tp if isinstance(rload2.tp, integer_types) else 0
+            load_type = _dload_type_to_int('RLOAD2', rload2.Type)
+            data = [rload2.sid, rload2.excite_id, dphasei, delayi, tbi, tpi, load_type,
+                    delayr, dphaser]
+            op2_ascii.write(f'  RLOAD2 data={data}\n')
+            op2_file.write(structi.pack(*data))
+        return nbytes
+
     structi = struct_size(endian + b'7i 4f', size)
     nbytes = write_block(op2_file, op2_ascii, 11 * ncards + 3, key, size=size)
     for rload2 in rload2s:
@@ -987,6 +1016,7 @@ def write_tload1(model: BDF | OP2Geom, name: str,
     OP2s in models/op2fmt64); a blank US0/VS0 is written as -1.0e10.
     The record has no slot for a constant F, so a TLOAD1 with a real TID
     (constant F) is skipped in write_dynamic (a warning is logged).
+    MSC uses the same 8 word layout, but writes a blank US0/VS0 as 0.0.
     """
     key = (7107, 71, 138)
     structi = struct_size(endian + b'5i 3f', size)
@@ -994,8 +1024,10 @@ def write_tload1(model: BDF | OP2Geom, name: str,
     for tload1 in tload1s:
         delayi, delayr = _int_or_float(tload1.delay)
         load_type = _dload_type_to_int('TLOAD1', tload1.Type)
-        us0 = -1.0e10 if tload1.us0 is None else tload1.us0
-        vs0 = -1.0e10 if tload1.vs0 is None else tload1.vs0
+        # NX writes a blank US0/VS0 as -1.0e10; MSC writes 0.0
+        blank = 0.0 if nastran_format == 'msc' else -1.0e10
+        us0 = blank if tload1.us0 is None else tload1.us0
+        vs0 = blank if tload1.vs0 is None else tload1.vs0
         data = [tload1.sid, tload1.excite_id, delayi, load_type, tload1.tid, delayr,
                 us0, vs0]
         op2_ascii.write(f'  TLOAD1 data={data}\n')

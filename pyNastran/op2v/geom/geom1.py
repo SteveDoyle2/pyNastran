@@ -19,8 +19,13 @@ import numpy as np
 #from pyNastran.bdf.cards.elements.damper import CVISC
 #from pyNastran.bdf.cards.elements.mass import CMASS2
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
 from .utils import get_minus1_start_end, get_ints, get_ints_floats
 from .geom2 import NID_CAP
+
+#: coordinate ids can be larger than node ids (e.g., 101100000 in bwb_saero.op2);
+#: this cap is just a check for a misread record
+CID_CAP = 1_000_000_000
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2v.op2_geom import OP2Geom
 
@@ -85,7 +90,7 @@ class GEOM1:
             #(13301, 133, 509): ['', self._read_fake],  # record
             #(1127,   11, 461) : ['SELOAD', self._read_fake],  # record NX
             (4501, 45, 1120001): ['GRID', self._read_grid_maybe],  # record ???; test_ibulk
-            #(4501, 45, 810001): ['GRID', self._read_grid],
+            (4501, 45, 810001): ['GRID', self._read_grid],
 
 
             ##F:\work\pyNastran\pyNastran\master2\pyNastran\bdf\test\nx_spike\out_consolid31.op2
@@ -93,10 +98,11 @@ class GEOM1:
 
             ## F:\work\pyNastran\pyNastran\master2\pyNastran\bdf\test\nx_spike\out_boltsold01d.op2
             (2101, 21, 2220008) : ['CORD2R?', self.read_cord2rx],
-            #(2001, 20, 1310009) : ['CORD2C-NX', self._read_cord2c_nx],
+            (2001, 20, 1310009) : ['CORD2C-NX', self._read_cord2c_nx],
 
-            #(2101, 21, 1310008) : ['CORD2R?', self._read_fake],
-            #(501, 5, 43) : ['CORDx?', self._read_cord3g],
+            (2101, 21, 1310008) : ['CORD2R-NX', self._read_cord2r_nx],
+            # TODO: CORD3G isn't supported by pyNastran.bdfv (add_cord3g is a stub)
+            #(501, 5, 43) : ['CORD3G', self._read_cord3g],
             #(6591, 65, 677) : ['ATVBULK', self._read_fake],
             #(2201, 22, 2220010) : ['CORDx?', self._read_fake],
             #(1209, 96, 665) : ['IMPERF', self._read_fake],
@@ -553,6 +559,58 @@ class GEOM1:
         n = self._read_cord2x(data, n, 'CORD2S', (3, 2))
         return n
 
+    def _read_cord2c_nx(self, data: bytes, n: int) -> int:
+        """CORD2C-NX (2001,20,1310009); see ``_read_cord2x_nx``"""
+        return self._read_cord2x_nx(data, n, 'CORD2C', (2, 2), self.op2.add_cord2c)
+
+    def _read_cord2r_nx(self, data: bytes, n: int) -> int:
+        """CORD2R-NX (2101,21,1310008); see ``_read_cord2x_nx``"""
+        return self._read_cord2x_nx(data, n, 'CORD2R', (1, 2), self.op2.add_cord2r)
+
+    def _read_cord2x_nx(self, data: bytes, n: int, card_name: str,
+                        flags: tuple[int, int], add_method) -> int:
+        """
+        Reads the NX double precision CORD2R/CORD2C records, which NX 2412
+        writes instead of CORD2R (2101,21,8)/CORD2C (2001,20,9)
+
+        Word Name Type Description
+        1 CID   I Coordinate system identification number
+        2 ONE   I Coordinate system type (1=R, 2=C, 3=S)
+        3 TWO   I Definition type (2=CORD2x)
+        4 RID   I Reference coordinate system identification number
+        5 A(3) RD Origin
+        11 B(3) RD Point on the z-axis
+        17 C(3) RD Point in the xz-plane
+
+        Notes
+        -----
+        The xyz values are doubles in both 32-bit and 64-bit OP2s, so the
+        record is 88 bytes (32-bit) or 104 bytes (64-bit) per entry.
+        """
+        op2 = self.op2
+        if op2.size == 4:
+            structi = Struct(op2._endian + b'4i 9d')
+            ntotal = 88  # 4*4 + 9*8
+        else:
+            structi = Struct(op2._endian + b'4q 9d')
+            ntotal = 104  # 13*8
+        ndatai = len(data) - n
+        nentries = ndatai // ntotal
+        assert nentries > 0, nentries
+        assert ndatai % ntotal == 0, f'ndatai={ndatai} ntotal={ntotal}'
+        for unused_i in range(nentries):
+            out = structi.unpack(data[n:n + ntotal])
+            (cid, one, two, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3) = out
+            assert (one, two) == flags, f'{card_name}: (one, two)={(one, two)}; expected={flags}'
+            if op2.is_debug_file:
+                op2.binary_debug.write(f'  {card_name}={out}\n')
+            add_method(cid, origin=[a1, a2, a3], zaxis=[b1, b2, b3],
+                       xzplane=[c1, c2, c3], rid=rid)
+            n += ntotal
+        op2.increase_card_count(card_name, nentries)
+        op2.to_nx(f'; because {card_name}-NX was found')
+        return n
+
     def _read_cord2x(self, data: bytes, n: int, card_name: str,
                      coord_flag: tuple[int, int]) -> int:
         op2 = self.op2
@@ -710,8 +768,12 @@ class GEOM1:
         9 CIDREF        I Coordinate system identification number
         """
         op2 = self.op2
-        assert op2.size == 4, op2.size
-        structi = Struct(op2._endian + b'i 8s 8s 4i')
+        size = op2.size
+        assert size in (4, 8), size
+        if size == 4:
+            structi = Struct(op2._endian + b'i 8s 8s 4i')
+        else:
+            structi = Struct(op2._endian + b'q 16s 16s 4q')
         ntotal = 36 * op2.factor
         ndatai = len(data) - n
         nentries = ndatai // ntotal
@@ -724,11 +786,11 @@ class GEOM1:
             (cid, method_bytes, form_bytes, theta1, theta2, theta3, cid_ref) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  CORD3G=%s\n' % str(out))
-            method = method_bytes.decode('ascii').strip()
+            method = reshape_bytes_block_strip(method_bytes, size=size)
             method_es = method[0]
             method_int = int(method[1:])
 
-            form = form_bytes.decode('ascii').strip()
+            form = reshape_bytes_block_strip(form_bytes, size=size)
 
             thetas = [theta1, theta2, theta3]
             coord = op2.add_cord3g(cid,
@@ -796,8 +858,8 @@ class GEOM1:
         assert cd.min() >= -3, np.unique(cd)
 
         #assert nid.max() < NID_CAP, nid
-        assert cp.max() < NID_CAP, np.unique(cp)
-        assert cd.max() < NID_CAP, np.unique(cd)
+        assert cp.max() < CID_CAP, np.unique(cp)
+        assert cd.max() < CID_CAP, np.unique(cd)
         #assert seid.max() < NID_CAP, np.unique(seid)
 
         #n += len(data)
@@ -857,8 +919,8 @@ class GEOM1:
         assert cd.min() >= -3, np.unique(cd)
 
         #assert nid.max() < NID_CAP, nid
-        assert cp.max() < NID_CAP, np.unique(cp)
-        assert cd.max() < NID_CAP, np.unique(cd)
+        assert cp.max() < CID_CAP, np.unique(cp)
+        assert cd.max() < CID_CAP, np.unique(cd)
         #assert seid.max() < NID_CAP, np.unique(seid)
 
         x123_bytes = x123_ints.ravel().tobytes()

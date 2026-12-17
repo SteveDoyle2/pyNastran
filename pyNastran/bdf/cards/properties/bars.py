@@ -22,7 +22,7 @@ from pyNastran.bdf.field_writer_8 import set_blank_if_default
 from pyNastran.bdf.cards.base_card import Property
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, double_or_blank, string, string_or_blank,
-    blank, integer_or_double,  # integer_or_blank,
+    blank, integer_or_double, integer_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     force_double, force_double_or_blank)
@@ -3356,7 +3356,21 @@ class PBEND(LineProperty):
     def __init__(self, pid, mid, beam_type, A, i1, i2, j,
                  c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
                  nsm, rc, zc, delta_n, fsi, rm, t, p,
-                 rb, theta_b, comment=''):
+                 rb, theta_b,
+                 sacl: Optional[float]=None, alpha: Optional[float]=None,
+                 flange: Optional[int]=None,
+                 kx: Optional[float]=None, ky: Optional[float]=None,
+                 kz: Optional[float]=None,
+                 sy: Optional[float]=None, sz: Optional[float]=None,
+                 comment=''):
+        """
+        Creates a PBEND card; prefer ``add_beam_type_1`` (general section)
+        or ``add_beam_type_2`` (curved pipe/elbow)
+
+        The pipe form is used when ``fsi`` is 1-6; otherwise (fsi=0/None)
+        the general section (A, I1, I2, J) form is used.  sacl, alpha,
+        flange, kx, ky, kz, sy, sz are NX-only pipe fields (FSI=5/6).
+        """
         LineProperty.__init__(self)
         if comment:
             self.comment = comment
@@ -3387,7 +3401,22 @@ class PBEND(LineProperty):
         self.p = p
         self.rb = rb
         self.theta_b = theta_b
+
+        # NX alternate (pipe) form
+        self.sacl = sacl
+        self.alpha = alpha
+        self.flange = flange
+        self.kx = kx
+        self.ky = ky
+        self.kz = kz
+        self.sy = sy
+        self.sz = sz
         self.mid_ref = None
+
+    @property
+    def is_pipe(self) -> bool:
+        """True for the curved pipe/elbow (FSI) form"""
+        return self.fsi is not None and self.fsi > 0
 
     @classmethod
     def add_beam_type_1(cls, pid: int, mid: int,
@@ -3452,15 +3481,25 @@ class PBEND(LineProperty):
     @classmethod
     def add_beam_type_2(cls, pid, mid,
                         fsi, rm, t, p=None, rb=None, theta_b=None,
-                        nsm=0., rc=0., zc=0., comment=''):
+                        nsm=0., rc=0., zc=0.,
+                        sacl: Optional[float]=None, alpha: Optional[float]=None,
+                        flange: Optional[int]=None,
+                        kx: Optional[float]=None, ky: Optional[float]=None,
+                        kz: Optional[float]=None,
+                        sy: Optional[float]=None, sz: Optional[float]=None,
+                        comment=''):
         """
         +-------+------+-------+-----+----+----+--------+----+--------+
         |   1   |   2  |   3   |  4  |  5 |  6 |   7    |  7 |    8   |
         +=======+======+=======+=====+====+====+========+====+========+
         | PBEND | PID  |  MID  | FSI | RM | T  |   P    | RB | THETAB |
         +-------+------+-------+-----+----+----+--------+----+--------+
-        |       |      |       | NSM | RC | ZC |        |    |        |
+        |       | SACL | ALPHA | NSM | RC | ZC | FLANGE |    |        |
         +-------+------+-------+-----+----+----+--------+----+--------+
+        |       |  KX  |  KY   | KZ  |    | SY |   SZ   |    |        |
+        +-------+------+-------+-----+----+----+--------+----+--------+
+
+        The SACL/ALPHA/FLANGE/KX/KY/KZ/SY/SZ fields are NX only (FSI=4-6).
 
         Parameters
         ----------
@@ -3488,6 +3527,17 @@ class PBEND(LineProperty):
         zc : float; default=None
             Offset of the geometric centroid in a direction perpendicular
             to the plane of points GA and GB and vector v
+        sacl : float; default=None
+            miter spacing at center line (NX FSI=5)
+        alpha : float; default=None
+            one-half angle between the adjacent miter axes (degrees; NX FSI=5)
+        flange : int; default=None
+            number of flanges attached (NX FSI=5)
+        kx, ky, kz : float; default=None
+            user flexibility factors for torsion, out-of-plane and
+            in-plane bending (NX FSI=6)
+        sy, sz : float; default=None
+            user out-of-plane/in-plane stress intensification factors (NX FSI=6)
         """
         beam_type = 2
         A = None
@@ -3507,7 +3557,9 @@ class PBEND(LineProperty):
         delta_n = None
         return PBEND(pid, mid, beam_type, A, i1, i2, j,
                      c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
-                     nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b, comment=comment)
+                     nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b,
+                     sacl=sacl, alpha=alpha, flange=flange,
+                     kx=kx, ky=ky, kz=kz, sy=sy, sz=sz, comment=comment)
 
     #@classmethod
     #def add_beam_type_3(cls, pid, mid,
@@ -3589,14 +3641,14 @@ class PBEND(LineProperty):
         p = None
 
         # NX option B
-        #sacl = None
-        #alpha = None
-        #flange = None
-        #kx = None
-        #ky = None
-        #kz = None
-        #sy = None
-        #sz = None
+        sacl = None
+        alpha = None
+        flange = None
+        kx = None
+        ky = None
+        kz = None
+        sy = None
+        sz = None
         if isinstance(value3, float):
             fsi = 0
             beam_type = 1
@@ -3640,45 +3692,40 @@ class PBEND(LineProperty):
 
             #: Radial offset of the neutral axis from the geometric
             #: centroid, positive is toward the center of curvature
-            delta_n = double_or_blank(card, 22, 'delta_n', 0.)
+            # blank -> NX computes the default offset (QRG PBEND remark 4); 0.0 is
+            # an explicit zero offset, so blank must stay None to round trip
+            delta_n = double_or_blank(card, 22, 'delta_n')
 
-        elif isinstance(value3, int):  # alternate form
+        elif isinstance(value3, int):  # alternate form (curved pipe/elbow)
             beam_type = 2
             #: Flag selecting the flexibility and stress intensification
-            #: factors. See Remark 3. (Integer = 1, 2, or 3)
+            #: factors (MSC: 1-3; NX: 1-6)
             fsi = integer(card, 3, 'fsi')
-            if fsi in [1, 2, 3]:
-                # assuming MSC
-                #: Mean cross-sectional radius of the curved pipe
-                rm = double(card, 4, 'rm')
+            assert fsi in [1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
 
-                #: Wall thickness of the curved pipe
-                t = double(card, 5, 't')
+            #: Mean cross-sectional radius of the curved pipe
+            rm = double(card, 4, 'rm')
 
-                #: Internal pressure
-                p = double_or_blank(card, 6, 'p')
+            #: Wall thickness of the curved pipe (0.0 -> solid section of radius rm)
+            t = double(card, 5, 't')
 
-                # line3
-                # Non-structural mass :math:`nsm`
-                nsm = double_or_blank(card, 11, 'nsm', 0.)
-                rc = double_or_blank(card, 12, 'rc', 0.)
-                zc = double_or_blank(card, 13, 'zc', 0.)
-            elif fsi in [4, 5, 6]:
-                # Non-structural mass :math:`nsm`
-                nsm = double_or_blank(card, 11, 'nsm', 0.)
-                rc = double_or_blank(card, 12, 'rc', 0.)
-                zc = double_or_blank(card, 13, 'zc', 0.)
+            #: Internal pressure
+            p = double_or_blank(card, 6, 'p')
 
-                #sacl = double_or_blank(card, 9, 'sacl')
-                #alpha = double_or_blank(card, 10, 'alpha', 0.)
-                #flange = integer_or_blank(card, 15, 'flange', 0)
-                #kx = double_or_blank(card, 18, 'kx', 1.0)
-                #ky = double_or_blank(card, 19, 'ky', 1.0)
-                #kz = double_or_blank(card, 20, 'kz', 1.0)
-                #sy = double_or_blank(card, 22, 'sy', 1.0)
-                #sz = double_or_blank(card, 23, 'sz', 1.0)
-            else:
-                assert fsi in [1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
+            # line 2; SACL, ALPHA and FLANGE are blank for MSC
+            sacl = double_or_blank(card, 9, 'sacl')
+            alpha = double_or_blank(card, 10, 'alpha')
+            nsm = double_or_blank(card, 11, 'nsm', 0.)
+            rc = double_or_blank(card, 12, 'rc', 0.)
+            zc = double_or_blank(card, 13, 'zc', 0.)
+            flange = integer_or_blank(card, 14, 'flange')
+
+            # line 3 (NX FSI=6)
+            kx = double_or_blank(card, 17, 'kx')
+            ky = double_or_blank(card, 18, 'ky')
+            kz = double_or_blank(card, 19, 'kz')
+            sy = double_or_blank(card, 21, 'sy')
+            sz = double_or_blank(card, 22, 'sz')
         else:
             raise RuntimeError('Area/FSI on CBEND must be defined...')
         assert fsi in [0, 1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
@@ -3692,13 +3739,66 @@ class PBEND(LineProperty):
         return PBEND(pid, mid, beam_type, A, i1, i2, j, c1, c2, d1, d2,
                      e1, e2, f1, f2, k1, k2, nsm,
                      rc, zc, delta_n, fsi, rm, t,
-                     p, rb, theta_b, comment=comment)
+                     p, rb, theta_b,
+                     sacl=sacl, alpha=alpha, flange=flange,
+                     kx=kx, ky=ky, kz=kz, sy=sy, sz=sz, comment=comment)
 
     def validate(self):
         """card checking method"""
         if self.delta_n is not None and not isinstance(self.delta_n, float_types):
             raise RuntimeError('delta_n=%r must be None or a float; type=%s; fsi=%s\n%s' % (
                 self.delta_n, type(self.delta_n), self.fsi, str(self)))
+        if self.is_pipe:
+            assert self.fsi in [1, 2, 3, 4, 5, 6], f'pid={self.pid} fsi={self.fsi}'
+            assert self.rm is not None and self.rm > 0., f'pid={self.pid} rm={self.rm}'
+            assert self.t is not None and self.t >= 0., f'pid={self.pid} t={self.t}'
+            # QRG PBEND remark 5: T=0 is a solid circular section and needs FSI=1
+            if self.t == 0.:
+                assert self.fsi == 1, f'pid={self.pid} t=0.0 (solid) requires fsi=1; fsi={self.fsi}'
+
+    def Area(self) -> float:
+        """
+        Gets the cross-sectional area
+
+        Pipe form (FSI=1-6): A = pi*(ro^2 - ri^2) = 2*pi*RM*T with
+        ro/ri = RM +/- T/2; T=0 is a solid circle of radius RM (QRG remark 5).
+        """
+        if self.is_pipe:
+            if self.t == 0.:
+                return np.pi * self.rm ** 2
+            return 2. * np.pi * self.rm * self.t
+        return self.A
+
+    def _pipe_inertia(self) -> float:
+        """I1 = I2 = pi/4*(ro^4 - ri^4) for the pipe form"""
+        ro = self.rm + self.t / 2.
+        ri = self.rm - self.t / 2.
+        if self.t == 0.:
+            ri = 0.
+            ro = self.rm
+        return np.pi / 4. * (ro ** 4 - ri ** 4)
+
+    def I11(self) -> float:
+        """area moment of inertia in plane 1 (the R-theta plane; about Z)"""
+        if self.is_pipe:
+            return self._pipe_inertia()
+        return self.i1
+
+    def I22(self) -> float:
+        """area moment of inertia in plane 2 (the theta-Z plane; about R)"""
+        if self.is_pipe:
+            return self._pipe_inertia()
+        return self.i2
+
+    def J(self) -> float:
+        """torsional constant; polar moment 2*I for the pipe form"""
+        if self.is_pipe:
+            return 2. * self._pipe_inertia()
+        return self.j
+
+    def Nsm(self) -> float:
+        """nonstructural mass per unit length"""
+        return self.nsm
 
     #def Nsm(self):
         #""".. warning:: nsm field not supported fully on PBEND card"""
@@ -3737,36 +3837,26 @@ class PBEND(LineProperty):
         self.mid_ref = None
 
     def MassPerLength(self) -> float:
-        """m/L = rho*A + nsm"""
+        """m/L = rho*A + nsm (A from ``Area``, so the pipe form works too)"""
         rho = self.mid_ref.Rho()
-        assert isinstance(self.A, float), self.get_stats()
-        return self.A * rho + self.nsm
+        area = self.Area()
+        assert isinstance(area, float), self.get_stats()
+        return area * rho + self.nsm
 
     def raw_fields(self) -> list[str | float | int | None]:
         return self.repr_fields()
 
     def repr_fields(self):
         list_fields = ['PBEND', self.pid, self.Mid(), ]  # other
-        if self.beam_type == 1:
-            list_fields += [self.A, self.i1, self.i2, self.j, self.rb,
-                            self.theta_b, self.c1, self.c2, self.d1, self.d2,
-                            self.e1, self.e2, self.f1, self.f2, self.k1, self.k2,
-                            self.nsm, self.rc, self.zc, self.delta_n]
-            #print("beam_type=0 I1=%s I2=%s; J=%s RM=%s T=%s P=%s" % (
-                #self.i1, self.i2, self.j, self.rm, self.t, self.p), list_fields)
-        elif self.beam_type == 2:
-            list_fields += [self.fsi, self.rm, self.t, self.p, self.rb,
-                            self.theta_b, None, None, self.nsm, self.rc, self.zc]
-        elif self.beam_type == 0:
-            # dunno
-            list_fields += [self.A, self.i1, self.i2, self.j, self.rb,
-                            self.theta_b, self.c1, self.c2, self.d1, self.d2,
-                            self.e1, self.e2, self.f1, self.f2, self.k1, self.k2,
-                            self.nsm, self.rc, self.zc, self.delta_n]
-            #print("beam_type=0 I1=%s I2=%s; J=%s RM=%s T=%s P=%s" % (
-                #self.i1, self.i2, self.j, self.rm, self.t, self.p), list_fields)
+        if self.is_pipe:
+            list_fields += [self.fsi, self.rm, self.t, self.p, self.rb, self.theta_b,
+                            self.sacl, self.alpha, self.nsm, self.rc, self.zc, self.flange,
+                            None, None, self.kx, self.ky, self.kz, None, self.sy, self.sz]
         else:
-            raise ValueError('only beam_type=1 and 2 supported; beam_type/fsi=%s' % self.beam_type)
+            list_fields += [self.A, self.i1, self.i2, self.j, self.rb,
+                            self.theta_b, self.c1, self.c2, self.d1, self.d2,
+                            self.e1, self.e2, self.f1, self.f2, self.k1, self.k2,
+                            self.nsm, self.rc, self.zc, self.delta_n]
         return list_fields
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:

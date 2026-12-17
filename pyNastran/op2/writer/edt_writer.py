@@ -9,7 +9,8 @@ from typing import Any, BinaryIO, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.write_utils import interlace_bytes, pack_markers, struct_size
-from .geom1_writer import write_geom_header, close_geom_table, write_block
+from .geom1_writer import write_geom_header, close_geom_table
+from .geom4_writer import write_header, write_header_nvalues
 
 integer_types = (int, np.int32, np.int64)
 if TYPE_CHECKING:  # pragma: no cover
@@ -103,6 +104,8 @@ def write_edt(op2_file: BinaryIO, op2_ascii, model: BDF | OP2Geom,
         out[model.acmodl.type].append(model.acmodl)
     for group_id, group in sorted(model.group.items()):
         out[group.type].append(group_id)
+    for panel_name, panel in sorted(getattr(model, 'panels', {}).items()):
+        out[panel.type].append(panel_name)
     if nastran_format != 'nx':
         # only the NX layouts are written
         for card_type in ['ACMODL', 'GROUP']:
@@ -153,33 +156,6 @@ def write_edt(op2_file: BinaryIO, op2_ascii, model: BDF | OP2Geom,
     #print('itable', itable)
     close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
-
-def write_header_nvalues(name: str, nvalues: int, key: tuple[int, int, int],
-                         op2_file: BinaryIO, op2_ascii, size: int=4) -> int:
-    """
-    Writes the start of a card record when card lengths vary
-
-    Parameters
-    ----------
-    nvalues : int
-        the number of words in the record (excluding the 3-word key)
-    size : int
-        4/8: the word size in bytes
-
-    Returns
-    -------
-    nbytes : int
-        the record length (written again at the end of the record)
-    """
-    op2_ascii.write(f'{name} ')
-    return write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
-
-
-def write_header(name: str, nfields: int, ncards: int, key: tuple[int, int, int],
-                 op2_file: BinaryIO, op2_ascii, size: int=4) -> int:
-    """writes the start of a card record given the number of cards and the words per card"""
-    return write_header_nvalues(name, nfields * ncards, key, op2_file, op2_ascii, size=size)
-
 
 def remove_unsupported_cards(card_dict: dict[str, Any],
                              card_types: list[str],
@@ -2103,6 +2079,82 @@ def write_acmodl(model: BDF | OP2Geom, name: str,
         op2_file.write(structi.pack(*data))
     return nbytes
 
+def write_aecomp(model: BDF | OP2Geom, name: str,
+                 aecomp_names: list[str], ncards: int,
+                 op2_file: BinaryIO, op2_ascii, endian: bytes,
+                 size: int=4, nastran_format: str='nx') -> int:
+    """
+    AECOMP(7801,78,582)
+
+    1 NAME(2)     CHAR4
+    3 LISTTYPE(2) CHAR4
+    5 LISTID          I
+    Word 5 repeats until -1
+    """
+    key = (7801, 78, 582)
+    nvalues = sum(5 + len(model.aecomps[aecomp_name].lists)
+                  for aecomp_name in aecomp_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for aecomp_name in aecomp_names:
+        aecomp = model.aecomps[aecomp_name]
+        lists = [int(list_id) for list_id in aecomp.lists]
+        data = [b'%-8s' % aecomp.name.encode('latin1'),
+                b'%-8s' % aecomp.list_type.encode('latin1')] + lists + [-1]
+        op2_ascii.write(f'  AECOMP data={data}\n')
+        op2_file.write(struct_size(endian + b'8s 8s %ii' % (len(lists) + 1), size).pack(*data))
+    return nbytes
+
+def write_aecompl(model: BDF | OP2Geom, name: str,
+                  aecompl_names: list[str], ncards: int,
+                  op2_file: BinaryIO, op2_ascii, endian: bytes,
+                  size: int=4, nastran_format: str='nx') -> int:
+    """
+    AECOMPL(7901,79,583)
+
+    1 NAME(2)  CHAR4
+    3 LABEL(2) CHAR4
+    Words 3 through 4 repeat until (-1,-1) occurs
+    """
+    key = (7901, 79, 583)
+    nvalues = sum(2 * len(model.aecomps[aecompl_name].labels) + 4
+                  for aecompl_name in aecompl_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for aecompl_name in aecompl_names:
+        aecompl = model.aecomps[aecompl_name]
+        data = [b'%-8s' % aecompl.name.encode('latin1')]
+        data += [b'%-8s' % label.encode('latin1') for label in aecompl.labels]
+        data += [-1, -1]
+        op2_ascii.write(f'  AECOMPL data={data}\n')
+        fmt = endian + b'8s' * (len(aecompl.labels) + 1) + b'2i'
+        op2_file.write(struct_size(fmt, size).pack(*data))
+    return nbytes
+
+def write_panel(model: BDF | OP2Geom, name: str,
+                panel_names: list[str], ncards: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                size: int=4, nastran_format: str='nx') -> int:
+    """
+    PANEL(5301,53,378)
+
+    1 NAME(2) CHAR4
+    3 SETID   I
+    Words 1 through 3 repeat until -1
+    """
+    key = (5301, 53, 378)
+    nvalues = sum(3 * len(model.panels[panel_name].names) + 1
+                  for panel_name in panel_names)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
+    for panel_name in panel_names:
+        panel = model.panels[panel_name]
+        data = []
+        for namei, set_id in zip(panel.names, panel.set_ids):
+            data += [b'%-8s' % namei.encode('latin1'), int(set_id)]
+        data.append(-1)
+        op2_ascii.write(f'  PANEL data={data}\n')
+        fmt = endian + b'8s i' * len(panel.names) + b' i'
+        op2_file.write(struct_size(fmt, size).pack(*data))
+    return nbytes
+
 GROUP_ID_FLAGS = {'THRU': 0, 'BY': -6, 'ALL': -7}
 
 def write_group(model: BDF | OP2Geom, name: str,
@@ -2206,4 +2258,7 @@ EDT_MAP = {
     #'GUST': write_gust,  # part of DIT
     'ACMODL': write_acmodl,
     'GROUP': write_group,
+    'AECOMP': write_aecomp,
+    'AECOMPL': write_aecompl,
+    'PANEL': write_panel,
 }

@@ -5315,6 +5315,31 @@ class TestOP2Main(Tester):
         model = read_bdf(bdf_filename, debug=False, log=log)
         save_load_deck(model, run_op2_reader=False)
 
+    def test_op2_sort2_transient_solid(self):
+        """
+        checks tr1091x.op2, which has the same transient CHEXA/CPENTA stress
+        in SORT1 (OES1) and SORT2 (OES2)
+
+        Tests:
+         - the SORT2 element_node, element_cid, times, and data
+           exactly match the SORT1 result (no tolerance)
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'other' / 'tr1091x.op2'
+        model = read_op2(op2_filename, log=log)
+        stress = model.op2_results.stress
+        for res_dict in [stress.chexa_stress, stress.cpenta_stress]:
+            sort1 = {key[1:]: res for key, res in res_dict.items() if key[2] == 1}
+            sort2 = {key[1:]: res for key, res in res_dict.items() if key[2] == 2}
+            assert len(sort1) == 1 and len(sort2) == 1, list(res_dict)
+            res1 = list(sort1.values())[0]
+            res2 = list(sort2.values())[0]
+            assert res2.data_code['sort_method'] == 2
+            assert np.array_equal(res1._times, res2._times)
+            assert np.array_equal(res1.element_cid, res2.element_cid)
+            assert np.array_equal(res1.element_node, res2.element_node)
+            assert np.array_equal(res1.data, res2.data)
+
     def test_bdf_op2_cbush_nonlinear(self):
         """checks tr1091x.bdf, which tests RealBendForceArray"""
         log = get_logger(level=LOG_LEVEL)
@@ -5441,6 +5466,67 @@ class TestOP2Main(Tester):
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
+
+    def test_ogs_volume_principal(self):
+        """
+        Tests OGS1/OGSTR1 tCode=27 (volume direct) and tCode=28 (volume principal)
+
+        For every (OP2, use_vector) the principal record is checked against the
+        direct record at each grid:
+         - sorted(sa, sb, sc) == sorted(eig(T)); rtol=1e-5 of max|T|
+         - T @ L[:, j] == s_j * L[:, j], with L = [lxa..lzc].reshape(3, 3);
+           atol=1e-5 of max|T|
+         - mean pressure/von Mises equal the direct values; rtol=1e-4
+         - vectorized and non-vectorized reads are identical
+         - slice_by_node_id keeps the shape
+        T uses tensor shear (engineering shear / 2 for strains).
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filenames = [
+            MODEL_PATH / 'ogs' / 'nx_ogstr.op2',
+            MODEL_PATH / 'other' / 'gpst17.op2',
+            MODEL_PATH / 'solid_bending' / 'solid_bending_ogs.op2',
+        ]
+        for op2_filename in op2_filenames:
+            datas = []
+            for use_vector in (True, False):
+                model = OP2(debug=False, log=log)
+                model.use_vector = use_vector
+                model.read_op2(op2_filename, build_dataframe=False)
+                nprincipal = 0
+                for word in ('grid_point_stress', 'grid_point_strain'):
+                    gp = getattr(model.op2_results, word)
+                    for key, principal in gp.volume_principal.items():
+                        nprincipal += 1
+                        direct = gp.volume_direct[key]
+                        assert np.array_equal(principal.node, direct.node)
+                        datas.append(principal.data)
+                        oxx, oyy, ozz, txy, tyz, txz = direct.data[0, :, :6].T
+                        if word == 'grid_point_strain':
+                            txy, tyz, txz = txy / 2, tyz / 2, txz / 2
+                        tensor = np.array([
+                            [oxx, txy, txz],
+                            [txy, oyy, tyz],
+                            [txz, tyz, ozz]]).transpose(2, 0, 1)
+                        scale = np.abs(tensor).max()
+                        sabc = principal.data[0, :, :3].astype('float64')
+                        eig = np.sort(np.linalg.eigvalsh(tensor), axis=1)
+                        assert np.allclose(np.sort(sabc, axis=1), eig, atol=1e-5 * scale)
+
+                        cosines = principal.data[0, :, 3:12].reshape(-1, 3, 3)
+                        for j in range(3):
+                            vec = cosines[:, :, j]
+                            lhs = np.einsum('nij,nj->ni', tensor, vec)
+                            assert np.allclose(lhs, sabc[:, [j]] * vec, atol=1e-5 * scale)
+                        assert np.allclose(principal.data[0, :, 12:], direct.data[0, :, 6:],
+                                           rtol=1e-4, atol=1e-6 * scale)
+                        principal.get_stats()
+                        obj = principal.slice_by_node_id(principal.node)
+                        assert obj.data.shape == principal.data.shape
+                assert nprincipal > 0, op2_filename
+            nhalf = len(datas) // 2
+            for data_vector, data_loop in zip(datas[:nhalf], datas[nhalf:]):
+                assert np.array_equal(data_vector, data_loop)
 
     def test_ogstr(self):
         """test grid_point_strains"""

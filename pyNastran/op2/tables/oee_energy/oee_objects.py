@@ -1391,6 +1391,83 @@ class ComplexStrainEnergyArray(BaseElement):
         msg += self.get_data_code()
         return msg
 
+    def write_op2(self, op2_file, op2_ascii, itable: int,
+                  new_result: bool, date,
+                  is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (num_wide=5): ``[eid_device, energyr, energyi, percent, density]``
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        The energy is written as stored (real/imag or mag/phase per format_code).
+        Elements missing at a time step are stored as eid=0 padding at the end
+        of the row and aren't written.
+        TODO: SORT2 and the DMIG (string id) layout aren't supported.
+        """
+        from struct import pack
+        write_caller(op2_ascii, self, 'write_op2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        if not self.is_sort1:
+            raise NotImplementedError(f'{self.class_name}: SORT2')
+        if self.element.dtype.kind != 'i':  # pragma: no cover
+            raise NotImplementedError(f'{self.class_name}: element.dtype.kind = {self.element.dtype.kind!r}')
+
+        ntotali = self.num_wide
+        assert ntotali == 5, f'{self.class_name}: num_wide={ntotali}'
+        struct1 = struct_size(endian + b'i 4f', size)
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        for itime in range(self.ntimes):
+            eids = self.element[itime, :]
+            # the reader pads time steps with fewer elements with eid=0
+            ivalid = np.where(eids > 0)[0]
+            eids = eids[ivalid]
+            nelements = len(eids)
+            if size == 4 and nelements and eids.max() > MAX_32_BIT_INT:
+                raise SixtyFourBitError(f'max id={eids.max()} requires a 64-bit OP2 (size=8)')
+            ntotal = ntotali * nelements
+            op2_ascii.write(f'nelements={nelements:d}\n')
+            eids_device = eids * 10 + self.device_code
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            if size == 4:
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                op2_file.write(pack(f'{len(header)}i', *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\nr4 [4, {4 * ntotal:d}, 4]\n')
+
+            data = self.data[itime, ivalid, :]
+            for eid_device, (energyr, energyi, percent, density) in zip(eids_device.tolist(), data.tolist()):
+                op2_file.write(struct1.pack(eid_device, energyr, energyi, percent, density))
+
+            itable -= 1
+            op2_file.write(pack('i', size * ntotal))
+            op2_ascii.write(f'footer = {[size * ntotal]}\n')
+            new_result = False
+        return itable
+
+    def _write_table_3(self, op2_file, op2_ascii, new_result: bool,
+                       itable: int, itime: int, size: int=4) -> None:
+        """writes the ONRGY table 3 (same layout as the real strain energy)"""
+        RealEnergyArray._write_table_3(self, op2_file, op2_ascii, new_result,
+                                       itable, itime, size=size)
+
     def write_f06(self, f06_file, header=None, page_stamp: str='PAGE %s', page_num: int=1, is_mag_phase: bool=False, is_sort1: bool=True):
         if header is None:
             header = []

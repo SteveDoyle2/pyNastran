@@ -359,7 +359,8 @@ class TestMassElements(unittest.TestCase):
         pid1 = 1000
         pid2 = 2000
         pid3 = 3000
-        card_lines = ['CMASS1', eid1, pid1] + nodes1
+        # CMASS1 EID PID G1 C1 G2 C2 (C1/C2 are components 0-6)
+        card_lines = ['CMASS1', eid1, pid1, nodes1[0], 1, nodes1[1], 1]
         model.add_card(card_lines, 'CMASS1', comment='', is_list=True, has_none=True)
 
         card_lines = ['PMASS', pid1, mass1, pid2, mass2, pid3, mass3]

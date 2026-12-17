@@ -1217,12 +1217,12 @@ class GEOM4(GeomCommon):
         #in_data = [sid, components, nids]
         #constraint = SPC1.add_op2_data(in_data)
         #op2._add_methods.add_constraint_spc_object(constraint)
-        if thru_check and len(out) > 5:
-            #card = out[5:]
-            self._add_spc1_card(out[5:])
-        else:
-            op2.add_spc1(sid, components, nids)
+        # a THRU entry (sid, comp, 1, g1, g2) has no -1, so the next
+        # card may follow it in the same record
+        op2.add_spc1(sid, components, nids)
         op2.increase_card_count('SPC1', 1)
+        if thru_check and len(out) > 5:
+            self._add_spc1_card(out[5:])
 
 
     def _read_spcadd(self, data: bytes, n: int) -> int:

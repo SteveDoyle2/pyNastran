@@ -1,5 +1,6 @@
 """
-OP2 writer shared by the random (PSD / RMS / NO / ATO / CRM) stress and strain tables.
+OP2 writer shared by the random (PSD / RMS / NO / ATO / CRM) stress and strain tables
+(also used by other one-record-per-element tables, e.g., the nonlinear ones).
 
 Every supported layout is one record per element of ``num_wide`` words,
 ``[eid_device, values...]``: the values of the element's rows written one
@@ -15,7 +16,29 @@ import numpy as np
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import (
     view_idtype_as_fdtype, view_ints_as_fdtype, strings_as_float64, pack_table4_header, FDTYPE8)
+from pyNastran.op2.result_objects.op2_objects import _write_table_header
 from pyNastran.op2.writer.utils import fdtype_from_data
+
+
+class RandomSort2Mixin:
+    """
+    SORT2 table naming for the random tables written by ``write_random_rows``
+
+    A SORT2 table (e.g., OESPSD2) is stored as SORT1 by the reader, but keeps
+    ``data_code['table_name']`` / ``sort_method=2``; it is written back as
+    SORT2, so it re-reads into the same result key.
+    """
+    @property
+    def is_op2_sort2(self) -> bool:
+        """was the table read as SORT2 (it's stored as SORT1)?"""
+        return self.data_code.get('sort_method', 1) == 2
+
+    @property
+    def op2_table_name(self) -> str:
+        """the table name to write (e.g., OESPSD2 for a SORT2 OESPSD1)"""
+        if self.is_op2_sort2:
+            return self.data_code['table_name']
+        return self.table_name_str
 
 
 def write_random_rows(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: int,
@@ -49,10 +72,19 @@ def write_random_rows(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: i
 
     Notes
     -----
-    SORT1 only (as NX writes OESPSD1 / OESXRMS1 / OESXNO1 / OSTRRMS1 ...).
+    A table read as SORT2 (e.g., OESPSD2; ``obj.is_op2_sort2``) is written as
+    SORT2: one record per element (IDENT word 5 = ``eid_device``) of
+    ``[freq, values...]`` rows; the rest are SORT1 (as NX writes OESPSD1 /
+    OESXRMS1 / OESXNO1 / OSTRRMS1 ...).
     """
+    is_op2_sort2 = getattr(obj, 'is_op2_sort2', False)
     if itable == -1:
-        obj._write_table_header(op2_file, op2_ascii, date, size=size)
+        if is_op2_sort2:
+            subtable_name = getattr(obj, 'subtable_name', b'OUG1    ')
+            _write_table_header(op2_file, op2_ascii, date, obj.op2_table_name, subtable_name,
+                                size=size)
+        else:
+            obj._write_table_header(op2_file, op2_ascii, date, size=size)
         itable = -3
     if not obj.is_sort1:
         raise NotImplementedError(f'{obj.class_name}: SORT2 writing')
@@ -63,8 +95,11 @@ def write_random_rows(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: i
     ntimes, nelements, nvalues = values.shape
     ntotali = obj.num_wide
     assert nvalues + 1 == ntotali, f'{obj.class_name}: {nvalues + 1} words; num_wide={ntotali}'
-    ntotal = ntotali * nelements
     fdtype = fdtype_from_data(values, obj.size) if size == 4 else FDTYPE8
+    if is_op2_sort2:
+        return _write_random_rows_sort2(obj, op2_file, op2_ascii, itable, new_result,
+                                        element_ids, values, fdtype, size=size)
+    ntotal = ntotali * nelements
     data_out = np.empty((nelements, ntotali), dtype=fdtype)
     data_out[:, 0] = view_ints_as_fdtype(element_ids * 10 + obj.device_code, fdtype, size)
     op2_ascii.write(f'  ntimes = {ntimes}\nnelements={nelements:d}\n')
@@ -89,6 +124,113 @@ def write_random_rows(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: i
         op2_ascii.write(f'footer = {header}\n')
         new_result = False
     return itable
+
+
+def _write_random_rows_sort2(obj: Any, op2_file: BinaryIO, op2_ascii: TextIO, itable: int,
+                             new_result: bool, element_ids: np.ndarray, values: np.ndarray,
+                             fdtype: np.dtype, size: int=4) -> int:
+    """
+    Writes a SORT2 random table: one IDENT/DATA pair per element with a
+    ``[freq/time, values...]`` row per frequency/time
+
+    See ``write_random_rows`` for the parameters.
+    """
+    if obj.analysis_code not in (5, 6):
+        raise NotImplementedError(f'{obj.class_name}: SORT2 analysis_code={obj.analysis_code}')
+    times = obj.freqs if obj.analysis_code == 5 else obj._times
+    ntimes, nelements, nvalues = values.shape
+    ntotal = ntimes * (nvalues + 1)
+    data_out = np.empty((ntimes, nvalues + 1), dtype=fdtype)
+    data_out[:, 0] = times
+    op2_ascii.write(f'  SORT2 ntimes = {ntimes}\nnelements={nelements:d}\n')
+    for ielement, eid in enumerate(element_ids.tolist()):
+        obj._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size,
+                           sort2_id=eid * 10 + obj.device_code)
+        itable -= 1
+        header = [4, itable, 4,
+                  4, 1, 4,
+                  4, 0, 4,
+                  4, ntotal, 4,
+                  4 * ntotal]
+        if size == 4:
+            op2_file.write(pack(f'{len(header)}i', *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
+        op2_ascii.write(f'r4 [4, {itable:d}, 4]; SORT2 eid={eid}\n')
+        data_out[:, 1:] = values[:, ielement, :]
+        op2_file.write(data_out)
+        itable -= 1
+        op2_file.write(pack('i', size * ntotal))
+        new_result = False
+    return itable
+
+
+def solid_values(obj: Any, size: int=4) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Random solid rows (center + corners) as the words after ``eid_device``
+
+    ``[cid, 'GRID', nnodes, (grid, columns...) * (nnodes + 1)]`` with the
+    center first (grid=0) and ``nnodes`` corners; the columns are
+    ``[oxx, oyy, ozz, txy, tyz, txz]`` (PSD/ATO/CRM; num_wide = 4 + 7 * (nnodes + 1))
+    or ``[..., von_mises]`` (OESXRMS1/OESXNO1; num_wide = 4 + 8 * (nnodes + 1)).
+
+    Returns
+    -------
+    element_ids : np.ndarray
+        (nelements,) element ids
+    values : np.ndarray
+        (ntimes, nelements, num_wide - 1) the words after ``eid_device``;
+        ``size=8`` gives float64 words (ints as int64, 'GRID' as 'GRID    ')
+    """
+    nnodes = obj.nnodes_per_element
+    npoint = nnodes + 1
+    ntimes, nrows, ncol = obj.data.shape
+    assert nrows % npoint == 0, (nrows, npoint)
+    nelements = nrows // npoint
+    eids = obj.element_node[::npoint, 0]
+    nids = obj.element_node[:, 1].reshape(nelements, npoint)
+    cid_map = dict(zip(obj.element_cid[:, 0].tolist(), obj.element_cid[:, 1].tolist()))
+    cids = np.array([cid_map[eid] for eid in eids.tolist()])
+
+    fdtype = words_dtype(size)
+    nwords = 3 + npoint * (1 + ncol)
+    values = np.empty((ntimes, nelements, nwords), dtype=fdtype)
+    values[:, :, 0] = view_ints_as_fdtype(cids, fdtype, size)
+    values[:, :, 1] = bytes_word(b'GRID', size)
+    values[:, :, 2] = view_ints_as_fdtype(np.full(nelements, nnodes), fdtype, size)
+    data = obj.data.reshape(ntimes, nelements, npoint, ncol)
+    for ipoint in range(npoint):
+        col = 3 + ipoint * (1 + ncol)
+        values[:, :, col] = view_ints_as_fdtype(np.ascontiguousarray(nids[:, ipoint]), fdtype, size)
+        values[:, :, col + 1:col + 1 + ncol] = data[:, :, ipoint, :]
+    return eids, values
+
+
+def bytes_word(value: bytes, size: int=4) -> np.floating:
+    """
+    A 4-character OP2 string (e.g., b'GRID') as one float word
+
+    Parameters
+    ----------
+    value : bytes
+        the 4 characters
+    size : int
+        4: float32 word; 8: float64 word ('GRID    '; NX interlaced)
+
+    Returns
+    -------
+    np.floating
+        the word to put in a float record
+    """
+    assert len(value) == 4, value
+    if size == 4:
+        return np.frombuffer(value, dtype='<f4')[0]
+    return strings_as_float64(np.array([value]), 4)[0, 0]
+
+
+def words_dtype(size: int=4) -> np.dtype:
+    """float dtype of a record of ``size`` byte words (float32 or float64)"""
+    return np.dtype('float32') if size == 4 else FDTYPE8
 
 
 # corner nodes of the plates written with a center + corner layout ('CEN/' records)

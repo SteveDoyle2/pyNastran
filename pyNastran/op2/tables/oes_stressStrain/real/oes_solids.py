@@ -15,7 +15,7 @@ from pyNastran.utils.mathematics import get_abs_max
 from pyNastran.f06.f06_formatting import (
     write_floats_13e, write_floats_13e_long, _eigenvalue_header)
 from pyNastran.op2.result_objects.op2_objects import (
-    get_times_dtype, combination_inplace)
+    get_times_dtype, combination_inplace, _write_table_header)
 from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header, build_pandas_transient_element_node)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -25,7 +25,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     set_transient_case, set_post_buckling_case)
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes
 from pyNastran.op2.op2_interface.write_utils import (
-    ints_as_float64, strings_as_float64, pack_table4_header, FDTYPE8)
+    ints_as_float64, strings_as_float64, pack_table4_header, FDTYPE8, view_ints_as_fdtype)
 from pyNastran.op2.stress_reduction import (
     ovm_shear_3d, principal_components_3d,
     von_mises_3d, max_shear_3d)
@@ -274,10 +274,15 @@ class RealSolidArray(OES_Object):
             ntotal = self.ntotal
             nelements = self.nelements
         else:
+            # SORT2: each IDENT block is one element with one row per time,
+            # so the pass-1 counters are swapped (ntimes counts the element
+            # blocks) and ntotal is ntimes*nnodes for a single block.
             #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
             ntimes = self.nelements
-            ntotal = self.ntotal
             nelements = self.ntimes
+            nnodes = self.ntotal // ntimes
+            assert nnodes * ntimes == self.ntotal, f'ntotal={self.ntotal} ntimes={ntimes}'
+            ntotal = nelements * nnodes
             #print(f'ntimes={ntimes} nelements={nelements} ntotal={ntotal}')
         #self.ntimes = ntimes
         #self.ntotal = ntotal
@@ -301,7 +306,8 @@ class RealSolidArray(OES_Object):
 
         #[oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovmShear]
         data = np.zeros((ntimes, ntotal, 10), fdtype)
-        self.nnodes = element_node.shape[0] // self.nelements
+        # nodes per element (including the centroid)
+        self.nnodes = element_node.shape[0] // nelements
         #self.data = np.zeros((self.ntimes, self.nelements, nnodes+1, 10), 'float32')
 
         if self.load_as_h5:
@@ -579,9 +585,13 @@ class RealSolidArray(OES_Object):
         #ielement = self.itotal
         #itotal = self.itime
         #print(self.ntimes, self.nelements, self.ntotal, self.nnodes)
-        itime = self.itotal // self.nnodes
+        # SORT2: self.itime counts the IDENT blocks (one per element) and
+        # self.itotal (reset per block) counts the rows of the block, where
+        # a row is one node at one time
+        nnodes = self.nnodes
+        itime = self.itotal // nnodes
         ielement = self.itime
-        itotal = self.itotal
+        itotal = ielement * nnodes + self.itotal % nnodes
         assert cid >= -2, cid
         assert eid >= 0, eid
 
@@ -621,9 +631,10 @@ class RealSolidArray(OES_Object):
         #ielement = self.ielement
         #itime = (self.itime - 1) % self.nelements
         #itime = self.itime - 1
+        # see add_eid_sort2 for the SORT2 indexing
         nnodes = self.nnodes
         itime = self.itotal // nnodes
-        itotal = self.itotal
+        itotal = self.itime * nnodes + self.itotal % nnodes
         #ielement = self.ielement - 1
         #ielement = self.itime
         #inode = self.itotal % nnodes
@@ -1060,6 +1071,16 @@ class RealSolidArray(OES_Object):
                 msg += f'\n limiting to {nfailed_max}/{nfailed}'
             raise RuntimeError(f'Incorrect stress order for {SOLID_PRINCIPAL_METHOD}\n' + titles + msg)
 
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OES2 for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>',
                   size: int=4):
@@ -1068,8 +1089,8 @@ class RealSolidArray(OES_Object):
         calculate_directional_vectors = True
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
-            #print('***************', itable)
+        if itable == -1 and self.data_code.get('sort_method', 1) != 2:
+            # a SORT2 table header is written by _write_sort2
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
@@ -1184,36 +1205,43 @@ class RealSolidArray(OES_Object):
                 ntimes, nnodes,
                 oxx.ravel(), oyy.ravel(), ozz.ravel(), txy.ravel(), txz.ravel(), tyz.ravel(),
                 self.is_stress, fdtype)
-            omax = eigenvalues[:, :, 2]  # max
-            omid = eigenvalues[:, :, 1]  # mid
-            omin = eigenvalues[:, :, 0]  # min
+            # eigenvalues[:, :, 2/1/0] (max/mid/min) are only used for the
+            # direction cosines; the stored principals are written, so a
+            # read/write round trip is exact (float32 eigh round-off isn't)
+            del eigenvalues
         else:
             v = np.zeros((ntimes, nnodes, 3, 3), dtype=fdtype)
-            omax = self.data[:, :, 6]
-            omid = self.data[:, :, 7]
-            omin = self.data[:, :, 8]
+        omax = self.data[:, :, 6]
+        omid = self.data[:, :, 7]
+        omin = self.data[:, :, 8]
         p = (omax + omin + omid) / -3.
 
         op2_ascii.write(f'nelements={nelements:d}\n')
+        # a SORT2 table (e.g., OES2 from STRESS(SORT2)) is stored as SORT1,
+        # but is written back as SORT2, so it re-reads into the same key
+        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        sort2_data = np.empty((ntimes, nelements, data_out.shape[1]), dtype=data_out.dtype) if is_op2_sort2 else None
         for itime in range(self.ntimes):
             vi = v[itime, :, :, :]
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            if size == 4:
-                op2_file.write(pack('%ii' % len(header), *header))
-            else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+            if not is_op2_sort2:
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(pack('%ii' % len(header), *header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             col_inputs = [
                 nodes.astype('<i4' if size == 4 else '<i8', copy=False),  # ints are viewed (not cast) as floats
@@ -1230,12 +1258,73 @@ class RealSolidArray(OES_Object):
 
             # switch datai to element format and put it in the output buffer
             data_out[:, 4:] = datai.reshape(nelements, 21*nnodes_centroid)
+            if is_op2_sort2:
+                sort2_data[itime] = data_out
+                continue
             op2_file.write(data_out)
 
             itable -= 1
             header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
+            new_result = False
+
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       eids3, sort2_data, size=size)
+        return itable
+
+    def _write_sort2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                     element_ids: np.ndarray, sort2_data: np.ndarray,
+                     size: int=4) -> int:
+        """
+        Writes a SORT2 table: one IDENT/DATA pair per element with a row per
+        load set/time (word 1 is the load set id/time instead of eid_device)
+
+        Parameters
+        ----------
+        element_ids : (nelements,) int np.ndarray
+            the element ids in record order
+        sort2_data : (ntimes, nelements, num_wide) np.ndarray
+            the SORT1 records
+
+        Notes
+        -----
+        The table name is the one that was read (e.g., OES2/OSTR2).
+        """
+        if self.analysis_code not in (1, 5, 6):
+            raise NotImplementedError(f'{self.class_name}: SORT2 analysis_code={self.analysis_code}')
+        ntimes, nelements, ntotali = sort2_data.shape
+        if itable == -1:
+            subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
+            _write_table_header(op2_file, op2_ascii, date, self.data_code['table_name'],
+                                subtable_name, size=size)
+            itable = -3
+        times = self._times
+        if self.analysis_code == 1:
+            # the static load set id is an int
+            sort2_data[:, :, 0] = view_ints_as_fdtype(
+                np.asarray(times).astype('int32' if size == 4 else 'int64'), sort2_data.dtype, size)[:, np.newaxis]
+        else:
+            sort2_data[:, :, 0] = np.asarray(times)[:, np.newaxis]
+        ntotal = ntimes * ntotali
+        for ielement, eid in enumerate(element_ids.tolist()):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size,
+                                sort2_id=eid * 10 + self.device_code)
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]; SORT2 eid={eid}\n')
+            op2_file.write(np.ascontiguousarray(sort2_data[:, ielement, :]))
+            itable -= 1
+            op2_file.write(pack('i', size * ntotal))
             new_result = False
         return itable
 

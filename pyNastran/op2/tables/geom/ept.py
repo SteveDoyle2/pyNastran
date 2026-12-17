@@ -1783,13 +1783,22 @@ class EPT:
             out = struct1.unpack(edata)
             (pid, mid, area, i1, i2, j, fsi, rm, t, p, rb, theta_b,
              c1, c2, d1, d2, e1, e2, f1, f2, k1, k2, nsm, rc, zc,
-             delta_n, unused_sacl, unused_alpha, unused_flange,
-             unused_kx, unused_ky, unused_kz, unused_junk,) = out
+             delta_n, sacl, alpha, flange,
+             kx, ky, kz, unused_junk,) = out
             beam_type = fsi
-
+            if delta_n == 0:
+                # blank, as in the MSC reader
+                delta_n = None
+            # SY/SZ (FSI=6) are not in the OP2 record
             pbend = PBEND(pid, mid, beam_type, area, i1, i2, j,
                           c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
-                          nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b)
+                          nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b,
+                          sacl=sacl if sacl != 0. else None,
+                          alpha=alpha if alpha != 0. else None,
+                          flange=flange if flange != 0 else None,
+                          kx=kx if kx != 0. else None,
+                          ky=ky if ky != 0. else None,
+                          kz=kz if kz != 0. else None)
             pbend.validate()
             properties.append(pbend)
             n += ntotal

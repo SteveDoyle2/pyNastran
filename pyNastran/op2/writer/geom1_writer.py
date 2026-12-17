@@ -1,7 +1,7 @@
 from __future__ import annotations
 from collections import defaultdict
 from struct import pack
-from typing import TYPE_CHECKING
+from typing import Callable, TYPE_CHECKING
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 if TYPE_CHECKING:  # pragma: no cover
@@ -19,7 +19,8 @@ def write_geom1(op2_file, op2_ascii, obj: OP2, endian: bytes=b'<',
         return
     nnodes = len(obj.nodes)
     ncoords = len(obj.coords)
-    ngeom1 = nnodes or ncoords
+    nextras = sum(len(cards) for _card_type, cards, _writer in get_geom1_extras(obj))
+    ngeom1 = nnodes or ncoords or nextras
     if not ngeom1:
         return
     cards_written = {}
@@ -167,10 +168,145 @@ def write_geom1(op2_file, op2_ascii, obj: OP2, endian: bytes=b'<',
             op2_file.write(pack_markers([itable, 1, 0], size))
             op2_ascii.write(str(data) + '\n')
 
+    itable = write_geom1_extras(op2_file, op2_ascii, obj, itable,
+                                cards_written, size=size)
+
     #_write_markers(op2_file, op2_ascii, [2, 4])
     #-------------------------------------
     close_geom_table(op2_file, op2_ascii, itable, size=size)
     obj.log.debug(str(cards_written))
+
+def get_geom1_extras(obj) -> list[tuple[str, dict, Callable]]:
+    """
+    Gets the GEOM1 cards other than GRID/CORDx as
+    (card_type, cards, writer) tuples
+    """
+    extras = [
+        ('POINT', getattr(obj, 'points', {}), _write_point),
+        ('SEBULK', getattr(obj, 'sebulk', {}), _write_sebulk),
+        ('SEELT', getattr(obj, 'seelt', {}), _write_seelt),
+        ('SEMPLN', getattr(obj, 'sempln', {}), _write_sempln),
+        ('SESET', getattr(obj, 'se_sets', {}), _write_seset),
+    ]
+    return extras
+
+
+def write_geom1_extras(op2_file, op2_ascii, obj, itable: int,
+                       cards_written: dict[str, int], size: int=4) -> int:
+    """
+    Writes the GEOM1 cards other than GRID/CORDx
+    (POINT, SEBULK, SEELT, SEMPLN, SESET) into an open GEOM1 table
+
+    Parameters
+    ----------
+    obj : BDF-like
+        a non-vectorized model (uses the ``points``,
+        ``sebulk``, ``seelt``, ``sempln``, ``se_sets`` dicts if present)
+    itable : int
+        the current subtable counter
+    cards_written : dict[str, int]
+        the card counts; updated in place
+    size : int; default=4
+        4 : 32-bit table, 8 : 64-bit table
+
+    Returns
+    -------
+    itable : int
+        the updated subtable counter
+    """
+    for card_type, cards, writer in get_geom1_extras(obj):
+        if not cards:
+            continue
+        cards_written[card_type] = len(cards)
+        nbytes = writer(op2_file, op2_ascii, cards, size)
+        op2_file.write(pack('i', nbytes))
+        itable -= 1
+        op2_file.write(pack_markers([itable, 1, 0], size))
+        op2_ascii.write(f'{[4, itable, 4, 4, 1, 4, 4, 0, 4]}\n')
+    return itable
+
+
+def _write_point(op2_file, op2_ascii, points: dict, size: int) -> int:
+    """writes the POINT (6001, 60, 377): NID, CP, X1, X2, X3"""
+    nvalues = 5 * len(points) + 3
+    nbytes = write_block(op2_file, op2_ascii, nvalues, (6001, 60, 377), size=size)
+    spack = struct_size(b'<2i 3f', size)
+    for nid, point in sorted(points.items()):
+        cp = 0 if point.cp is None else point.cp
+        data = [nid, cp] + list(point.xyz)
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  POINT data={data}\n')
+    return nbytes
+
+
+def _write_sebulk(op2_file, op2_ascii, sebulks: dict, size: int) -> int:
+    """
+    writes the SEBULK (1427, 14, 465)
+
+    SEID, TYPE, RSEID, METHOD, TOL (RS), LOC, MEDIA, UNIT
+
+    Notes
+    -----
+    MEDIA isn't stored on the SEBULK (written as 0).
+    """
+    type_map = {'PRIMARY': 1, 'EXTOP2': 5, 'MIRROR': 6, 'FRFOP2': 7}
+    loc_map = {'YES': 1, 'NO': 2}
+    method_map = {'AUTO': 1, 'MANUAL': 2}
+    nvalues = 8 * len(sebulks) + 3
+    nbytes = write_block(op2_file, op2_ascii, nvalues, (1427, 14, 465), size=size)
+    spack = struct_size(b'<4i f 3i', size)
+    for seid, sebulk in sorted(sebulks.items()):
+        unitno = 0 if sebulk.unitno is None else sebulk.unitno
+        data = [seid, type_map[sebulk.superelement_type], sebulk.rseid,
+                method_map[sebulk.method], sebulk.tol, loc_map[sebulk.loc], 0, unitno]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  SEBULK data={data}\n')
+    return nbytes
+
+
+def _write_sempln(op2_file, op2_ascii, semplns: dict, size: int) -> int:
+    """
+    writes the SEMPLN (927, 9, 458): SEID, MIRRTYPE=1 (PLANE), G1, G2, G3, UNDEF(2)
+
+    TODO: MIRRTYPE=2 (NORMAL) isn't supported by the reader or the SEMPLN card
+    """
+    nvalues = 7 * len(semplns) + 3
+    nbytes = write_block(op2_file, op2_ascii, nvalues, (927, 9, 458), size=size)
+    spack = struct_size(b'<7i', size)
+    for seid, sempln in sorted(semplns.items()):
+        data = [seid, 1] + list(sempln.nodes) + [0, 0]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  SEMPLN data={data}\n')
+    return nbytes
+
+
+def _write_seelt(op2_file, op2_ascii, seelts: dict, size: int) -> int:
+    """writes the SEELT (7902, 79, 302): SEID, EID1, EID2, ..., -1"""
+    nvalues = sum(len(seelt.eids) + 2 for seelt in seelts.values()) + 3
+    nbytes = write_block(op2_file, op2_ascii, nvalues, (7902, 79, 302), size=size)
+    for seid, seelt in sorted(seelts.items()):
+        data = [seid] + list(seelt.eids) + [-1]
+        op2_file.write(struct_size(b'<%di' % len(data), size).pack(*data))
+        op2_ascii.write(f'  SEELT data={data}\n')
+    return nbytes
+
+
+def _write_seset(op2_file, op2_ascii, se_sets: dict, size: int) -> int:
+    """
+    writes the SESET (5601, 56, 296): SEID, G1, G2, ..., -1
+
+    Notes
+    -----
+    The ids are written explicitly (no -THRU ranges).
+    """
+    nvalues = sum(len(seset.ids) + 2 for seset in se_sets.values()) + 3
+    nbytes = write_block(op2_file, op2_ascii, nvalues, (5601, 56, 296), size=size)
+    for seid, seset in sorted(se_sets.items()):
+        data = [seid] + sorted(seset.ids) + [-1]
+        op2_file.write(struct_size(b'<%di' % len(data), size).pack(*data))
+        op2_ascii.write(f'  SESET data={data}\n')
+    return nbytes
+
 
 def write_block(op2_file, op2_ascii, nvalues: int, key: tuple[int, int, int],
                 size: int=4) -> int:

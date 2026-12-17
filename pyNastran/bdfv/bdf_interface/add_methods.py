@@ -29,7 +29,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.cards.deqatn import DEQATN
     #from pyNastran.bdfv.cards.import DEQATN
     from pyNastran.bdf.cards.elements.acoustic import (
-        ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+        ACMODL, ACMODPE, ACPLNW, PANEL, ALOAD,
         ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE)
     from pyNastran.bdf.cards.contact.contact_common import BCPARA
     from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
@@ -46,9 +46,21 @@ class AddMethods:
     # ------------------------------------------------------------------
     # acoustic (pyNastran.bdf objects; same storage as pyNastran.bdf)
     def add_acmodl_object(self, acmodl: ACMODL) -> None:
-        """adds an ACMODL object (only one is allowed)"""
-        assert self.model.acmodl is None, self.model.acmodl
-        self.model.acmodl = acmodl
+        """
+        adds a ``pyNastran.bdf`` ACMODL object to the vectorized ACMODL
+
+        Used by the op2v EDT reader; only one is allowed.
+        """
+        model = self.model
+        assert model.acmodl.n == 0, model.acmodl
+        model.acmodl.add(
+            acmodl.infor, acmodl.fset, acmodl.sset,
+            normal=acmodl.normal, olvpang=acmodl.olvpang,
+            search_unit=acmodl.search_unit, intol=acmodl.intol,
+            area_op=acmodl.area_op, ctype=acmodl.ctype, method=acmodl.method,
+            sk_neps=acmodl.sk_neps, dsk_neps=acmodl.dsk_neps,
+            all_set=acmodl.all_set, inter=acmodl.inter,
+            nastran_version=acmodl.nastran_version, comment=acmodl.comment)
 
     def add_acmodpe_object(self, acmodpe: ACMODPE) -> None:
         """adds an ACMODPE object (only one is allowed)"""
@@ -62,22 +74,6 @@ class AddMethods:
         assert key >= 0, key
         self.model.acplnw[key] = acplnw
         self.model._type_to_id_map[acplnw.type].append(key)
-
-    def add_amlreg_object(self, amlreg: AMLREG) -> None:
-        """adds an AMLREG object"""
-        key = amlreg.rid
-        assert key not in self.model.amlreg, f'\namlreg=\n{amlreg} old=\n{self.model.amlreg[key]}'
-        assert key >= 0, key
-        self.model.amlreg[key] = amlreg
-        self.model._type_to_id_map[amlreg.type].append(key)
-
-    def add_micpnt_object(self, micpnt: MICPNT) -> None:
-        """adds an MICPNT object"""
-        key = micpnt.eid
-        assert key not in self.model.micpnt, f'\nmicpnt=\n{micpnt} old=\n{self.model.micpnt[key]}'
-        assert key >= 0, key
-        self.model.micpnt[key] = micpnt
-        self.model._type_to_id_map[micpnt.type].append(key)
 
     def add_panel_object(self, panel: PANEL) -> None:
         """adds a PANEL object (keyed by its first name)"""

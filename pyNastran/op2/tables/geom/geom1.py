@@ -916,7 +916,7 @@ class GEOM1:
         POINT(6001,60,377)
         """
         op2: OP2Geom = self.op2
-        s = Struct(op2._endian + b'2i3f')
+        s = Struct(op2._endian + mapfmt(b'2i3f', op2.size))
         ntotal = 20 * op2.factor
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
@@ -1288,14 +1288,16 @@ class GEOM1:
         7 N3  RS Normal component in direction 3 of CID
         """
         op2: OP2Geom = self.op2
-        struct2i = Struct(op2._endian + b'2i')  # 8
-        struct5i = Struct(op2._endian + b'5i')  # 20
+        struct2i = Struct(op2._endian + mapfmt(b'2i', op2.size))  # 8
+        struct5i = Struct(op2._endian + mapfmt(b'5i', op2.size))  # 20
         #struct2i_3f = Struct(op2._endian + b'2i3f') # 20
 
-        nentries = (len(data) - n) // 28  # 4*7
+        ntotal1 = 8 * op2.factor  # 4*2
+        ntotal = 28 * op2.factor  # 4*7
+        nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
-            edata1 = data[n:n + 8]  # 4*2
-            edata2 = data[n+8:n + 28]  # 4*7
+            edata1 = data[n:n + ntotal1]
+            edata2 = data[n+ntotal1:n + ntotal]
             out = struct2i.unpack(edata1)
             (seid, mirror_type) = out
             if mirror_type == 1:
@@ -1305,7 +1307,7 @@ class GEOM1:
                 raise NotImplementedError(mirror_type)
             if op2.is_debug_file:
                 op2.binary_debug.write('  SEMPLN=%s\n' % str(out))
-            n += 28
+            n += ntotal
         op2.increase_card_count('SEMPLN', nentries)
         return n
 

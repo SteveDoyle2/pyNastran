@@ -676,7 +676,8 @@ def _mass_properties(
     no_mass.add("CWELD")  # TODO: not sure
     shell_types = {"CQUAD4", "CQUAD8", "CQUADR", "CTRIA3", "CTRIA6", "CTRIAR"}
     line_types = {"CROD", "CONROD", "CBAR", "CTUBE"}
-    mass_inertia = {"CONM2"}
+    # elements with a self-inertia tensor (CBEND: exact curved-beam integral)
+    mass_inertia = {"CONM2", "CBEND"}
     batch_centroids = []
     batch_masses = []
     for elements_pack in (elements, masses):
@@ -1761,8 +1762,9 @@ def _get_mass_nsm(
                     cg_list,
                     inertia_list,
                 )
-                # inertia isn't added twice, we have an extra bit
-                inertia = [i1 + di for i1, di in zip(inertia, di_list)]
+                # inertia isn't added twice, we have an extra bit;
+                # keep an ndarray (a list breaks inertia *= scale)
+                inertia = np.asarray(inertia, dtype="float64") + di_list
                 mass_list.append(0.0)
                 cg_list.append(centroid)
                 inertia_list.append(di_list)
@@ -1927,25 +1929,40 @@ def _get_mass_nsm(
                 )
 
     elif etype == "CBEND":
-        model.log.info(f"elem.type={etype} mass is innaccurate")
-        # nsm = property_nsms[nsm_id]['PBEND'][pid] + element_nsms[nsm_id][eid]
         eids2 = get_sub_eids(all_eids, eids, etype)
         for eid in eids2:
             elem = model.elements[eid]
-            massi = elem.Mass()
-            centroid = elem.Centroid()
-            if eid in element_ids_set:
-                mass = increment_inertia(
-                    centroid,
-                    reference_xyz,
-                    massi,
-                    mass,
-                    cg,
-                    inertia,
-                    mass_list,
-                    cg_list,
-                    inertia_list,
-                )
+            centroid, massi, dinertia = elem.centroid_mass_inertia()
+            # NSM cards act on the arc length of the line of centroids
+            length_eids_pids["PBEND"].append((eid, elem.pid))
+            lengths["PBEND"].append(elem.Length())
+            nsm_centroids_length["PBEND"].append(elem.Centroid())
+            if eid not in element_ids_set:
+                continue
+            # dinertia uses the CONM2 tensor sign convention (see CONM2 above)
+            di_list = [
+                dinertia[0][0],
+                dinertia[1][1],
+                dinertia[2][2],
+                -dinertia[0][1],
+                -dinertia[0][2],
+                -dinertia[1][2],
+            ]
+            mass = increment_inertia(
+                centroid,
+                reference_xyz,
+                massi,
+                mass,
+                cg,
+                inertia,
+                mass_list,
+                cg_list,
+                inertia_list,
+            )
+            inertia = np.asarray(inertia, dtype="float64") + di_list
+            mass_list.append(0.0)
+            cg_list.append(centroid)
+            inertia_list.append(di_list)
 
     elif etype == "CQUADX":
         pass
@@ -1993,7 +2010,6 @@ def _get_mass_nsm(
     #     TODO: CRAC2D mass not supported...how does this work???
     #          I know it's an "area" element similar to a CQUAD4
     #     TODO: CCONEAX mass not supported...how does this work???
-    #     TODO: CBEND mass not supported...how do I calculate the length?
     #
     #     area_eids['PSHELL'].append(eid)
     #     areas['PSHELL'].append(area)
@@ -3039,7 +3055,7 @@ def _apply_nsm(
                     element_ids_set=element_ids_set,
                     debug=debug,
                 )
-            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE"]:
+            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE", "PBEND"]:
                 mass = _get_nsml1_prop(
                     model,
                     nsm,
@@ -3163,7 +3179,7 @@ def _apply_nsm(
                             element_ids_set=element_ids_set,
                             debug=debug,
                         )
-            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE"]:
+            elif nsm_type in ["PBAR", "PBEAM", "PROD", "PTUBE", "PBEND"]:
                 length_all = np.array(lengths[nsm_type])
                 pids = nsm.ids
                 eids_pids = length_eids_pids[nsm_type]
@@ -3708,10 +3724,6 @@ def mass_properties_breakdown(
         "CDAMP4",
         #'CHBDYP', 'CHBDYG', 'CRAC2D', 'CRAC3D',
     }
-    not_finished_elements = {
-        "CBEND",
-    }
-    skip_elements.update(not_finished_elements)
     eids_dict = defaultdict(list)
     nids_dict = defaultdict(list)
     pids_dict = defaultdict(list)
@@ -3767,6 +3779,9 @@ def mass_properties_breakdown(
             conrod_mass_per_length.append(elem.Rho() * elem.Area())
             conrod_nsm_per_length.append(elem.Nsm())
         elif etype in "CSHEAR":
+            nids_dict[etype].append(elem.nodes)
+            pids_dict[etype].append(elem.pid)
+        elif etype == "CBEND":
             nids_dict[etype].append(elem.nodes)
             pids_dict[etype].append(elem.pid)
         # elif etype in ['??']:
@@ -4069,6 +4084,20 @@ def mass_properties_breakdown(
                 thickness_dict,
             )
 
+        elif etype == "CBEND":
+            # curved arc: not vectorized; the centroid is the exact center of mass
+            mass = np.zeros(nelementsi, dtype="float64")
+            nsm = np.zeros(nelementsi, dtype="float64")
+            centroid = np.zeros((nelementsi, 3), dtype="float64")
+            size = np.zeros(nelementsi, dtype="float64")
+            for i, eid in enumerate(eids):
+                elem = model.elements[eid]
+                prop = elem.pid_ref
+                length = elem.Length()
+                centroid[i, :] = elem.centroid_mass_inertia()[0]
+                mass[i] = prop.mid_ref.Rho() * prop.Area() * length
+                nsm[i] = prop.Nsm() * length
+                size[i] = length
         elif etype == "CTETRA":
             size = None  # NSM cards do not apply to solids
             centroid, mass, nsm = _breakdown_ctetra(
@@ -4312,6 +4341,7 @@ _BREAKDOWN_NSM_GROUP = {
     "PBCOMP": "PBEAM",
     "PROD": "PROD",
     "PTUBE": "PTUBE",
+    "PBEND": "PBEND",
     "CONROD": "CONROD",
 }
 
@@ -5095,6 +5125,9 @@ def _breakdown_property_dicts(
             pids_per_volume_dict[ptype].append(pid)
             # mid_ref = prop.mids_ref
             mass_per_volume_dict[ptype].append(mpai)
+        elif ptype == "PBEND":
+            # the CBEND arc is evaluated per element in _get_mass
+            pass
         else:
             model.log.warning(f"skipping mass_properties_breakdown for {ptype}")
 

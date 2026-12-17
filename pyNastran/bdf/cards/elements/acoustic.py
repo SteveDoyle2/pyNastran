@@ -891,7 +891,7 @@ class MICPNT(BaseCard):
         pass
 
     def raw_fields(self):
-        list_fields = ['MICPNT', self.eid, self.nid]
+        list_fields = ['MICPNT', self.eid, self.nid, self.name]
         return list_fields
 
     def write_card(self, size=8, is_double=False) -> str:

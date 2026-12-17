@@ -29,6 +29,7 @@ from pyNastran.op2.op2_geom import read_op2_geom, OP2Geom
 from pyNastran.op2.op2 import OP2, read_op2
 from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
 from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+from pyNastran.op2.writer.contact_writer import CONTACT_MAP
 from pyNastran.op2.writer.dit_writer import DIT_MAP
 from pyNastran.op2.writer.dynamic_writer import DYNAMIC_MAP
 from pyNastran.op2.writer.edom_writer import EDOM_MAP
@@ -36,6 +37,7 @@ from pyNastran.op2.writer.edt_writer import EDT_MAP
 from pyNastran.op2.writer.ept_writer import EPT_MAP
 from pyNastran.op2.writer.geom2_writer import GEOM2_MAP
 from pyNastran.op2.writer.geom3_writer import LOAD_MAP
+from pyNastran.op2.writer.geom4_writer import GEOM4_MAP
 from pyNastran.op2.writer.mpt_writer import MATERIAL_MAP
 from pyNastran.op2.writer.skipped_cards import SKIPPED_CARDS
 from pyNastran.f06.errors import FatalError
@@ -578,9 +580,9 @@ class TestOP2Writer(unittest.TestCase):
         - every table in SKIPPED_CARDS is a known table
         """
         writer_maps = {
-            'GEOM2': GEOM2_MAP, 'GEOM3': LOAD_MAP, 'GEOM4': {},
+            'GEOM2': GEOM2_MAP, 'GEOM3': LOAD_MAP, 'GEOM4': GEOM4_MAP,
             'EPT': EPT_MAP, 'MPT': MATERIAL_MAP, 'DIT': DIT_MAP,
-            'DYNAMIC': DYNAMIC_MAP, 'EDT': EDT_MAP, 'EDOM': EDOM_MAP, 'CONTACT': {},
+            'DYNAMIC': DYNAMIC_MAP, 'EDT': EDT_MAP, 'EDOM': EDOM_MAP, 'CONTACT': CONTACT_MAP,
         }
         assert set(SKIPPED_CARDS) == set(writer_maps), sorted(set(SKIPPED_CARDS) ^ set(writer_maps))
         for table, skipped in SKIPPED_CARDS.items():
@@ -664,7 +666,7 @@ class TestOP2Writer(unittest.TestCase):
         os.remove(op2_filename_debug_out)
 
     def test_write_solid_shell_bar_static_64bit(self):
-        """64-bit (size=8) OP2 writing of results (no geometry/PARAMs).
+        """64-bit (size=8) OP2 writing of results (read_op2: no geometry).
 
         Tested:
          - the file is 64-bit (first marker is [8, 3, 8])
@@ -692,7 +694,7 @@ class TestOP2Writer(unittest.TestCase):
         for table_type in op2.get_table_types():
             results_a = op2.get_result(table_type)
             if table_type == 'params' or not isinstance(results_a, dict) or not results_a:
-                # PARAMs aren't written for size=8
+                # PARAMs aren't results
                 continue
             results_b = op2b.get_result(table_type)
             for key, res_a in results_a.items():
@@ -723,6 +725,153 @@ class TestOP2Writer(unittest.TestCase):
                 disp_c = op2c.displacements[1].data
                 assert disp_c.dtype == dtype, (size, disp_c.dtype)
                 np.testing.assert_array_equal(disp_c, disp.data.astype(dtype), err_msg=f'size={size}')
+
+    def test_write_examples_64bit(self):
+        """64-bit (size=8) OP2 writing of geometry, PARAMs and results.
+
+        Each NX example is read with read_op2_geom, written at size=8,
+        and read back.
+
+        Tested:
+         - the file is 64-bit (first marker is [8, 3, 8])
+         - every geometry card: same raw fields (ints/strings exact,
+           floats to rtol=1e-5; see test_geom_op2fmt64._fields_equal)
+         - PARAMs: same values
+         - results: assert_op2_equal (float32 -> float64 is exact)
+
+        Models: the NX solid_shell_bar examples (static/freq/transient) and
+        the NX element examples (statics, modes, complex frequency,
+        transient, thermal SORT2, grid point forces), plus one example per
+        64-bit writer/reader fix (see the comments in ``filenames``).
+
+        Not compared: DTI (EXTSEOUT TUG1/TES1 data blocks aren't written)
+        and op2.matrices (not written).
+        """
+        filenames = [
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar_xyz.op2',
+            MODEL_PATH / 'sol_101_elements' / 'freq_solid_shell_bar.op2',
+            MODEL_PATH / 'sol_101_elements' / 'transient_solid_shell_bar.op2',
+            MODEL_PATH / 'elements' / 'static_elements.op2',
+            MODEL_PATH / 'elements' / 'modes_elements.op2',
+            MODEL_PATH / 'elements' / 'freq_elements2.op2',
+            MODEL_PATH / 'elements' / 'loadstep_elements.op2',
+            MODEL_PATH / 'elements' / 'time_mass_gpforce_nx.op2',
+            MODEL_PATH / 'elements' / 'time_thermal_elements_sort2_nx.op2',
+            # geometry: AECOMPL
+            MODEL_PATH / 'aero' / 'freedlm' / 'freedlm.op2',
+            # geometry: FEEDGE (not written; skipped in the compare)
+            MODEL_PATH / 'other' / 'cc508a.op2',
+            # geometry: MATT11
+            MODEL_PATH / 'other' / 'dmg401ns.op2',
+            # geometry: POINT, SEBULK, SEMPLN
+            MODEL_PATH / 'other' / 'see101nd.op2',
+            # geometry: SESET, SEELT; GRID ids > 2^31 (64-bit only)
+            MODEL_PATH / 'other' / 'sdr11se_s2dclg.op2',
+            # 2-float PARAMs (ZUZRC*); no result tables (EXTSEOUT)
+            MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2',
+            # matrices only (not written)
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar_kelm.op2',
+            # Campbell data (not written)
+            MODEL_PATH / 'nx' / 'rotor' / 'rotor049.op2',
+            # composite solid stress (64-bit reader)
+            MODEL_PATH / 'nx' / 'composite_solids' / 'test_nx_corner.op2',
+            # SORT2 static solid stress/strain (OES2/OSTR2)
+            MODEL_PATH / 'other' / 'cqrcc128a.op2',
+            # CTRIAX6 complex stress
+            MODEL_PATH / 'other' / 'dbxdra2.op2',
+            # CPLSTN3/4/6/8 stress/strain; PPLANE
+            MODEL_PATH / 'other' / 'conedg01e.op2',
+            # CBEND force/stress, CTRIAX6 real stress, failure indices, SPCOFF1,
+            # ADAPTIVITY INDEX subtitle
+            MODEL_PATH / 'other' / 'cqra00366.op2',
+            # failure indices (CQUAD8/CQUADR/CTRIA6/CTRIAR); SORT2 OEF2
+            MODEL_PATH / 'other' / 'trncomp12.op2',
+            # CBEND strain; 'XXXXXXXX' revision on an NX model
+            MODEL_PATH / 'other' / 'randvar2.op2',
+            # SORT2 transient solid stress (OES2) next to SORT1 (OES1)
+            MODEL_PATH / 'other' / 'tr1091x.op2',
+            # random CBEAM stress
+            MODEL_PATH / 'bugs' / 'random_cbeam_example' / 'cbeam_example.op2',
+            # complex strain energy; SORT2 random force (OEFPSD2/OEFCRM2)
+            MODEL_PATH / 'random' / 'rms_tri_oesrmx1.op2',
+            # NX peak tables (OUGPK1/OEFPK1); SORT2 PSD (OUGPSD2/OEFPSD2)
+            MODEL_PATH / 'satk' / 'pn_mwe_s-response_dynamics_1-random_base_excitation_1.op2',
+        ]
+        self._check_write_64bit(filenames, skip_cards={'DTI', 'FEEDGE'})
+
+    def _check_write_64bit(self, filenames: list[Path],
+                           skip_cards: set[str] | None=None) -> None:
+        """writes each OP2 at size=8, reads it back and compares (see test_write_examples_64bit)
+        
+        Tested: geometry raw_fields and PARAMs (exact), every keyed result
+        is present after the round trip, and assert_op2_equal
+        """
+        from pyNastran.op2.tables.geom.test.test_geom_op2fmt64 import (
+            _get_cards, _fields_equal, _sort_key)
+        skip_cards = set() if skip_cards is None else skip_cards
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        with tempfile.TemporaryDirectory() as dirname:
+            for op2_filename in filenames:
+                with self.subTest(op2_filename.name):
+                    model = read_op2_geom(op2_filename, xref=False, log=log)
+                    assert model.is_nx, op2_filename
+                    op2_filename_out = Path(dirname) / op2_filename.name
+                    model.write_op2(op2_filename_out, size=8)
+                    with open(op2_filename_out, 'rb') as op2_file:
+                        markers = np.frombuffer(op2_file.read(16), dtype='<i4')[[0, 1, 3]]
+                    assert markers.tolist() == [8, 3, 8], markers
+                    model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+
+                    cards = _get_cards(model)
+                    cards2 = _get_cards(model2)
+                    assert len(cards) > 0, op2_filename
+                    for card_type, objs in cards.items():
+                        if card_type in skip_cards:
+                            continue
+                        objs2 = cards2.get(card_type, [])
+                        assert len(objs) == len(objs2), (card_type, len(objs), len(objs2))
+                        for obj, obj2 in zip(sorted(objs, key=_sort_key),
+                                             sorted(objs2, key=_sort_key)):
+                            assert _fields_equal(obj.raw_fields(), obj2.raw_fields()), (
+                                obj.raw_fields(), obj2.raw_fields())
+
+                    assert list(model.params) == list(model2.params)
+                    for name, param in model.params.items():
+                        assert param.values == model2.params[name].values, name
+                    # every keyed result (e.g., force.cbeam_force[key]) is written;
+                    # assert_op2_equal doesn't catch a dropped result
+                    # (matrices and CDDATA are not written; they're indented/cddata lines)
+                    results = [line for line in model.get_op2_stats(short=True).splitlines()
+                               if '[' in line and not line.startswith((' ', 'cddata'))]
+                    results2 = model2.get_op2_stats(short=True).splitlines()
+                    missing = [line for line in results if line not in results2]
+                    assert len(missing) == 0, missing
+                    model.assert_op2_equal(model2, skip_results=['params'],
+                                           stop_on_failure=True, debug=False)
+
+    def test_write_plotel3_plotel4(self):
+        """PLOTEL3/PLOTEL4 OP2 writing (GEOM2) at size=4 and 8.
+
+        Tested: the PLOTEL/PLOTEL3/PLOTEL4 node ids are the same after a
+        write/read round trip (exact).
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
+        model = read_op2_geom(op2_filename, xref=False, log=log)
+        nids = sorted(model.nodes)[:4]
+        model.add_plotel(900001, nids[:2])
+        model.add_plotel3(900002, nids[:3])
+        model.add_plotel4(900003, nids)
+        with tempfile.TemporaryDirectory() as dirname:
+            for size in (4, 8):
+                op2_filename_out = Path(dirname) / f'plotel_{size}.op2'
+                model.write_op2(op2_filename_out, size=size)
+                model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+                for eid, plotel in model.plotels.items():
+                    plotel2 = model2.plotels[eid]
+                    assert plotel.type == plotel2.type, (size, plotel.type, plotel2.type)
+                    assert plotel.node_ids == plotel2.node_ids, (size, plotel, plotel2)
 
     def test_write_modal(self):
         """
@@ -861,25 +1010,20 @@ class TestOP2Writer(unittest.TestCase):
         os.remove(op2_filename_debug_out)
 
     def test_write_elements_freq1(self):
-        """tests basic op2 writing"""
+        """tests op2 writing of a model with no result tables (geometry/PARAMs only)"""
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         folder = MODEL_PATH / 'elements'
         op2_filename = folder / 'freq_elements.op2'
-        op2_filename_debug = folder / 'freq_elements.debug.out'
-        op2_filename_out = folder / 'freq_elements_out.op2'
-        op2_filename_debug_out = folder / 'freq_elements_out.debug.out'
 
-        op2 = read_op2_geom(op2_filename, debug_file=op2_filename_debug, log=log)
-
-        # print(op2.get_op2_stats())
-        with self.assertRaises(AssertionError):
-            # no results written...
-            op2.write_op2(op2_filename_out) #, is_mag_phase=False)
-        # op2b = read_op2_geom(op2_filename_out, debug_file=op2_filename_debug_out, log=log)
-        # op2.assert_op2_equal(op2b,
-        #                      skip_results=['params', ],
-        #                      stop_on_failure=True, debug=False)
-        # os.remove(op2_filename_debug_out)
+        op2 = read_op2_geom(op2_filename, log=log)
+        with tempfile.TemporaryDirectory() as dirname:
+            op2_filename_out = Path(dirname) / 'freq_elements_out.op2'
+            op2.write_op2(op2_filename_out)
+            op2b = read_op2_geom(op2_filename_out, log=log)
+        assert sorted(op2b.elements) == sorted(op2.elements)
+        op2.assert_op2_equal(op2b,
+                             skip_results=['params', ],
+                             stop_on_failure=True, debug=False)
 
     def test_write_elements_freq2(self):
         """tests basic op2 writing"""

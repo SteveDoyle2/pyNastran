@@ -627,7 +627,8 @@ class RealSolidArrayNx(OES_Object):
 
         if self.is_sort1:
             #op2_format = endian + b'2i6f'
-            struct1 = struct_size(endian + b'ii4si', size)
+            # [eid_device, cid, ctype]; see _oes_csolid2_real
+            struct1 = struct_size(endian + b'ii4s', size)
             struct2 = struct_size(endian + b'i7f', size)
         else:
             raise NotImplementedError('SORT2')
@@ -679,8 +680,8 @@ class RealSolidArrayNx(OES_Object):
                     assert len(j) > 0, j
                     cid = cids3[j][0]
 
-                    data = [deid * 10 + self.device_code, cid, cen, nnodes_expected]
-                    op2_ascii.write('  eid=%s cid=%s cen=%s nnodes = %s\n' % tuple(data))
+                    data = [deid * 10 + self.device_code, cid, cen]
+                    op2_ascii.write('  eid=%s cid=%s cen=%s\n' % tuple(data))
                     op2_file.write(
                         struct1.pack(*data)
                         #pack(b'2i 4s i', *data)
@@ -688,13 +689,14 @@ class RealSolidArrayNx(OES_Object):
                 #else:
                 op2_ascii.write('    nid=%i\n' % node_id)
 
+                # [grid, sxx, syy, szz, txy, tyz, txz, ovm]; see _oes_csolid2_real
                 data = [node_id,
-                        doxx, dtxy, dovm,
-                        doyy, dtyz,
-                        dozz, dtxz, ]
-                op2_ascii.write('      oxx, txy, ovm = %s\n' % data[:3])
-                op2_ascii.write('      oyy, tyz,     = %s\n' % data[3:5])
-                op2_ascii.write('      ozz, txz,     = %s\n' % data[5:])
+                        doxx, doyy, dozz,
+                        dtxy, dtyz, dtxz,
+                        dovm]
+                op2_ascii.write('      oxx, oyy, ozz = %s\n' % data[1:4])
+                op2_ascii.write('      txy, tyz, txz = %s\n' % data[4:7])
+                op2_ascii.write('      ovm           = %s\n' % data[7:])
                 op2_file.write(struct2.pack(*data))
                 i += 1
 

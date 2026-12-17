@@ -90,6 +90,7 @@ class CBUSH(Element):
             a comment for the card
 
         """
+        nids = [0 if n is None else n for n in nids]
         self.cards.append((eid, pid, nids, cid, g0, x, s, ocid, si, ifile, comment))
         self.n += 1
         return self.n - 1

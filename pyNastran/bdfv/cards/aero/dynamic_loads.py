@@ -141,7 +141,20 @@ class FLFACT(VectorizedBaseCard):
         all_factors = []
         for icard, card in enumerate(self.cards):
             sid, factors, ifilei, commenti = card
-            factors = expand_thru(factors, set_fields=False, sort_fields=False)
+            if len(factors) > 1 and isinstance(factors[1], str) and factors[1].upper() == 'THRU':
+                nfac = len(factors)
+                if nfac == 4:
+                    f1, _thru, fnf, nf = factors
+                    fmid = 0.5 * (f1 + fnf)
+                elif nfac == 5:
+                    f1, _thru, fnf, nf, fmid = factors
+                else:
+                    raise RuntimeError(f'FLFACT sid={sid}: factors must be length 4/5; factors={factors}')
+                idx = np.linspace(0, nf, nf, endpoint=False) + 1
+                factors = (
+                    (f1 * (fnf - fmid) * (nf - idx) + fnf * (fmid - f1) * (idx - 1)) /
+                    ((fnf - fmid) * (nf - idx) + (fmid - f1) * (idx - 1))
+                ).tolist()
             ifile[icard] = ifilei
             if commenti:
                 comment[sid] = commenti

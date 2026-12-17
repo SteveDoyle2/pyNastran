@@ -23,7 +23,8 @@ def write_mpt(op2_file, op2_ascii, model,
     """writes the MPT/MPTS table"""
     if not hasattr(model, 'materials'):
         return
-    nmaterials = len(model.materials) + len(model.thermal_materials)
+    nmaterials = (len(model.materials) + len(model.thermal_materials) +
+                  len(model.hyperelastic_materials))
     #print(f'nmaterials={nmaterials}')
 
     # the code will crash if a something is in the out dict, but
@@ -34,6 +35,7 @@ def write_mpt(op2_file, op2_ascii, model,
         #  other
         'NLPCI', 'MAT3D',
         'MATPOR',
+        'MATHE',  # no writer
         # 'RADBC',
     ]
     # these are specifically for material dependency objects (e.g., model.MATS1)
@@ -42,7 +44,7 @@ def write_mpt(op2_file, op2_ascii, model,
     # be in this list.
     mtypes = [
         'MATS1', 'MATS3', 'MATS8',
-        'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5', 'MATT8', 'MATT9',
+        'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5', 'MATT8', 'MATT9', 'MATT11',
     ]
     out = defaultdict(list)
     for mtype in mtypes:
@@ -101,6 +103,8 @@ def write_mpt(op2_file, op2_ascii, model,
     for mid, mat in model.materials.items():
         out[mat.type].append(mat.mid)
     for mid, mat in model.thermal_materials.items():
+        out[mat.type].append(mat.mid)
+    for mid, mat in model.hyperelastic_materials.items():
         out[mat.type].append(mat.mid)
 
     for name, mids in sorted(out.items()):
@@ -703,6 +707,31 @@ def write_matt5(model: BDF, name, mids, nmaterials,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_matt11(model: BDF, name, mids, nmaterials,
+                 op2_file, op2_ascii, endian, size: int=4):
+    """
+    writes the MATT11 (3303, 33, 988)
+
+    MID, TE1, TE2, TE3, TNU12, TNU13, TNU23, TRHO, TG12, TG13, TG23,
+    TA1, TA2, TA3, UNDEF, TGE, UNDEF(16)
+    """
+    key = (3303, 33, 988)
+    nfields = 32
+    spack = struct_size(endian + b'32i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
+    for mid in sorted(mids):
+        mat = model.MATT11[mid]
+        tables = [mat.e1_table, mat.e2_table, mat.e3_table,
+                  mat.nu12_table, mat.nu13_table, mat.nu23_table, mat.rho_table,
+                  mat.g12_table, mat.g13_table, mat.g23_table,
+                  mat.a1_table, mat.a2_table, mat.a3_table]
+        data = ([mid] + [0 if table is None else table for table in tables] +
+                [0, 0 if mat.ge_table is None else mat.ge_table] + [0] * 16)
+        assert len(data) == nfields
+        op2_ascii.write(f'  mid={mid} data={data[1:]}\n')
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
 def write_matt8(model: BDF, name, mids, nmaterials,
                 op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT8"""
@@ -833,8 +862,52 @@ def write_radm(model, name: str, elems, nelements: int,
     return nbytes
 
 
+def write_mathp(model: OP2Geom, name: str,
+                mids: list[int], nmaterials: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes, size: int=4) -> int:
+    """
+    writes the MATHP (4506,45,374)
+
+    MID, A10, A01, D1, RHO, ALPHA, TREF, GE, SF, NA, ND, KP, A20...D5, CONTFLG
+    (35 words); CONTFLG=1 adds TAB1-TAB4, UNDEF(3), TAB5 (8 words)
+
+    Notes
+    -----
+    SF and KP aren't stored on the MATHP (written as 0).  The
+    continuation is only written if a TABi is set.
+    """
+    key = (4506, 45, 374)
+    s1 = struct_size(endian + b'i7f3i23fi', size)
+    s2 = struct_size(endian + b'8i', size)
+    def _f(value: float | None) -> float:
+        return 0.0 if value is None else value
+
+    all_data = []
+    for mid in sorted(mids):
+        mat = model.hyperelastic_materials[mid]
+        tabs = [mat.tab1, mat.tab2, mat.tab3, mat.tab4, mat.tabd]
+        tabs = [0 if tab is None else tab for tab in tabs]
+        continue_flag = 1 if any(tabs) else 0
+        data = [mid] + [_f(value) for value in [
+            mat.a10, mat.a01, mat.d1, mat.rho, mat.av, mat.tref, mat.ge]] + [
+            0, mat.na, mat.nd, 0.0] + [_f(value) for value in [
+            mat.a20, mat.a11, mat.a02, mat.d2,
+            mat.a30, mat.a21, mat.a12, mat.a03, mat.d3,
+            mat.a40, mat.a31, mat.a22, mat.a13, mat.a04, mat.d4,
+            mat.a50, mat.a41, mat.a32, mat.a23, mat.a14, mat.a05, mat.d5]] + [continue_flag]
+        datab = s1.pack(*data)
+        if continue_flag:
+            datab += s2.pack(*tabs[:4], 0, 0, 0, tabs[4])
+        op2_ascii.write(f'  MATHP data={data} tabs={tabs}\n')
+        all_data.append(datab)
+    nvalues = sum(len(datab) for datab in all_data) // size
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    op2_file.write(b''.join(all_data))
+    return nbytes
+
 MATERIAL_MAP = {
     'MAT1': write_mat1,
+    'MATHP': write_mathp,
     'MAT2': write_mat2,
     'MAT3': write_mat3,
     'MAT4': write_mat4,
@@ -850,6 +923,7 @@ MATERIAL_MAP = {
     'MATT5': write_matt5,
     'MATT8': write_matt8,
     'MATT9': write_matt9,
+    'MATT11': write_matt11,
     'TSTEPNL': write_tstepnl,
     'NLPARM': write_nlparm,
     #'NLPCI': write_nlpci,

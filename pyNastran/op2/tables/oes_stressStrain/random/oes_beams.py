@@ -9,9 +9,12 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, write_random_rows, words_dtype)
 
 
-class RandomBeamArray(OES_Object):
+class RandomBeamArray(RandomSort2Mixin, OES_Object):
     """
     common class used by:
      - RandomBeamStressArray
@@ -332,6 +335,42 @@ class RandomBeamArray(OES_Object):
         if self.nonlinear_factor in (None, np.nan):
             page_num -= 1
         return page_num
+
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2; one record per element (num_wide=67):
+        ``[eid_device, (grid, sd, sxc, sxd, sxe, sxf) * 11]``
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        Every element must have 11 stations (end A, 9 intermediate, end B),
+        which is what the reader (oes_cbeam_random_67) stores.
+        TODO: elements with fewer than 11 stations aren't supported.
+        """
+        nstation = 11
+        ntimes, nrows, ncol = self.data.shape
+        assert nrows % nstation == 0, f'{self.class_name}: nrows={nrows} is not a multiple of {nstation}'
+        nelements = nrows // nstation
+        eids = self.element_node[::nstation, 0]
+        nids = np.ascontiguousarray(self.element_node[:, 1])
+
+        fdtype = words_dtype(size)
+        nwords = 2 + ncol  # grid, sd, columns
+        values = np.empty((ntimes, nrows, nwords), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(nids, fdtype, size)
+        values[:, :, 1] = self.xxb
+        values[:, :, 2:] = self.data
+        values = values.reshape(ntimes, nelements, nstation * nwords)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
 
 class RandomBeamStressArray(RandomBeamArray, StressObject):

@@ -925,7 +925,7 @@ class PMASS(Property):
 
 
 PROPERTIES_XREF = {'PSHELL', 'PCOMP', 'PCOMPG', 'PBAR', 'PBEAM', 'PBUSH', 'PTUBE', 'PROD',
-                   'PBARL', 'PBEAML'}
+                   'PBARL', 'PBEAML', 'PBEND'}
 
 def xref_nsm(self, model: BDF) -> None:
     _xref_nsm(self, model, stop_on_failure=True)

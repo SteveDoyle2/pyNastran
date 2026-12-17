@@ -26,7 +26,9 @@ from pyNastran.bdf.bdf import BDF, BDFCard, PBEAM, PBEND, PBMSECT, PBRSECT, read
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.cards.test.utils import save_load_deck, IS_TABLES
 from pyNastran.bdf.cards.properties.bars import get_beam_sections
-from pyNastran.bdf.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
+from pyNastran.bdf.mesh_utils.mass_properties import (
+    mass_properties, mass_properties_nsm, mass_properties_breakdown)
+from pyNastran.bdf.mesh_utils.breakdowns import get_mass_breakdown, get_length_breakdown
 
 
 class TestBeams(unittest.TestCase):
@@ -1946,7 +1948,8 @@ class TestBend(unittest.TestCase):
             rc=0., zc=0., delta_n=0., comment='pbend1')
         model.properties[pid] = pbend1
         cbend.cross_reference(model)
-        cbend.plot()
+        fig, unused_ax = cbend.plot(show=False)
+        plt.close(fig)
 
     def test_cbend_a(self):
         """tests a CBEND"""
@@ -2050,6 +2053,235 @@ class TestBend(unittest.TestCase):
         pbend2.write_card()
         pbend2.write_card(size=16)
         save_load_deck(model, punch=True, run_convert=False, run_renumber=False)
+
+    def test_cbend_mass_nx(self):
+        """
+        Checks CBEND/PBEND mass, CG and inertia against NX Nastran 2412 OGPWG
+        (PARAM,GRDPNT,0; 64-bit OP2) for each GEOM option, X vs G0
+        (X in a rotated CD frame), RC/ZC offsets, large I1/I2, tilted 3D arcs,
+        the pipe form (FSI=1/5/6, T=0 solid) and a 9 element mesh.
+
+        Tests:
+         - CBEND.centroid_mass_inertia (exact curved-beam volume integral)
+         - mass_properties, mass_properties_nsm and mass_properties_breakdown
+         - breakdowns.get_mass_breakdown / get_length_breakdown
+
+        Tolerances: mass rtol=1e-10, cg atol=1e-9, inertia about the
+        basic origin atol=1e-8*max|I| (NX writes ~11 digits)
+        """
+        for name, (mass_nx, cg_nx, inertia_nx) in CBEND_NX_GPWG.items():
+            model = _cbend_nx_model(name)
+            mass, cg, inertia = mass_properties(
+                model, reference_point=[0., 0., 0.], inertia_reference='ref')
+            mass2, cg2, inertia2 = mass_properties_nsm(
+                model, reference_point=[0., 0., 0.], inertia_reference='ref')
+            # NX MO is a tensor (-int(xy dm) off-diagonals); pyNastran packs +int(xy dm)
+            ixx, iyy, izz, ixy, ixz, iyz = inertia_nx
+            inertia_expected = [ixx, iyy, izz, -ixy, -ixz, -iyz]
+            atol = 1e-8 * max(abs(ixx), abs(iyy), abs(izz))
+            for massi, cgi, inertiai in [(mass, cg, inertia), (mass2, cg2, inertia2)]:
+                assert np.isclose(massi, mass_nx, rtol=1e-10), (name, massi, mass_nx)
+                assert np.allclose(cgi, cg_nx, atol=1e-9), (name, cgi, cg_nx)
+                assert np.allclose(inertiai, inertia_expected, atol=atol), (
+                    name, inertiai, inertia_expected)
+
+            mass3, cg3 = mass_properties_breakdown(model)[:2]
+            assert np.isclose(mass3, mass_nx, rtol=1e-10), (name, mass3, mass_nx)
+            assert np.allclose(cg3, cg_nx, atol=1e-9), (name, cg3, cg_nx)
+
+            # per-property breakdowns use the arc length and PBEND.Area()
+            mass4 = sum(get_mass_breakdown(model)[0].values())
+            assert np.isclose(mass4, mass_nx, rtol=1e-10), (name, mass4, mass_nx)
+            length = sum(elem.Length() for elem in model.elements.values())
+            assert np.isclose(sum(get_length_breakdown(model).values()), length, rtol=1e-12)
+
+    def test_cbend_geometry(self):
+        """
+        Tests the CBEND arc geometry and the NX limits
+
+        Tolerances: 1e-12
+         - GEOM=1 with O on the far side of A is a 270 degree arc -> NX UFM 5004 -> RuntimeError
+         - GEOM=2 can exceed 180 degrees; mass = (rho*A + nsm)*R*theta
+         - Length is the arc length of the line of centroids (R + RC)*theta
+         - get_arc_points lie on the arc
+        """
+        model = _cbend_nx_model('geom1_ext')
+        with self.assertRaises(RuntimeError):
+            model.elements[1].Mass()
+
+        # 270 degree arc (NX: UWM 3042 inconsistent in-plane masses; Mzz is exact)
+        model = _cbend_nx_model('geom2_270')
+        elem = model.elements[1]
+        center, r_a, z_axis, radius, theta_b, radius_centroid = elem.get_arc_geometry()
+        assert np.allclose(center, [0., 0., 0.], atol=1e-12), center
+        assert np.allclose(z_axis, [0., 0., 1.], atol=1e-12), z_axis
+        assert np.isclose(theta_b, 1.5 * np.pi, rtol=1e-12), np.degrees(theta_b)
+        assert np.isclose(elem.Mass(), 0.5 * 10. * 1.5 * np.pi, rtol=1e-12), elem.Mass()
+
+        model = _cbend_nx_model('geom3_rc_zc')
+        elem = model.elements[1]
+        center, r_a, z_axis, radius, theta_b, radius_centroid = elem.get_arc_geometry()
+        assert np.isclose(radius_centroid, 10., rtol=1e-12)  # RB is the centroid radius
+        assert np.isclose(radius, 9., rtol=1e-12)            # RB - RC
+        assert np.isclose(elem.Length(), 10. * theta_b, rtol=1e-12)
+        xyz = elem.get_arc_points(npoints=5, centroid=False)
+        assert np.allclose(xyz[[0, -1], :], [[10., 0., 0.], [0., 10., 0.]], atol=1e-12), xyz
+        assert np.allclose(np.linalg.norm(xyz - center, axis=1), 9., atol=1e-12)
+        xyz = elem.get_arc_points(npoints=5, centroid=True)
+        assert np.allclose(xyz[:, 2], 0.5, atol=1e-12)  # ZC
+
+    def test_pbend_nx_pipe(self):
+        """
+        Tests the PBEND pipe (FSI) form
+
+         - NX FSI=4-6 read RM/T (they were skipped) and SACL/ALPHA/FLANGE/KX/KY/KZ/SY/SZ
+         - Area: 2*pi*RM*T; T=0 is a solid circle (pi*RM^2)
+         - blank DELTAN stays blank on the general form
+         - NSM1 on a PBEND adds nsm*arc length in mass_properties_nsm
+         - bdf/op2 round trip
+        Tolerances: 1e-12
+        """
+        model = _cbend_nx_model('pipe_fsi6')
+        pbend = model.properties[1]
+        assert pbend.fsi == 6 and pbend.rm == 1.0 and pbend.t == 0.1, pbend
+        assert (pbend.kx, pbend.ky, pbend.kz, pbend.sy, pbend.sz) == (2., 3., 4., 1.5, 1.6), pbend
+        assert np.isclose(pbend.Area(), 2 * np.pi * 0.1, rtol=1e-12)
+        card = pbend.write_card()
+        assert '1.5' in card and '1.6' in card, card
+
+        model2 = BDF(debug=None)
+        model2.add_card(['PBEND', 2, 1, 5, 1.0, 0.1, None, 10., None,
+                         0.5, 30., 0.2, None, None, 1], 'PBEND')
+        pbend5 = model2.properties[2]
+        assert (pbend5.sacl, pbend5.alpha, pbend5.nsm, pbend5.flange) == (0.5, 30., 0.2, 1), pbend5
+        model2.add_card(['PBEND', 3, 1, 1, 2.0, 0.0], 'PBEND')
+        model2.add_mat1(1, 3.e7, None, 0.3, rho=0.1)
+        model2.cross_reference()
+        assert np.isclose(model2.properties[3].Area(), 4. * np.pi, rtol=1e-12)
+
+        model2.add_card(['PBEND', 4, 1, 2.0, 0.5, 0.7, 0.9], 'PBEND')
+        assert model2.properties[4].delta_n is None
+        assert not model2.properties[4].is_pipe
+
+        # NSM1 on the PBEND: nsm per arc length of the line of centroids
+        model.add_nsm1(10, 'PBEND', 0.25, [1])
+        length = model.elements[1].Length()
+        mass0 = mass_properties(model)[0]
+        mass_nsm = mass_properties_nsm(model, nsm_id=10)[0]
+        assert np.isclose(mass_nsm - mass0, 0.25 * length, rtol=1e-12), (mass_nsm - mass0, length)
+        mass_breakdown = mass_properties_breakdown(model, nsm_id=10)[0]
+        assert np.isclose(mass_breakdown, mass_nsm, rtol=1e-12), (mass_breakdown, mass_nsm)
+        save_load_deck(model, run_renumber=False, run_convert=False, run_mass_properties=False)
+
+
+def _pbend_a(rb=None, thetab=None, rc=0., zc=0., nsm=0.3,
+             area=2.0, i1=0.5, i2=0.7, j=0.9) -> PBEND:
+    """general section PBEND used by the NX reference decks"""
+    return PBEND.add_beam_type_1(1, 1, area, i1, i2, j, rb=rb, theta_b=thetab,
+                                 c1=0.1, c2=0.1, nsm=nsm, rc=rc, zc=zc, delta_n=None)
+
+
+def _pbend_b(fsi, rm, t, rb=None, thetab=None, rc=0., zc=0., nsm=0.3, **kwargs) -> PBEND:
+    """pipe PBEND used by the NX reference decks"""
+    return PBEND.add_beam_type_2(1, 1, fsi, rm, t, rb=rb, theta_b=thetab,
+                                 nsm=nsm, rc=rc, zc=zc, **kwargs)
+
+
+def _cbend_nx_model(name: str) -> BDF:
+    """
+    Builds the single CBEND (eid=1, GA=1, GB=2, G0=3) models that were run in
+    NX Nastran 2412 for ``CBEND_NX_GPWG``; MAT1 rho=0.1
+    """
+    model = BDF(debug=None)
+    model.add_mat1(1, 3.e7, None, 0.3, rho=0.1)
+    xyz_a = [10., 0., 0.]
+    xyz_b = [0., 10., 0.]
+    ang = np.radians(30.)
+    cos, sin = np.cos(ang), np.sin(ang)
+    rot = (np.array([[1., 0., 0.], [0., cos, -sin], [0., sin, cos]]) @
+           np.array([[cos, 0., sin], [0., 1., 0.], [-sin, 0., cos]]))
+    offset = np.array([1., 2., 3.])
+    cases = {
+        # name: (xyz_a, xyz_b, xyz_o, geom, pbend)
+        'geom1_g0': (xyz_a, xyz_b, [-5., 0., 0.], 1, _pbend_a()),
+        'geom1_ext': (xyz_a, xyz_b, [20., 0., 0.], 1, _pbend_a()),
+        'geom1_rc_zc': (xyz_a, xyz_b, [0., 0., 0.], 1, _pbend_a(rc=1., zc=0.5)),
+        'geom1_bigi': (xyz_a, xyz_b, [0., 0., 0.], 1, _pbend_a(area=0.01, i1=50., i2=80., j=90.)),
+        'geom2_g0': (xyz_a, xyz_b, [10., 1., 0.], 2, _pbend_a()),
+        'geom2_270': (xyz_a, [0., -10., 0.], [10., 1., 0.], 2, _pbend_a()),
+        'geom2_3d': (rot @ xyz_a + offset, rot @ xyz_b + offset, rot @ [10., 1., 0.] + offset,
+                     2, _pbend_a(rc=0.5, zc=-0.3)),
+        'geom3_rc_zc': (xyz_a, xyz_b, [10., 10., 0.], 3, _pbend_a(rb=10., rc=1., zc=0.5)),
+        'geom3_3d': (rot @ xyz_a + offset, rot @ xyz_b + offset, rot @ [10., 10., 0.] + offset,
+                     3, _pbend_a(rb=10., rc=0.5, zc=-0.3)),
+        'geom4_60': (xyz_a, xyz_b, [10., 10., 0.], 4, _pbend_a(thetab=60.)),
+        'geom4_rc': (xyz_a, xyz_b, [10., 10., 0.], 4, _pbend_a(thetab=90., rc=-1.)),
+        'pipe_fsi1': (xyz_a, xyz_b, [0., 0., 0.], 1, _pbend_b(1, 1.0, 0.1)),
+        'pipe_solid': (xyz_a, xyz_b, [0., 0., 0.], 1, _pbend_b(1, 1.0, 0.0)),
+        'pipe_fsi5': (xyz_a, xyz_b, [10., 10., 0.], 4, _pbend_b(5, 1.0, 0.1, thetab=90.)),
+        'pipe_fsi6': (xyz_a, xyz_b, [10., 10., 0.], 3, _pbend_b(
+            6, 1.0, 0.1, rb=10., rc=0.5, zc=0.2, kx=2., ky=3., kz=4., sy=1.5, sz=1.6)),
+    }
+    if name == 'geom1_x':
+        # X=(0,1,0) in a CD frame rotated 90 deg about z is basic (-1,0,0)
+        model.add_cord2r(5, [0., 0., 0.], [0., 0., 1.], [0., 1., 0.])
+        model.add_grid(1, xyz_a, cd=5)
+        model.add_grid(2, xyz_b)
+        model.add_cbend(1, 1, [1, 2], None, [0., 1., 0.], 1)
+        model._add_methods.add_property_object(_pbend_a())
+    elif name == 'conv9':
+        # 9 x 10 deg GEOM=4 elements on a 90 deg, R=10 arc
+        for i, theta in enumerate(np.radians(np.arange(0., 91., 10.))):
+            model.add_grid(i + 1, [10. * np.cos(theta), 10. * np.sin(theta), 0.])
+        model.add_grid(100, [20., 20., 0.])
+        for i in range(9):
+            model.add_cbend(i + 1, 1, [i + 1, i + 2], 100, None, 4)
+        model._add_methods.add_property_object(_pbend_a(thetab=10.))
+    else:
+        xyz_a, xyz_b, xyz_o, geom, pbend = cases[name]
+        model.add_grid(1, xyz_a)
+        model.add_grid(2, xyz_b)
+        model.add_grid(3, xyz_o)
+        model.add_cbend(1, 1, [1, 2], 3, None, geom)
+        model._add_methods.add_property_object(pbend)
+    model.cross_reference()
+    return model
+
+
+# NX Nastran 2412 OGPWG (reference point = basic origin) for ``_cbend_nx_model``:
+# name: (mass, cg, [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] as the MO tensor terms)
+CBEND_NX_GPWG = {
+    'geom1_g0': (7.8539816339759, [6.3725639213993, 6.3725639213993, 0.],
+        [394.97673637265, 394.97673637265, 787.75435788778, -250.74999993452, 0., 0.]),
+    'geom1_x': (7.8539816339759, [6.3725639213993, 6.3725639213993, 0.],
+        [394.97673637265, 394.97673637265, 787.75435788778, -250.74999993452, 0., 0.]),
+    'geom1_rc_zc': (8.6393797973735, [7.0086049485193, 7.0086049485193, 0.5],
+        [527.34774283168, 527.34774283168, 1047.9567694214, -333.5749999129, -30.275000000005, -30.275000000005]),
+    'geom1_bigi': (4.7280969436535, [7.4237056511965, 7.4237056511965, 0.],
+        [479.87827783593, 479.87827783593, 708.42914338462, -225.49999994112, 0., 0.]),
+    'geom2_g0': (7.8539816339759, [6.3725639213993, 6.3725639213993, 0.],
+        [394.97673637265, 394.97673637265, 787.75435788778, -250.74999993452, 0., 0.]),
+    'geom2_3d': (8.2466807156747, [6.6442041533136, 9.5967506277089, 3.2231832509985],
+        [954.3934166077, 587.79164559359, 1225.3104427597, -485.12980897066, -110.34347127947, -302.60285457097]),
+    'geom3_rc_zc': (9.0378518529491, [7.2161297960904, 7.2161297960904, 0.5],
+        [585.21423376079, 585.21423376079, 1163.3789430763, -372.19520989819, -32.609156024358, -32.609156024358]),
+    'geom3_3d': (8.3952041256776, [6.729812914883, 9.7070725100468, 3.2298051117508],
+        [992.51312187609, 611.32197442808, 1277.8213912446, -506.7456690862, -113.79873866998, -312.51679542074]),
+    'geom4_60': (7.4048048969318, [5.893817195962, 5.893817195962, 0.],
+        [323.93654847519, 323.93654847519, 645.79975157923, -194.59965971038, 0., 0.]),
+    'geom4_rc': (7.0685834705781, [5.7366515043341, 5.7366515043341, 0.],
+        [288.32751976486, 288.32751976486, 574.67583615795, -182.9249999522, 0., 0.]),
+    'pipe_fsi1': (5.6993494204946, [6.3717236993666, 6.3717236993666, 0.],
+        [286.20425582624, 286.20425582624, 571.41908381128, -181.88834348369, 0., 0.]),
+    'pipe_solid': (9.6471911809311, [6.3743389344039, 6.3743389344039, 0.],
+        [485.44381042189, 485.44381042189, 968.42021974352, -308.25772984409, 0., 0.]),
+    'pipe_fsi5': (5.6993494204944, [6.3717236993664, 6.3717236993664, 0.],
+        [286.20425582621, 286.20425582621, 571.41908381121, -181.88834348366, 0., 0.]),
+    'pipe_fsi6': (6.0920949396712, [6.788595712541, 6.788595712541, 0.2],
+        [347.06884426691, 347.06884426691, 692.59271104322, -221.72220340182, -8.271353917569, -8.271353917569]),
+    'conv9': (7.8539816339759, [6.3725639213995, 6.3725639213995, 0.],
+        [394.97673637265, 394.97673637265, 787.75435788778, -250.75000000004, 0., 0.]),
+}
 
 
 if __name__ == '__main__':  # pragma: no cover

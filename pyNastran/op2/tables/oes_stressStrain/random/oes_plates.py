@@ -8,7 +8,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_float_13e, _eigenvalue_header
-from pyNastran.op2.tables.oes_stressStrain.random.random_writer import plate_fiber_values, write_random_rows
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, plate_fiber_values, write_random_rows)
 
 #BASIC_TABLES = {
     #'OESATO1', 'OESCRM1', 'OESPSD1', 'OESRMS1', 'OESNO1',
@@ -510,7 +511,7 @@ class RandomPlateVMArray(OES_Object):
                     '', sfd, soxx, soyy, stxy))
             ilayer0 = not ilayer0
 
-class RandomPlateArray(OES_Object):
+class RandomPlateArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)   ## why???
         self.element_node = None

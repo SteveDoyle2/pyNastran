@@ -46,9 +46,10 @@ OBJ_NAME_LISTS = [
 
 COMMON_SINGLETON_CARDS = ['aero', 'aeros', 'dtable',]
 # acoustic cards that are pyNastran.bdf objects in both BDF and BDFv
+# (ACMODL, AMLREG and MICPNT are vectorized in BDFv)
 ACOUSTIC_OBJECTS = [
-    'acmodl', 'acmodpe',  # singletons
-    'acplnw', 'amlreg', 'micpnt', 'panels', 'aloads', 'iplanes',  # dicts
+    'acmodpe',  # singletons
+    'acplnw', 'panels', 'aloads', 'iplanes',  # dicts
     'acoustic_loads',  # dict of lists
 ]
 COMMON_CARDS = [
@@ -186,6 +187,17 @@ def bdf_to_bdf_vectorized(model: BDF,
         objv = getattr(modelv, obj_name)
         for card in getattr(model, obj_name).values():
             objv.add_card(BDFCard(card.raw_fields()), ifile=0)
+
+    # ACMODL (singleton), AMLREG/MICPNT (dicts) -> vectorized
+    if model.acmodl is not None:
+        modelv._add_methods.add_acmodl_object(model.acmodl)
+    for amlreg in model.amlreg.values():
+        modelv.add_amlreg(amlreg.rid, amlreg.sid, amlreg.name, amlreg.infid,
+                          nlayers=amlreg.nlayers, radsurf=amlreg.radsurf,
+                          comment=amlreg.comment)
+    # MICPNT.raw_fields doesn't have the name
+    for micpnt in model.micpnt.values():
+        modelv.add_micpnt(micpnt.eid, micpnt.nid, micpnt.name, comment=micpnt.comment)
     #return
     for obj_name in OBJ_NAME_DICTS:
         obj_dict = getattr(model, obj_name)
@@ -235,6 +247,7 @@ def bdf_to_bdf_vectorized(model: BDF,
         for obj_name in OBJ_NAME_LISTS:
             delattr(model, obj_name)
         del model.matf10c, model.bsurf, model.bsurfs
+        del model.acmodl, model.amlreg, model.micpnt
         for obj_name in SKIP:
             obj = getattr(model, obj_name)
             if obj is None:
@@ -366,16 +379,45 @@ OBJ_NAME_DICTSV = [
 OBJ_NAME_LISTSV = ['mkaeros',]
 
 class CardStorageWriter:
+    """
+    A file-like object that collects the output of a ``write_file``
+    and splits it into cards
+
+    Notes
+    -----
+    A ``write`` call isn't necessarily one card (e.g., the comment wrapper
+    on ``write_file`` writes line by line), so the text is buffered and
+    split on the lines that start a card. Comment lines ($) are dropped.
+    """
     def __init__(self, debug: bool=False):
-        self.cards = []
         self.debug = debug
+        self._chunks: list[str] = []
+
     def write(self, msg: str) -> None:
         if self.debug:
             print(msg)
             print('------------------')
-        self.cards.append(msg)
+        self._chunks.append(msg)
+
     def writelines(self, lines: list[str]) -> None:
-        self.cards.extend(lines)
+        self._chunks.extend(lines)
+
+    @property
+    def cards(self) -> list[str]:
+        """the cards as strings (one string per card)"""
+        cards = []
+        card_lines: list[str] = []
+        for line in ''.join(self._chunks).splitlines():
+            if not line.strip() or line.startswith('$'):
+                continue
+            if line[0].isalpha() and card_lines:
+                # a new card; continuations start with ' ', '*', '+', ','
+                cards.append('\n'.join(card_lines) + '\n')
+                card_lines = []
+            card_lines.append(line)
+        if card_lines:
+            cards.append('\n'.join(card_lines) + '\n')
+        return cards
 
 
 def _v2b_grid(modelv: BDFv, model: BDF) -> None:
@@ -467,7 +509,8 @@ def _v2b_rigid(modelv: BDFv, model: BDF) -> None:
                            gn, # independent
                            cm, Gmi,  # dependent
                            alpha=alpha, tref=tref, comment='',
-                           validate=True)
+                           # the GRIDs may not be converted (include_grid=False)
+                           validate=False)
         model.card_count['RBE2'] = len(rbe2)
     return ['rbe2']
 
@@ -485,44 +528,110 @@ def _v2b_aero(modelv: BDFv, model: BDF) -> None:
 
     return ['monpnt1']
 
+
+def _v2b_acoustic(modelv: BDFv, model: BDF) -> list[str]:
+    """
+    ACMODL, AMLREG, MICPNT
+
+    Notes
+    -----
+    The AMLREG/MICPNT 48-character name spans fields 4-9, so the generic
+    write -> ``to_fields`` path would split it; the cards are added directly.
+    """
+    acmodl = modelv.acmodl
+    for i in range(acmodl.n):
+        fset = int(acmodl.fset[i]) if acmodl.fset[i] != 0 else None
+        sset = int(acmodl.sset[i]) if acmodl.sset[i] != 0 else None
+        model.add_acmodl(
+            str(acmodl.infor[i]), fset, sset,
+            normal=float(acmodl.normal[i]), olvpang=float(acmodl.olvpang[i]),
+            search_unit=str(acmodl.search_unit[i]), intol=float(acmodl.intol[i]),
+            area_op=int(acmodl.area_op[i]), ctype=str(acmodl.ctype[i]),
+            method=str(acmodl.method[i]), sk_neps=float(acmodl.sk_neps[i]),
+            dsk_neps=float(acmodl.dsk_neps[i]), all_set=str(acmodl.all_set[i]),
+            inter=str(acmodl.inter[i]), nastran_version=str(acmodl.version[i]),
+            comment=acmodl.comment.get(int(acmodl.acmodl_id[i]), ''))
+    if acmodl.n:
+        model.card_count['ACMODL'] = acmodl.n
+
+    amlreg = modelv.amlreg
+    for rid, sid, name, nlayers, radsurf, infid in zip(
+            amlreg.region_id, amlreg.surface_id, amlreg.name,
+            amlreg.nlayers, amlreg.radsurf, amlreg.infid):
+        model.add_amlreg(int(rid), int(sid), str(name), infid.tolist(),
+                         nlayers=int(nlayers), radsurf=str(radsurf),
+                         comment=amlreg.comment.get(rid, ''))
+    if amlreg.n:
+        model.card_count['AMLREG'] = amlreg.n
+
+    micpnt = modelv.micpnt
+    for eid, nid, name in zip(micpnt.element_id, micpnt.node_id, micpnt.name):
+        model.add_micpnt(int(eid), int(nid), str(name),
+                         comment=micpnt.comment.get(eid, ''))
+    if micpnt.n:
+        model.card_count['MICPNT'] = micpnt.n
+    return ['acmodl', 'amlreg', 'micpnt']
+
 def bdf_vectorized_to_bdf(modelv: BDFv,
-                          clean_parent: bool=False) -> BDF:
+                          clean_parent: bool=False,
+                          include_grid: bool=True) -> BDF:
+    """
+    Converts a vectorized BDF into a non-vectorized BDF
+
+    Parameters
+    ----------
+    modelv : BDFv
+        the vectorized model
+    clean_parent : bool; default=False
+        deletes the converted attributes from modelv
+    include_grid : bool; default=True
+        converts the GRID/CORDx cards; False skips them (e.g., when
+        they're written separately in vectorized form)
+
+    Returns
+    -------
+    model : BDF
+        the non-vectorized model
+    """
     model = BDF(log=modelv.log)
     log = model.log
 
     EXPLICITV = []
 
-    EXPLICITV += _v2b_grid(modelv, model)
+    # attributes that aren't converted (and aren't deleted by clean_parent)
+    skipped_attrs = []
+    if include_grid:
+        EXPLICITV += _v2b_grid(modelv, model)
+    else:
+        skipped_attrs += ['grid', 'coord']
     EXPLICITV += _v2b_prop(modelv, model)
     EXPLICITV += _v2b_mat(modelv, model)
     EXPLICITV += _v2b_rigid(modelv, model)
     EXPLICITV += _v2b_aero(modelv, model)
+    EXPLICITV += _v2b_acoustic(modelv, model)
 
+    # the vectorized model stores these as non-vectorized cards, so they're shared
     for obj_name in OBJ_NAME_DICTSV:
         objv_dict = getattr(modelv, obj_name)
         assert isinstance(objv_dict, dict), (obj_name, objv_dict)
-        for eid, elem in objv_dict.items():
-            elem_type = elem.type
-            obj = getattr(model, elem_type.lower())
-            fields = elem.raw_fields()
-            card = BDFCard(fields)
-            model.add_card(card, ifile=0)
+        obj_dict = getattr(model, obj_name)
+        for key, value in objv_dict.items():
+            obj_dict[key] = value
+            for card in (value if isinstance(value, list) else [value]):
+                model.card_count[card.type] = model.card_count.get(card.type, 0) + 1
 
     for obj_name in OBJ_NAME_LISTSV:
         lst = getattr(modelv, obj_name)
         assert isinstance(lst, list), (obj_name, lst)
         for obji in lst:
-            obj_type = obji.type
-            obj = getattr(model, obj_type.lower())  # mkaeros
-            fields = obj.raw_fields()
-            card = BDFCard(fields)
-            model.add_card(card, ifile=0)
+            fields = obji.raw_fields()  # mkaeros
+            model.add_card(fields, fields[0], is_list=True)
 
     _copy_common(modelv, model, clean_parent=clean_parent)
 
     remove_attrs = (
         IGNORE_ATTRSV + OBJ_NAME_DICTSV +
-        REMOVE_ATTRSV + OBJ_NAME_LISTSV + EXPLICITV)
+        REMOVE_ATTRSV + OBJ_NAME_LISTSV + EXPLICITV + skipped_attrs)
 
     # short & slow way of writing the cards
     # relies on using writelines

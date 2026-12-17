@@ -1092,8 +1092,8 @@ class EDOM(GeomCommon):
         op2: OP2Geom = self.op2
         if self.size == 4:
             struct1 = Struct(op2._endian + b'8s f')
-        else:  # pragma: no cover
-            raise RuntimeError(self.size)
+        else:
+            struct1 = Struct(op2._endian + b'16s d')
 
         ints = np.frombuffer(data[n:], op2.idtype8).copy()
         #floats = np.frombuffer(data[n:], self.fdtype8).copy()
@@ -1110,10 +1110,7 @@ class EDOM(GeomCommon):
             for unused_i in range(nfields):
                 edata = data[n:n+ntotal]
                 key_bytes, value = struct1.unpack(edata)
-                if size == 4:
-                    key = key_bytes.decode('latin1').rstrip()
-                else:  # pragma: no cover
-                    raise RuntimeError(key_bytes)
+                key = reshape_bytes_block_size(key_bytes, size=size)
                 default_values[key] = value
                 n += ntotal
                 assert n <= len(data), n
@@ -1280,7 +1277,7 @@ class EDOM(GeomCommon):
             desvar_ids = ints[i0+10:i1:2]
             coeffs = floats[i0+11:i1:2]
             dvcrel = op2.add_dvcrel1(
-                dvcrel_id, elem_type, dvcrel_id, cp_name, desvar_ids, coeffs,
+                dvcrel_id, elem_type, eid, cp_name, desvar_ids, coeffs,
                 cp_min=cp_min, cp_max=cp_max, c0=c0, validate=True)
             dvcrel.write_card_16()
             n += (i1 - i0 + 1) * size
@@ -1328,11 +1325,8 @@ class EDOM(GeomCommon):
             #data[n0+iflag*size:n0+(iflag+1)*size])
             cp_name_bytes = data[n0+(i0+8)*size:n0+(i0+10)*size]
 
-            if size == 4:
-                cp_type = cp_type_bytes.decode('latin1').rstrip()
-                cp_name = cp_name_bytes.decode('latin1').rstrip()
-            else:  # pragma: no cover
-                raise RuntimeError(size)
+            cp_type = reshape_bytes_block_size(cp_type_bytes, size=size)
+            cp_name = reshape_bytes_block_size(cp_name_bytes, size=size)
 
             assert fid_zero == 0, f'fid={fid_zero} cp_name_bytes={cp_name_bytes}'
 
@@ -1454,13 +1448,10 @@ class EDOM(GeomCommon):
             #data[n0+iflag*size:n0+(iflag+1)*size])
             prop_name_bytes = data[n0+(i0+8)*size:n0+(i0+10)*size]
 
-            if size == 4:
-                prop_type = prop_type_bytes.decode('latin1').rstrip()
-                prop_name = prop_name_bytes.decode('latin1').rstrip()
-            else:  # pragma: no cover
-                raise RuntimeError(size)
+            prop_type = reshape_bytes_block_size(prop_type_bytes, size=size)
+            prop_name = reshape_bytes_block_size(prop_name_bytes, size=size)
 
-            if prop_name_bytes == b'        ':
+            if prop_name == '':
                 assert fid != 0
                 pname_fid = fid
             else:
@@ -1535,12 +1526,9 @@ class EDOM(GeomCommon):
 
             # mat_type = ''
             # mp_name = ''
-            if size == 4:
-                mat_type = mat_type_bytes.decode('latin1').rstrip()
-                mp_name = mp_name_bytes.decode('latin1').rstrip()
-            else:  # pragma: no cover
-                raise NotImplementedError(size)
-            if mp_name_bytes == b'        ':
+            mat_type = reshape_bytes_block_size(mat_type_bytes, size=size)
+            mp_name = reshape_bytes_block_size(mp_name_bytes, size=size)
+            if mp_name == '':
                 assert fid != 0, fid
             else:
                 assert fid == 0, f'fid={fid} mp_name_bytes={mp_name_bytes}'
@@ -2620,7 +2608,7 @@ def _read_dvxrel2_flag(data: bytes, n0: int,
         #print(f'i0={i0} iflag={iflag} i1={i1}')
         flag2 = ints[iflag]
         assert flag == flag2
-        flag_test, = Struct(b'i').unpack(data[n0+iflag*size:n0+(iflag+1)*size])
+        flag_test, = Struct(b'<i' if size == 4 else b'<q').unpack(data[n0+iflag*size:n0+(iflag+1)*size])
         assert flag == flag_test, f'flag={flag} flag_test={flag_test}'
         if flag == 1000:
             assert ints[iflag] == 1000, ints[iflag]
@@ -2638,13 +2626,13 @@ def _read_dvxrel2_flag(data: bytes, n0: int,
             labels_bytes2 = data[n0+(iflag+1)*size:n0+(iend+1)*size]
             #print('labels_bytes =', labels_bytes)
             nbytes = len(labels_bytes)
-            nlabels = nbytes // 8
-            assert nbytes % 8 == 0
+            nbytes_label = 2 * size  # CHAR4(2)
+            nlabels = nbytes // nbytes_label
+            assert nbytes % nbytes_label == 0
             assert nlabels > 0, nlabels
             for ilabel in range(nlabels):
-                #print(ilabel*size*2, (ilabel+2)*size)
-                labels_bytesi = labels_bytes[ilabel*size*2:(ilabel+2)*size]
-                label = labels_bytesi.decode('latin1').rstrip()
+                labels_bytesi = labels_bytes[ilabel*nbytes_label:(ilabel+1)*nbytes_label]
+                label = reshape_bytes_block_size(labels_bytesi, size=size)
                 assert 1 <= len(str(label)) <= 8, f'label={label}; labels_bytesi={labels_bytesi} labels_bytes={labels_bytes2}'
                 labels.append(label)
             #print(labels)

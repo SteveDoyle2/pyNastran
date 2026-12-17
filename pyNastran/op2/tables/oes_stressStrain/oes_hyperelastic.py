@@ -7,6 +7,9 @@ from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header, build_pandas_transient_element_node)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     OES_Object, StressObject, StrainObject)
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    bytes_word, words_dtype, write_random_rows)
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 
 
@@ -346,6 +349,31 @@ class HyperelasticQuadArray(OES_Object):
         #else:
             #raise NotImplementedError(f'name={self.element_name} type={self.element_type}')
         #return nnodes, is_bilinear
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2: one record per element of
+        [eid_device, 'GAUS', (grid, oxx, oyy, txy, angle, major, minor) * 4]
+        """
+        nnodes = 4  # CQUAD4FD Gauss points
+        ntimes, nrows, ncol = self.data.shape
+        assert nrows % nnodes == 0, (nrows, nnodes)
+        nelements = nrows // nnodes
+        eids = self.element_node[::nnodes, 0]
+        nids = self.element_node[:, 1].reshape(nelements, nnodes)
+        fdtype = words_dtype(size)
+        values = np.empty((ntimes, nelements, 1 + nnodes * (1 + ncol)), dtype=fdtype)
+        values[:, :, 0] = bytes_word(b'GAUS', size)
+        data = self.data.reshape(ntimes, nelements, nnodes, ncol)
+        for inode in range(nnodes):
+            col = 1 + inode * (1 + ncol)
+            values[:, :, col] = view_ints_as_fdtype(
+                np.ascontiguousarray(nids[:, inode]), fdtype, size)
+            values[:, :, col + 1:col + 1 + ncol] = data[:, :, inode, :]
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
 
 class HyperelasticQuadStressArray(HyperelasticQuadArray, StressObject):

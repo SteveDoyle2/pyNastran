@@ -22,7 +22,7 @@ from pyNastran.f06.f06_formatting import (
     write_floats_12e,
     _eigenvalue_header,
 )
-from pyNastran.op2.result_objects.op2_objects import combination_inplace
+from pyNastran.op2.result_objects.op2_objects import combination_inplace, _write_table_header
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     # update_stress_force_time_word,
     slice_eids_by_index,
@@ -30,7 +30,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     set_static_case, set_modal_case, set_transient_case,
     set_post_buckling_case)
 from pyNastran.op2.op2_interface.write_utils import (
-    # view_dtype, get_title_subtitle_label,
+    # view_dtype,
+    get_title_subtitle_label,
     view_idtype_as_fdtype, view_ints_as_fdtype, strings_as_float64,
     pack_table4_header, struct_size, FDTYPE8,
     set_table3_field, )
@@ -222,8 +223,16 @@ def write_op2_rows(obj, op2_file: BinaryIO, op2_ascii: TextIO,
     if not obj.is_sort1:  # pragma: no cover
         raise NotImplementedError(f'SORT2; {obj.__class__.__name__}')
 
+    # a SORT2 table (e.g., OEFPSD2, OEF2) is stored as SORT1, but is
+    # written back as SORT2, so it re-reads into the same result key
+    is_op2_sort2 = obj.data_code.get('sort_method', 1) == 2
     if itable == -1:
-        obj._write_table_header(op2_file, op2_ascii, date, size=size)
+        if is_op2_sort2:
+            subtable_name = getattr(obj, 'subtable_name', b'OUG1    ')
+            _write_table_header(op2_file, op2_ascii, date, obj.data_code['table_name'],
+                                subtable_name, size=size)
+        else:
+            obj._write_table_header(op2_file, op2_ascii, date, size=size)
         itable = -3
 
     if eids is None:
@@ -236,6 +245,10 @@ def write_op2_rows(obj, op2_file: BinaryIO, op2_ascii: TextIO,
     eid_device_words = view_ints_as_fdtype(eids_device, fdtype, size)
     op2_ascii.write(f'  ntimes = {obj.ntimes}\n')
     op2_ascii.write(f'{obj.element_name}-nelements={nelements:d}\n')
+    if is_op2_sort2:
+        return _write_op2_rows_sort2(obj, op2_file, op2_ascii, itable, new_result,
+                                     get_rows, eids, eid_device_words, fdtype,
+                                     endian=endian, size=size)
 
     struct_13i = Struct(endian + b'13i')
     for itime in range(obj.ntimes):
@@ -263,6 +276,58 @@ def write_op2_rows(obj, op2_file: BinaryIO, op2_ascii: TextIO,
         itable -= 1
         op2_file.write(pack(b'i', size * ntotal))
         op2_ascii.write(f'footer = {[size * ntotal]}\n')
+        new_result = False
+    return itable
+
+
+def _write_op2_rows_sort2(obj, op2_file: BinaryIO, op2_ascii: TextIO,
+                          itable: int, new_result: bool,
+                          get_rows: Callable[[int, np.dtype, np.ndarray], np.ndarray],
+                          eids: np.ndarray, eid_device_words: np.ndarray,
+                          fdtype: np.dtype, endian: bytes=b'>', size: int=4) -> int:
+    """
+    Writes a SORT2 OEF table: one IDENT/DATA pair per element with a
+    ``[load set/time/freq, values...]`` row per load set/time/frequency
+
+    See ``write_op2_rows`` for the parameters.
+    """
+    analysis_code = obj.analysis_code
+    if analysis_code not in (1, 5, 6):
+        raise NotImplementedError(f'{obj.__class__.__name__}: SORT2 analysis_code={analysis_code}')
+    ntimes = obj.ntimes
+    nelements = len(eids)
+    ntotali = obj.num_wide
+    rows_all = np.empty((ntimes, nelements, ntotali), dtype=fdtype)
+    for itime in range(ntimes):
+        rows = get_rows(itime, fdtype, eid_device_words)
+        assert rows.shape == (nelements, ntotali), (rows.shape, (nelements, ntotali))
+        rows_all[itime] = rows
+    times = np.asarray(obj._times)
+    if analysis_code == 1:
+        # the static load set id is an int
+        rows_all[:, :, 0] = view_ints_as_fdtype(
+            times.astype('int32' if size == 4 else 'int64'), fdtype, size)[:, np.newaxis]
+    else:
+        rows_all[:, :, 0] = times[:, np.newaxis]
+
+    ntotal = ntimes * ntotali
+    struct_13i = Struct(endian + b'13i')
+    for ielement, eid in enumerate(eids.tolist()):
+        obj._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size,
+                           sort2_id=eid * 10 + obj.device_code)
+        itable -= 1
+        if size == 4:
+            op2_file.write(struct_13i.pack(4, itable, 4,
+                                           4, 1, 4,
+                                           4, 0, 4,
+                                           4, ntotal, 4,
+                                           4 * ntotal))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
+        op2_ascii.write(f'r4 [4, {itable:d}, 4]; SORT2 eid={eid}\n')
+        op2_file.write(np.ascontiguousarray(rows_all[:, ielement, :]).tobytes())
+        itable -= 1
+        op2_file.write(pack(b'i', size * ntotal))
         new_result = False
     return itable
 
@@ -313,7 +378,8 @@ class ForceObject(BaseElement):
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
                        new_result: bool, itable: int, itime: int,
                        size: int=4,
-                       element_type: Optional[int]=None):  # itable=-3, itime=0):
+                       element_type: Optional[int]=None,
+                       sort2_id: Optional[int]=None):  # itable=-3, itime=0):
         """
         Writes the table 3 header record
 
@@ -322,6 +388,10 @@ class ForceObject(BaseElement):
         element_type : int; default=None -> self.element_type
             the element type; the thermal CHBDY objects reuse
             ``self.element_type`` as an array of element type names
+        sort2_id : int; default=None -> SORT1
+            SORT2: element_id * 10 + device_code for IDENT word 5 (the
+            load set/time/frequency is in the data); word 2 gets the
+            original sort code (tCode)
         """
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -363,9 +433,10 @@ class ForceObject(BaseElement):
         num_wide = self.num_wide
         acoustic_flag = 0
         thermal = self.thermal
-        title = b'%-128s' % self.title.encode('ascii')
-        subtitle = b'%-128s' % self.subtitle.encode('ascii')
-        label = b'%-128s' % self.label.encode('ascii')
+        # keeps the SUPERELEMENT/ADAPTIVITY INDEX subtitle suffix
+        title, subtitle, label = get_title_subtitle_label(
+            self.title, self.subtitle, self.label,
+            getattr(self, 'superelement_adaptivity_index', ''))
         ftable3 = b'50i 128s 128s 128s'
         # oCode = 0
         load_set = 0
@@ -374,7 +445,10 @@ class ForceObject(BaseElement):
         ftable3 = b'i' * 50 + b'128s 128s 128s'
         field6 = 0
         field7 = 0
-        if self.analysis_code == 1:
+        if sort2_id is not None:
+            # SORT2: fields 5-7 are set below
+            field5 = sort2_id
+        elif self.analysis_code == 1:
             field5 = self.loadIDs[itime]
         elif self.analysis_code == 2:
             field5 = self.modes[itime]
@@ -441,6 +515,14 @@ class ForceObject(BaseElement):
         else:
             raise NotImplementedError(self.analysis_code)
 
+        if sort2_id is not None:
+            field6 = 0
+            field7 = 0
+            for ifield in (5, 6, 7):
+                ftable3 = set_table3_field(ftable3, ifield, b'i')
+            table_code = self.data_code['tCode']
+            assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
+
         table3 = [
             approach_code, table_code, element_type, isubcase, field5,
             field6, field7, load_set, format_code, num_wide,
@@ -467,8 +549,22 @@ class ForceObject(BaseElement):
 
 
 class RealForceObject(ForceObject):
+    #: can write_op2 write a table that was read as SORT2 (e.g., OEF2) as SORT2?
+    #: (write_op2_rows / _write_op2_eid_floats); see op2_table_name
+    writes_op2_sort2: bool = False
+
     def __init__(self, data_code, isubcase, apply_data_code=True):
         ForceObject.__init__(self, data_code, isubcase, apply_data_code=apply_data_code)
+
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OEF2 for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.writes_op2_sort2 and self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
 
     @property
     def is_real(self) -> bool:
@@ -562,6 +658,8 @@ class RealForceObject(ForceObject):
 
 
 class FailureIndicesArray(RealForceObject):
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
         self.nelements = 0  # result specific
@@ -713,6 +811,53 @@ class FailureIndicesArray(RealForceObject):
         msg.append(f'  element type: {self.element_name}-{self.element_type}\n')
         msg += self.get_data_code()
         return msg
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2 (num_wide=9; one row per ply)
+
+        [eid, theory (CHAR8), ply_id, fp, flag, fb, fmax, failure_flag (CHAR4)]
+
+        Notes
+        -----
+        The element id is not device coded; the 2nd+ plies of an element
+        have eid=-1 (see oef_shells_composite_real_9).  A NaN fb/fmax is
+        written as the integer -1 (what Nastran writes for "no value").
+
+        TODO: SORT1 only
+        TODO: the reader doesn't store the failure mode flag (word 6) or the
+              failure flag (word 9; '***'), so they're written as 0/blank
+        """
+        assert self.num_wide == 9, self.num_wide
+        eids = self.element_layer[:, 0]
+        ply_ids = self.element_layer[:, 1]
+        # continuation plies (same element as the previous row) are -1
+        eids_out = eids.copy()
+        eids_out[1:][eids[1:] == eids[:-1]] = -1
+        nrows = len(eids)
+        blank = np.full(nrows, '', dtype='U4')
+
+        def get_rows(itime: int, fdtype: np.dtype, unused_eid_device_words: np.ndarray) -> np.ndarray:
+            data = self.data[itime, :, :].astype(fdtype, copy=True)
+            # set the bits (not a float NaN) so the reader sees the int -1
+            is_nan = np.isnan(data)
+            is_nan[:, 0] = False
+            data.view(f'int{8 * data.itemsize}')[is_nan] = -1
+            fb = data[:, 1]
+            fmax = data[:, 2]
+            return np.column_stack([
+                view_ints_as_fdtype(eids_out, fdtype, size),
+                strings_as_fdtype(self.failure_theory, 8, fdtype, size),
+                view_ints_as_fdtype(ply_ids, fdtype, size),
+                data[:, 0],
+                view_ints_as_fdtype(np.zeros(nrows, dtype='int64'), fdtype, size),
+                fb, fmax,
+                strings_as_fdtype(blank, 4, fdtype, size)])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids)
 
     def get_f06_header(self, is_mag_phase=True, is_sort1=True):
         return []  # raise NotImplementedError('this should be overwritten by %s' % (self.__class__.__name__))
@@ -1255,6 +1400,8 @@ class RealDamperForceArray(RealSpringDamperForceArray):
 
 
 class RealRodForceArray(RealForceObject):
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
         self.nelements = 0  # result specific
@@ -1630,6 +1777,10 @@ class RealRodForceArray(RealForceObject):
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            # SORT2 (e.g., OEFPSD2/OEF2) is written by write_op2_rows
+            return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result,
+                                              date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -1722,6 +1873,7 @@ class RealRodForceArray(RealForceObject):
 
 
 class RealCBeamForceArray(RealForceObject):
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
     """11 nodes/element"""
     def __init__(self, data_code,
                  is_sort1: bool, isubcase: int,
@@ -2276,6 +2428,9 @@ class RealCBeamForceArray(RealForceObject):
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            return self._write_op2_sort2(op2_file, op2_ascii, itable, new_result,
+                                         date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -2435,6 +2590,47 @@ class RealCBeamForceArray(RealForceObject):
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
+
+
+    def _write_op2_sort2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                         itable: int, new_result: bool, date,
+                         endian: bytes=b'>', size: int=4) -> int:
+        """
+        Writes a table that was read as SORT2 (e.g., OEF2) as SORT2
+
+        Each element is written as the 100-word SORT1 record:
+        [eid_device, 11 stations x (nid, sd, bm1, bm2, ts1, ts2, af, ttrq, wtrq)]
+
+        Notes
+        -----
+        The first stored row is station 1, the intermediate (nid=0) rows
+        follow, and the last row (end B) is station 11; unused stations
+        are zero (same as the SORT1 writer).
+        """
+        assert self.num_wide == 100, self.num_wide
+        eids = self.element_node[:, 0]
+        nids = self.element_node[:, 1]
+        nrows = len(eids)
+        istart = np.flatnonzero(np.hstack([True, eids[1:] != eids[:-1]]))
+        counts = np.diff(np.hstack([istart, nrows]))
+        assert counts.max() <= 11, counts.max()
+        ielement_row = np.repeat(np.arange(len(istart)), counts)
+        jrow = np.arange(nrows) - np.repeat(istart, counts)
+        is_last = (jrow == np.repeat(counts, counts) - 1) & (jrow > 0)
+        station = np.where(is_last, 10, jrow)
+        icol = 1 + 9 * station
+        nelements = len(istart)
+
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            rows = np.zeros((nelements, 100), dtype=fdtype)
+            rows[:, 0] = eid_device_words
+            rows[ielement_row, icol] = view_ints_as_fdtype(nids, fdtype, size)
+            datai = self.data[itime, :, :]
+            for iresult in range(8):
+                rows[ielement_row, icol + 1 + iresult] = datai[:, iresult]
+            return rows
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids[istart])
 
 
 class RealCShearForceArray(RealForceObject):
@@ -2951,6 +3147,8 @@ class RealCShearForceArray(RealForceObject):
 
 
 class RealViscForceArray(RealForceObject):  # 24-CVISC
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
 
@@ -3274,6 +3472,8 @@ class RealViscForceArray(RealForceObject):  # 24-CVISC
 
 
 class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
 
@@ -3678,6 +3878,10 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            # SORT2 (e.g., OEFPSD2/OEF2) is written by write_op2_rows
+            return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result,
+                                              date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -3772,6 +3976,7 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
 
 
 class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
 
@@ -4251,6 +4456,9 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            return self._write_op2_sort2(op2_file, op2_ascii, itable, new_result,
+                                         date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -4365,6 +4573,41 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         return itable
 
 
+    def _write_op2_sort2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                         itable: int, new_result: bool, date,
+                         endian: bytes=b'>', size: int=4) -> int:
+        """
+        Writes a table that was read as SORT2 (e.g., OEF2) as SORT2
+
+        Each element is written as the SORT1 record:
+        [eid_device, 'CEN/', nnodes, (nnodes+1) x (nid, mx, my, mxy, bmx, bmy, bmxy, tx, ty)]
+        where the centroid nid (0) is dropped.
+        """
+        eids = self.element_node[:, 0]
+        nids = self.element_node[:, 1]
+        nnode = self.nnodes_per_element
+        nrows, nresult = self.data.shape[1:]
+        nelements = nrows // nnode
+        assert nelements * nnode == nrows, (nrows, nnode)
+        assert self.num_wide == 2 + nnode * (1 + nresult), (self.num_wide, nnode, nresult)
+        # number of corner nodes
+        nnodes = nnode - 1
+
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            if size == 4:
+                cen_words = view_idtype_as_fdtype(np.full(nelements, b'CEN/', dtype='|S4'), fdtype)
+            else:
+                cen_words = strings_as_float64(np.full(nelements, b'CEN/', dtype='|S4'), 4)[:, 0]
+            nnode_words = view_ints_as_fdtype(np.full(nelements, nnodes, dtype='int32'), fdtype, size)
+            nid_data = np.column_stack([view_ints_as_fdtype(nids, fdtype, size),
+                                        self.data[itime, :, :].astype(fdtype, copy=False)])
+            # drop the nid=0 column of the centroid
+            nid_data2 = nid_data.reshape(nelements, nnode * (1 + nresult))[:, 1:]
+            return np.column_stack([eid_device_words, cen_words, nnode_words, nid_data2])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids[::nnode])
+
+
 class RealCBarFastForceArray(RealForceObject):
     """
     34-CBAR
@@ -4372,6 +4615,8 @@ class RealCBarFastForceArray(RealForceObject):
     119-CFAST
 
     """
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
@@ -4598,6 +4843,10 @@ class RealCBarFastForceArray(RealForceObject):
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            # SORT2 (e.g., OEFPSD2/OEF2) is written by write_op2_rows
+            return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result,
+                                              date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
@@ -4808,6 +5057,8 @@ class RealCFastForceArrayNX(RealCBarFastForceArray):  # 34-CBAR
 
 
 class RealConeAxForceArray(RealForceObject):
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
@@ -5352,6 +5603,8 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
 
 
 class RealCGapForceArray(RealForceObject):  # 38-CGAP
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
@@ -5566,6 +5819,8 @@ class RealCGapForceArray(RealForceObject):  # 38-CGAP
 
 
 class RealBendForceArray(RealForceObject):  # 69-CBEND
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         RealForceObject.__init__(self, data_code, isubcase)
         self.nelements = 0  # result specific
@@ -5786,6 +6041,36 @@ class RealBendForceArray(RealForceObject):  # 69-CBEND
             page_num += 1
         return page_num - 1
 
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2 (num_wide=15)
+
+        [eid_device,
+         nid_a, bm1_a, bm2_a, ts1_a, ts2_a, af_a, trq_a,
+         nid_b, bm1_b, bm2_b, ts1_b, ts2_b, af_b, trq_b]
+
+        Notes
+        -----
+        A SORT2 table (key sort_method=2; is_sort1=True after finalize)
+        is written back as SORT2 by write_op2_rows (e.g., tr1091x).
+        """
+        assert self.num_wide == 15, self.num_wide
+        eids = self.element_node[:, 0]
+        nids_a = self.element_node[:, 1]
+        nids_b = self.element_node[:, 2]
+
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            data = self.data[itime, :, :].astype(fdtype, copy=False)
+            return np.column_stack([
+                eid_device_words,
+                view_ints_as_fdtype(nids_a, fdtype, size), data[:, :6],
+                view_ints_as_fdtype(nids_b, fdtype, size), data[:, 6:]])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids)
+
     def __eq__(self, table):  # pragma: no cover
         self._eq_header(table)
         assert self.is_sort1 == table.is_sort1
@@ -5832,6 +6117,8 @@ class RealBendForceArray(RealForceObject):  # 69-CBEND
 
 
 class RealSolidPressureForceArray(RealForceObject):  # 77-PENTA_PR,78-TETRA_PR
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
@@ -6083,6 +6370,8 @@ class RealForceMomentArray(RealForceObject):
     CBearForceArray
     RealCFastForceArrayMSC
     """
+    writes_op2_sort2 = True  # SORT2 goes through write_op2_rows
+
     def __init__(self, data_code, is_sort1, isubcase, dt):
         self.element_type = None
         self.element_name = None
@@ -6349,6 +6638,10 @@ class RealForceMomentArray(RealForceObject):
                   date, is_mag_phase: bool=False, endian: bytes=b'>',
                   size: int=4):
         """writes an OP2"""
+        if self.data_code.get('sort_method', 1) == 2:
+            # SORT2 (e.g., OEFPSD2/OEF2) is written by write_op2_rows
+            return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result,
+                                              date, endian=endian, size=size)
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:

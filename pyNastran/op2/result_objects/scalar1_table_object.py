@@ -9,7 +9,10 @@ import warnings
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 #from pyNastran.op2.result_objects.table_object import append_sort1_sort2
 from pyNastran.f06.f06_formatting import write_float_13e
@@ -315,7 +318,9 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
     def data_type(self) -> str:
         return 'float64' if self.size == 8 else 'float32'
 
-    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
+    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
+                       size: int=4):
+        """writes the IDENT (table 3) record; size=4/8 for a 32/64-bit OP2"""
         write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
@@ -329,7 +334,10 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fascii.write('table_3_header = %s\n' % header)
 
         approach_code = self.approach_code
@@ -407,21 +415,24 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #print(fmt)
         #op2_file.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         fascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def write_op2(self, op2_file, fascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
+                  date, is_mag_phase=False, endian='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         assert self.table_name in {'OSPDS1', 'OSPDSI1'}, self.table_name
 
         write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         if self.is_sort1:
-            s = Struct(endian + b'if')
+            s = struct_size(endian + b'if', size)
         else:
             raise NotImplementedError('SORT2')
 
@@ -432,6 +443,8 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #ntimes = self.data.shape[0]
         nnodes = self.data.shape[1]
         nnodes_device = self.node * 10 + self.device_code
+        if size == 4 and self.node.max() > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={self.node.max()} requires a 64-bit OP2 (size=8)')
 
         #(2+6) => (node_id, t1i)
         ntotal = nnodes * 2
@@ -446,7 +459,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -455,7 +468,10 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -467,7 +483,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                 op2_file.write(s.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
             new_result = False

@@ -1102,7 +1102,7 @@ class GEOM4(GeomCommon):
         """
         #nentries = 0
         #nints = (len(data) - n) // 4
-        idata = np.frombuffer(data[n:], self.op2.idtype).copy()
+        idata = np.frombuffer(data[n:], self.op2.idtype8).copy()
         if not idata[-1] == -1:
             idata = np.hstack([idata, -1])
         iminus1 = np.where(idata == -1)[0]

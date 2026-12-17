@@ -24,10 +24,11 @@ from pyNastran.op2v.geom.ept import EPT
 from pyNastran.op2v.geom.mpt import MPT
 from pyNastran.op2v.geom.edt import EDT
 from pyNastran.op2v.geom.edom import EDOM
+from pyNastran.op2v.geom.add_methods import OP2vAddMethods
 #from pyNastran.op2v.geom.contact import CONTACT
 
-#from pyNastran.op2v.tables.geom.dit import DIT
-#from pyNastran.op2v.tables.geom.dynamics import DYNAMICS
+from pyNastran.op2.tables.geom.dit import DIT
+from pyNastran.op2.tables.geom.dynamics import DYNAMICS
 #from pyNastran.op2v.tables.geom.axic import AXIC
 
 from pyNastran.bdfv.bdf import BDF
@@ -106,8 +107,6 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
     model.read_op2(op2_filename=op2_filename, build_dataframe=build_dataframe,
                    skip_undefined_matrices=skip_undefined_matrices, combine=combine,
                    encoding=encoding)
-    model.idtype = 'int64'
-    model.fdtype = 'float64'
     if validate:
         model.validate()
     if xref:
@@ -151,8 +150,8 @@ class OP2GeomCommon(OP2, GeomCommon):
         self.reader_edt = EDT(self)    #  aero/sets
         self.reader_edom = EDOM(self)  # optimization
         #self.reader_contact = CONTACT(self)
-        #self.reader_dit = DIT(self)
-        #self.reader_dynamic = DYNAMICS(self)
+        self.reader_dit = DIT(self)
+        self.reader_dynamic = DYNAMICS(self)
         #self.reader_axic = AXIC(self)
 
         OP2.__init__(self, debug=debug, log=log, debug_file=debug_file, mode=mode)
@@ -220,8 +219,8 @@ class OP2GeomCommon(OP2, GeomCommon):
         # table_mapper[b'CONTACT'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
         # table_mapper[b'CONTACTS'] = [self.reader_contact.read_contact_4, self.reader_contact.read_contact_4]
         # table_mapper[b'VIEWTB'] = [self._read_viewtb_4, self._read_viewtb_4]
-        # table_mapper[b'EDT'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
-        # table_mapper[b'EDTS'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
+        table_mapper[b'EDT'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
+        table_mapper[b'EDTS'] = [self.reader_edt.read_edt_4, self.reader_edt.read_edt_4]
 
         # geometry
         table_mapper[b'GEOM1'] = [self.reader_geom1.read_geom1_4, self.reader_geom1.read_geom1_4]
@@ -258,14 +257,14 @@ class OP2GeomCommon(OP2, GeomCommon):
         table_mapper[b'MPT'] = [self.reader_mpt.read_mpt_4, self.reader_mpt.read_mpt_4]
         table_mapper[b'MPTS'] = [self.reader_mpt.read_mpt_4, self.reader_mpt.read_mpt_4]
 
-        # table_mapper[b'DYNAMIC'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
-        # table_mapper[b'DYNAMICS'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
+        table_mapper[b'DYNAMIC'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
+        table_mapper[b'DYNAMICS'] = [self.reader_dynamic.read_dynamics_4, self.reader_dynamic.read_dynamics_4]
 
         # table_mapper[b'AXIC'] = [self.reader_axic.read_axic_4, self.reader_axic.read_axic_4]
 
         # table objects (e.g. TABLED1)
-        # table_mapper[b'DIT'] = [self.reader_dit.read_dit_4, self.reader_dit.read_dit_4]
-        # table_mapper[b'DITS'] = [self.reader_dit.read_dit_4, self.reader_dit.read_dit_4]
+        table_mapper[b'DIT'] = [self.reader_dit.read_dit_4, self.reader_dit.read_dit_4]
+        table_mapper[b'DITS'] = [self.reader_dit.read_dit_4, self.reader_dit.read_dit_4]
         return table_mapper
 
 
@@ -310,6 +309,8 @@ class OP2Geom(BDF, OP2GeomCommon):
 
         """
         BDF.__init__(self, debug=debug, log=log)
+        # the shared DIT/DYNAMICS readers add pyNastran.bdf objects
+        self._add_methods = OP2vAddMethods(self)
         OP2GeomCommon.__init__(self, make_geom=make_geom,
                                debug=debug, log=log, debug_file=debug_file, mode=mode)
 
@@ -331,6 +332,12 @@ class OP2Geom(BDF, OP2GeomCommon):
                      build_dataframe=build_dataframe,
                      skip_undefined_matrices=skip_undefined_matrices,
                      encoding=encoding)
+        # the op2 reader deletes idtype/fdtype
+        self.idtype = 'int64'
+        self.fdtype = 'float64'
+        # some readers use card.add(...) (pending) and others use
+        # card._save(...) (parsed), so parse the pending cards
+        self.parse_cards()
         #if len(self.grid.node_id) == 0:
             #self.gpdt_to_nodes()
 

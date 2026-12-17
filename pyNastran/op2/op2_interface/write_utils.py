@@ -357,40 +357,73 @@ def get_title_subtitle_label(title: str,
 
 def _write_subtitle_adaptivity_index(
         subtitle: str | bytes,
-        superelement: int | str='',
+        superelement: int | str | None='',
         adaptivity_index: int | str='') -> bytes:
-    if isinstance(subtitle, str):
-        subtitle_prefix = b'%-67s' % subtitle[:67].encode('ascii')
-    else:
-        assert isinstance(subtitle, bytes), subtitle
-        subtitle_prefix = b'%-67s' % subtitle[:67]
-    assert len(subtitle_prefix) == 67, (len(subtitle_prefix), subtitle_prefix)
+    """
+    Builds the 128-character IDENT subtitle
 
-    if superelement:
-        # if isinstance(superelement, bytes):
-        #     super_adapt_bytes = b'SUPERELEMENT %b' % superelement
-        if isinstance(superelement, int):
-            super_adapt_bytes = b'SUPERELEMENT %d' % superelement
-        else:
-            assert isinstance(superelement, str), superelement
-            if superelement.startswith('SUPERELEMENT '):
-                superelement = superelement[13:]
-            super_adapt_bytes = b'SUPERELEMENT %s' % superelement.encode('ascii')
-            # title + 'SUPERELEMENT 0, 1'
-            # title + 'SUPERELEMENT 0 (id=2000)'
-    elif adaptivity_index:
-        raise RuntimeError(adaptivity_index)
-        super_adapt_bytes = b'ADAPTIVITY INDEX=%7d' % int(adaptivity_index)
+    Parameters
+    ----------
+    subtitle : str | bytes
+        the subtitle (the reader may have appended '; ADAPTIVITY_INDEX=n',
+        which is removed)
+    superelement : int | str
+        the superelement_adaptivity_index of the result:
+        'SUPERELEMENT 0', 'SUPERELEMENT 0, 1', 'ADAPTIVITY_INDEX=1',
+        'SUPERELEMENT 0; ADAPTIVITY_INDEX=1' or ''
+    adaptivity_index : int | str
+        the adaptivity index (overrides the one in superelement)
+
+    Returns
+    -------
+    subtitle_out : bytes
+        subtitle (67) + adaptivity index (32) + superelement (29)
+
+    Notes
+    -----
+    The layout matches the reader (op2_common: subtitle[:67],
+    subtitle[67:99] and subtitle[99:]).
+    """
+    if isinstance(subtitle, bytes):
+        subtitle = subtitle.decode('ascii')
+    if superelement is None:
+        superelement = ''
+    elif isinstance(superelement, int):
+        superelement = f'SUPERELEMENT {superelement:d}'
+
+    # split 'SUPERELEMENT 0; ADAPTIVITY_INDEX=1' into its parts
+    superelement_str = ''
+    for part in superelement.split(';'):
+        part = part.strip()
+        if part.startswith('ADAPTIVITY_INDEX='):
+            if adaptivity_index in {'', None}:
+                adaptivity_index = part[len('ADAPTIVITY_INDEX='):]
+        elif part:
+            if not part.startswith('SUPERELEMENT '):
+                part = f'SUPERELEMENT {part}'
+            superelement_str = part
+    if adaptivity_index not in {'', None}:
+        # the reader appends '; ADAPTIVITY_INDEX=n' to the subtitle
+        suffix = f'; ADAPTIVITY_INDEX={int(adaptivity_index)}'
+        if subtitle.endswith(suffix):
+            subtitle = subtitle[:-len(suffix)]
+        adaptivity_bytes = b'ADAPTIVITY INDEX=%7d' % int(adaptivity_index)
     else:
-        super_adapt_bytes = b''
-    subtitle_out = b'%67s%61s' % (subtitle_prefix, super_adapt_bytes)
+        adaptivity_bytes = b''
+
+    subtitle_prefix = b'%-67s' % subtitle[:67].encode('ascii')
+    assert len(subtitle_prefix) == 67, (len(subtitle_prefix), subtitle_prefix)
+    # title + 'SUPERELEMENT 0, 1'
+    # title + 'SUPERELEMENT 0 (id=2000)'
+    super_bytes = superelement_str.encode('ascii')
+    subtitle_out = b'%-67s%-32s%29s' % (subtitle_prefix, adaptivity_bytes, super_bytes)
     if len(subtitle_out) > 128:
         # subtitle (n=52) = 'TESTING OF ROTOR DYNAMICS MATH AND DMAP CAPABILITIES'
-        # subtitle_OG     = 'TESTING OF ROTOR DYNAMICS MATH AND DMAP CAPABILITIES'
         raise RuntimeError(
             f'Too long (n={len(subtitle_out)}\n'
             f'subtitle    = {subtitle!r}\n'
             f'subtitle_prefix   (n={len(subtitle_prefix):d} = {subtitle_prefix!r}\n'
-            f'super_adapt_bytes (n={len(super_adapt_bytes):d} = {super_adapt_bytes!r}\n'
+            f'adaptivity_bytes  (n={len(adaptivity_bytes):d} = {adaptivity_bytes!r}\n'
+            f'super_bytes       (n={len(super_bytes):d} = {super_bytes!r}\n'
             f'out         = {subtitle_out!r}')
     return subtitle_out

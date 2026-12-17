@@ -822,15 +822,14 @@ class CAERO1(VectorizedBaseCard):
 
     def get_leading_edge_points(self):
         """gets the leading edge points"""
-        p1 = self.p1
-        p4 = self.p4
-        icps = (self.cp != 0)
-        if np.any(icps):
-            #coord = self.model.coord.slice_card_by_coord_id(self.cp)
+        p1 = self.p1.copy()
+        p4 = self.p4.copy()
+        icps = np.where(self.cp != 0)[0]
+        if len(icps):
             cps = self.cp[icps]
             for icp, cp in zip(icps, cps):
-                p1[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p1[icp, :], cp)
-                p4[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p4[icp, :], cp)
+                p1[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p1[icp, :], cp)[0]
+                p4[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p4[icp, :], cp)[0]
         return p1, p4
 
     def get_points(self):
@@ -848,14 +847,16 @@ class CAERO1(VectorizedBaseCard):
         d12 = np.column_stack([self.x12, zero, zero])
         d43 = np.column_stack([self.x43, zero, zero])
         coord_id = self.model.aero_coord()
-        if coord_id is None:
+        if coord_id is None or coord_id == 0:
             # yes, this really does list + array addition
             p2 = p1 + d12
             p3 = p4 + d43
         else:
             coord = self.model.coord
-            p2 = p1 + coord.transform_local_xyz_to_global(d12, coord_id)
-            p3 = p4 + coord.transform_local_xyz_to_global(d43, coord_id)
+            icid = int(coord.index(coord_id).squeeze())
+            i_axis = coord.i[icid]
+            p2 = p1 + self.x12[:, np.newaxis] * i_axis[np.newaxis, :]
+            p3 = p4 + self.x43[:, np.newaxis] * i_axis[np.newaxis, :]
         return p1, p2, p3, p4
 
     @property
@@ -921,6 +922,8 @@ class CAERO1(VectorizedBaseCard):
 
     @property
     def max_id(self) -> int:
+        if self.n == 0:
+            return 0
         return max(self.element_id.max(), self.property_id.max(), self.cp.max(),
                    self.lchord.max(), self.lspan.max())
 
@@ -2044,15 +2047,14 @@ class CAERO4(VectorizedBaseCard):
 
     def get_leading_edge_points(self):
         """gets the leading edge points"""
-        p1 = self.p1
-        p4 = self.p4
-        icps = (self.cp != 0)
-        if np.any(icps):
-            #coord = self.model.coord.slice_card_by_coord_id(self.cp)
+        p1 = self.p1.copy()
+        p4 = self.p4.copy()
+        icps = np.where(self.cp != 0)[0]
+        if len(icps):
             cps = self.cp[icps]
             for icp, cp in zip(icps, cps):
-                p1[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p1[icp, :], cp)
-                p4[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p4[icp, :], cp)
+                p1[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p1[icp, :], int(cp))[0]
+                p4[icp, :] = self.model.coord.transform_local_xyz_to_global(self.p4[icp, :], int(cp))[0]
         return p1, p4
 
     def get_points(self):
@@ -2070,14 +2072,16 @@ class CAERO4(VectorizedBaseCard):
         d12 = np.column_stack([self.x12, zero, zero])
         d43 = np.column_stack([self.x43, zero, zero])
         coord_id = self.model.aero_coord()
-        if coord_id is None:
+        if coord_id is None or coord_id == 0:
             # yes, this really does list + array addition
             p2 = p1 + d12
             p3 = p4 + d43
         else:
             coord = self.model.coord
-            p2 = p1 + coord.transform_local_xyz_to_global(d12, coord_id)
-            p3 = p4 + coord.transform_local_xyz_to_global(d43, coord_id)
+            icid = int(coord.index(coord_id).squeeze())
+            i_axis = coord.i[icid]
+            p2 = p1 + self.x12[:, np.newaxis] * i_axis[np.newaxis, :]
+            p3 = p4 + self.x43[:, np.newaxis] * i_axis[np.newaxis, :]
         return p1, p2, p3, p4
 
     def get_panel_npoints_nelements(self) -> tuple[int, int]:
@@ -4368,6 +4372,11 @@ class AESURF(VectorizedBaseCard):
             cid2 = 0
         if aelist_id2 is None:
             aelist_id2 = 0
+        # blank -> default (like add_card); the op2 reader passes None
+        if pllim is None:
+            pllim = -np.pi / 2.
+        if pulim is None:
+            pulim = np.pi / 2.
         card = (aesurf_id, label, cid1, aelist_id1, cid2, aelist_id2, eff, ldw,
                 crefc, crefs, pllim, pulim, hmllim, hmulim,
                 tqllim, tqulim, ifile, comment)

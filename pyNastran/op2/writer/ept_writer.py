@@ -29,6 +29,8 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
     for nsm_id, nsmadds in model.nsmadds.items():
         for card in nsmadds:
             out[card.type].append(card)
+    for unused_iview, view in getattr(model, 'views', {}).items():
+        out[view.type].append(view)
 
     #if not hasattr(model, 'nodes'):
         #return
@@ -59,7 +61,7 @@ def write_ept(op2_file, op2_ascii, model: BDF, endian=b'<',
     #     out[prop.type].append(pid)
 
     skip_properties = [
-        'PBEND', #'PBUSH1D',
+        #'PBEND', 'PBUSH1D',
         'PBCOMP',
         #'PGAP',
         #'PCOMPG',
@@ -1980,6 +1982,143 @@ def write_pacabs(name: str, props: list, itable: int,
     itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
     return itable
 
+def write_pbend(name: str, pids: list[int], itable: int,
+                op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PBEND (2502, 25, 248)
+
+    MSC: 26 words (..., RC, ZC, DELTAN)
+    NX:  33 words (MSC + SACL, ALPHA, FLANGE, KX, KY, KZ, undefined)
+
+    Notes
+    -----
+    NX stores DELTAN as an integer flag (blank -> 1), but the reader
+    keeps it as a float bit pattern (~1.4e-45), so it's written back as
+    a float to preserve the round trip.
+    """
+    key = (2502, 25, 248)
+    is_nx = nastran_format != 'msc'
+    if is_nx:
+        nfields = 33
+        spack = struct_size(endian + b'2i 4f i 21f i 4f', size)
+    else:
+        nfields = 26
+        spack = struct_size(endian + b'2i 4f i 19f', size)
+
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, nfields * len(pids), size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        data = [
+            pid, prop.mid, _f(prop.A), _f(prop.i1), _f(prop.i2), _f(prop.j),
+            prop.fsi if prop.fsi is not None else 0,
+            _f(prop.rm), _f(prop.t), _f(prop.p), _f(prop.rb), _f(prop.theta_b),
+            _f(prop.c1), _f(prop.c2), _f(prop.d1), _f(prop.d2),
+            _f(prop.e1), _f(prop.e2), _f(prop.f1), _f(prop.f2),
+            _f(prop.k1), _f(prop.k2), _f(prop.nsm), _f(prop.rc), _f(prop.zc),
+            _f(prop.delta_n)]
+        if is_nx:
+            # SACL, ALPHA, FLANGE, KX, KY, KZ, undefined (SY/SZ aren't in the record)
+            data += [_f(prop.sacl), _f(prop.alpha),
+                     prop.flange if prop.flange is not None else 0,
+                     _f(prop.kx), _f(prop.ky), _f(prop.kz), 0.0]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  PBEND data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def _f(value: float | None) -> float:
+    """a blank (None) float field is written as 0.0"""
+    return 0.0 if value is None else value
+
+
+def write_pcomps(name: str, pids: list[int], itable: int,
+                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                 nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PCOMPS (16006,160,903)
+
+    1 PID, CORDM, PSDIR (I), SB, NB, TREF, GE (RS), UNDEF
+    9 GPLYID, MID (I), T, THETA (RS), FT, ILFT, SOUT, TFLAG (I)
+    Words 9-16 repeat until (-1,-1,-1,-1,-1,-1,-1,-1)
+
+    Notes
+    -----
+    TFLAG isn't stored on the PCOMPS (the reader only supports ABS=0).
+    """
+    key = (16006, 160, 903)
+    ft_map = {None: 0, 'HILL': 1, 'HOFF': 2, 'TSAI': 3, 'STRN': 4,
+              'STRS': 5, 'TS': 6, 'PFA': 9}
+    lam_ft_map = {None: 0, 'SB': 7, 'NB': 8}
+    sout_map = {'NO': 0, 'YES': 1}
+    nfields = sum(8 * (len(model.properties[pid].mids) + 2) for pid in pids)
+    nbytes = _write_table_header(op2_file, op2_ascii, name, key, nfields, size)
+    s1 = struct_size(endian + b'3i 4f i', size)
+    s2 = struct_size(endian + b'2i 2f 4i', size)
+    s_end = struct_size(endian + b'8i', size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        # blank SB/NB/TREF/GE are written as 0.0
+        data = [pid, prop.cordm, prop.psdir, _f(prop.sb), _f(prop.nb), _f(prop.tref), _f(prop.ge), 0]
+        op2_file.write(s1.pack(*data))
+        op2_ascii.write(f'  PCOMPS data={data}\n')
+        for ply_id, mid, t, theta, ft, lam_ft, sout in zip(
+                prop.global_ply_ids, prop.mids, prop.thicknesses, prop.thetas,
+                prop.failure_theories, prop.interlaminar_failure_theories, prop.souts):
+            datai = [ply_id, mid, t, theta, ft_map[ft], lam_ft_map[lam_ft], sout_map[sout], 0]
+            op2_file.write(s2.pack(*datai))
+            op2_ascii.write(f'    ply={datai}\n')
+        op2_file.write(s_end.pack(*[-1] * 8))
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def write_pplane(name: str, pids: list[int], itable: int,
+                 op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+                 nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the PPLANE (3801, 38, 979)
+
+    PID, MID, T (RS), NSM (RS), FOROPT, CSOPT, UNDEF(2)
+    """
+    key = (3801, 38, 979)
+    spack = struct_size(endian + b'2i 2f 4i', size)
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 8 * len(pids), size)
+    for pid in sorted(pids):
+        prop = model.properties[pid]
+        data = [pid, prop.mid, _f(prop.t), _f(prop.nsm), prop.formulation_option, 0, 0, 0]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  PPLANE data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
+def write_view(name: str, views: list, itable: int,
+               op2_file: BinaryIO, op2_ascii, model: BDF, endian: bytes=b'<',
+               nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the VIEW (2606, 26, 289)
+
+    IVIEW, ICAVITY, SHADE, NB, NG, DISLIN(RS)
+    SHADE: 1=NONE, 2=KSHD, 3=KBSHD, 4=BOTH
+    """
+    key = (2606, 26, 289)
+    shade_map = {'NONE': 1, 'KSHD': 2, 'KBSHD': 3, 'BOTH': 4}
+    spack = struct_size(endian + b'5if', size)
+    nbytes = _write_table_header(
+        op2_file, op2_ascii, name, key, 6 * len(views), size)
+    for view in sorted(views, key=lambda view: view.iview):
+        data = [view.iview, view.icavity, shade_map[view.shade],
+                view.nbeta, view.ngamma, view.dislin]
+        op2_file.write(spack.pack(*data))
+        op2_ascii.write(f'  VIEW data={data}\n')
+    itable = _write_table_footer(op2_file, op2_ascii, nbytes, itable, size)
+    return itable
+
+
 def _write_table_header(op2_file: BinaryIO, op2_ascii,
                         name: str, key: tuple[int, int, int],
                         nfields: int, size: int) -> int:
@@ -2038,6 +2177,10 @@ EPT_MAP = {
     'PBARL': write_pbarl,
     'PBEAM': write_pbeam,
     'PBEAML': write_pbeaml,
+    'PBEND': write_pbend,
+    'VIEW': write_view,
+    'PCOMPS': write_pcomps,
+    'PPLANE': write_pplane,
     'PSHEAR': write_pshear,
     'PSHELL': write_pshell,
     'PCOMP': write_pcomp,
