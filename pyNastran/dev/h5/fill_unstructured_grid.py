@@ -1,7 +1,7 @@
 from __future__ import annotations
 from itertools import count
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 import vtkmodules
 
 from vtk.numpy_interface import dataset_adapter as dsa

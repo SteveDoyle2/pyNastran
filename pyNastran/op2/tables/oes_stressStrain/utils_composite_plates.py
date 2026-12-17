@@ -736,7 +736,9 @@ def oes_composite_solid_nx_real_center(op2: OP2, data: bytes,
     n = 0
     size = op2.size
 
-    fmt = mapfmt(op2._analysis_code_fmt + b'i 4s i 7f', size) # 11
+    # LOCATION is CHAR4; in 64-bit it fills an 8-byte word (mapfmt skips strings)
+    location_fmt = b'4s' if size == 4 else b'8s'
+    fmt = mapfmt(op2._analysis_code_fmt + b'i ', size) + location_fmt + mapfmt(b' i 7f', size) # 11
     struct11 = Struct(op2._endian + fmt)
     #sort_method = op2.sort_method
     #add_eid_sort_x = getattr(obj, 'add_eid_sort' + str(op2.sort_method))

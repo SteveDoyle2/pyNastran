@@ -535,12 +535,19 @@ class Op2Codes:
             msg += "  ID            = %-3s\n" % self.ID
 
         dt_names = [
-            'dt', 'time', 'mode', 'eign', 'cycle', 'mode2',
+            'dt', 'time', 'mode', 'eign', 'cycle', 'mode_cycle', 'mode2',
             'freq', 'lsdvmn', 'eigr', 'eigi', 'lftsfq']
+        # only the current table's values: the reader keeps the attributes of earlier
+        # tables, e.g. a 'cycle' of a modal force table (OEF) is still set while an
+        # eigenvector table (OUG, 'mode_cycle') is read, and was printed with the new
+        # mode/eign (cycle of mode 4 next to mode 1)
+        data_names = getattr(self, 'data_names', None)
         for name in dt_names:
+            if data_names and name not in data_names:
+                continue
             if hasattr(self, name):
                 dvalue = getattr(self, name)
-                msg += "  %-6s        = %s\n" % (name, dvalue)
+                msg += "  %-14s= %s\n" % (name, dvalue)
 
 
         if self.is_msc:

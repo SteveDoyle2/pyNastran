@@ -1582,22 +1582,23 @@ class MPT:
         .. todo:: add object
         """
         op2: OP2Geom = self.op2
-        struct_i = op2.struct_i
+        size = self.size
+        struct_i = op2.struct_i if size == 4 else op2.struct_q
         nmaterials = 0
         ndata = len(data)
         while n < ndata:  # 1*4
             packs = []
-            edata = data[n:n+4]
+            edata = data[n:n+size]
             number, = struct_i.unpack(edata)
-            n += 4
+            n += size
 
             iformat = b'i %if' % number
-            struct_i_nf = Struct(op2._endian + iformat)
+            struct_i_nf = Struct(mapfmt(op2._endian + iformat, size))
             #mid, absorb, emiss1, emiss2, ...
             ndata_per_pack = 1 + number
-            nstr_per_pack = ndata_per_pack * 4
+            nstr_per_pack = ndata_per_pack * size
 
-            nfields = (ndata - n) // 4
+            nfields = (ndata - n) // size
             npacks = nfields // ndata_per_pack
             for unused_ipack in range(npacks):
                 edata = data[n:n+nstr_per_pack]

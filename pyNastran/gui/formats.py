@@ -49,7 +49,7 @@ FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
 
     # DEV_FORMATS (disabled by default unless DEV)
     # nastran3 requires tables (PyTables)
-    'nastran3': [('pyNastran.dev.bdf_vectorized3.nastran_io3', 'Nastran3')],
+    'nastran3': [('pyNastran.bdfv.nastran_io3', 'Nastran3')],
     'avus': [('pyNastran.converters.dev.avus.avus_io', 'AvusIO')],
     'degen_geom': [('pyNastran.converters.dev.openvsp.degen_geom_io', 'DegenGeomIO')],
     'obj': [('pyNastran.converters.dev.obj.obj_io', 'ObjIO')],

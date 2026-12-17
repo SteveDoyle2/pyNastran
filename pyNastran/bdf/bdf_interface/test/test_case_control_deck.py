@@ -9,7 +9,7 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdf.bdf_interface.subcase.utils import write_set, collapse_thru_packs
 from pyNastran.bdf.bdf_interface.encoding import decode_lines
-from pyNastran.bdf.cards.test.utils import IS_H5PY
+from pyNastran.bdf.cards.test.utils import IS_TABLES
 
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'test')
@@ -601,7 +601,7 @@ class CaseControlTest(unittest.TestCase):
          - get() returns the NX defaults for keywords not on the card
          - write -> read round trip keeps the keywords
          - an unknown keyword or an invalid value raises
-         - the hdf5 round trip keeps the keywords (if h5py is installed)
+         - the hdf5 round trip keeps the keywords (if tables is installed)
         """
         cases = [
             (['FLSTCNT PREFDB=2.0E-5'], {'PREFDB': 2e-5}),
@@ -631,7 +631,7 @@ class CaseControlTest(unittest.TestCase):
             with self.assertRaises(error):
                 CaseControlDeck([line, 'BEGIN BULK'])
 
-        if not IS_H5PY:  # pragma: no cover
+        if not IS_TABLES:  # pragma: no cover
             return
         model = BDF(debug=None)
         model.case_control_deck = CaseControlDeck(

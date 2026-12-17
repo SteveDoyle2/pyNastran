@@ -198,7 +198,10 @@ def oes_cplstn4_real_32(op2: OP2, data: bytes,
     n = 0
     name = 'CPLSTN4'
     nnodes_cen = 5
-    struct_cen = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'4s i5f', op2.size))
+    # 'CEN' is CHAR4; in 64-bit it fills an 8-byte word (mapfmt skips strings)
+    cen_fmt = b'4s' if op2.size == 4 else b'8s'
+    struct_cen = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + cen_fmt +
+                        mapfmt(b' i5f', op2.size))
     struct_node = Struct(op2._endian + mapfmt(b'i5f', op2.size))
     ntotal1 = (2 + 6) * op2.size
     ntotal2 = 6 * op2.size
@@ -209,7 +212,7 @@ def oes_cplstn4_real_32(op2: OP2, data: bytes,
         n += ntotal1
 
         (eid_device, cen, nid, oxx, oyy, ozz, txy, von_mises) = out
-        assert cen == b'CEN ', cen
+        assert cen[:4] == b'CEN ', cen
         eid, dt = get_eid_dt_from_eid_device(
             eid_device, op2.nonlinear_factor, op2.sort_method)
         if op2.is_debug_file:
@@ -228,8 +231,10 @@ def oes_cplstn6_real_26(op2: OP2, data: bytes,
     n = 0
     nnodes_cen = 4
     name = 'CPLSTN6'
-    fmt = op2._analysis_code_fmt + b'4s i5f'
-    struct_cen = Struct(op2._endian + fmt)
+    # 'CEN' is CHAR4; in 64-bit it fills an 8-byte word (mapfmt skips strings)
+    cen_fmt = b'4s' if op2.size == 4 else b'8s'
+    struct_cen = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + cen_fmt +
+                        mapfmt(b' i5f', op2.size))
     struct_node = Struct(op2._endian + mapfmt(b'i5f', op2.size))
     ntotal1 = (2 + 6) * op2.size
     ntotal2 = 6 * op2.size
@@ -239,7 +244,7 @@ def oes_cplstn6_real_26(op2: OP2, data: bytes,
         n += ntotal1
 
         (eid_device, cen, nid, oxx, oyy, ozz, txy, von_mises) = out
-        assert cen == b'CEN ', cen
+        assert cen[:4] == b'CEN ', cen
         eid, dt = get_eid_dt_from_eid_device(
             eid_device, op2.nonlinear_factor, op2.sort_method)
         if op2.is_debug_file:

@@ -334,7 +334,7 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
 
     if not obj_type.endswith("OP2'>"):
         if hasattr(obj, 'grid'):
-            from pyNastran.dev.op2_vectorized3.geom_writer.geom1_writer import write_geomv
+            from pyNastran.op2v.geom_writer.geom1_writer import write_geomv
             write_geomv(skips, op2_file, fop2_ascii, obj,
                         endian=endian, nastran_format=nastran_format)
         else:

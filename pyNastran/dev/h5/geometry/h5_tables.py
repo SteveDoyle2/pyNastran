@@ -1,36 +1,36 @@
 from __future__ import annotations
 from typing import Callable, TYPE_CHECKING
 #import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import get_tree, passer
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_tabled1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tabled1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table1(name, group, geom_model, geom_model.add_tabled1)
 
-def read_tabled2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tabled2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table2(name, group, geom_model, geom_model.add_tabled2)
 
-def read_tabled3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tabled3(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table3(name, group, geom_model, geom_model.add_tabled3)
 
-def read_tabled4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tabled4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table4(name, group, geom_model, geom_model.add_tabled4)
 
-def read_tablem1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tablem1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table1(name, group, geom_model, geom_model.add_tablem1)
 
-def read_tablem2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tablem2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table2(name, group, geom_model, geom_model.add_tablem2)
 
-def read_tablem3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tablem3(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table3(name, group, geom_model, geom_model.add_tablem3)
 
-def read_tablem4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_tablem4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_table4(name, group, geom_model, geom_model.add_tablem4)
 
-def _read_table1(name: str, group: h5py._hl.group.Group, geom_model: BDF,
+def _read_table1(name: str, group: h5_tables.Group, geom_model: BDF,
                  add_table1: Callable) -> None:
     identity = group.get('IDENTITY')
     TID = identity['ID']
@@ -59,7 +59,7 @@ def _read_table1(name: str, group: h5py._hl.group.Group, geom_model: BDF,
         str(obj)
 
 def _read_table2(name: str,
-                 group: h5py._hl.group.Group,
+                 group: h5_tables.Group,
                  geom_model: BDF,
                  add_table2: Callable):
     #identity = ('ID', 'X1', 'POS', 'LEN', 'DOMAIN_ID')
@@ -83,7 +83,7 @@ def _read_table2(name: str,
         str(obj)
 
 def _read_table3(name: str,
-                 group: h5py._hl.group.Group,
+                 group: h5_tables.Group,
                  geom_model: BDF,
                  add_table3: Callable):
     #('ID', 'X1', 'X2', 'POS', 'LEN', 'DOMAIN_ID')
@@ -110,7 +110,7 @@ def _read_table3(name: str,
         str(obj)
 
 def _read_table4(name: str,
-                 group: h5py._hl.group.Group,
+                 group: h5_tables.Group,
                  geom_model: BDF,
                  add_table4: Callable):
     #('ID', 'X1', 'X2', 'X3', 'X4', 'POS', 'LEN', 'DOMAIN_ID')

@@ -1982,12 +1982,12 @@ class TestOefitStnFailureIndices(unittest.TestCase):
         """failure_indices_strain tables are registered in Results, ResultSet, and HDF5 map."""
         from pyNastran.op2.op2 import OP2
         try:
-            import h5py  # pylint: disable=unused-import
-            IS_H5PY = True
+            from pyNastran.utils import h5_tables  # pylint: disable=unused-import
+            IS_TABLES = True
         except (ImportError, ModuleNotFoundError):
-            IS_H5PY = False
+            IS_TABLES = False
 
-        if IS_H5PY:
+        if IS_TABLES:
             from pyNastran.op2.op2_interface.hdf5_interface import TABLE_OBJ_MAP
             from pyNastran.op2.tables.oef_forces.oef_force_objects import FailureIndicesArray
         else:
@@ -2012,7 +2012,7 @@ class TestOefitStnFailureIndices(unittest.TestCase):
             self.assertIn(table_name, all_table_types)
             self.assertIn(table_name, model._results.allowed)
             self.assertIn(table_name, model._results.saved)
-            if IS_H5PY:
+            if IS_TABLES:
                 self.assertEqual(TABLE_OBJ_MAP[table_name], (FailureIndicesArray, ))
             self.assertIs(model.get_result(table_name),
                           getattr(model.op2_results.failure_indices_strain,

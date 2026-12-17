@@ -16,7 +16,7 @@ import sys
 import vtk # vtk > 9
 #import vtkmodules
 #vtkmodules.vtkCommonCore.
-import h5py
+from pyNastran.utils import h5_tables
 import numpy as np
 import pandas as pd
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -113,7 +113,7 @@ class pyNastranH5:
         self.filename = h5_filename
         print(f'opening {h5_filename}')
         assert os.path.exists(h5_filename), print_bad_path(h5_filename)
-        hdf5_file = h5py.File(h5_filename, 'r')
+        hdf5_file = h5_tables.File(h5_filename, 'r')
         # ['INDEX', 'NASTRAN']
 
         """
@@ -149,7 +149,7 @@ class pyNastranH5:
         #return
         self._load_results(hdf5_file, subcases=subcases)
 
-    def _load_geometry(self, hdf5_file: h5py.File) -> None:
+    def _load_geometry(self, hdf5_file: h5_tables.File) -> None:
         base_str = 'NASTRAN/INPUT'
 
         inputs = hdf5_file.get(base_str)
@@ -208,7 +208,7 @@ class pyNastranH5:
         finish_geometry(geom_model)
         self.geom_model = geom_model
 
-    def _load_results(self, hdf5_file: h5py.File,
+    def _load_results(self, hdf5_file: h5_tables.File,
                       subcases: Optional[list[int]]=None) -> None:
         geom_model = self.geom_model
         node_ids = geom_model._node_ids
@@ -270,7 +270,7 @@ class pyNastranH5:
                                 model: OP2,
                                 element_ids: np.ndarray,
                                 domains_df: pd.DataFrame,
-                                hdf5_file: h5py.File,
+                                hdf5_file: h5_tables.File,
                                 subcases: Optional[list[int]]=None) -> int:
 
         elemental_str = result_str + '/ELEMENTAL'
@@ -316,7 +316,7 @@ class pyNastranH5:
                             model: OP2,
                             node_ids: np.ndarray,
                             domains_df: pd.DataFrame,
-                            hdf5_file: h5py.File,
+                            hdf5_file: h5_tables.File,
                             subcases: Optional[list[int]]=None) -> int:
         assert domains_df is not None
         nodal_str = '/NASTRAN/RESULT/NODAL'
@@ -390,8 +390,8 @@ def load_strain_energy(basename_orig: str,
                        results: dict[int, Function],
 
                        domains_df: pd.DataFrame,
-                       element_group: h5py._hl.group.Group,
-                       element_index: h5py._hl.group.Group,
+                       element_group: h5_tables.Group,
+                       element_index: h5_tables.Group,
 
                        ids: np.ndarray,
                        geom_model: BDF,
@@ -404,16 +404,16 @@ def load_strain_energy(basename_orig: str,
         group = element_group.get(element_group_name)
         index = element_index.get(element_group_name)
         if element_group_name == 'IDENT':
-            #group = <class 'h5py._hl.dataset.Dataset'>
+            #group = <class 'h5_tables.Dataset'>
             #('IDENT', 'ELNAME', 'ETOTAL', 'CVALRES', 'ESUBT', 'ETOTPOS', 'ETOTNEG')
             #IDENT = array([ 1,  2,  3,  4,  5])
             #ELNAME = array([b'BAR     ', b'HEXA    ', b'PENTA   '])
             pass
         elif element_group_name == 'STRAIN_ELEM':
-            #group = <class 'h5py._hl.dataset.Dataset'>
+            #group = <class 'h5_tables.Dataset'>
             #('ID', 'ENERGY', 'PCT', 'DEN', 'IDENT', 'DOMAIN_ID')
 
-            #index = <class 'h5py._hl.dataset.Dataset'>
+            #index = <class 'h5_tables.Dataset'>
             #('DOMAIN_ID', 'POSITION', 'LENGTH')
             INDEX_DOMAIN = index['DOMAIN_ID']
             INDEX_POSITION = index['POSITION']
@@ -632,8 +632,8 @@ def load_stress_strain(basename_orig: str,
                        results: dict[int, Function],
 
                        domains_df: pd.DataFrame,
-                       element_group: h5py._hl.group.Group,
-                       element_index: h5py._hl.group.Group,
+                       element_group: h5_tables.Group,
+                       element_index: h5_tables.Group,
 
                        ids: np.ndarray,
                        geom_model: BDF,
@@ -680,8 +680,8 @@ def load_eigenvector(basename_orig: str,
                      iresult: int,
                      results: dict[int, Function],
                      domains_df: pd.DataFrame,
-                     group: h5py._hl.dataset.Dataset,
-                     index: h5py._hl.dataset.Dataset,
+                     group: h5_tables.Dataset,
+                     index: h5_tables.Dataset,
                      ids: np.ndarray,
                      geom_model: BDF,
                      model: OP2,
@@ -879,8 +879,8 @@ def load_eigenvector_complex(basename: str,
                              iresult: int,
                              results: dict[int, Function],
                              domains_df: pd.DataFrame,
-                             group: h5py._hl.dataset.Dataset,
-                             index: h5py._hl.dataset.Dataset,
+                             group: h5_tables.Dataset,
+                             index: h5_tables.Dataset,
                              ids: np.ndarray,
                              geom_model: BDF,
                              model: OP2,

@@ -395,7 +395,7 @@ class OP2Geom(BDF, OP2GeomCommon):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 

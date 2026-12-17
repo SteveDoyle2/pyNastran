@@ -6,19 +6,19 @@ import numpy as np
 from cpylog import SimpleLogger
 
 try:
-    import h5py  # pylint: disable=unused-import
-    IS_H5PY = True
+    from pyNastran.utils import h5_tables  # pylint: disable=unused-import
+    IS_TABLES = True
 except ModuleNotFoundError:  # pragma: no cover
-    IS_H5PY = False
+    IS_TABLES = False
 
-if IS_H5PY:
+if IS_TABLES:
     from pyNastran.utils.dict_to_h5py import load_obj_from_hdf5, export_obj_to_hdf5
 from pyNastran.bdf.bdf import BDF
 
 
 class TestDictToH5(unittest.TestCase):
 
-    @unittest.skipIf(not IS_H5PY, "No h5py")
+    @unittest.skipIf(not IS_TABLES, "No tables")
     def test_dict_to_h5py(self):
         model = BDF()
         log = SimpleLogger(level='warning', encoding='utf-8')

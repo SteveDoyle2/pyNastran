@@ -31,10 +31,10 @@ from pyNastran.op2.op2_geom import read_op2_geom, attach_op2_results_to_bdf, OP2
 
 
 try:
-    import h5py
-    IS_H5PY = True
+    from pyNastran.utils import h5_tables
+    IS_TABLES = True
 except ModuleNotFoundError:  # pragma: no cover
-    IS_H5PY = False
+    IS_TABLES = False
 
 def save_load_deck(model: BDF, xref: str='standard', punch: bool=True,
                    run_remove_unused: bool=True,
@@ -303,7 +303,7 @@ def _run_hdf5(model2: BDF, log: SimpleLogger,
               run_save_load_hdf5: bool=True,
               dirname: Path=Path('.')) -> None:
     """helper method; test.h5 is written to ``dirname``"""
-    if run_save_load_hdf5 and IS_H5PY:
+    if run_save_load_hdf5 and IS_TABLES:
         hdf5_filename = dirname / 'test.h5'
         model2.export_hdf5_filename(hdf5_filename)
         model4 = BDF(log=model2.log)

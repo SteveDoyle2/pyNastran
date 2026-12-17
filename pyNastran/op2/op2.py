@@ -48,7 +48,7 @@ from pyNastran.op2.op2_interface.transforms import (
     transform_displacement_global_to_local)
 from pyNastran.utils import check_path
 if TYPE_CHECKING:  # pragma: no cover
-    from h5py import File as H5File
+    from pyNastran.utils.h5_tables import File as H5File
     from cpylog import SimpleLogger
     from pyNastran.op2.op2_geom import OP2Geom
 
@@ -868,12 +868,12 @@ class OP2(OP2_Scalar, OP2Writer):
         """
         check_path(hdf5_filename, 'hdf5_filename')
         from pyNastran.op2.op2_interface.hdf5_interface import load_op2_from_hdf5_file
-        import h5py
+        from pyNastran.utils import h5_tables
         self.op2_filename = hdf5_filename
 
         self.log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
         debug = False
-        with h5py.File(hdf5_filename, 'r') as h5_file:
+        with h5_tables.File(hdf5_filename, 'r') as h5_file:
             load_op2_from_hdf5_file(self, h5_file, self.log, debug=debug)
         self.combine_results(combine=combine)
 
@@ -882,7 +882,7 @@ class OP2(OP2_Scalar, OP2Writer):
                 combine: bool=True) -> None:
         """doesn't support geometry - need a new h5 reader that goes to the OG-BDF class"""
         assert nastran_format == 'msc', 'this function is currently intended only for msc'
-        from pyNastran.dev.op2_vectorized3.op2_interface.h5_pytables.h5_results import read_h5_result
+        from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_result
         read_h5_result(self, h5_filename, root_path='/')
 
     def load_hdf5_file(self, h5_file: H5File, combine: bool=True) -> None:
@@ -892,7 +892,7 @@ class OP2(OP2_Scalar, OP2Writer):
         Parameters
         ----------
         h5_file : H5File()
-            an h5py file object
+            an h5_tables.File object
         combine : bool; default=True
             runs the combine routine
 
@@ -922,7 +922,7 @@ class OP2(OP2_Scalar, OP2Writer):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 

@@ -121,7 +121,7 @@ from pyNastran.converters.nastran.gui.geometry_groups import NastranGeometryGrou
 from pyNastran.converters.nastran.gui.element_groups import (
     get_bdf_property_names, get_bdf_material_names,
     get_bdf_element_type_groups, get_bdf_include_file_groups, get_bdf_include_file_children)
-from .wildcards import IS_H5PY, GEOM_METHODS_BDF
+from .wildcards import IS_TABLES, GEOM_METHODS_BDF
 from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import (
     NastranGeometryHelper, get_material_arrays, get_suport_node_ids, get_model_check_data,
@@ -252,7 +252,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         results_fmts = [f'Nastran{tag} OP2 (*.op2)']
         if fmt == 'nastran':
             is_aero = False
-            if IS_H5PY:
+            if IS_TABLES:
                 results_fmts.append('pyNastran H5 (*.h5)')
             results_fmts.append('Patran nod (*.nod)')
         else:
@@ -644,7 +644,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         """Loads the BDF/OP2 geometry"""
         log = self.gui.log
         model, xref_nodes = get_model_unvectorized(
-            log, bdf_filename, xref_loads=xref_loads, is_h5py=IS_H5PY)
+            log, bdf_filename, xref_loads=xref_loads, is_tables=IS_TABLES)
         self.model_type = 'nastran'
         return model, xref_nodes
 
@@ -3180,7 +3180,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             gui.load_patran_nod(results_filename)
             gui.cycle_results_explicit()  # start at icase=0
             return None
-        elif ext == '.h5' and IS_H5PY:
+        elif ext == '.h5' and IS_TABLES:
             model = OP2(log=log, mode=mode, debug=True)
             model.read_matpool = False
             hdf5_filename = results_filename

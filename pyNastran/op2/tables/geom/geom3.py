@@ -296,12 +296,13 @@ class GEOM3:
         8 VALi   RS The load scale factor associated with location LOCi
         Words 7 through 8 repeat until (-1,-1) occurs.
         """
-        assert self.size == 4, self.size
+        assert self.size in (4, 8), self.size
 
         op2: OP2Geom = self.op2
         ints = np.frombuffer(data[n:], op2.idtype8).copy()
         floats = np.frombuffer(data[n:], op2.fdtype8).copy()
-        strings = np.frombuffer(data[n:], '|S4').copy()
+        # DIR is a CHAR1 in a 4/8-byte word
+        strings = np.frombuffer(data[n:], '|S4' if self.size == 4 else '|S8').copy()
         iminus1 = np.where(ints == -1)[0]
         iminus1_start = iminus1[::2]
         iminus1_end = iminus1[1::2]
@@ -337,9 +338,9 @@ class GEOM3:
         """
         op2: OP2Geom = self.op2
         #ntotal = 28  # 7*4
-        ints = np.frombuffer(data[n:], dtype='int32').copy()
-        floats = np.frombuffer(data[n:], dtype='float32').copy()
-        strings = np.frombuffer(data[n:], dtype='|S4')
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).copy()
+        strings = np.frombuffer(data[n:], dtype='|S4' if self.size == 4 else '|S8')
         i_minus_1s = np.where(ints == -1)[0]
 
         i0 = 0
@@ -352,7 +353,7 @@ class GEOM3:
             n2 = floats[i0 + 4]
             n3 = floats[i0 + 5]
             nids = [
-                strings[i].decode('utf8').strip() if strings[i] in [b'THRU', b'BY  '] else ints[i]
+                strings[i].decode('utf8').strip() if strings[i].strip() in [b'THRU', b'BY'] else ints[i]
                 for i in range(i0+6, i_minus_1)]
             assert nids[-1] > 0
             if op2.is_debug_file:
@@ -392,16 +393,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 20 * self.factor  # 5*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iifii')
+        s = Struct(mapfmt(op2._endian + b'iifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 20]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             (sid, g, f, n1, n2) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  FORCE1=%s\n' % str(out))
             load = FORCE1.add_op2_data([sid, g, f, n1, n2])
             op2._add_methods.add_load_object(load)
-            n += 20
+            n += ntotal
         op2.card_count['FORCE1'] = nentries
         return n
 
@@ -411,16 +412,16 @@ class GEOM3:
         """
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
-        s = Struct(op2._endian + b'iif4i')
+        s = Struct(mapfmt(op2._endian + b'iif4i', self.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
-            out = s.unpack(data[n:n + 28])
+            out = s.unpack(data[n:n + ntotal])
             (sid, g, f, n1, n2, n3, n4) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  FORCE2=%s\n' % str(out))
             load = FORCE2.add_op2_data([sid, g, f, n1, n2, n3, n4])
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['FORCE2'] = nentries
         return n
 
@@ -565,16 +566,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 20 * self.factor  # 5*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iifii')
+        s = Struct(mapfmt(op2._endian + b'iifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 20]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  MOMENT1=%s\n' % str(out))
             #(sid, g, m, n1, n2) = out
             load = MOMENT1.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 20
+            n += ntotal
         op2.card_count['MOMENT1'] = nentries
         return n
 
@@ -585,16 +586,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'iif4i')
+        s = Struct(mapfmt(op2._endian + b'iif4i', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 28]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  MOMENT2=%s\n' % str(out))
             #(sid, g, m, n1, n2, n3, n4) = out
             load = MOMENT2.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['MOMENT2'] = nentries
         return n
 
@@ -605,17 +606,17 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 24 * self.factor  # 6*4
         nentries = (len(data) - n) // ntotal
-        s = Struct(op2._endian + b'i f 4i')
+        s = Struct(mapfmt(op2._endian + b'i f 4i', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 24]
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOAD=%s\n' % str(out))
             #(sid, pressure, n1, n2, n3, n4) = out
             load = PLOAD.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 24
-        op2.card_count['PLOAD1'] = nentries
+            n += ntotal
+        op2.card_count['PLOAD'] = nentries
         return n
 
     def read_pload1(self, data: bytes, n: int) -> int:
@@ -645,16 +646,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 12 * self.factor  # 3*4
         nentries = (len(data) - n) // ntotal
-        struct_ifi = Struct(op2._endian + b'ifi')
+        struct_ifi = Struct(mapfmt(op2._endian + b'ifi', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 12]
+            edata = data[n:n + ntotal]
             out = struct_ifi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOAD2=%s\n' % str(out))
             #(sid, p, eid) = out
             load = PLOAD2.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 12
+            n += ntotal
         op2.card_count['PLOAD2'] = nentries
         return n
 
@@ -817,15 +818,15 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 28 * self.factor  # 7*4
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'2i2f iif')
+        struc = Struct(mapfmt(op2._endian + b'2i2f iif', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 28]
+            edata = data[n:n + ntotal]
             out = struc.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PLOADX1=%s\n' % str(out))
             load = PLOADX1.add_op2_data(out)
             op2._add_methods.add_load_object(load)
-            n += 28
+            n += ntotal
         op2.card_count['PLOADX1'] = nentries
         return n
 

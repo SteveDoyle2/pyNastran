@@ -173,7 +173,7 @@ def read_gpdt(op2_reader: OP2Reader) -> None:
         #markers = op2_reader.get_nmarkers(1, rewind=True)
         #op2_reader.log.debug('GPDT record; markers=%s' % str(markers))
         if read_mode == 1:
-            self._skip_record()
+            op2_reader._skip_record()
         else:
             #log.debug('unexpected GPDT record; markers=%s' % str(markers))
             data = op2_reader._read_record()
@@ -336,10 +336,11 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                     # [cd, x, y, z]
                     #op2_reader.show_data(data, types='if', endian=None, force=False)
                     #[0, num, nid, 61, 0, 0, x, _, y, _, z, _]
+                    # 6 ints (= 3 doubles), then x, y, z
                     ints = np.frombuffer(data, op2.idtype).reshape(nrows, 12).copy()
                     floats = np.frombuffer(data, 'float64').reshape(nrows, 6).copy()
                     cd = ints[:, 0]
-                    xyz = floats[:, 1:]
+                    xyz = floats[:, 3:]
                     #print(ints[:-6])
                     #print(xyz)
                 else:  # pragma: no cover
@@ -369,10 +370,11 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                     #i1 = i * 4
                     #i2 = (i + 1) * 4
                     #zero_a, sil, nid, sixtyone, ps, zero_c, x, y, z
+                    # same record as the 32-bit numwide=12 branch:
+                    # (cd, sil, nid, doftype, ps, zero, x, y, z)
                     ints = np.frombuffer(data, op2.idtype8).copy().reshape(nnodes, 9)[:, :-3]
                     floats = np.frombuffer(data, op2.fdtype8).copy().reshape(nnodes, 9)[:, -3:]
-                    nid = ints[:, 2]
-                    cd = ints[:, [4, 5]]
+                    cd = ints[:, 0]
                     xyz = floats
 
                     #GRID           1       0    27.5    20.0     0.0       0
@@ -471,12 +473,13 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                         out = structi.unpack(data[i:i+ntotal])
                         #op2_reader.show_data(data[i:i+ntotal], types='qd')
                         #print(out)
-                        cd, sil, nid, sixtyone, ps, zero_c, x, y, z = out
-                        outs = f'cd={cd} sil={sil} nid={nid} sixtyone={sixtyone} ps={ps} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
+                        cdi, sil, nid, sixtyone, ps, zero_c, x, y, z = out
+                        outs = f'cd={cdi} sil={sil} nid={nid} sixtyone={sixtyone} ps={ps} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
                         assert nid > 0, outs
 
                         assert zero_c == 0, outs
-                        assert sixtyone == 61, outs
+                        #11: C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\gluedg01f.op2
+                        assert sixtyone in [11, 12, 61], outs
                         i += ntotal
 
 
@@ -490,7 +493,7 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                         out = structi.unpack(data[i:i+ntotal])
                         #op2_reader.show_data(data[i:i+ntotal], types='ifqd')
                         #print(out)
-                        cd, x, y, z = out
+                        unused_cd, x, y, z = out
                         i += ntotal
                     # [cd, x, y, z]
                     cd = np.frombuffer(data, op2.idtype8).copy().reshape(nnodes, 4)[:, :-3]
@@ -646,7 +649,7 @@ def _read_gpdt_8_14(op2: OP2, data: bytes, nnodes: int) -> tuple[np.ndarray, np.
     ifloats = [2, 3, 4]
 
     ints = np.frombuffer(data, op2.idtype8).reshape(nnodes, 7).copy()[:, iints]
-    floats = np.frombuffer(data, op2.idtype8).reshape(nnodes, 7).copy()[:, ifloats]
+    floats = np.frombuffer(data, op2.fdtype8).reshape(nnodes, 7).copy()[:, ifloats]
     nid_cp_cd_ps = ints
     xyz = floats
     return nid_cp_cd_ps, xyz
@@ -684,7 +687,7 @@ def _read_gpdt_4_7(op2: OP2, data: bytes,
     ifloats = [2, 3, 4]
 
     ints = np.frombuffer(data, op2.idtype).reshape(nnodes, 7).copy()[:, iints]
-    floats = np.frombuffer(data, op2.idtype).reshape(nnodes, 7).copy()[:, ifloats]
+    floats = np.frombuffer(data, op2.fdtype).reshape(nnodes, 7).copy()[:, ifloats]
     nid_cp_cd_ps = ints
     xyz = floats
     return nid_cp_cd_ps, xyz

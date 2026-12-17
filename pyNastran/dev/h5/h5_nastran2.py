@@ -14,7 +14,7 @@ from itertools import chain
 from collections import defaultdict
 
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 import vtk
 import vtkmodules
 
@@ -45,7 +45,7 @@ def write_file(data, xfreq, dirname: str):
     # C order.
     array = array.reshape(wdata.GetDimensions()[::-1])
     hdf5_filename = os.path.join(dirname, 'data%d.h5' % xfreq)
-    f = h5py.File(hdf5_filename, 'w')
+    f = h5_tables.File(hdf5_filename, 'w')
     f.create_dataset("RTData", data=array)
 
 
@@ -120,7 +120,7 @@ class HDF5Source(VTKPythonAlgorithmBase):
         filename = r'C:\NASA\m4\formats\git\pyNastran\pyNastran\utils\hdf5\data60.h5'
         vtk_grid = vtkUnstructuredGrid()
 
-        #f = h5py.File(filename, 'r')
+        #f = h5_tables.File(filename, 'r')
         #data = f['RTData'][:]
         output = dsa.WrapDataObject(vtk_grid.GetData(outInfo))
         # Note that we flip the dimensions here because
@@ -171,7 +171,7 @@ class HDF5Source(VTKPythonAlgorithmBase):
         self.model.read_h5_nastran(self.__FileName)
 
         filename = r'C:\NASA\m4\formats\git\pyNastran\pyNastran\utils\hdf5\data60.h5'
-        f = h5py.File(filename, 'r')
+        f = h5_tables.File(filename, 'r')
         # Note that we flip the shape because VTK is Fortran order
         # whereas h5py reads in C order. When writing we pretend that the
         # data was C order so we have to flip the extents/dimensions.

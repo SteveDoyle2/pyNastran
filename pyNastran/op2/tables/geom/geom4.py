@@ -1272,8 +1272,8 @@ class GEOM4(GeomCommon):
     def _read_spcd_nx(self, data, n):
         """SPCD(5110,51,256) - NX specific"""
         op2: OP2Geom = self.op2
-        struct_3if = Struct(op2._endian + b'3if')
-        ntotal = 16 # 4*4
+        struct_3if = Struct(mapfmt(op2._endian + b'3if', self.size))
+        ntotal = 16 * self.factor # 4*4
         nentries = (len(data) - n) // ntotal
         assert nentries > 0, nentries
         assert (len(data) - n) % ntotal == 0
@@ -1313,7 +1313,7 @@ class GEOM4(GeomCommon):
         assert nentries > 0, nentries
         assert (len(data) - n) % ntotal == 0
         constraints = []
-        struct_4if = Struct(op2._endian + b'4if')
+        struct_4if = Struct(mapfmt(op2._endian + b'4if', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = struct_4if.unpack(edata)
@@ -1378,8 +1378,9 @@ class GEOM4(GeomCommon):
     def read_suport1(self, data: bytes, n: int) -> int:
         """SUPORT1(10100,101,472) - Record 60"""
         op2: OP2Geom = self.op2
-        nfields = (len(data) - n) // 4 - 2
-        out = unpack(op2._endian + b'%ii' % nfields, data[n:n+nfields*4])
+        size = self.size
+        nfields = (len(data) - n) // size - 2
+        out = unpack(mapfmt(op2._endian + b'%ii' % nfields, size), data[n:n+nfields*size])
 
         i = 0
         nsuports = 0
@@ -1407,7 +1408,7 @@ class GEOM4(GeomCommon):
         op2._add_methods.add_suport_object(suporti) # extracts [sid, nid, c]
         nsuports += 1
         op2.card_count['SUPORT1'] = nsuports
-        assert n+nfields*4+8 == len(data), 'a=%s b=%s' % (n+nfields*4+8, len(data))
+        assert n+nfields*size+2*size == len(data), 'a=%s b=%s' % (n+nfields*size+2*size, len(data))
         return len(data)
 
     def read_tempbc(self, data: bytes, n: int) -> int:

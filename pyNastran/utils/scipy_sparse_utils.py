@@ -121,6 +121,20 @@ else:
         def nnz(self) -> int:
             i = np.where(self.data != 0.)[0]
             return len(i)
+        @property
+        def size(self) -> int:
+            """number of stored values (matches scipy.sparse's size)"""
+            return len(self.data)
+        def count_nonzero(self) -> int:
+            return self.nnz
+        def todense(self) -> np.ndarray:
+            return self.toarray()
+        def todok(self) -> np.ndarray:
+            """
+            Returns a dense array; it supports dok-style mat[(i, j)] lookups
+            (missing entries are 0), which is all the op2 writers need.
+            """
+            return self.toarray()
         def tocsr(self):
             return self
         def tocsc(self):

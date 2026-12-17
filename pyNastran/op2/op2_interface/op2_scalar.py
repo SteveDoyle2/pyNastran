@@ -61,6 +61,7 @@ from pyNastran.utils import PathLike, is_binary_file
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import EmptyRecordError
 from pyNastran.op2.op2_interface.op2_reader import OP2Reader, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.bdf.cards.params import PARAM
 
 #============================
@@ -1038,6 +1039,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             #b'OBC1' : [self._read_obc1_3, self._read_obc1_4],
             b'OBC1' : [reader_obc.read_sort1_3, reader_obc.read_4, 'Contact pressures and tractions at grid points'],
             b'OBC2' : [self._nx_table_passer, self._table_passer, 'Contact pressures and tractions at grid points'], # Contact pressures and tractions at grid points.
+            # SOL 402 contact; only in a 64-bit OP2 (PARAM,OP2FMT,64), undocumented:
+            # OUG-like, numwide=5 (grid*10+device, -0.0, 0, 0, 0)
+            b'ODPBC1' : [self._nx_table_passer, self._table_passer, 'SOL 402 contact (undocumented)'],
 
             # Glue normal and tangential tractions at grid point in basic coordinate system
             b'OBG1': (reader_obg.read_sort1_3, reader_obg.read_4, 'Glue normal and tangential tractions at grid point in cid=0 frame'),
@@ -1968,11 +1972,11 @@ class OP2_Scalar(OP2Common, FortranFormat):
         self.op2_reader.load_as_h5 = load_as_h5
         if load_as_h5:
             h5_file = None
-            import h5py
+            from pyNastran.utils import h5_tables
             # load_as_h5_filename: put the scratch file somewhere other than next to
             # the op2 (default: <op2 base>.h5, overwritten)
             h5_filename = getattr(self, 'load_as_h5_filename', None) or self.h5_filename
-            self.h5_file = h5py.File(h5_filename, 'w')
+            self.h5_file = h5_tables.File(h5_filename, 'w')
             self.op2_reader.h5_file = self.h5_file
 
         self._count = 0
@@ -2482,10 +2486,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
         #self.show_data(data[:40], types='if')
 
         approach_code, tcode, int3, frame_id, int5, dof, float7, rms_value, float9, int10, stress_strain_flag = unpack(
-            self._endian + b'6i 3f 2i', data[:44])
+            self._endian + mapfmt(b'6i 3f 2i', self.size), data[:44 * self.factor])
         self.stress_strain_flag = stress_strain_flag
 
-        ints = np.frombuffer(data[:200], dtype=self.idtype)
+        ints = np.frombuffer(data[:200 * self.factor], dtype=self.idtype8)
         if ints[11:].max() > 0:
             self.log.warning(f'ints11 = {ints[11:].tolist()}')
 
@@ -2538,7 +2542,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         if self.read_mode == 1:
             return ndata
         #self.show_data(data[:100], types='ifs', endian=None)
-        data2 = np.frombuffer(data, dtype=self.fdtype)
+        data2 = np.frombuffer(data, dtype=self.fdtype8)
         ndata = len(data2)
         nfreqs = ndata // 2
         data2 = data2.reshape(nfreqs, 2)

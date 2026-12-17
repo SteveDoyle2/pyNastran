@@ -54,7 +54,7 @@ def _align_records(records: list[tuple[float, np.ndarray, np.ndarray]],
 
     Returns
     -------
-    freqs : (nfreq,) float32
+    freqs : (nfreq,) float32 (float64 for float64/complex128 values)
     ids : (nid_all,) the union of the ids in first-seen order
     data : (nfreq, nid_all, ncol); NaN where a record skipped an id
 
@@ -63,7 +63,11 @@ def _align_records(records: list[tuple[float, np.ndarray, np.ndarray]],
     Contribution tables are sorted by contribution size at each frequency
     (and TOPP/TOPG can drop ids), so the id order changes per record.
     """
-    freqs = np.unique(np.array([rec[0] for rec in records], dtype='float32'))
+    # the frequencies follow the precision of the values (float64 in a 64-bit OP2)
+    dtype = np.dtype(dtype)
+    is_double = dtype.itemsize >= (16 if dtype.kind == 'c' else 8)
+    freq_dtype = np.float64 if is_double else np.float32
+    freqs = np.unique(np.array([rec[0] for rec in records], dtype=freq_dtype))
     ids_list = []
     seen = set()
     for unused_freq, ids, unused_values in records:
@@ -76,7 +80,7 @@ def _align_records(records: list[tuple[float, np.ndarray, np.ndarray]],
 
     data = np.full((len(freqs), len(ids_all), ncol), np.nan, dtype=dtype)
     for freq, ids, values in records:
-        ifreq = np.searchsorted(freqs, np.float32(freq))
+        ifreq = np.searchsorted(freqs, freq_dtype(freq))
         iids = [id_index[idi] for idi in ids.tolist()]
         data[ifreq, iids, :] = values
     return freqs, ids_all, data
@@ -444,12 +448,13 @@ class ContributionArray(AcousticArrayBase):
         responses = sorted({rec[0] for rec in self._records}, key=lambda r: (r[0], abs(r[1]), r[1]))
         records = [(freq, ids, values.reshape(-1, 1))
                    for unused_response, freq, ids, values in self._records]
-        self.freqs, self.ids, unused_data = _align_records(records, 1, 'complex64')
-        data = np.full((len(responses), len(self.freqs), len(self.ids)), np.nan, dtype='complex64')
+        cdtype = self._records[0][3].dtype  # complex64 (32-bit) or complex128 (64-bit)
+        self.freqs, self.ids, unused_data = _align_records(records, 1, cdtype)
+        data = np.full((len(responses), len(self.freqs), len(self.ids)), np.nan, dtype=cdtype)
         for iresponse, response in enumerate(responses):
             recordsi = [(freq, ids, values.reshape(-1, 1))
                         for responsei, freq, ids, values in self._records if responsei == response]
-            freqsi, idsi, datai = _align_records(recordsi, 1, 'complex64')
+            freqsi, idsi, datai = _align_records(recordsi, 1, cdtype)
             ifreq = np.searchsorted(self.freqs, freqsi)
             id_index = {idi: i for i, idi in enumerate(self.ids.tolist())}
             iid = [id_index[idi] for idi in idsi.tolist()]
@@ -458,7 +463,7 @@ class ContributionArray(AcousticArrayBase):
         self.responses = np.array(responses, dtype='int32')
         if self._id_freqs:
             self.id_freqs = np.array([self._id_freqs.get(idi, np.nan) for idi in self.ids.tolist()],
-                                     dtype='float32')
+                                     dtype=self.freqs.dtype)
         self.ntimes = len(self.freqs)
         self.ntotal = len(self.ids)
         self.is_built = True

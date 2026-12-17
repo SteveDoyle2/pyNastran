@@ -317,7 +317,8 @@ class OP2Common(Op2Codes, F06Writer):
         self.result_type = result_type
 
     def _set_times_dtype(self) -> None:
-        self.data_code['_times_dtype'] = 'float32'
+        # times/freqs/... follow the file precision (float64 in a 64-bit OP2)
+        self.data_code['_times_dtype'] = 'float32' if self.size == 4 else 'float64'
         ## if self.analysis_code == 1:   # statics / displacement / heat flux
         ##     pass # static doesn't have a type
         ## elif self.analysis_code == 2:  # real eigenvalues
@@ -1173,16 +1174,17 @@ class OP2Common(Op2Codes, F06Writer):
             assert nnodes > 0
 
             flag = 'freq/dt/mode'
-            s = Struct(self._endian + self._analysis_code_fmt + b'i6f')
+            ntotal = 32 * self.factor
+            s = Struct(self._endian + mapfmt(self._analysis_code_fmt + b'i6f', self.size))
             assert eid > 0, self.code_information()
             for unused_inode in range(nnodes):
-                edata = data[n:n+32]
+                edata = data[n:n+ntotal]
                 out = s.unpack(edata)
                 (dt, grid_type, tx) = out[:3]
                 if self.is_debug_file:
                     self.binary_debug.write('  %s=%i; %s\n' % (flag, dt, str(out)))
                 obj.add_sort2(dt, eid, grid_type, tx)
-                n += 32
+                n += ntotal
         return n
 
     def _read_real_table_static(self, data, is_vectorized, nnodes,

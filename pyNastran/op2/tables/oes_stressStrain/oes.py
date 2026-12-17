@@ -3879,8 +3879,11 @@ class OES:
                 # (2 + 7*4)*4 = 30*4 = 120
                 ntotal1 = 36 * op2.factor  # 4*9
                 ntotal2 = 28 * op2.factor  # 4*7
-                s1 = Struct(op2._endian + op2._analysis_code_fmt + b'4s i6f')  # 1 + 4+1+6 = 12
-                s2 = Struct(op2._endian + b'i6f')
+                # the element type is CHAR4 (an 8-byte word in 64-bit; mapfmt skips strings)
+                etype_fmt = b'4s' if op2.size == 4 else b'8s'
+                s1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt, op2.size) + etype_fmt +
+                            mapfmt(b' i6f', op2.size))  # 1 + 4+1+6 = 12
+                s2 = Struct(op2._endian + mapfmt(b'i6f', op2.size))
                 for unused_i in range(nelements):
                     edata = data[n:n+ntotal1]
                     out = s1.unpack(edata)
@@ -3888,6 +3891,7 @@ class OES:
                         op2.binary_debug.write('CQUAD4FD-139A- %s\n' % (str(out)))
 
                     (eid_device, etype, nid, sx, sy, sxy, angle, smj, smi) = out
+                    etype = etype[:4]
                     eid, dt = get_eid_dt_from_eid_device(
                         eid_device, op2.nonlinear_factor, op2.sort_method)
 

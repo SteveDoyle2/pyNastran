@@ -516,6 +516,7 @@ NX_EXTRA_TABLES: list[bytes] = [
     b'OSPDSI1', b'OSPDSI2', # initial separation distance
     b'OSPDS1', b'OSPDS2',   # final separation distance
     b'OBC1', b'OBC2',       # contact pressures and tractions at grid points
+    b'ODPBC1',              # SOL 402 contact (64-bit OP2 only; undocumented, skipped)
 
     # glue
     b'OBG1', # glue normal and tangential tractions at grid points in basic coordinate system

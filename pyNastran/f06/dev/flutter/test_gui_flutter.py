@@ -20,7 +20,7 @@ if IS_DEV:
     from pyNastran.f06.dev.flutter.nastran_utils import (
         get_element_table, get_property_table, get_material_table,
         get_table_trees, read_obj, write_obj)
-    from pyNastran.dev.bdf_vectorized3.bdf import read_bdf
+    from pyNastran.bdfv.bdf import read_bdf
 
 try:
     import pandas as pd
