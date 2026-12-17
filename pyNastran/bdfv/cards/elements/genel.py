@@ -8,6 +8,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     #integer_double_or_blank,
     fields)
 
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import Element, parse_check
 from pyNastran.bdfv.cards.base_card import hslice_by_idim, make_idim # , VectorizedBaseCard, searchsorted_filter
 from pyNastran.bdfv.cards.write_utils import array_str, get_print_card_size # , array_default_int

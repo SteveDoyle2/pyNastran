@@ -90,9 +90,9 @@ def build_Mbb(model: BDF, subcase: Subcase,
             #     raise NotImplementedError(elem)
             coo_m.add_matrix(list(range(i1, i1 + 6)), elem.mass_matrix)
 
-    # PARAM,COUPMASS,1  => consistent; default (0 or absent) => lumped
-    icoupmass = get_param(model, 'COUPMASS', 0)
-    use_consistent = bool(icoupmass)
+    # PARAM,COUPMASS,1  => consistent; default (-1, 0, or absent) => lumped
+    icoupmass = get_param(model, 'COUPMASS', -1)
+    use_consistent = icoupmass > 0
 
     # Consistent mass matrices for shells (m/36 * [4,2,1,2;...])
     mass_quad_consistent = 1/36 * np.array([
