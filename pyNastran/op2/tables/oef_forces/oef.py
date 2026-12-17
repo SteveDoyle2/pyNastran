@@ -741,6 +741,8 @@ class OEF:
                         n += ntotal
                         out = s1.unpack(edata)
                         (eid_device, etype, fapplied, free_conv, force_conv, frad, ftotal) = out
+                        if size == 8:  # each 4-character half is an 8-byte word
+                            etype = etype[:4] + etype[8:12]
                         eid, dt = get_eid_dt_from_eid_device(
                             eid_device, op2.nonlinear_factor, op2.sort_method)
 

@@ -16,6 +16,7 @@ from pyNastran.bdf.cards.aero.aero import (
 
 from pyNastran.op2.errors import DoubleCardError
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block_size # reshape_bytes_block,
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
 from pyNastran.bdf.cards.elements.acoustic import ACMODL
 from pyNastran.bdf.cards.aero.dynamic_loads import AERO, FLUTTER
 from .utils import get_minus1_start_end
@@ -391,8 +392,8 @@ class EDT:
         Word 3 repeats until -1 occurs
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
@@ -411,8 +412,8 @@ class EDT:
                 3, 14400.0, 15600.0, 16800.0, 18000.0, 19200.0, 20400.0, -1)
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
@@ -434,11 +435,11 @@ class EDT:
         """
         op2: OP2Geom = self.op2
         #assert len(data) == 76, len(data)
-        nvalues = (len(data) - n) // 4
+        nvalues = (len(data) - n) // self.size
         nrows = nvalues // 16
         assert nrows > 0, nrows
-        ints = np.frombuffer(data[12:], dtype=op2.idtype).reshape(nrows, 16)
-        floats = np.frombuffer(data[12:], dtype=op2.fdtype).reshape(nrows, 16)
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).reshape(nrows, 16)
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).reshape(nrows, 16)
         irows, icols = np.where(ints != -1)
         uirows = np.unique(irows)
         for irow in uirows:
@@ -567,7 +568,7 @@ class EDT:
             #Word 3 repeats NDESC times
             group_id, ndesc = ints[i:i+2]
             i += 2
-            n += 8
+            n += 2 * size
             group_desc = reshape_bytes_block_size(b''.join(strs[i:i+ndesc]), size=size)
             #if self.factor == 1:
                 #group_desc = ''.join(stri.decode('latin1') for stri in strs[i:i+ndesc]).strip()
@@ -575,7 +576,7 @@ class EDT:
                 #group_desc_bytes = reshape_bytes_block(b''.join(strs[i:i+ndesc]))
                 #group_desc = group_desc_bytes.decode('latin1').rstrip()
             i += ndesc
-            n += 4 * ndesc
+            n += size * ndesc
 
             #------------------------------
             #gtype, nmeta, mdesc
@@ -627,7 +628,7 @@ class EDT:
                     # n is the byte offset of ints[i] (NMETA); NMETA counts
                     # the -1 terminator
                     datai = data[n+size:n+nmeta*size]
-                    meta_desc = datai.decode('latin1').strip()
+                    meta_desc = reshape_bytes_block_strip(datai, size=size)
                     data_dict['meta'] = meta_desc
                     i += nmeta + 1
                     n += size * (nmeta + 1)
@@ -726,15 +727,16 @@ class EDT:
 
         """
         op2: OP2Geom = self.op2
-        assert len(data) == 36, len(data)
-        struct = Struct(op2._endian + b'i 3f 2i')
+        ntotal = 24 * self.factor  # 6*4
+        assert len(data) == n + ntotal, len(data)
+        struct = Struct(mapfmt(op2._endian + b'i 3f 2i', self.size))
         out = struct.unpack(data[n:])
         acsid, velocity, cref, rho_ref, sym_xz, sym_xy = out
         aero = AERO(velocity, cref, rho_ref, acsid=acsid, sym_xz=sym_xz, sym_xy=sym_xy)
         op2._add_methods.add_aero_object(aero, allow_overwrites=True)
         #op2.add_aero(velocity, cref, rho_ref,
                      #acsid=acsid, sym_xz=sym_xz, sym_xy=sym_xy)
-        n = 36
+        n += ntotal
         return n
 
     def read_aeros(self, data: bytes, n: int) -> int:
@@ -1406,6 +1408,7 @@ class EDT:
         ('PANEL1', 1, -1)
         """
         op2: OP2Geom = self.op2
+        size = self.size
         ints = np.frombuffer(data[n:], op2.idtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
@@ -1414,12 +1417,12 @@ class EDT:
             names = []
             set_ids = []
             while i0 < i1:
-                name_bytes = data[n:n+8]
-                name = reshape_bytes_block_size(name_bytes, self.size)
+                i0_bytes = n + i0 * size
+                name_bytes = data[i0_bytes:i0_bytes+2*size]
+                name = reshape_bytes_block_size(name_bytes, size)
                 set_id = ints[i0+2]
                 names.append(name)
                 set_ids.append(set_id)
-                n += 12
                 i0 += 3
             panel = op2.add_panel(names, set_ids)
             str(panel)
@@ -1790,10 +1793,15 @@ class EDT:
 
         """
         op2: OP2Geom = self.op2
-        struct1 = Struct(op2._endian + b'i8s')
-        struct2 =Struct(op2._endian + b'8sf')
-        struct_end = Struct(op2._endian + b'3i')
-        ntotal = 12
+        if self.size == 4:
+            struct1 = Struct(op2._endian + b'i8s')
+            struct2 = Struct(op2._endian + b'8sf')
+            struct_end = Struct(op2._endian + b'3i')
+        else:
+            struct1 = Struct(op2._endian + b'q16s')
+            struct2 = Struct(op2._endian + b'16sd')
+            struct_end = Struct(op2._endian + b'3q')
+        ntotal = 12 * self.factor
         while n < len(data):
             edata = data[n:n+ntotal]
             aelink_id, label_bytes = struct1.unpack(edata)
@@ -1836,17 +1844,19 @@ class EDT:
 
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        #floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        size = self.size
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        #floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
-            name_bytes = data[n+i0*4:n+i0*4+8]
-            list_type_bytes = data[n+i0*4+8:n+i0*4+16]
+            i0_bytes = n + i0 * size
+            name_bytes = data[i0_bytes:i0_bytes+2*size]
+            list_type_bytes = data[i0_bytes+2*size:i0_bytes+4*size]
             lists = ints[i0+4:i1].tolist()
             assert ints[i1] == -1, ints[i1]
-            name = name_bytes.rstrip().decode('ascii')
-            list_type = list_type_bytes.rstrip().decode('ascii')
+            name = reshape_bytes_block_size(name_bytes, size=size)
+            list_type = reshape_bytes_block_size(list_type_bytes, size=size)
             #print(name, list_type, lists)
             aecomp = op2.add_aecomp(name, list_type, lists)
             str(aecomp)
@@ -1868,14 +1878,18 @@ class EDT:
         Words 3 through 4 repeat until (-1,-1) occurs
         """
         op2: OP2Geom = self.op2
-        struct1 = Struct(op2._endian + b'8s')
-        struct2 = Struct(op2._endian + b'8s')
-        struct_end = Struct(op2._endian + b'2i')
-        ntotal = 8
+        if self.size == 4:
+            struct1 = Struct(op2._endian + b'8s')
+            struct_end = Struct(op2._endian + b'2i')
+        else:
+            struct1 = Struct(op2._endian + b'16s')
+            struct_end = Struct(op2._endian + b'2q')
+        struct2 = struct1
+        ntotal = 8 * self.factor
         while n < len(data):
             edata = data[n:n+ntotal]
             name_bytes, = struct1.unpack(edata)
-            name = name_bytes.decode('latin1').rstrip()
+            name = reshape_bytes_block_size(name_bytes, size=self.size)
             n += ntotal
             labels = []
 
@@ -1912,18 +1926,22 @@ class EDT:
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 48 # 4 * 12
+        size = self.size
+        ntotal = 48 * self.factor # 4 * 12
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
         #structi = Struct(op2._endian + b'4i f 8s 8s 3i f') # msc
-        structi = Struct(op2._endian + b'5if 8s 8s 2i')
+        if size == 4:
+            structi = Struct(op2._endian + b'5if 8s 8s 2i')
+        else:
+            structi = Struct(op2._endian + b'5qd 16s 16s 2q')
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
             eid, caero, box1, box2, setg, dz, method_bytes, usage_bytes, nelements, melements = out
-            method = method_bytes.rstrip().decode('ascii')
-            usage = usage_bytes.rstrip().decode('ascii')
+            method = reshape_bytes_block_size(method_bytes, size=size)
+            usage = reshape_bytes_block_size(usage_bytes, size=size)
             #if nelements == 0:
                 #nelements = None
             #if melements == 0:
@@ -2311,12 +2329,15 @@ class EDT:
         """
         op2: OP2Geom = self.op2
         #ntotal = 4 * 24 # 4 * 24
-        ntotal = 92 # 4 * 23
+        ntotal = 92 * self.factor # 4 * 23
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
         #structi = Struct(op2._endian + b'8s 56s i 8s i 3f i')  # msc
-        structi = Struct(op2._endian + b'8s 56s i 8s i 3f')  # nx
+        if self.size == 4:
+            structi = Struct(op2._endian + b'8s 56s i 8s i 3f')  # nx
+        else:
+            structi = Struct(op2._endian + b'16s 112s q 16s q 3d')  # nx
         monpnt1s = []
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
@@ -2353,11 +2374,14 @@ class EDT:
         """
         op2: OP2Geom = self.op2
         #ntotal = 4 * 24 # 4 * 24
-        ntotal = 96 # 4 * 23
+        ntotal = 96 * self.factor # 4 * 24
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        structi = Struct(op2._endian + b'8s 56s i 8s i 3f i')  # msc
+        if self.size == 4:
+            structi = Struct(op2._endian + b'8s 56s i 8s i 3f i')  # msc
+        else:
+            structi = Struct(op2._endian + b'16s 112s q 16s q 3d q')  # msc
         #structi = Struct(op2._endian + b'8s 56s i 8s i 3f')  # nx
         monpnt1s = []
         for unused_i in range(ncards):
@@ -2415,12 +2439,18 @@ class EDT:
                    210.30966186523438, 1.3563204248319275e-19, 861508.1875, 1.3579742690691507e-19, 1.358174343379812e-19, 1.3563156426940112e-19, 1.401298464324817e-45, -1, -2, -2)
         """
         op2: OP2Geom = self.op2
-        assert self.size == 4, self.size
-        struct0 = Struct(op2._endian + b'8s 56s')
-        structi = op2.struct_i
-
-        struct1i = Struct(op2._endian + b'8s 8s 8s')
-        struct2i = op2.struct_2i
+        assert self.size in (4, 8), self.size
+        if self.size == 4:
+            struct0 = Struct(op2._endian + b'8s 56s')
+            structi = op2.struct_i
+            struct1i = Struct(op2._endian + b'8s 8s 8s')
+            struct2i = op2.struct_2i
+        else:
+            struct0 = Struct(op2._endian + b'16s 112s')
+            structi = op2.struct_q
+            struct1i = Struct(op2._endian + b'16s 16s 16s')
+            struct2i = op2.struct_2q
+        nlabel = 56 * self.factor
         ntotal0 = 16 * self.size
         ntotal1 = 6 * self.size
         ntotal2 = 2 * self.size
@@ -2430,7 +2460,7 @@ class EDT:
             n += ntotal0
             name_bytes, label_bytes = struct0.unpack(edata)
             label_bytes_strip1 = label_bytes.rstrip(b'\x00')
-            label_bytes_strip2 = b'%-56s' % label_bytes_strip1
+            label_bytes_strip2 = label_bytes_strip1.ljust(nlabel)
             name = reshape_bytes_block_size(name_bytes, self.size)
             label = reshape_bytes_block_size(label_bytes_strip2, self.size)
 
@@ -2767,19 +2797,21 @@ class EDT:
                  4, 'K       ', 1, 2, 4, 'L       ', 3,         0.001, 0, -1)
         """
         op2: OP2Geom = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        size = self.size
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
             sid = ints[i0]
             assert ints[i1] == -1, ints[i1]
-            method_bytes = data[n+i0*4+4:n+i0*4+12]
+            i0_bytes = n + i0 * size
+            method_bytes = data[i0_bytes+size:i0_bytes+3*size]
 
             density = ints[i0+3]
             mach = ints[i0+4]
             reduced_freq_velocity = ints[i0+5]
-            imethod_bytes = data[n+i0*4+24:n+i0*4+32]
+            imethod_bytes = data[i0_bytes+6*size:i0_bytes+8*size]
             nvalue = ints[i0+8]  # nvalue
             fmax = None
             if ints[i0+10] == -1:
@@ -2804,8 +2836,8 @@ class EDT:
                     #op2.log.debug(f'FLUTTER: 9: nvalue={nvalue} 10: epsilon={epsilon:g}')
                 #else:
                     #op2.log.debug(f'FLUTTER: 9: fmax={fmax}; 10: epsilon={epsilon:g}')
-            method = method_bytes.rstrip().decode('ascii')
-            imethod = imethod_bytes.rstrip().decode('ascii')
+            method = reshape_bytes_block_size(method_bytes, size=size)
+            imethod = reshape_bytes_block_size(imethod_bytes, size=size)
             flutter = FLUTTER(
                 sid, method,
                 density, mach, reduced_freq_velocity,

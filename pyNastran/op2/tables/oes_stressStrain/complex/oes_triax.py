@@ -61,7 +61,7 @@ class ComplexTriaxArray(OES_Object):
         #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
-        self._times = np.zeros(self.ntimes, 'float32')
+        self._times = np.zeros(self.ntimes, 'float32' if self.size == 4 else 'float64')
         #self.ntotal = self.nelements * nnodes
 
         # TODO: could be more efficient by using nelements for cid

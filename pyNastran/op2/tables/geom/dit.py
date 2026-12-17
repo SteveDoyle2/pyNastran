@@ -128,11 +128,11 @@ class DIT:
         """
         op2: OP2Geom = self.op2
         ndata = len(data) - n
-        ntotal = 40
+        ntotal = 40 * self.factor
         ntables = ndata // ntotal
         assert ndata % ntotal == 0, (ndata, ntotal)
 
-        struct_2i2f4i = Struct('2i2f4i 2i')
+        struct_2i2f4i = Struct(mapfmt(op2._endian + b'2i2f4i 2i', self.size))
         #struct_ff = Struct('ff')
         #struct_2i = op2.struct_2i
         nentries = 0
@@ -625,8 +625,8 @@ class DIT:
         #nfields = (ndata - n) // 4
 
         datan = data[n:]
-        ints = np.frombuffer(datan, op2.idtype).copy()
-        floats = np.frombuffer(datan, op2.fdtype)
+        ints = np.frombuffer(datan, op2.idtype8).copy()
+        floats = np.frombuffer(datan, op2.fdtype8)
         iminus1_delta = get_iend_from_ints(ints)
         istart = 0
         nentries = 0

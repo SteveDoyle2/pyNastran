@@ -458,8 +458,12 @@ def oes_csolid(oes: OES,
             obj.itotal = itotal2
             obj.ielement = itotali
         else:
-            struct1 = Struct(op2._endian + b'2i 4s i')
-            struct2 = Struct(op2._endian + b'i 13f')
+            if op2.size == 4:
+                struct1 = Struct(op2._endian + b'2i 4s i')
+            else:
+                # CTYPE is CHAR4 in an 8-byte word
+                struct1 = Struct(op2._endian + b'2q 8s q')
+            struct2 = Struct(op2._endian + mapfmt(b'i 13f', op2.size))
             element_num = op2.element_type
             element_type = op2.element_name
             for i in range(nelements):
@@ -622,9 +626,6 @@ def oes_csolid(oes: OES,
 
                 # print('%s-grid_device=%s' % (op2.element_name, grid_device))
                 unused_grid_device2 = np.repeat(grid_device, nnodes_expected)
-                print(f'grid_device = {grid_device.tolist()}')
-                print(f'eids = {eids.tolist()}')
-                print(f'cids = {cids.tolist()}')
                 try:
                     obj.element_node[itotal:itotal2, 1] = grid_device
                 except ValueError:
@@ -878,8 +879,10 @@ def oes_csolid_random3(op2: OP2, data: bytes, obj: RandomSolidVMStressArray, nel
                        ntotal: int) -> int:
     # print(msg)
     n = 0
-    assert op2.size == 4, op2.size
-    fmt = b'ii4si' + b'i7f' * nnodes_expected
+    assert op2.size in (4, 8), op2.size
+    # CTYPE is CHAR4; in 64-bit it sits in an 8-byte word (mapfmt skips strings)
+    ctype = b'4s' if op2.size == 4 else b'8s'
+    fmt = op2._endian + mapfmt(b'ii' + ctype + b'i' + b'i7f' * nnodes_expected, op2.size)
     structi = Struct(fmt)
 
     for ielement in range(nelements):
@@ -898,6 +901,11 @@ def oes_csolid_random3(op2: OP2, data: bytes, obj: RandomSolidVMStressArray, nel
         # 10 TYZ RS Shear in yz
         # 11 TZX RS Shear in zx
         # 12 RMSVM RS RMS von Mises
+        # add_node_sort1 doesn't fill element_cid (the vectorized path does)
+        obj._times[obj.itime] = dt
+        if obj.itime == 0:
+            obj.element_cid[obj.ielement, :] = [eid, cid]
+        obj.ielement += 1
         for inode in range(nnodes_expected):
             #print('   ', other[8 * inode], other[8 * inode + 1:8 * (inode + 1)])
             node_id = other[8 * inode]

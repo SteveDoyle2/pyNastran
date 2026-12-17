@@ -38,6 +38,7 @@ Defines various tables that don't fit in other sections:
 """
 from __future__ import annotations
 import os
+import re
 import sys
 import warnings
 from copy import deepcopy
@@ -114,6 +115,22 @@ EXTSEOUT = [
 
 
 PARAM_TABLES = {b'PVT', b'PVT0', b'PVTS'}
+
+
+def _is_interlaced_name(data: bytes) -> bool:
+    """
+    True if a 64-bit (16 byte) name record is interlaced ('EQEX    IN      ').
+
+    Notes
+    -----
+    NX DMAP OUTPUT2 with PARAM,OP2FMT,64 writes an 'XXXX    XXXX    ' label,
+    which reads as MSC (non-interlaced), but interlaced table names
+    ('KDIC    T       ', 'ELAM    DA      '). A non-interlaced name has only
+    blanks after byte 8, so non-blank bytes 8-12 after a blank 4-8 mean
+    interlaced. Names of 4 characters or less read the same either way.
+    """
+    return (len(data) >= 16 and data[4:8] == b'    '
+            and data[8:12].strip() != b'')
 
 
 class OP2Reader:
@@ -425,7 +442,7 @@ class OP2Reader:
         op2: OP2 = self.op2
         size = self.size
         unused_table_name = self._read_table_name(rewind=False)
-        assert size == 4, size
+        assert size in (4, 8), size
         self.read_markers([-1])
 
         #(101, 82, 0, 0, 0, 0, 0)
@@ -443,7 +460,7 @@ class OP2Reader:
         #(0.45, 0.00283, ...
         # 0.45, 0.02833)
         data = self._read_record()
-        mk_data = np.frombuffer(data, dtype=op2.fdtype)
+        mk_data = np.frombuffer(data, dtype=op2.fdtype8)  # float64 in a 64-bit OP2
         nmk = len(mk_data)
         assert nmk > 0, nmk
         assert nmk % 2 == 0, nmk
@@ -689,12 +706,12 @@ class OP2Reader:
         # ints - sort order
         self.read_3_markers([-3, 1, 0])
         data = self._read_record()
-        eqexin1 = np.frombuffer(data, dtype=op2.idtype)
+        eqexin1 = np.frombuffer(data, dtype=op2.idtype8)
 
         # ints - nid, dof_type
         self.read_3_markers([-4, 1, 0])
         data = self._read_record()
-        eqexin2 = np.frombuffer(data, dtype=op2.idtype)
+        eqexin2 = np.frombuffer(data, dtype=op2.idtype8)
 
         self.read_markers([-5, 1, 0, 0])
 
@@ -888,11 +905,18 @@ class OP2Reader:
         data = self._read_record()
         #self.show_data(data)
 
-        unused_ints = unpack(self._endian + b'7i', data)
+        # 64-bit (PARAM,OP2FMT,64): 8-byte ints/reals, interlaced name
+        size = self.size
+        int_fmt = b'q' if size == 8 else b'i'
+        float_fmt = b'd' if size == 8 else b'f'
+        unused_ints = unpack(self._endian + b'7' + int_fmt, data)
         #print('date?  = (?, month, day, ?, ?, ?) =', ints)
 
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
+        if size == 8:
+            data = reshape_bytes_block(
+                data, is_interlaced_block=op2.is_interlaced or _is_interlaced_name(data))
         name, = unpack(self._endian + b'8s', data)
         name = name.decode('ascii').strip()
         #print('name = %r' % name)
@@ -909,8 +933,9 @@ class OP2Reader:
             n0 = 0
             ndata = len(data)
 
-            eltype, numwids, numgrid, dof_per_grid, form = unpack(self._endian + b'5i', data[:20])
-            n0 += 20
+            eltype, numwids, numgrid, dof_per_grid, form = unpack(
+                self._endian + b'5' + int_fmt, data[:5 * size])
+            n0 += 5 * size
             #print('etype', eltype)
             #print('numwids', numwids)
             #print('numgrid', numgrid)
@@ -924,19 +949,21 @@ class OP2Reader:
             while n0 < ndata:
                 #print("--------")
                 #print('n0=%s ndata=%s' % (n0, ndata))
-                eid, unused_nactive_grid, gei, address1, address2 = unpack(self._endian + b'2i f 2i', data[n0:n0+20])
+                eid, unused_nactive_grid, gei, address1, address2 = unpack(
+                    self._endian + b'2' + int_fmt + float_fmt + b'2' + int_fmt,
+                    data[n0:n0 + 5 * size])
                 eids.append(eid)
                 ge.append(gei)
                 address.append([address1, address2])
-                n0 += 20
+                n0 += 5 * size
                 #print('eid', eid)
                 #print('nactive_grid', nactive_grid)
                 #print('ge', ge)
                 #print('address1', address1)
                 #print('address2', address2)
                 if form in [3, 4, 5, 6]:
-                    nbytes = numgrid * 4
-                    sil = unpack('%ii' % numgrid, data[n0:n0+nbytes])
+                    nbytes = numgrid * size
+                    sil = unpack(self._endian + b'%i' % numgrid + int_fmt, data[n0:n0+nbytes])
                     n0 += nbytes
                     #print('sil =', sil)
                     assert min(sil) >= 0, sil
@@ -1388,14 +1415,18 @@ class OP2Reader:
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
         ndata = len(data)
-        subtable_name_raw, = op2.struct_8s.unpack(data[:8])
+        # NAME(2) is 2 words: 8 bytes (32-bit) or 16 bytes (64-bit; each
+        # CHAR4 sits in the first 4 bytes of an 8-byte word)
+        nname = 8 * self.factor
+        subtable_name_raw = data[:nname]
+        if self.size == 8:
+            subtable_name_raw = subtable_name_raw[:4] + subtable_name_raw[8:12]
         subtable_name = subtable_name_raw.strip()
         assert subtable_name == b'FOL', 'subtable_name=%r' % subtable_name
 
-        nfloats = (ndata - 8) // 4
-        assert nfloats * 4 == (ndata - 8)
-        fmt = self._endian + b'%if' % nfloats
-        freqs = np.array(list(unpack(fmt, data[8:])), dtype='float32')
+        nfloats = (ndata - nname) // self.size
+        assert nfloats * self.size == (ndata - nname)
+        freqs = np.frombuffer(data[nname:], dtype=op2.fdtype8).copy()
 
         if op2.read_mode == 2:
             if op2._frequencies is not None and not np.array_equal(freqs, op2._frequencies):
@@ -1436,23 +1467,13 @@ class OP2Reader:
         self.read_3_markers([-2, 1, 0])
         data = self._read_record()
 
-        if len(data) == 12:
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 16:
-            #(FRL, 200, 201)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 20:
-            #(FRL, 70, 71, 72)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
-            subtable_name = subtable_name_raw.strip()
-            assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
-        elif len(data) == 24:
-            #(FRL, 71, 72, 73, 74)
-            subtable_name_raw, = op2.struct_8s.unpack(data[:8])
+        # (FRL, 200, ...): NAME(2) + 1-4 ints; 64-bit words are 8 bytes and
+        # each CHAR4 of the name sits in the first 4 bytes of a word
+        nwords = len(data) // self.size
+        if nwords in [3, 4, 5, 6] and len(data) % self.size == 0:
+            subtable_name_raw = data[:8 * self.factor]
+            if self.size == 8:
+                subtable_name_raw = subtable_name_raw[:4] + subtable_name_raw[8:12]
             subtable_name = subtable_name_raw.strip()
             assert subtable_name in [b'FRL', b'FRL0'], 'subtable_name=%r' % subtable_name
         else:
@@ -1468,7 +1489,7 @@ class OP2Reader:
             else:
                 data = self._read_record()
                 #self.show_data(data)
-                freqs = np.frombuffer(data, dtype=op2.fdtype).copy()
+                freqs = np.frombuffer(data, dtype=op2.fdtype8).copy()
                 #print('read_mode=%s itable=%s freqs=%s' % (op2.read_mode, isubtable, freqs.tolist()))
                 if isubtable == -3:
                     if op2._frequencies is not None and not np.array_equal(freqs, op2._frequencies):
@@ -2985,7 +3006,8 @@ class OP2Reader:
         if stop_on_failure:
             data = self._read_record(debug=False, macro_rewind=rewind)
             if self.size == 8:
-                data = reshape_bytes_block(data, is_interlaced_block=is_interlaced_block)
+                data = reshape_bytes_block(
+                    data, is_interlaced_block=is_interlaced_block or _is_interlaced_name(data))
             table_name = self.unpack_table_name(data)
 
             if self.is_debug_file and not rewind:
@@ -2997,7 +3019,8 @@ class OP2Reader:
                 #data = self.read_string_block(is_interlaced_block=False)
                 data = self._read_record(macro_rewind=rewind)
                 if self.size == 8:
-                    data = reshape_bytes_block(data, is_interlaced_block=is_interlaced_block)
+                    data = reshape_bytes_block(
+                        data, is_interlaced_block=is_interlaced_block or _is_interlaced_name(data))
                 table_name = self.unpack_table_name(data)
             except (NameError, MemoryError):
                 raise
@@ -4223,7 +4246,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     result_name = 'flutter_response'
     if 0:
@@ -4250,7 +4273,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OVGX    ', data
+    assert _aero_bytes(data, size) == b'OVGX    ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4263,7 +4286,7 @@ def read_ovg(op2_reader: OP2Reader) -> None:
     modes = [imode_old]
     datafs = []
     dataf = []
-    structi = Struct(endian + b'5i 3f 3i 156s 128s 128s 128s')
+    structi = _aero_struct(endian, b'5i 3f 3i 156s 128s 128s 128s', size)
     while 1:
         op2_reader.read_3_markers([itable, 1, 0])
         itablei = op2_reader.get_marker1()
@@ -4295,10 +4318,10 @@ def read_ovg(op2_reader: OP2Reader) -> None:
         assert device_code == 0, (acode, device_code)
         #point_id = point_device // 10
 
-        b = b.strip()
-        title = title.strip()
-        subtitle = subtitle.strip()
-        subcase = subcase.strip()
+        b = _aero_bytes(b, size).strip()
+        title = _aero_bytes(title, size).strip()
+        subtitle = _aero_bytes(subtitle, size).strip()
+        subcase = _aero_bytes(subcase, size).strip()
 
         #print(f'a = {a!r}')
         #print(f'b = {b!r}')
@@ -4441,6 +4464,29 @@ def _skip_table(op2_reader: OP2Reader, itable: int) -> None:
     return
 
 
+def _aero_struct(endian: bytes, fmt: bytes, size: int) -> Struct:
+    """
+    Struct for an OAERO* trim table record, 32- or 64-bit.
+
+    Notes
+    -----
+    64-bit (PARAM,OP2FMT,64): ints/reals are 8 bytes (``mapfmt``) and each
+    4-character word is padded to 8 bytes, so ``Ns`` becomes ``2Ns``.
+    Decode those character fields with ``_aero_bytes``.
+    """
+    if size == 8:
+        fmt = re.sub(rb'(\d+)s', lambda match: b'%ds' % (2 * int(match.group(1))), fmt)
+        fmt = mapfmt(fmt, size)
+    return Struct(endian + fmt)
+
+
+def _aero_bytes(data: bytes, size: int) -> bytes:
+    """Converts a 64-bit OAERO* character field (4 characters per 8 bytes) to 32-bit."""
+    if size == 8:
+        return reshape_bytes_block(data, is_interlaced_block=True)
+    return data
+
+
 def read_oaerotv(op2_reader: OP2Reader) -> None:
     """trim variables"""
     op2: OP2 = op2_reader.op2
@@ -4448,7 +4494,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4462,7 +4508,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROTV ', data
+    assert _aero_bytes(data, size) == b'OAEROTV ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4500,8 +4546,8 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(endian + b'8s ii f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s ii f', size)
     trim_type_map = {
         0: ('Intercept', ''),
         1: ('Rigid body', 'load/rate'),
@@ -4625,13 +4671,13 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
             trim_type_int_list = []
             trim_status_int_list = []
             name_trimtype_trimstatus_units_list = []
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+5)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+5)*size]
                 #print(op2.show_data(datai))
                 name, trim_type_int, trim_status_int, value = structi2.unpack(datai)
                 trim_type, units = trim_type_map[trim_type_int]
                 trim_status = trim_status_map[trim_status_int]
-                name = name.rstrip().decode('latin1')
+                name = _aero_bytes(name, size).rstrip().decode('latin1')
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                     units = ''   # trim_type_int is wrong...
@@ -4689,7 +4735,7 @@ def read_oaerotv(op2_reader: OP2Reader) -> None:
                 subcase=subcase_id, title=title,
                 subtitle=subtitle, label=label,
                 symxy=symxy, symxz=symxz,
-                configuration=aerosg2d.decode('latin1').rstrip(),
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip(),
                 trim_type_int=np.array(trim_type_int_list, dtype='int32'),
                 trim_status_int=np.array(trim_status_int_list, dtype='int32'))
             trim_vars.print_f06()
@@ -4715,7 +4761,7 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4729,7 +4775,7 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROF  ', data
+    assert _aero_bytes(data, size) == b'OAEROF  ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4741,8 +4787,8 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(endian + b'i 4s 6f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'i 4s 6f', size)
 
     result_name = 'trim.aero_force'
     is_saved = op2._results.is_saved(result_name)
@@ -4824,13 +4870,13 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
             grid_list = []
             label_list = []
             force_list = []
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+numwide)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+numwide)*size]
                 #print(op2.show_data(datai))
                 nid, labeli, *forcei = structi2.unpack(datai)
                 #print(nid, label, *force)
                 grid_list.append(nid)
-                label_list.append(labeli.rstrip().decode('latin1'))
+                label_list.append(_aero_bytes(labeli, size).rstrip().decode('latin1'))
                 force_list.append(forcei)
                 idata += numwide
 
@@ -4846,7 +4892,7 @@ def read_oaerof(op2_reader: OP2Reader) -> None:
                 nodes, force, force_labels,
                 title=title, subtitle=subtitle, label=label,
                 symxy=symxy, symxz=symxz,
-                configuration=aerosg2d.decode('latin1').rstrip())
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             op2.op2_results.trim.aero_force[subcase_key] = aforce
@@ -4872,7 +4918,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
     #if op2.read_mode == 1 or is_not_saved_result:
@@ -4886,7 +4932,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROP  ', data
+    assert _aero_bytes(data, size) == b'OAEROP  ', data
 
     #print('id,mach,rho,velocity???')
     #print('id?,kfreq?,damping,velocity')
@@ -4898,8 +4944,8 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
     #6: f
     #7: f
     #                              Ma q aero ? ? ? c.b.Sref ?            subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i fff      35i 128s    128s  128s')
-    structi2 = Struct(op2._endian + b'i 4s ff')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i fff      35i 128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'i 4s ff', size)
 
     result_name = 'trim.aero_pressure'
     is_saved = op2._results.is_saved(result_name)
@@ -4974,12 +5020,12 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
             cp_list = []
             pressure_list = []
             idata = 0
-            while idata * 4 < len(data):
-                datai = data[idata * 4:(idata + numwide) * 4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata + numwide)*size]
                 # print(op2.show_data(datai))
                 nid, labeli, aero_pressure_coeff, aero_pressure = structi2.unpack(datai)
                 grid_list.append(nid)
-                label_list.append(labeli.rstrip().decode('latin1'))
+                label_list.append(_aero_bytes(labeli, size).rstrip().decode('latin1'))
                 cp_list.append(aero_pressure_coeff)
                 pressure_list.append(aero_pressure)
                 idata += numwide
@@ -5000,7 +5046,7 @@ def read_oaerop(op2_reader: OP2Reader) -> None:
                 title=title, subtitle=subtitle, label=label,
                 symxy=symxy, symxz=symxz,
                 box_labels=labels,
-                configuration=aerosg2d.decode('latin1').rstrip())
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
 
             assert subcase_key not in op2.op2_results.trim.aero_force
             # log.debug(f'trim.aero_pressure: {subcase_key}')
@@ -5028,7 +5074,7 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -5043,7 +5089,7 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROSCD', data
+    assert _aero_bytes(data, size) == b'OAEROSCD', data
 
     itable = -3
     if op2_reader.read_mode == 1:
@@ -5055,8 +5101,8 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
     #                              Ma q cofnig numwide symxy symxz chord,span,sref zeros subcase title subtitle (no)
     #                              Ma q cofnig numwide symxy       chord,span,sref zeros subcase title subtitle
     # structi = Struct(endian + b'5i f  f 8s     i       i     f     3f              35i  128s    128s  128s')
-    structi = Struct(endian + b'5i f  f 8s     i       i     i     3i              35i  128s    128s  128s')
-    structi2 = Struct(endian + b'8s 36f')
+    structi = _aero_struct(endian, b'5i f  f 8s     i       i     i     3i              35i  128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s 36f', size)
     result_name = 'trim.derivatives'
     is_saved = op2._results.is_saved(result_name)
     op2 = op2_reader.op2
@@ -5186,12 +5232,12 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
             names = []
             all_values = []
             idata = 0
-            while idata*4 < len(data):
-                datai = data[idata*4:(idata+numwide)*4]
+            while idata*size < len(data):
+                datai = data[idata*size:(idata+numwide)*size]
                 #print(op2.show_data(datai))
                 name_bytes, *data_list = structi2.unpack(datai)
-                name = name_bytes.rstrip(b' ').decode(op2._encoding)
-                data_values = np.array(data_list, dtype='float32')
+                name = _aero_bytes(name_bytes, size).rstrip(b' ').decode(op2._encoding)
+                data_values = np.array(data_list, dtype='float64' if size == 8 else 'float32')
                 values = data_values.reshape(6, 6)
 
                 names.append(name)
@@ -5211,7 +5257,7 @@ def read_oaeroscd(op2_reader: OP2Reader) -> None:
                 mach, q, chord, span, sref,
                 names_array, derivatives_array,
                 subcase=subcase_id, title=title, subtitle=subtitle, label=label,
-                symxy=symxy, configuration=aerosg2d.decode('latin1').rstrip())
+                symxy=symxy, configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
             trim = op2.op2_results.trim
             assert subcase_key not in trim.derivatives, subcase_key
             trim.derivatives[subcase_key] = trim_derivatives
@@ -5237,7 +5283,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -5252,7 +5298,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAERCSHM', data
+    assert _aero_bytes(data, size) == b'OAERCSHM', data
 
     itable = -3
     # log.info('op2_reader.read_mode = %s' % op2_reader.read_mode)
@@ -5263,9 +5309,9 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
     #     return
 
     #                              Ma q aero ? ? ? cbs_ref zero subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i 3f      35i  128s    128s  128s')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i 3f      35i  128s    128s  128s', size)
 
-    structi2 = Struct(endian + b'8s 6f')
+    structi2 = _aero_struct(endian, b'8s 6f', size)
     trim = op2.op2_results.trim
 
     result_name = 'trim.control_surface_position_hinge_moment'
@@ -5372,12 +5418,12 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
             names_list = []
             trim_values_list = []
             data_list = []
-            while idata*4 < len(data):
+            while idata*size < len(data):
                 # TFLAP [-4.5418206e-01 -1.5707964e+00  1.5707964e+00  1.6729131e+06
                 #        -1.0000000e+10  1.0000000e+10]
-                datai = data[idata*4:(idata+numwide)*4]
+                datai = data[idata*size:(idata+numwide)*size]
                 name, trim_value, *data_listi = structi2.unpack(datai)
-                name = name.rstrip().decode(op2.encoding)
+                name = _aero_bytes(name, size).rstrip().decode(op2.encoding)
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                 # name = name_map.get(name, name)
@@ -5398,7 +5444,7 @@ def read_oaercshm(op2_reader: OP2Reader) -> None:
                 subcase=subcase_id, title=title,
                 subtitle=subtitle, label=label,
                 symxy=symxy, symxz=symxz,
-                configuration=aerosg2d.decode('latin1').rstrip())
+                configuration=_aero_bytes(aerosg2d, size).decode('latin1').rstrip())
             #log.info(f'adding control_surface_position_hinge_moment subcase_key={subcase_key}')
             assert subcase_key not in trim.control_surface_position_hinge_moment, subcase_key
             trim.control_surface_position_hinge_moment[subcase_key] = trim_control_surface_position_hinge_moment
@@ -5421,7 +5467,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
     endian = op2_reader._endian
     size = op2_reader.size
     #factor: int = op2_reader.factor
-    assert size == 4, size
+    assert size in (4, 8), size
 
     op2.table_name = op2_reader._read_table_name(rewind=False)
 
@@ -5436,7 +5482,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
     #op2_reader._skip_record()
     op2_reader.read_3_markers([-2, 1, 0])
     data = op2_reader._read_record(debug=False)
-    assert data == b'OAEROHMD', data
+    assert _aero_bytes(data, size) == b'OAEROHMD', data
 
     itable = -3
     if op2_reader.read_mode == 1:
@@ -5444,8 +5490,8 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         return
 
     #                              Ma q aero ? ? ? name one one zero subcase title subtitle
-    structi = Struct(endian + b'5i f  f 8s   i i i 8s   i   i   34i  128s    128s  128s')
-    structi2 = Struct(endian + b'8s 5f')
+    structi = _aero_struct(endian, b'5i f  f 8s   i i i 8s   i   i   34i  128s    128s  128s', size)
+    structi2 = _aero_struct(endian, b'8s 5f', size)
     trim = op2.op2_results.trim
 
     result_name = 'trim.hinge_moment_derivatives'
@@ -5496,16 +5542,19 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
 
         # op2.show_data(data[4*10:-nzero*4-128*3])
         # The QRG layout is wrong. NX writes: 11 SYMXY, 12 AEROS REFC (int),
-        # 13-14 CNTLSURF, 15 CREFC flag, 16 CREFS flag; e.g., (0, 131, 'TFLAP', 1, 1)
-        # Words 15/16 are not CREFC/CREFS (as int or float).  NX 2412 writes
-        # 1 if 1 <= AESURF CREFC (CREFS) < 2, else 0 (2.0 -> 0, 12.7 -> 0,
-        # 1.5 -> 1, 0.5 -> 0; blank = 1.0 -> 1).  The f06 has the real values.
+        # 13-14 CNTLSURF, 15 CREFC, 16 CREFS; e.g., (0, 131, 'TFLAP', 1, 1)
+        # Words 15/16 are integers, never the real AESURF CREFC/CREFS:
+        #  - 64-bit (OP2FMT=64): int(CREFC), int(CREFS) truncated
+        #    (15.0 -> 15, 12.7 -> 12, 1950.6 -> 1950, 1.5 -> 1, 0.5 -> 0)
+        #  - 32-bit: 1 if 1 <= CREFC (CREFS) < 2, else 0
+        #    (15.0 -> 0, 2.0 -> 0, 12.7 -> 0, 1.5 -> 1, 0.5 -> 0; blank = 1.0 -> 1)
+        # NX 2412; the word is stored as-is.  The f06 has the real values.
         (acode, tcode, method_int, subcase_id,
          point_device, mach, q, aerosg2d_bytes, numwide, symxy, aeros_chord,
          cs_name_bytes, crefc, crefs, *outi,
          title, subtitle, subcase) = out
-        cs_name = cs_name_bytes.decode('latin1').rstrip()
-        aerosg2d = aerosg2d_bytes.decode('latin1').rstrip()
+        cs_name = _aero_bytes(cs_name_bytes, size).decode('latin1').rstrip()
+        aerosg2d = _aero_bytes(aerosg2d_bytes, size).decode('latin1').rstrip()
         # log.info(f'acode={acode} tcode={tcode}; method={method_int} subcase={subcase_id} point_device={point_device} '
         #          f'mach={mach} q={q} aerosg2d={aerosg2d!r} numwide={numwide} '
         #          f'symxy={symxy} aeros_chord={aeros_chord} cs_name={cs_name!r} crefc={crefc} crefs={crefs} '
@@ -5520,7 +5569,7 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
         log.debug(f'mach={mach:g} q={q:.3f} cs_name={cs_name!r} aerosg2d={aerosg2d!r} symxy={symxy}; aeros_chord={aeros_chord}')
         #log.debug(f'  name=[{name}]')
 
-        assert crefc in (0, 1) and crefs in (0, 1), f'expected 0/1 flags; actual=({crefc:d}, {crefs:d})'
+        assert crefc >= 0 and crefs >= 0, f'expected int(CREFC), int(CREFS) >= 0; actual=({crefc:d}, {crefs:d})'
 
         if max(outi) != 0 or min(outi) != 0:
             log.error(f'Expected all 0s in {op2.table_name}; outi={outi}')
@@ -5560,12 +5609,12 @@ def read_oaerohmd(op2_reader: OP2Reader) -> None:
 
             names_list = []
             values_list = []
-            while idata*4 < len(data):
+            while idata*size < len(data):
                 # TFLAP [-4.5418206e-01 -1.5707964e+00  1.5707964e+00  1.6729131e+06
                 #        -1.0000000e+10  1.0000000e+10]
-                datai = data[idata*4:(idata+numwide)*4]
+                datai = data[idata*size:(idata+numwide)*size]
                 name, *data_listi = structi2.unpack(datai)
-                name = name.rstrip().decode(op2.encoding)
+                name = _aero_bytes(name, size).rstrip().decode(op2.encoding)
                 if name == 'INTERCPT':
                     name = 'INTERCEPT'
                 names_list.append(name)

@@ -37,6 +37,7 @@ from pyNastran.bdf.cards.parametric.geometry import FEEDGE
 from pyNastran.bdf.cards.elements.acoustic import CHACAB, CHACBR, CAABSF
 from pyNastran.op2.errors import MixedVersionCard
 from pyNastran.op2.op2_interface.op2_reader import mapfmt # , reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block_size
 from pyNastran.op2.tables.geom.geom4 import RBE3
 
 from pyNastran.op2.errors import DoubleCardError, EmptyCardError
@@ -1067,8 +1068,10 @@ class GEOM2:
         op2: OP2Geom = self.op2
         size = self.size
         ntotal = 18 * size  # 18*4
-        fe1 = 10 * size
-        fe2 = 11 * size
+        # FE is word 10 (EID PID GA GB SA SB X1 X2 X3 FE ...); reading word 11
+        # (PA) treated G0 as a (denormal) orientation vector
+        fe1 = 9 * size
+        fe2 = 10 * size
         nelements = (len(data) - n) // ntotal
         struct_i = op2.struct_i if size == 4 else self.struct_q
         #print(mapfmt(op2._endian + b'6i3f3i6f', self.size))
@@ -1194,14 +1197,16 @@ class GEOM2:
         13 GEOM I Element geometry option
         """
         op2: OP2Geom = self.op2
+        size = self.size
         ntotal = 52 * self.factor # 4*13
         nentries = (len(data) - n) // ntotal
-        fstruc = Struct(op2._endian + b'4i 3f 6i')
-        istruc = Struct(op2._endian + b'4i 3i 6i')
+        fstruc = Struct(mapfmt(op2._endian + b'4i 3f 6i', size))
+        istruc = Struct(mapfmt(op2._endian + b'4i 3i 6i', size))
+        struct_i = op2.struct_i if size == 4 else op2.struct_q
 
         for unused_i in range(nentries):
-            edata = data[n:n + 52]  # 13*4
-            fe, = op2.struct_i.unpack(edata[28:32])
+            edata = data[n:n + ntotal]  # 13*4
+            fe, = struct_i.unpack(edata[7*size:8*size])
             # per DMAP: F = FE bit-wise AND with 3
             f = fe & 3
             if f == 0:
@@ -1229,7 +1234,7 @@ class GEOM2:
             assert f == fe, 'f=%s type(f)=%s fe=%s\n%s' % (f, type(f), fe, elem)
 
             self.add_op2_element(elem)
-            n += 52
+            n += ntotal
         self.op2.increase_card_count('CBEND', nentries)
         return n
 
@@ -1394,17 +1399,18 @@ class GEOM2:
         CDAMP3(401,4,71) - the marker for Record 18
         """
         op2: OP2Geom = self.op2
-        struct_4i = Struct(op2._endian + b'4i')
-        nelements = (len(data) - n) // 16
+        struct_4i = Struct(mapfmt(op2._endian + b'4i', self.size))
+        ntotal = 16 * self.factor  # 4*4
+        nelements = (len(data) - n) // ntotal
         for unused_i in range(nelements):
-            edata = data[n:n + 16]  # 4*4
+            edata = data[n:n + ntotal]
             out = struct_4i.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CDAMP3=%s\n' % str(out))
             #(eid, pid, s1, s2) = out
             elem = CDAMP3.add_op2_data(out)
             self.add_op2_element(elem)
-            n += 16
+            n += ntotal
         op2.card_count['CDAMP3'] = nelements
         return n
 
@@ -1413,17 +1419,18 @@ class GEOM2:
         CDAMP4(501,5,72) - the marker for Record 19
         """
         op2: OP2Geom = self.op2
-        s = Struct(op2._endian + b'ifii')
-        nelements = (len(data) - n) // 16
+        s = Struct(mapfmt(op2._endian + b'ifii', self.size))
+        ntotal = 16 * self.factor  # 4*4
+        nelements = (len(data) - n) // ntotal
         for unused_i in range(nelements):
-            edata = data[n:n + 16]  # 4*4
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CDAMP4=%s\n' % str(out))
             #(eid, bdamp, s1, s2) = out
             elem = CDAMP4.add_op2_data(out)
             self.add_op2_element(elem)
-            n += 16
+            n += ntotal
         op2.card_count['CDAMP4'] = nelements
         return n
 
@@ -2017,9 +2024,9 @@ class GEOM2:
         ntotal = 28 * self.factor  # 7*4
         ndatai = len(data) - n
         nelements = ndatai // ntotal
-        s = Struct(op2._endian + b'7i')
+        s = Struct(mapfmt(op2._endian + b'7i', self.size))
         for unused_i in range(nelements):
-            edata = data[n:n+28]
+            edata = data[n:n+ntotal]
             out = s.unpack(edata)
             (eid, eid2, side, iviewf, iviewb, radmidf, radmidb) = out
             if op2.is_debug_file:
@@ -2040,9 +2047,9 @@ class GEOM2:
         ntotal = 64 * self.factor  # 16*4
         ndatai = len(data) - n
         nelements = ndatai // ntotal
-        s = Struct(op2._endian + b'16i')
+        s = Struct(mapfmt(op2._endian + b'16i', self.size))
         for unused_i in range(nelements):
-            edata = data[n:n+64]
+            edata = data[n:n+ntotal]
             out = s.unpack(edata)
             (eid, unused_blank, Type, iviewf, iviewb, radmidf, radmidb, unused_blank2,
              g1, g2, g3, g4, g5, g6, g7, g8) = out
@@ -2062,12 +2069,12 @@ class GEOM2:
         CHBDYP(10908,109,407)
         """
         op2: OP2Geom = self.op2
-        ntotal = 60  # 16*4
-        s = Struct(op2._endian + b'12i 3f')
+        ntotal = 60 * self.factor  # 15*4
+        s = Struct(mapfmt(op2._endian + b'12i 3f', self.size))
         ndatai = len(data) - n
         nelements = ndatai // ntotal
         for unused_i in range(nelements):
-            edata = data[n:n+60]
+            edata = data[n:n+ntotal]
             out = s.unpack(edata)
             (eid, pid, Type, iviewf, iviewb, g1, g2, g0, radmidf, radmidb,
              dislin, ce, e1, e2, e3) = out
@@ -2211,17 +2218,18 @@ class GEOM2:
         CMASS3(1201,12,67) - the marker for Record 53
         """
         op2: OP2Geom = self.op2
-        struct_4i = Struct(op2._endian + b'4i')
-        nelements = (len(data) - n) // 16
+        struct_4i = Struct(mapfmt(op2._endian + b'4i', self.size))
+        ntotal = 16 * self.factor  # 4*4
+        nelements = (len(data) - n) // ntotal
         for unused_i in range(nelements):
-            edata = data[n:n + 16]  # 4*4
+            edata = data[n:n + ntotal]
             out = struct_4i.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CMASS3=%s\n' % str(out))
             #(eid, pid, s1, s2) = out
             elem = CMASS3.add_op2_data(out)
             op2._add_methods.add_mass_object(elem)
-            n += 16
+            n += ntotal
         op2.card_count['CMASS3'] = nelements
         return n
 
@@ -2230,15 +2238,16 @@ class GEOM2:
         CMASS4(1301,13,68) - the marker for Record 54
         """
         op2: OP2Geom = self.op2
-        nelements = (len(data) - n) // 16
-        struct_if2i = Struct(op2._endian + b'ifii')
+        ntotal = 16 * self.factor  # 4*4
+        nelements = (len(data) - n) // ntotal
+        struct_if2i = Struct(mapfmt(op2._endian + b'ifii', self.size))
         for unused_i in range(nelements):
-            edata = data[n:n + 16]  # 4*4
+            edata = data[n:n + ntotal]
             out = struct_if2i.unpack(edata)
             #(eid, m,s 1, s2) = out
             elem = CMASS4.add_op2_data(out)
             op2._add_methods.add_mass_object(elem)
-            n += 16
+            n += ntotal
         op2.card_count['CMASS4'] = nelements
         return n
 
@@ -2333,7 +2342,7 @@ class GEOM2:
         The MSC version is 8 fields longer.
         """
         n0 = n
-        assert self.factor == 1, self.factor
+        assert self.factor in (1, 2), self.factor
         op2: OP2Geom = self.op2
         if op2.is_nx:
             try:
@@ -2409,7 +2418,7 @@ class GEOM2:
         """
         op2: OP2Geom = self.op2
         ntotal = 48 * self.factor  # 12*4
-        s = Struct(op2._endian + b'4i 8i')
+        s = Struct(mapfmt(op2._endian + b'4i 8i', self.size))
         nelements = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         elements = []
@@ -2440,12 +2449,12 @@ class GEOM2:
         """
         op2: OP2Geom = self.op2
         ntotal = 80 * self.factor  # 20*4
-        s = Struct(op2._endian + b'12i 8f')
+        s = Struct(mapfmt(op2._endian + b'12i 8f', self.size))
         nelements = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         elements = []
         for unused_i in range(nelements):
-            edata = data[n:n+80]
+            edata = data[n:n+ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CONV=%s; len=%s\n' % (str(out), len(out)))
@@ -3222,8 +3231,9 @@ class GEOM2:
     def _run_4nodes(self, element: CQUAD4 | CAABSF, data: bytes, n: int) -> int:
         """common method for CQUAD4, CQUADR"""
         op2: OP2Geom = self.op2
-        nelements = (len(data) - n) // 24
-        s = Struct(op2._endian + b'6i')
+        ntotal = 24 * self.factor  # 6*4
+        nelements = (len(data) - n) // ntotal
+        s = Struct(mapfmt(op2._endian + b'6i', self.size))
         #if op2.is_debug_file:
             #op2.binary_debug.write('ndata=%s\n' % (nelements * 44))
 
@@ -3231,7 +3241,7 @@ class GEOM2:
             op2.binary_debug.write(f'  {element.type}=(eid, pid, [n1, n2, n3, n4]')
 
         for unused_i in range(nelements):
-            edata = data[n:n + 24]  # 6*4
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             (eid, pid, n1, n2, n3, n4) = out
             if op2.is_debug_file:
@@ -3241,7 +3251,7 @@ class GEOM2:
             nids = [n1, n2, n3, n4]
             elem = element(eid, pid, nids)
             self.add_op2_element(elem)
-            n += 24
+            n += ntotal
         #if stop:
             #raise RuntimeError('theta is too large...make the quad wrong')
         op2.card_count[element.type] = nelements
@@ -5072,9 +5082,12 @@ class GEOM2:
         3 DESC(12) CHAR4 Description - 48 characters maximum
         """
         op2: OP2Geom = self.op2
-        #size = self.size
-        struc = Struct(op2._endian + b'2i 48s')
-        ntotal = 8 + 48
+        size = self.size
+        if size == 4:
+            struc = Struct(op2._endian + b'2i 48s')
+        else:
+            struc = Struct(op2._endian + b'2q 96s')
+        ntotal = (8 + 48) * self.factor
         nelements = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nelements > 0
@@ -5085,7 +5098,7 @@ class GEOM2:
                 op2.binary_debug.write('  MICPNT=%s\n' % str(out))
             #(eid,n1,n2) = out
             eid, node_id, name_bytes = out
-            name = name_bytes.decode('latin1').rstrip()
+            name = reshape_bytes_block_size(name_bytes, size=size)
             op2.add_micpnt(eid, node_id, name)
             n += ntotal
         op2.card_count['MICPNT'] = nelements
@@ -5094,7 +5107,7 @@ class GEOM2:
     def read_plotel(self, data: bytes, n: int) -> int:  # 114
         """(5201, 52, 11)"""
         op2: OP2Geom = self.op2
-        struct_3i = Struct(op2._endian + b'3i')
+        struct_3i = Struct(mapfmt(op2._endian + b'3i', self.size))
         ntotal = 12 * self.factor
         nelements = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0

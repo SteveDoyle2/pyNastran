@@ -21,6 +21,7 @@ from pyNastran.bdf.cards.coordinate_systems import (
 from pyNastran.bdf.cards.elements.damper import CVISC
 #from pyNastran.bdf.cards.elements.mass import CMASS2
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
 from .utils import get_minus1_start_end
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_geom import OP2Geom
@@ -121,7 +122,7 @@ class GEOM1:
             (2101, 21, 2220008): ('CORD2R?', self._read_cord2rx),
             (2001, 20, 1310009): ('CORD2C-NX', self._read_cord2c_nx),
 
-            (2101, 21, 1310008): ('CORD2R?', self.read_fake),
+            (2101, 21, 1310008): ('CORD2R-NX', self._read_cord2r_nx),
             (501, 5, 43): ('CORDx?', self._read_cord3g),
             (6591, 65, 677): ('ATVBULK', self.read_fake),
             (2201, 22, 2220010): ('CORDx?', self.read_fake),
@@ -377,24 +378,62 @@ class GEOM1:
         #assert len(d)
         #self.op2.show_data(data[n:], types='ifsqd', endian=None, force=False)
         #raise RuntimeError('is this a cord2s?')
+        n = self._read_cord2x_nx(data, n, 'CORD2C', (2, 2), self.op2.add_cord2c)
+        return n
+
+    def _read_cord2r_nx(self, data: bytes, n: int) -> int:
+        """
+        CORD2R-NX (2101,21,1310008); NX 2412 writes this in 64-bit OP2s
+        instead of CORD2R (2101,21,8)
+
+        long long (int64) = (5, 1, 2, 0, [0, 0, 0], [0, 0, 1.0], [0, 1.0, 1.0])
+        """
+        n = self._read_cord2x_nx(data, n, 'CORD2R', (1, 2), self.op2.add_cord2r)
+        return n
+
+    def _read_cord2x_nx(self, data: bytes, n: int, card_name: str,
+                        flags: tuple[int, int], add_method) -> int:
+        """
+        Reads the NX double precision CORD2R/CORD2C records
+
+        Word Name Type Description
+        1 CID   I Coordinate system identification number
+        2 ONE   I Coordinate system type (1=R, 2=C, 3=S)
+        3 TWO   I Definition type (2=CORD2x)
+        4 RID   I Reference coordinate system identification number
+        5 A(3) RD Origin
+        11 B(3) RD Point on the z-axis
+        17 C(3) RD Point in the xz-plane
+
+        Notes
+        -----
+        The xyz values are doubles in both 32-bit and 64-bit OP2s, so the
+        record is 88 bytes (32-bit) or 104 bytes (64-bit) per entry.
+        """
         op2: OP2Geom = self.op2
-        structi = Struct(op2._endian + b'qqqq 9d')
-        ntotal = 52 * op2.factor
+        if op2.size == 4:
+            structi = Struct(op2._endian + b'4i 9d')
+            ntotal = 88  # 4*4 + 9*8
+        else:
+            structi = Struct(op2._endian + b'4q 9d')
+            ntotal = 104  # 13*8
         ndatai = len(data) - n
         nentries = ndatai // ntotal
         assert nentries > 0, nentries
+        assert ndatai % ntotal == 0, f'ndatai={ndatai} ntotal={ntotal}'
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
             (cid, one, two, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3) = out
-            assert (one, two) == (2, 2) # CORD-2-C
+            assert (one, two) == flags, f'{card_name}: (one, two)={(one, two)}; expected={flags}'
             origin = [a1, a2, a3]
             zaxis = [b1, b2, b3]
             xzplane = [c1, c2, c3]
-            coord = op2.add_cord2c(cid, origin, zaxis, xzplane)
+            coord = add_method(cid, origin, zaxis, xzplane, rid=rid)
             str(coord)
             n += ntotal
-        op2.to_nx('; because CORD2C-NX was found')
+        op2.increase_card_count(card_name, nentries)
+        op2.to_nx(f'; because {card_name}-NX was found')
         return n
 
     def _read_cord2cx(self, data: bytes, n: int) -> int:
@@ -662,7 +701,7 @@ class GEOM1:
         """
         op2: OP2Geom = self.op2
         ntotal = 16 * op2.factor
-        struct_4i = Struct(op2._endian + b'4i')
+        struct_4i = Struct(mapfmt(op2._endian + b'4i', op2.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]  # 4*4
@@ -717,8 +756,12 @@ class GEOM1:
         9 CIDREF        I Coordinate system identification number
         """
         op2: OP2Geom = self.op2
-        assert op2.size == 4, op2.size
-        structi = Struct(op2._endian + b'i 8s 8s 4i')
+        size = op2.size
+        assert size in (4, 8), size
+        if size == 4:
+            structi = Struct(op2._endian + b'i 8s 8s 4i')
+        else:
+            structi = Struct(op2._endian + b'q 16s 16s 4q')
         ntotal = 36 * op2.factor
         ndatai = len(data) - n
         nentries = ndatai // ntotal
@@ -731,11 +774,11 @@ class GEOM1:
             (cid, method_bytes, form_bytes, theta1, theta2, theta3, cid_ref) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  CORD3G=%s\n' % str(out))
-            method = method_bytes.decode('ascii').strip()
+            method = reshape_bytes_block_strip(method_bytes, size=size)
             method_es = method[0]
             method_int = int(method[1:])
 
-            form = form_bytes.decode('ascii').strip()
+            form = reshape_bytes_block_strip(form_bytes, size=size)
 
             thetas = [theta1, theta2, theta3]
             coord = op2.add_cord3g(cid,
@@ -1211,7 +1254,7 @@ class GEOM1:
         """
         op2: OP2Geom = self.op2
         ntotal = 28 * op2.factor
-        structi = Struct(op2._endian + b'7i')
+        structi = Struct(mapfmt(op2._endian + b'7i', op2.size))
         nentries = (len(data) - n) // ntotal  # 4*7
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]

@@ -26,6 +26,7 @@ from pyNastran.bdf.cards.thermal.thermal import PCONV, PHBDY, PCONVM
 # PCOMPG, PBUSH1D, PBEAML, PBEAM3
 from pyNastran.op2.op2_interface.op2_reader import (
     mapfmt, reshape_bytes_block_size) # reshape_bytes_block,
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block, reshape_bytes_block_strip
 from .utils import get_minus1_start_end
 from .geom2 import DoubleCardError
 if TYPE_CHECKING:  # pragma: no cover
@@ -634,17 +635,21 @@ class EPT:
         data = (1, 14, 'FACE CONTACT(1)                                         ')
         """
         op2: OP2Geom = self.op2
-        assert self.size == 4, f'DESC size={self.size} is not supported'
+        size = self.size
+        assert size in (4, 8), f'DESC size={size} is not supported'
         #op2.show_data(data[n:], types='ifs')
-        struct_2i = Struct(op2._endian + b'2i')
+        # 64-bit: each CHAR4 word is written in the first 4 bytes of an
+        # 8-byte word ('FACE    ', ' CON    ', ...)
+        struct_2i = op2.struct_2i if size == 4 else op2.struct_2q
         while n < len(data):
-
-            datai = data[n:n+8]
+            datai = data[n:n+2*size]
             desc_id, nwords = struct_2i.unpack(datai)
-            ndatai = 8 + nwords * 4
-            word_bytes = data[n+8:n+ndatai]
+            ndatai = (2 + nwords) * size
+            word_bytes = data[n+2*size:n+ndatai]
+            assert len(word_bytes) == nwords * size
+            if size == 8:
+                word_bytes = reshape_bytes_block(word_bytes)
             word = word_bytes.decode('ascii').rstrip()
-            assert len(word_bytes) == nwords * 4
             #print('word_bytes =', word_bytes)
             op2.log.warning(f'geom skipping DESC={desc_id}: {word!r}')
             n += ndatai
@@ -1314,9 +1319,9 @@ class EPT:
             data_in = [pid, mid, group, bar_type, value]
 
             expected_length = valid_types[bar_type]
-            iformat = op2._endian + b'%if' % expected_length
+            iformat = mapfmt(op2._endian + b'%if' % expected_length, size)
 
-            ndelta = expected_length * 4
+            ndelta = expected_length * size
             dims_nsm = list(unpack(iformat, data[n:n+ndelta]))
             data_in += dims_nsm
             #print("  pid=%s mid=%s group=%r bar_type=%r value=%s dims_nsm=%s" % (
@@ -1350,9 +1355,6 @@ class EPT:
             del op2.card_count['PBAR']
         op2.increase_card_count('PBARL')
         #assert len(data) == n
-        if self.size == 8:
-            n += 16
-            #n += 8  # same for 32/64 bit - not 100% that it's always active
         return n
 
     def read_pbcomp(self, data: bytes, n: int) -> int:
@@ -1684,14 +1686,14 @@ class EPT:
                      centroid
         """
         op2: OP2Geom = self.op2
-        ntotal = 104  # 26*4
-        struct1 = Struct(op2._endian + b'2i 4f i 18f f')  # delta_n is a float, not an integer
+        ntotal = 104 * self.factor  # 26*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 4f i 18f f', self.size))  # delta_n is a float, not an integer
         nproperties = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nproperties > 0, 'table=%r len=%s' % (op2.table_name, len(data) - n)
         properties = []
         for unused_i in range(nproperties):
-            edata = data[n:n+104]
+            edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             (pid, mid, area, i1, i2, j, fsi, rm, t, p, rb, theta_b,
              c1, c2, d1, d2, e1, e2, f1, f2, k1, k2, nsm, rc, zc,
@@ -1765,14 +1767,14 @@ class EPT:
         op2: OP2Geom = self.op2
         #op2.log.info('geom skipping PBEND in EPT')
         #return len(data)
-        ntotal = 132  # 33*4
-        struct1 = Struct(op2._endian + b'2i 4f i 21f i 4f')
+        ntotal = 132 * self.factor  # 33*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 4f i 21f i 4f', self.size))
         nproperties = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nproperties > 0, 'table=%r len=%s' % (op2.table_name, len(data) - n)
         properties = []
         for unused_i in range(nproperties):
-            edata = data[n:n+132]
+            edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             (pid, mid, area, i1, i2, j, fsi, rm, t, p, rb, theta_b,
              c1, c2, d1, d2, e1, e2, f1, f2, k1, k2, nsm, rc, zc,
@@ -2883,11 +2885,11 @@ class EPT:
         (11001,110,411)- NX version
         """
         op2: OP2Geom = self.op2
-        ntotal = 16  # 4*4
+        ntotal = 16 * self.factor  # 4*4
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         props = []
-        struct_3if = Struct(op2._endian + b'3if')
+        struct_3if = Struct(mapfmt(op2._endian + b'3if', self.size))
         for unused_i in range(nentries):
             out = struct_3if.unpack(data[n:n+ntotal])
             (pconid, mid, form, expf) = out
@@ -2905,8 +2907,8 @@ class EPT:
         (11001,110,411)- MSC version - Record 25
         """
         op2: OP2Geom = self.op2
-        ntotal = 56  # 14*4
-        struct1 = Struct(op2._endian + b'3if 4i fii 3f')
+        ntotal = 56 * self.factor  # 14*4
+        struct1 = Struct(mapfmt(op2._endian + b'3if 4i fii 3f', self.size))
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         props = []
@@ -3173,17 +3175,18 @@ class EPT:
         PHBDY(2802,28,236) - the marker for Record 43
         """
         op2: OP2Geom = self.op2
-        nproperties = (len(data) - n) // 16
-        struct_i3f = Struct(op2._endian + b'ifff')
+        ntotal = 16 * self.factor  # 4*4
+        nproperties = (len(data) - n) // ntotal
+        struct_i3f = Struct(mapfmt(op2._endian + b'ifff', self.size))
         for unused_i in range(nproperties):
-            edata = data[n:n+16]
+            edata = data[n:n+ntotal]
             out = struct_i3f.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PHBDY=%s\n' % str(out))
             #(pid, af, d1, d2) = out
             prop = PHBDY.add_op2_data(out)
             op2._add_methods.add_phbdy_object(prop)
-            n += 16
+            n += ntotal
         op2.card_count['PHBDY'] = nproperties
         return n
 
@@ -3512,7 +3515,11 @@ class EPT:
         for unused_i in range(nentries):
             out = s.unpack(data[n:n+ntotal])
             pid, mid, cid, location, unused_t, unused_csopt = out[:6]
-            location = location.decode('latin1')
+            if self.size == 4:
+                location = location.decode('latin1')
+            else:
+                # CHAR4 in the first 4 bytes of the 8-byte word
+                location = location[:4].decode('latin1')
             #op2.show_data(data[n:n+ntotal], 'ifs')
             op2.add_plplane(pid, mid, cid=cid, stress_strain_output_location=location)
             n += ntotal
@@ -3831,9 +3838,9 @@ class EPT:
         op2: OP2Geom = self.op2
         ntotal = 20 * self.factor # 5*4
         nproperties = (len(data) - n) // ntotal
-        struct_2i3f = Struct(op2._endian + b'2i3f')
+        struct_2i3f = Struct(mapfmt(op2._endian + b'2i3f', self.size))
         for unused_i in range(nproperties):
-            edata = data[n:n+20]  # or 24???
+            edata = data[n:n+ntotal]  # or 24???
             out = struct_2i3f.unpack(edata)
             (pid, mid, OD, t, nsm) = out
             data_in = [pid, mid, OD, t, nsm]
@@ -3841,7 +3848,7 @@ class EPT:
                 op2.binary_debug.write('  PTUBE=%s\n' % str(out))
             prop = PTUBE.add_op2_data(data_in)
             self._add_op2_property(prop)
-            n += 20
+            n += ntotal
         op2.card_count['PTUBE'] = nproperties
         return n
 
@@ -3929,17 +3936,18 @@ class EPT:
     def read_pvisc(self, data: bytes, n: int) -> int:
         """PVISC(1802,18,31) - the marker for Record 39"""
         op2: OP2Geom = self.op2
-        struct_i2f = Struct(op2._endian + b'i2f')
-        nproperties = (len(data) - n) // 12
+        ntotal = 12 * self.factor  # 3*4
+        struct_i2f = Struct(mapfmt(op2._endian + b'i2f', self.size))
+        nproperties = (len(data) - n) // ntotal
         for unused_i in range(nproperties):
-            edata = data[n:n+12]
+            edata = data[n:n+ntotal]
             out = struct_i2f.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  PVISC=%s\n' % str(out))
             #(pid, ce, cr) = out
             prop = PVISC.add_op2_data(out)
             self._add_op2_property(prop)
-            n += 12
+            n += ntotal
         op2.card_count['PVISC'] = nproperties
         return n
 
@@ -3958,8 +3966,8 @@ class EPT:
         6 DISLIN  RS Displacement
         """
         op2: OP2Geom = self.op2
-        ntotal = 6 * op2.size
-        structi = Struct(op2._endian + b'5if')
+        ntotal = 6 * self.size
+        structi = Struct(mapfmt(op2._endian + b'5if', self.size))
         ncards = (len(data) - n) // ntotal
         for unused_i in range(ncards):
             edata = data[n:n+ntotal]

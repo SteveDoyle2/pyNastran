@@ -37,9 +37,11 @@ KELM
 Assembly into KGG::
 
     global_dofs = [(sil - 1) ... (sil - 1 + dof_per_grid - 1)] per node
-    KGG[global_dofs, global_dofs] += T^T @ Ke @ T
+    KGG[global_dofs, global_dofs] += T @ Ke @ T^T
 
-    where T = block_diag(xform, xform, ...) per node.
+    where T = block_diag(xform, xform, ...) per node (3x3 blocks; a 6-DOF
+    grid gets two). Verified against NX 2412 KTT to 1e-16 with CTRIA3s in a
+    45-degree element frame (T^T @ Ke @ T is wrong there).
 
 """
 from __future__ import annotations

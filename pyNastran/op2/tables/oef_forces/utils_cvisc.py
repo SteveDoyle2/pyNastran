@@ -137,7 +137,7 @@ def oef_cvisc_imag_5(self, data: bytes,
     s = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'4f', op2.size))  # 5
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
     for unused_i in range(nelements):
-        edata = data[n:n+20]
+        edata = data[n:n+ntotal]
 
         out = s.unpack(edata)
         if op2.is_debug_file:

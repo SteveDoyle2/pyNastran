@@ -154,7 +154,7 @@ class OBC:
         ntotal = 20 * op2.factor
         nnodes = ndata // ntotal
 
-        op2.data_code['_times_dtype'] = 'float32'
+        op2.data_code['_times_dtype'] = 'float32' if op2.size == 4 else 'float64'
         obj_vector_real = RealContactTractionAndPressureArray
         #auto_return, is_vectorized = self._create_oes_object4(
             #nnodes, result_name, slot, obj_vector_real)

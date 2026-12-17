@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 #from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_geom import OP2Geom
@@ -155,7 +156,7 @@ class CONTACT:
         if size == 4:
             struc = Struct(op2._endian + b'2i 48s 5i 3i')
         else:
-            raise RuntimeError('size=8 AMLREG')
+            struc = Struct(op2._endian + b'2q 96s 5q 3q')
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -174,7 +175,10 @@ class CONTACT:
             else:
                 raise NotImplementedError(radtype)
 
-            name = name_bytes.decode('utf8').rstrip()
+            if size == 4:
+                name = name_bytes.decode('utf8').rstrip()
+            else:
+                name = reshape_bytes_block(name_bytes).decode('utf8').rstrip()
             assert (dummy1, dummy2, dummy3) == (0, 0, 0), (dummy1, dummy2, dummy3)
 
             infid = [infid1, infid2, infid3]
