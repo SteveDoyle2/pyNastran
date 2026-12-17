@@ -432,8 +432,10 @@ class TestOP2Writer(unittest.TestCase):
         aren't exact in float32).
         """
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
-        model = read_op2_geom(MODEL_PATH / 'op2fmt64' / 'geom_static.op2',
+        # a 32-bit MSC OP2; 64-bit writing is NX only
+        model = read_op2_geom(MODEL_PATH / 'aero' / 'bah_plane' / 'bah_plane.op2',
                               xref=False, log=log)
+        model.set_as_nx()
         # MPT
         model.add_mat2(20, 1., 2., 3., 4., 5., 6., rho=0.5, a1=1., a2=2., a3=3.,
                        tref=1., ge=0.5, St=1., Sc=2., Ss=3., mcsid=0)

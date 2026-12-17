@@ -378,7 +378,7 @@ class GEOM1:
         #assert len(d)
         #self.op2.show_data(data[n:], types='ifsqd', endian=None, force=False)
         #raise RuntimeError('is this a cord2s?')
-        n = self._read_cord2x_nx(data, n, 'CORD2C', (2, 2), self.op2.add_cord2c)
+        n = self._read_cord2x_nx(data, n, 'CORD2C', (2, 2), CORD2C)
         return n
 
     def _read_cord2r_nx(self, data: bytes, n: int) -> int:
@@ -388,11 +388,11 @@ class GEOM1:
 
         long long (int64) = (5, 1, 2, 0, [0, 0, 0], [0, 0, 1.0], [0, 1.0, 1.0])
         """
-        n = self._read_cord2x_nx(data, n, 'CORD2R', (1, 2), self.op2.add_cord2r)
+        n = self._read_cord2x_nx(data, n, 'CORD2R', (1, 2), CORD2R)
         return n
 
     def _read_cord2x_nx(self, data: bytes, n: int, card_name: str,
-                        flags: tuple[int, int], add_method) -> int:
+                        flags: tuple[int, int], card_obj: type[CORD2R | CORD2C]) -> int:
         """
         Reads the NX double precision CORD2R/CORD2C records
 
@@ -409,6 +409,9 @@ class GEOM1:
         -----
         The xyz values are doubles in both 32-bit and 64-bit OP2s, so the
         record is 88 bytes (32-bit) or 104 bytes (64-bit) per entry.
+
+        Like CORD2x, the card replaces a coord with the same id from the
+        CSTM table (a normalized copy that may be read first).
         """
         op2: OP2Geom = self.op2
         if op2.size == 4:
@@ -429,7 +432,8 @@ class GEOM1:
             origin = [a1, a2, a3]
             zaxis = [b1, b2, b3]
             xzplane = [c1, c2, c3]
-            coord = add_method(cid, origin, zaxis, xzplane, rid=rid)
+            coord = card_obj(cid, origin, zaxis, xzplane, rid=rid)
+            op2._add_methods.add_coord_object(coord, allow_overwrites=True)
             str(coord)
             n += ntotal
         op2.increase_card_count(card_name, nentries)

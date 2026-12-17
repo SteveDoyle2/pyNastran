@@ -1420,10 +1420,14 @@ class GEOM4(GeomCommon):
         if op2.is_debug_file:
             op2.binary_debug.write('  SUPORT1=%s\n' % str(suport))
 
+        # the last record has no -1/-1 terminator in out, but may still
+        # have multiple (nid, comp) pairs
         #print('***suport', suport)
-        assert len(suport) == 3, suport
-        sid, nid, comp = suport
-        op2.add_suport1(sid, [nid], [str(comp)])
+        assert len(suport) >= 3 and len(suport) % 2 == 1, suport
+        sid = suport[0]
+        nids = list(suport[1::2])
+        comps = [str(comp) for comp in suport[2::2]]
+        op2.add_suport1(sid, nids, comps)
         #suporti = SUPORT1.add_op2_data(suport)
         #op2._add_methods.add_suport_object(suporti) # extracts [sid, nid, c]
         nsuports += 1

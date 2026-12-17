@@ -162,7 +162,8 @@ class TestOP2vGeomWriter(unittest.TestCase):
           OP2 (except READER_GAPS)
         - the SPC1 (sid, components, nid) sets match
         - GRID xyz and CORD2x e1/e2/e3 to rtol=atol=1e-6 (32-bit floats)
-        - 64-bit (size=8) writing for NX OP2s
+        - 64-bit (size=8) writing for every OP2; 32-bit MSC/OptiStruct OP2s
+          are written as NX 64-bit OP2s (DTI,UNITS isn't written at size=8)
         - MSC, NX, OptiStruct; RBE2, SPOINT, CSHEAR, PCOMPG, DTI,UNITS
         - DIT (TABLED1/TABLEM1/TABRND1) and DYNAMICS (EIGRL, EIGC, FREQx,
           DLOAD, RLOADx, TLOAD1, TIC, RANDPS)
@@ -186,31 +187,46 @@ class TestOP2vGeomWriter(unittest.TestCase):
             MODEL_PATH / 'op2fmt64' / 'geom_thermal_view.op2',
             MODEL_PATH / 'op2fmt64' / 'geom_thermal_view_op2fmt64.op2',
             MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2',
-            MODEL_PATH / 'bwb' / 'bwb_saero.op2',
+            MODEL_PATH / 'aero' / 'bah_plane' / 'bah_plane.op2',
             MODEL_PATH / 'aero' / '2_mode_flutter' / '0012_flutter.op2',
             MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_capsule_modes.op2',
             MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_duct_loads108.op2',
         ]
         op2_filename_out = DIRNAME / 'tmp_op2v_models.op2'
+        nchecked = 0
         for op2_filename in op2_filenames:
+            # the op2fmt64 OP2s aren't in git
+            if not op2_filename.exists():
+                continue
+            nchecked += 1
             model = read_op2_geom(op2_filename, debug=False, log=log)
             model_ref = read_op2_geom_nv(op2_filename, xref=False, debug=False, log=log)
             count_ref = _count_cards(model_ref)
-            sizes = (4, 8) if model_ref.is_nx else (4,)
+            sizes = (4, 8)
             for size in sizes:
                 label = f'{op2_filename.name} size={size}'
+                if size == 8 and not model.is_nx:
+                    # 64-bit writing is NX only; a 32-bit MSC/OptiStruct OP2
+                    # is written as an NX 64-bit OP2 and compared to the 32-bit read
+                    model.set_as_nx()
                 # the results aren't being tested
                 model.write_op2(op2_filename_out, size=size,
                                 skips=model.get_table_types())
                 model2 = read_op2_geom_nv(op2_filename_out, xref=False, debug=False, log=log)
                 count2 = _count_cards(model2)
 
-                diff = {key: (count_ref.get(key, 0), count2.get(key, 0))
-                        for key in set(count_ref) | set(count2)
-                        if key not in READER_GAPS and count_ref.get(key, 0) != count2.get(key, 0)}
+                count_expected = count_ref.copy()
+                if size == 8 and 'UNITS' in model_ref.dti:
+                    # DTI,UNITS isn't written for 64-bit OP2s (op2_writer.write_units)
+                    count_expected['dti:DTI'] -= 1
+                diff = {key: (count_expected.get(key, 0), count2.get(key, 0))
+                        for key in set(count_expected) | set(count2)
+                        if key not in READER_GAPS and count_expected.get(key, 0) != count2.get(key, 0)}
                 self.assertEqual(diff, {}, msg=label)
                 self.assertEqual(_spc1_nodes(model_ref), _spc1_nodes(model2), msg=label)
                 _check_grid_coord(self, model_ref, model2, label)
+        if nchecked == 0:
+            self.skipTest('no OP2s found')
         os.remove(op2_filename_out)
 
     def test_bdf_vectorized_to_bdf_include_grid(self):
