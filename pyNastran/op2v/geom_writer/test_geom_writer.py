@@ -25,10 +25,24 @@ ATTRS = [
     'nodes', 'coords', 'elements', 'rigid_elements', 'masses', 'properties',
     'materials', 'spoints', 'epoints', 'loads', 'spcs', 'mpcs', 'spcadds',
     'mpcadds', 'load_combinations', 'plotels', 'dti',
+    # DIT/DYNAMICS
+    'tables', 'tables_d', 'tables_m', 'random_tables', 'methods', 'cMethods',
+    'frequencies', 'dloads', 'dload_entries', 'dareas', 'tics', 'nlparms',
+    # thermal
+    'bcs', 'convection_properties', 'thermal_materials', 'tempds', 'views',
+    # EDT
+    'aero', 'aeros', 'caeros', 'paeros', 'splines', 'sets', 'aesurf', 'aelists',
+    'aecomps', 'aestats', 'trims', 'flutters', 'flfacts', 'monitor_points',
+    'panels', 'group',
 ]
 #: the cards that the op2v reader (not the writer) drops or merges
 #:  - MAT2: the PCOMP-equivalent materials (mid > 1e8) are removed
-READER_GAPS = {'materials:MAT2'}
+#:  - TODO: reader gaps; PCOMPS (EPT), CBARAO (GEOM2), LSEQ (GEOM3),
+#:    DESVAR (EDOM isn't read), GROUP (lost in bdf_vectorized_to_bdf)
+READER_GAPS = {
+    'materials:MAT2', 'properties:PCOMPS', 'ao_element_flags:CBARAO',
+    'load_combinations:LSEQ', 'desvars:DESVAR', 'group:GROUP',
+}
 
 
 def _count_cards(model: BDFnv) -> Counter:
@@ -38,7 +52,10 @@ def _count_cards(model: BDFnv) -> Counter:
         obj = getattr(model, attr, None)
         if not obj:
             continue
-        values = obj.values() if isinstance(obj, dict) else obj
+        if isinstance(obj, dict):
+            values = obj.values()
+        else:  # list (monitor_points) or a single card (aero/aeros)
+            values = obj if isinstance(obj, list) else [obj]
         for value in values:
             for card in (value if isinstance(value, list) else [value]):
                 counter[f'{attr}:{card.type}'] += 1
@@ -147,6 +164,12 @@ class TestOP2vGeomWriter(unittest.TestCase):
         - GRID xyz and CORD2x e1/e2/e3 to rtol=atol=1e-6 (32-bit floats)
         - 64-bit (size=8) writing for NX OP2s
         - MSC, NX, OptiStruct; RBE2, SPOINT, CSHEAR, PCOMPG, DTI,UNITS
+        - DIT (TABLED1/TABLEM1/TABRND1) and DYNAMICS (EIGRL, EIGC, FREQx,
+          DLOAD, RLOADx, TLOAD1, TIC, RANDPS)
+        - CBEND/PBEND, NLPARM, TEMPD, VIEW, RADM/PCONV/PHBDY/CONV (32/64-bit)
+        - NX GRID (4501,45,810001)/CORD2R-NX; coord ids > 1e8
+        - EDT aero (CAERO1, SPLINE1, AESURF, TRIM, FLUTTER, MONPNT1)
+        - acoustic CQUAD4F/CTRIAF faces (appended to CQUAD4/CTRIA3), MAT10, PANEL
         """
         log = SimpleLogger('error')
         op2_filenames = [
@@ -156,6 +179,17 @@ class TestOP2vGeomWriter(unittest.TestCase):
             MODEL_PATH / 'msc' / 'units_mass_spring_damper' / 'units_mass_spring_damper.op2',
             MODEL_PATH / 'unit' / 'pload4' / 'chexa.op2',
             MODEL_PATH / 'optistruct' / 'hm14.op2',
+            MODEL_PATH / 'nx' / 'composite_solids' / 'test.op2',
+            MODEL_PATH / 'elements' / 'freq_elements.op2',
+            MODEL_PATH / 'elements' / 'modes_elements.op2',
+            MODEL_PATH / 'other' / 'tst1d3.op2',
+            MODEL_PATH / 'op2fmt64' / 'geom_thermal_view.op2',
+            MODEL_PATH / 'op2fmt64' / 'geom_thermal_view_op2fmt64.op2',
+            MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2',
+            MODEL_PATH / 'bwb' / 'bwb_saero.op2',
+            MODEL_PATH / 'aero' / '2_mode_flutter' / '0012_flutter.op2',
+            MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_capsule_modes.op2',
+            MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_duct_loads108.op2',
         ]
         op2_filename_out = DIRNAME / 'tmp_op2v_models.op2'
         for op2_filename in op2_filenames:

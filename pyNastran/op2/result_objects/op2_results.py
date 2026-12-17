@@ -93,14 +93,15 @@ class GridPointStress:
         # grid_point_stresses_volume_direct: {}
         # grid_point_stresses_volume_principal: {}
         # grid_point_surface_stresses: {}
+        # grid_point_stress_discontinuities: {}
+        self.discontinuities = {}
         self.volume_direct = {}
         self.volume_principal = {}
         self.surface = {}
 
     def get_table_types(self, include_class: bool=True) -> list[str]:
         tables = [
-            # 'discontinuities',
-            'volume_direct', 'volume_principal', 'surface',
+            'discontinuities', 'volume_direct', 'volume_principal', 'surface',
         ]
         if include_class:
             return ['grid_point_stress.' + table for table in tables]

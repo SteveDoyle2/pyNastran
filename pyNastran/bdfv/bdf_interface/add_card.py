@@ -40,7 +40,7 @@ from pyNastran.bdf.cards.elements.acoustic import (
 from pyNastran.bdf.cards.bdf_tables import (
     TABLED1, TABLED2, TABLED3, TABLED4,
     TABLEM1, TABLEM2, TABLEM3, TABLEM4,
-    DTABLE,
+    TABRNDG, DTABLE,
 )
 
 if TYPE_CHECKING:  # pragma: no cover

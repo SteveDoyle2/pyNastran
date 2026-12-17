@@ -5,7 +5,7 @@ defines readers for BDF objects in the OP2 EPT/EPTS table
 from __future__ import annotations
 from struct import unpack, Struct
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
@@ -1232,7 +1232,6 @@ class EPT:
         pbeam = model.pbeam
         pbeam.parse_cards()
         pbeam.remove_duplicates()
-        print(pbeam.property_id)
         return n
 
     def _read_pbeaml(self, data: bytes, n: int) -> int:
@@ -1276,35 +1275,31 @@ class EPT:
             #op2.log.debug(f'pid={pid:d} mid={mid:d} group={group} beam_type={beam_type}')
             data_in = [pid, mid, group, beam_type, fvalues]
 
+            if pid in op2.pbeam.property_id:
+                # Nastran also writes the equivalent PBEAM (read first);
+                # keep the PBEAM like the non-vectorized reader
+                nproperties -= 1
+                continue
             pid, mid, beam_type, xxb, dims, group, so, nsm = pbeaml_op2_data_to_init(
                 data_in, op2.pbeaml.valid_types)
             op2.add_pbeaml(pid, mid, beam_type, xxb, dims,
                            so=so, nsm=nsm, group=group)
-            if 0:
-                prop = PBEAML.add_op2_data(data_in)
-                if pid in op2.properties:
-                    # this is a fake PSHELL
-                    propi = op2.properties[pid]
-                    assert propi.type in ['PBEAM'], propi.get_stats()
-                    nproperties -= 1
-                    continue
-                self._add_op2_property(prop)
         if nproperties:
             op2.card_count['PBEAML'] = nproperties
         return len(data)
 
     def _read_pbend(self, data: bytes, n: int) -> int:
-        """PBEND"""
-        self.op2.log.warning('skipping PBEND')
-        return len(data)
+        """PBEND(2502,25,248)"""
         op2 = self.op2
-        n = op2.reader_geom2._read_dual_card(
-            data, n,
-            self._read_pbend_nx, self._read_pbend_msc,
-            'PBEND', op2._add_methods.add_property_object)
+        n, properties = op2.reader_geom2._read_dual_card_load(
+            data, n, self._read_pbend_nx, self._read_pbend_msc)
+        pbend = op2.pbend
+        for prop in properties:
+            pbend.add(**prop)
+        op2.card_count['PBEND'] = len(properties)
         return n
 
-    def _read_pbend_msc(self, data: bytes, n: int) -> int:
+    def _read_pbend_msc(self, data: bytes, n: int) -> tuple[int, list[dict[str, Any]]]:
         """
         PBEND
 
@@ -1337,14 +1332,14 @@ class EPT:
                      centroid
         """
         op2 = self.op2
-        ntotal = 104  # 26*4
-        struct1 = Struct(op2._endian + b'2i 4f i 18f f')  # delta_n is a float, not an integer
+        ntotal = 104 * self.factor  # 26*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 4f i 18f f', self.size))  # delta_n is a float, not an integer
         nproperties = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nproperties > 0, 'table=%r len=%s' % (op2.table_name, len(data) - n)
         properties = []
         for unused_i in range(nproperties):
-            edata = data[n:n+104]
+            edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             (pid, mid, area, i1, i2, j, fsi, rm, t, p, rb, theta_b,
              c1, c2, d1, d2, e1, e2, f1, f2, k1, k2, nsm, rc, zc,
@@ -1362,17 +1357,15 @@ class EPT:
                 #: Radial offset of the neutral axis from the geometric
                 #: centroid, positive is toward the center of curvature
                 delta_n = None
-            pbend = PBEND(pid, mid, beam_type, area, i1, i2, j,
-                          c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
-                          nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b)
-            #print(pbend)
-            pbend.validate()
-
-            properties.append(pbend)
+            properties.append(dict(
+                pid=pid, mid=mid, beam_type=beam_type, A=area, i1=i1, i2=i2, j=j,
+                c1=c1, c2=c2, d1=d1, d2=d2, e1=e1, e2=e2, f1=f1, f2=f2, k1=k1, k2=k2,
+                nsm=nsm, rc=rc, zc=zc, delta_n=delta_n, fsi=fsi, rm=rm, t=t, p=p,
+                rb=rb, theta_b=theta_b))
             n += ntotal
         return n, properties
 
-    def _read_pbend_nx(self, data: bytes, n: int) -> int:
+    def _read_pbend_nx(self, data: bytes, n: int) -> tuple[int, list[dict[str, Any]]]:
         """
         PBEND
 
@@ -1416,28 +1409,35 @@ class EPT:
         33 Not used
         """
         op2 = self.op2
-        #op2.log.info('geom skipping PBEND in EPT')
-        #return len(data)
-        ntotal = 132  # 33*4
-        struct1 = Struct(op2._endian + b'2i 4f i 21f i 4f')
+        ntotal = 132 * self.factor  # 33*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 4f i 21f i 4f', self.size))
         nproperties = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         assert nproperties > 0, 'table=%r len=%s' % (op2.table_name, len(data) - n)
         properties = []
         for unused_i in range(nproperties):
-            edata = data[n:n+132]
+            edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
             (pid, mid, area, i1, i2, j, fsi, rm, t, p, rb, theta_b,
              c1, c2, d1, d2, e1, e2, f1, f2, k1, k2, nsm, rc, zc,
-             delta_n, unused_sacl, unused_alpha, unused_flange,
-             unused_kx, unused_ky, unused_kz, unused_junk,) = out
+             delta_n, sacl, alpha, flange,
+             kx, ky, kz, unused_junk,) = out
             beam_type = fsi
-
-            pbend = PBEND(pid, mid, beam_type, area, i1, i2, j,
-                          c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
-                          nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b)
-            pbend.validate()
-            properties.append(pbend)
+            if delta_n == 0:
+                # blank, as in the MSC reader
+                delta_n = None
+            # SY/SZ (FSI=6) are not in the OP2 record
+            properties.append(dict(
+                pid=pid, mid=mid, beam_type=beam_type, A=area, i1=i1, i2=i2, j=j,
+                c1=c1, c2=c2, d1=d1, d2=d2, e1=e1, e2=e2, f1=f1, f2=f2, k1=k1, k2=k2,
+                nsm=nsm, rc=rc, zc=zc, delta_n=delta_n, fsi=fsi, rm=rm, t=t, p=p,
+                rb=rb, theta_b=theta_b,
+                sacl=sacl if sacl != 0. else None,
+                alpha=alpha if alpha != 0. else None,
+                flange=flange if flange != 0 else None,
+                kx=kx if kx != 0. else None,
+                ky=ky if ky != 0. else None,
+                kz=kz if kz != 0. else None))
             n += ntotal
         return n, properties
 
@@ -2587,7 +2587,7 @@ class EPT:
         (11001,110,411)- NX version
         """
         op2 = self.op2
-        ntotal = 16  # 4*4
+        ntotal = 16 * self.factor  # 4*4
         nproperties = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
 
@@ -2618,8 +2618,8 @@ class EPT:
         (11001,110,411)- MSC version - Record 25
         """
         op2 = self.op2
-        ntotal = 56  # 14*4
-        s = Struct(op2._endian + b'3if 4i fii 3f')
+        ntotal = 56 * self.factor  # 14*4
+        s = Struct(mapfmt(op2._endian + b'3if 4i fii 3f', self.size))
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
         props = []
@@ -2956,7 +2956,7 @@ class EPT:
         PHBDY(2802,28,236) - the marker for Record 43
         """
         op2 = self.op2
-        nproperties = (len(data) - n) // 16
+        nproperties = (len(data) - n) // (16 * self.factor)
 
         n, ints, floats = get_ints_floats(data, n, nproperties, 4,
                                           size=op2.size, endian=op2._endian)
@@ -3683,7 +3683,31 @@ class EPT:
 # PWELD
 # PWSEAM
     def _read_view(self, data: bytes, n: int) -> int:
-        self.op2.log.info('geom skipping VIEW in EPT')
+        """
+        VIEW(2606,26,289)
+
+        Word Name Type Description
+        1 IVIEW    I View identification number
+        2 ICAVITY  I Cavity identification number
+        3 SHADE    I Shadowing flag for the face of CHBDYi element
+        4 NB       I Subelement mesh size in the beta direction
+        5 NG       I Subelement mesh size in the gamma direction
+        6 DISLIN  RS Displacement
+        """
+        op2 = self.op2
+        ntotal = 6 * self.size
+        structi = Struct(mapfmt(op2._endian + b'5if', self.size))
+        shade_map = {1: 'NONE', 2: 'KSHD', 3: 'KBSHD', 4: 'BOTH'}
+        ncards = (len(data) - n) // ntotal
+        for unused_i in range(ncards):
+            out = structi.unpack(data[n:n+ntotal])
+            if op2.is_debug_file:
+                op2.binary_debug.write('  VIEW=%s\n' % str(out))
+            iview, icavity, shade, nbeta, ngamma, dislin = out
+            op2.add_view(iview, icavity, shade=shade_map[shade],
+                         nbeta=nbeta, ngamma=ngamma, dislin=dislin)
+            n += ntotal
+        op2.card_count['VIEW'] = ncards
         return len(data)
 
     def _read_view3d(self, data: bytes, n: int) -> int:

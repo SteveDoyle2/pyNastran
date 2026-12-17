@@ -5,6 +5,7 @@ tests:
 
 """
 import os
+import tempfile
 import unittest
 from itertools import count
 from typing import Any
@@ -28,6 +29,7 @@ from pyNastran.bdfv.cards.elements.beam import PBEAM
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.properties.bars import get_beam_sections
+from pyNastran.bdf.cards.test.test_beams import CBEND_NX_GPWG, _cbend_nx_model
 #from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
 
 
@@ -2261,6 +2263,129 @@ def build_cantilever_beam(nodes,
     else:
         bar = model.cbar
     return model, node_ids, eids, bar
+
+def _bdfv_from_bdf(model_old: BDF_old) -> BDF:
+    """writes a pyNastran.bdf model and reads it with bdfv"""
+    with tempfile.TemporaryDirectory() as dirname:
+        bdf_filename = os.path.join(dirname, 'cbend.bdf')
+        model_old.write_bdf(bdf_filename, size=16, close=True)
+        model = BDF(debug=None)
+        model.read_bdf(bdf_filename, punch=True)
+    return model
+
+
+class TestVectorBend(unittest.TestCase):
+    def test_cbend_mass_nx(self):
+        """
+        Checks the bdfv CBEND/PBEND mass, CG and inertia against NX Nastran
+        2412 OGPWG (same cases as the pyNastran.bdf test_cbend_mass_nx):
+        each GEOM option, X vs G0 (X in a rotated CD frame), RC/ZC, large
+        I1/I2, tilted 3D arcs, the pipe form (FSI=1/5/6, T=0 solid) and a
+        9 element mesh.
+
+        Tolerances: mass rtol=1e-10, cg atol=1e-9, inertia about the basic
+        origin atol=1e-8*max|I| (NX writes ~11 digits); bdf vs bdfv
+        per-element mass/cg/inertia/length at 1e-12
+        """
+        for name, (mass_nx, cg_nx, inertia_nx) in CBEND_NX_GPWG.items():
+            model_old = _cbend_nx_model(name)
+            model = _bdfv_from_bdf(model_old)
+            mass, cg, inertia = model.inertia_sum(
+                reference_point=[0., 0., 0.], inertia_reference='ref')
+            # NX MO is a tensor (-int(xy dm) off-diagonals); pyNastran packs +int(xy dm)
+            ixx, iyy, izz, ixy, ixz, iyz = inertia_nx
+            inertia_expected = [ixx, iyy, izz, -ixy, -ixz, -iyz]
+            atol = 1e-8 * max(abs(ixx), abs(iyy), abs(izz))
+            assert np.isclose(mass, mass_nx, rtol=1e-10), (name, mass, mass_nx)
+            assert np.allclose(cg, cg_nx, atol=1e-9), (name, cg, cg_nx)
+            assert np.allclose(inertia, inertia_expected, atol=atol), (
+                name, inertia, inertia_expected)
+
+            # per element: bdfv == bdf
+            cbend = model.cbend
+            com, massi, inertiai = cbend.centroid_mass_inertia()
+            length = cbend.length()
+            centroid = cbend.centroid()
+            for i, eid in enumerate(cbend.element_id):
+                elem = model_old.elements[eid]
+                com_old, mass_old, inertia_old = elem.centroid_mass_inertia()
+                assert np.isclose(massi[i], mass_old, rtol=1e-12), (name, eid)
+                assert np.allclose(com[i], com_old, atol=1e-12), (name, eid)
+                assert np.allclose(inertiai[i], inertia_old, atol=1e-12 * np.abs(inertia_old).max()), (name, eid)
+                assert np.isclose(length[i], elem.Length(), rtol=1e-12), (name, eid)
+                assert np.allclose(centroid[i], elem.Centroid(), atol=1e-12), (name, eid)
+            assert np.allclose(cbend.mass(), massi, rtol=1e-12), name
+            assert np.allclose(cbend.volume(), cbend.area() * length, rtol=1e-12), name
+
+    def test_cbend_geometry(self):
+        """
+        Tests the bdfv CBEND arc geometry and the NX limits
+
+        Tolerances: 1e-12
+         - GEOM=1 with O on the far side of A is a 270 degree arc -> NX UFM 5004 -> RuntimeError
+         - GEOM=2 can exceed 180 degrees; mass = (rho*A + nsm)*R*theta
+         - GEOM=3: RB is the centroid radius; the GA/GB arc radius is RB - RC
+        """
+        model = _bdfv_from_bdf(_cbend_nx_model('geom1_ext'))
+        with self.assertRaises(RuntimeError):
+            model.cbend.mass()
+
+        model = _bdfv_from_bdf(_cbend_nx_model('geom2_270'))
+        center, r_a, z_axis, radius, theta_b, radius_centroid = model.cbend.get_arc_geometry()
+        assert np.allclose(center, [[0., 0., 0.]], atol=1e-12), center
+        assert np.allclose(z_axis, [[0., 0., 1.]], atol=1e-12), z_axis
+        assert np.allclose(theta_b, 1.5 * np.pi, rtol=1e-12), np.degrees(theta_b)
+        assert np.allclose(model.cbend.mass(), 0.5 * 10. * 1.5 * np.pi, rtol=1e-12)
+
+        model = _bdfv_from_bdf(_cbend_nx_model('geom3_rc_zc'))
+        center, r_a, z_axis, radius, theta_b, radius_centroid = model.cbend.get_arc_geometry()
+        assert np.allclose(radius_centroid, 10., rtol=1e-12)
+        assert np.allclose(radius, 9., rtol=1e-12)
+
+    def test_pbend_nx_pipe(self):
+        """
+        Tests the bdfv PBEND
+
+         - NX FSI=4-6 read RM/T and SACL/ALPHA/FLANGE/KX/KY/KZ/SY/SZ
+         - pipe area 2*pi*RM*T; T=0 is a solid circle; I = pi/4*(ro^4 - ri^4)
+         - blank DELTAN stays blank on the general form
+         - mixed general/pipe PBENDs parse, slice and write (save_load_deck)
+        Tolerances: 1e-12
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.e7, None, 0.3, rho=0.1)
+        model.add_card(['PBEND', 1, 1, 2.0, 0.5, 0.7, 0.9], 'PBEND')
+        model.add_card(['PBEND', 5, 1, 5, 1.0, 0.1, None, 10., None,
+                        0.5, 30., 0.2, None, None, 1], 'PBEND')
+        model.add_card(['PBEND', 6, 1, 6, 1.0, 0.1, None, 10., None,
+                        None, None, 0.3, 0.5, 0.2, None, None, None,
+                        2., 3., 4., None, 1.5, 1.6], 'PBEND')
+        model.add_card(['PBEND', 7, 1, 1, 2.0, 0.0], 'PBEND')
+        model.setup()
+        pbend = model.pbend
+        assert np.array_equal(pbend.property_id, [1, 5, 6, 7])
+        assert np.isnan(pbend.delta_n[0]), pbend.delta_n
+        assert np.array_equal(pbend.fsi, [0, 5, 6, 1]), pbend.fsi
+        assert np.allclose(pbend.area(), [2.0, 0.2 * np.pi, 0.2 * np.pi, 4. * np.pi], rtol=1e-12)
+        i1, i2 = pbend.area_inertia()
+        ipipe = np.pi / 4. * (1.05 ** 4 - 0.95 ** 4)
+        assert np.allclose(i1, [0.5, ipipe, ipipe, 4. * np.pi], rtol=1e-12), i1
+        assert np.allclose(i2, [0.7, ipipe, ipipe, 4. * np.pi], rtol=1e-12), i2
+        assert np.allclose(pbend.mass_per_length(),
+                           0.1 * pbend.area() + [0., 0.2, 0.3, 0.], rtol=1e-12)
+        assert pbend.flange[1] == 1 and pbend.centerline_spacing[1] == 0.5 and pbend.alpha[1] == 30.
+        assert (pbend.kx[2], pbend.ky[2], pbend.kz[2], pbend.sy[2], pbend.sz[2]) == (2., 3., 4., 1.5, 1.6)
+
+        pbend2 = pbend.slice_card_by_id([5, 6])
+        assert np.allclose(pbend2.area(), [0.2 * np.pi, 0.2 * np.pi], rtol=1e-12)
+        card = pbend.write()
+        assert '1.6' in card and '30.' in card, card
+
+        model_old = _cbend_nx_model('pipe_fsi6')
+        model = _bdfv_from_bdf(model_old)
+        save_load_deck(model, run_renumber=False, run_convert=False,
+                       run_mass_properties=False)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

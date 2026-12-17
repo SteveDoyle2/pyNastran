@@ -142,14 +142,11 @@ class NastranGuiResults(NastranGuiAttributes):
                            log: SimpleLogger,
                            stop_on_failure: bool) -> int:
         """Creates the time accurate grid point stress objects"""
-        if key in model.grid_point_stress_discontinuities:
-            case = model.grid_point_stress_discontinuities[key]
-            del case
-            log.warning('skipping grid_point_stress_discontinuities')
-        if key in model.grid_point_stresses_volume_principal:
-            case = model.grid_point_stresses_volume_principal[key]
-            del case
-            log.warning('skipping grid_point_stresses_volume_principal')
+        grid_point_stress = model.op2_results.grid_point_stress
+        if key in grid_point_stress.discontinuities:
+            log.warning('skipping grid_point_stress.discontinuities')
+        if key in grid_point_stress.volume_principal:
+            log.warning('skipping grid_point_stress.volume_principal')
 
         icase = _fill_op2_grid_point_surface_stresses(
             self.element_ids,
@@ -1860,7 +1857,8 @@ def _fill_op2_grid_point_surface_stresses(eids_all, cases, model: OP2,
                                           form_dict: FormDict,
                                           header_dict: HeaderDict,
                                           keys_map: KeysMap) -> int:
-    if key not in model.grid_point_surface_stresses:
+    surface_stresses = model.op2_results.grid_point_stress.surface
+    if key not in surface_stresses:
         return icase
 
     #grid_point_surface_stresses[(1, 1, 1, 0, 666, '', '')]
@@ -1871,7 +1869,7 @@ def _fill_op2_grid_point_surface_stresses(eids_all, cases, model: OP2,
     #    data.shape = (1, 99, 8)
     #    sort1
     #    lsdvmns = [1]
-    case = model.grid_point_surface_stresses[key]
+    case = surface_stresses[key]
 
     if case.is_complex:
         return icase
@@ -1967,10 +1965,11 @@ def _fill_op2_grid_point_stresses_volume_direct(nids: np.ndarray,
                                                 form_dict: FormDict,
                                                 header_dict: HeaderDict,
                                                 keys_map: KeysMap) -> int:
-    if key not in model.grid_point_stresses_volume_direct:
+    volume_direct = model.op2_results.grid_point_stress.volume_direct
+    if key not in volume_direct:
         return icase
 
-    case = model.grid_point_stresses_volume_direct[key]
+    case = volume_direct[key]
     if case.is_complex:
         return icase
     nnodes = len(nids)

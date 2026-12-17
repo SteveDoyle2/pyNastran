@@ -410,7 +410,30 @@ class ShellElement(Element):
 
     def set_from_op2(self, element_id, property_id, nodes, zoffset=None,
                      tflag=None, T=None, theta=None, mcid=None):
+        """
+        Sets the elements from an OP2 record
+
+        Notes
+        -----
+        Appends to existing elements (e.g., CQUAD4F/CTRIAF records are also
+        read as CQUAD4/CTRIA3).
+        """
         #(eid, pid, n1, n2, n3, n4, n5, n6, theta, zoffs, t1, t2, t3) = out
+        if self.n > 0 and len(self.element_id) == self.n:
+            old = (self.element_id, self.property_id, self.nodes, self.zoffset,
+                   self.tflag, self.T, self.theta, self.mcid)
+            self.n = 0
+            self.set_from_op2(element_id, property_id, nodes, zoffset=zoffset,
+                              tflag=tflag, T=T, theta=theta, mcid=mcid)
+            new = (self.element_id, self.property_id, self.nodes, self.zoffset,
+                   self.tflag, self.T, self.theta, self.mcid)
+            (self.element_id, self.property_id, self.nodes, self.zoffset,
+             self.tflag, self.T, self.theta, self.mcid) = [
+                 np.concatenate([oldi, newi]) for oldi, newi in zip(old, new)]
+            self.n = len(self.element_id)
+            self.ifile = np.zeros(self.n, dtype='int32')
+            self.check_types()
+            return
         ncards = len(element_id)
         assert element_id.min() > 0, element_id
         assert property_id.min() > 0, property_id

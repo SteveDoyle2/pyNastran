@@ -1120,9 +1120,7 @@ class GEOM3:
     def _read_tempd(self, data: bytes, n: int) -> int:
         """
         TEMPD(5641,65,98) - the marker for Record 33
-        .. todo:: add object
         """
-        return len(data)
         op2 = self.op2
         ntotal = 8 * self.factor  # 2*4
         nloads = (len(data) - n) // ntotal
@@ -1134,7 +1132,6 @@ class GEOM3:
         temperature = floats[:, 1]
         load = op2.tempd
         load._save(load_id, temperature)
-        load.write()
 
         #struct_if = Struct(mapfmt(op2._endian + b'if', self.size))
         #for unused_i in range(nloads):
