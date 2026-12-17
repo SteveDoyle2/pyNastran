@@ -4867,7 +4867,7 @@ class CBEND(Element):
         self.n = len(property_id)
 
     def mass_material_id(self) -> np.ndarray:
-        material_id = basic_mass_material_id(self.property_id, self.allowed_properties, 'CBAR')
+        material_id = basic_mass_material_id(self.property_id, self.allowed_properties, 'CBEND')
         return material_id
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
@@ -4955,116 +4955,279 @@ class CBEND(Element):
         assert len(props) > 0, f'{self.type}: all_props={all_properties}'
         return props
 
+    def _property_index(self) -> tuple[PBEND, np.ndarray]:
+        """gets the PBEND and the index of each element's property"""
+        pbend = self.model.pbend
+        ipid = np.searchsorted(pbend.property_id, self.property_id)
+        ipid = np.minimum(ipid, len(pbend.property_id) - 1)
+        if not np.array_equal(pbend.property_id[ipid], self.property_id):
+            missing = np.setdiff1d(self.property_id, pbend.property_id)
+            raise RuntimeError(f'CBEND: missing PBEND property_id={missing}')
+        return pbend, ipid
+
+    def get_arc_geometry(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                        np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the circular arc of each element (all in the basic frame)
+
+        Returns
+        -------
+        center : (n, 3) float np.ndarray
+            center of curvature
+        r_a : (n, 3) float np.ndarray
+            unit R-direction at end A (from the center of curvature to GA)
+        z_axis : (n, 3) float np.ndarray
+            unit element Z (arc normal); the arc goes from end A
+            (theta=0) to end B (theta=theta_b) about +Z
+        radius : (n, ) float np.ndarray
+            radius of the arc through GA and GB
+        theta_b : (n, ) float np.ndarray
+            arc angle (radians)
+        radius_centroid : (n, ) float np.ndarray
+            radius of the line of centroids = radius + RC
+
+        Notes
+        -----
+        Same conventions as pyNastran.bdf CBEND.get_arc_geometry
+        (verified against NX Nastran 2412 OGPWG):
+         - Z = AB x v for GEOM=1 and v x AB for GEOM=2/3/4 (ZC is along +Z)
+         - RC > 0 moves the centroid away from the center of curvature
+         - RB (GEOM=3) is the radius of the line of centroids, so the
+           arc through GA/GB has radius RB - RC
+         - a GEOM=1 arc over 180 degrees (O on the far side of A) is
+           NX UFM 5004, so it raises
+         - GEOM=2 can exceed 180 degrees (tangent-chord angle = theta_b/2)
+        """
+        nelement = self.n
+        geom = self.geom_flag
+        igeom_flag_no = ~np.isin(geom, [1, 2, 3, 4])
+        if np.any(igeom_flag_no):
+            i = np.where(igeom_flag_no)[0]
+            cbends = self.slice_card_by_index(i).write()
+            raise RuntimeError(f'Invalid geom flags (should be [1, 2, 3, 4])\n{cbends}')
+
+        pbend, ipid = self._property_index()
+        rc = np.nan_to_num(pbend.rc[ipid])
+        rb = pbend.rb[ipid]
+        theta_b_deg = pbend.theta_b[ipid]
+
+        xyz1, xyz2 = self.get_xyz()
+        # v in the basic frame (G0 or X in the CD frame of GA)
+        v, unused_cd = get_bar_vector(self, xyz1)
+        chord = xyz2 - xyz1
+        chord_length = np.linalg.norm(chord, axis=1)
+        if np.any(chord_length == 0.):
+            eids = self.element_id[chord_length == 0.]
+            raise RuntimeError(f'CBEND element_id={eids} have coincident GA/GB')
+        i_chord = chord / chord_length[:, np.newaxis]
+
+        center = np.full((nelement, 3), np.nan, dtype='float64')
+        z_axis = np.full((nelement, 3), np.nan, dtype='float64')
+        radius = np.full(nelement, np.nan, dtype='float64')
+        theta_b = np.full(nelement, np.nan, dtype='float64')
+
+        # GEOM=1: center of curvature lies on line AO (or its extension)
+        i1 = (geom == 1)
+        if np.any(i1):
+            vi = v[i1, :]
+            chordi = chord[i1, :]
+            normal = np.cross(chordi, vi)
+            z1 = normal / np.linalg.norm(normal, axis=1)[:, np.newaxis]
+            vhat = vi / np.linalg.norm(vi, axis=1)[:, np.newaxis]
+            vdot = (vhat * chordi).sum(axis=1)
+            if np.any(vdot == 0.):
+                eids = self.element_id[i1][vdot == 0.]
+                raise RuntimeError(f'CBEND element_id={eids} GEOM=1: v is perpendicular to AB')
+            s_dist = chord_length[i1] ** 2 / (2. * vdot)
+            center1 = xyz1[i1, :] + s_dist[:, np.newaxis] * vhat
+            radius1 = np.abs(s_dist)
+            r_a1 = (xyz1[i1, :] - center1) / radius1[:, np.newaxis]
+            r_b1 = (xyz2[i1, :] - center1) / radius1[:, np.newaxis]
+            # the arc runs from A about +Z, so it can be the major arc
+            theta1 = np.arctan2((np.cross(r_a1, r_b1) * z1).sum(axis=1),
+                                (r_a1 * r_b1).sum(axis=1)) % (2 * np.pi)
+            ibig = theta1 > np.pi
+            if np.any(ibig):
+                eids = self.element_id[i1][ibig]
+                raise RuntimeError(
+                    f'CBEND element_id={eids} GEOM=1 arc={np.degrees(theta1[ibig])} deg exceeds '
+                    '180 deg (NX UFM 5004); O must lie on the center-of-curvature side of A')
+            center[i1, :] = center1
+            z_axis[i1, :] = z1
+            radius[i1] = radius1
+            theta_b[i1] = theta1
+
+        i234 = ~i1
+        if np.any(i234):
+            normal = np.cross(v, chord)
+            z234 = normal / np.linalg.norm(normal, axis=1)[:, np.newaxis]
+            z_axis[i234, :] = z234[i234, :]
+
+        # GEOM=2: tangent at A is parallel to v; tangent-chord angle = theta_b/2
+        i2 = (geom == 2)
+        if np.any(i2):
+            tangent = v[i2, :] / np.linalg.norm(v[i2, :], axis=1)[:, np.newaxis]
+            ichord2 = i_chord[i2, :]
+            cos_alpha = np.clip((tangent * ichord2).sum(axis=1), -1., 1.)
+            alpha = np.arccos(cos_alpha)
+            radius2 = chord_length[i2] / (2. * np.sin(alpha))
+            inward = ichord2 - cos_alpha[:, np.newaxis] * tangent
+            inward /= np.linalg.norm(inward, axis=1)[:, np.newaxis]
+            center[i2, :] = xyz1[i2, :] + radius2[:, np.newaxis] * inward
+            radius[i2] = radius2
+            theta_b[i2] = 2. * alpha
+
+        # GEOM=3/4: O (or v) is on the opposite side of AB from the center
+        i3 = (geom == 3)
+        if np.any(i3):
+            radius3 = rb[i3] - rc[i3]
+            half_chord = chord_length[i3] / 2.
+            inan = np.isnan(radius3)
+            if np.any(inan):
+                raise RuntimeError(f'CBEND element_id={self.element_id[i3][inan]} GEOM=3 requires RB on PBEND')
+            ismall = radius3 < half_chord
+            if np.any(ismall):
+                raise RuntimeError(f'CBEND element_id={self.element_id[i3][ismall]} GEOM=3: '
+                                   f'RB-RC={radius3[ismall]} < |AB|/2={half_chord[ismall]}')
+            radius[i3] = radius3
+            theta_b[i3] = 2. * np.arcsin(half_chord / radius3)
+        i4 = (geom == 4)
+        if np.any(i4):
+            theta4 = np.radians(theta_b_deg[i4])
+            inan = np.isnan(theta4)
+            if np.any(inan):
+                raise RuntimeError(f'CBEND element_id={self.element_id[i4][inan]} GEOM=4 requires THETAB on PBEND')
+            radius[i4] = chord_length[i4] / 2. / np.sin(theta4 / 2.)
+            theta_b[i4] = theta4
+        i34 = i3 | i4
+        if np.any(i34):
+            vi = v[i34, :]
+            ichord34 = i_chord[i34, :]
+            vperp = vi - (vi * ichord34).sum(axis=1)[:, np.newaxis] * ichord34
+            vperp /= np.linalg.norm(vperp, axis=1)[:, np.newaxis]
+            height = radius[i34] * np.cos(theta_b[i34] / 2.)
+            mid = (xyz1[i34, :] + xyz2[i34, :]) / 2.
+            center[i34, :] = mid - height[:, np.newaxis] * vperp
+
+        r_a = (xyz1 - center) / radius[:, np.newaxis]
+        radius_centroid = radius + rc
+        return center, r_a, z_axis, radius, theta_b, radius_centroid
+
+    def centroid_mass_inertia(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the exact (continuum) mass properties of each curved element
+
+        Returns
+        -------
+        center_of_mass : (n, 3) float np.ndarray
+            center of mass in the basic frame
+        mass : (n, ) float np.ndarray
+            (rho*A + nsm) * Rc * theta_b
+        inertia : (n, 3, 3) float np.ndarray
+            inertia tensor about each center of mass in the basic frame
+            (CONM2 sign convention: off-diagonals are -int(x*y*dm))
+
+        Notes
+        -----
+        Same formulation as pyNastran.bdf CBEND.centroid_mass_inertia.
+        A fiber at radial offset r from the centroid (radius Rc = R + RC,
+        offset ZC along Z) has length (Rc + r)*dphi, so:
+         - mass  = (rho*A + nsm)*Rc*theta_b               (int(r dA) = 0)
+         - int(p dm) = [rho*(A*Rc^2 + I1) + nsm*Rc^2] * int(R dphi) + mass*ZC*Z
+         - int(p p^T dm) uses int((Rc + r)^3 dA) = A*Rc^3 + 3*Rc*I1 and
+           int((Rc + r)(z + ZC)^2 dA) = Rc*(I2 + A*ZC^2)
+        Third-order section moments are neglected (QRG PBEND remark 6).
+        This matches NX Nastran 2412 OGPWG (mass, cg and inertia).
+        """
+        pbend, ipid = self._property_index()
+        center, r_a, z_axis, unused_radius, theta_b, rc = self.get_arc_geometry()
+        zc = np.nan_to_num(pbend.zc[ipid])
+        rho = pbend.rho()[ipid]
+        area = pbend.area()[ipid]
+        nsm = pbend._nsm[ipid]
+        i1_all, i2_all = pbend.area_inertia()
+        i1 = i1_all[ipid]
+        i2 = i2_all[ipid]
+        mass = (rho * area + nsm) * rc * theta_b
+
+        # local frame: e1 = bisector, e2 = in-plane, e3 = Z
+        t_a = np.cross(z_axis, r_a)
+        half = theta_b / 2.
+        e1 = np.cos(half)[:, np.newaxis] * r_a + np.sin(half)[:, np.newaxis] * t_a
+        e2 = np.cross(z_axis, e1)
+        e3 = z_axis
+
+        # arc integrals: int(R dphi) = 2*sin(half)*e1
+        #                int(R R^T dphi) = diag((theta+sin)/2, (theta-sin)/2, 0)
+        sin_t = np.sin(theta_b)
+        int_r = 2. * np.sin(half)
+        int_rr_1 = (theta_b + sin_t) / 2.
+        int_rr_2 = (theta_b - sin_t) / 2.
+
+        q_radial = (rho * (area * rc ** 2 + i1) + nsm * rc ** 2) * int_r
+        xbar = np.zeros(self.n, dtype='float64')
+        imass = (mass != 0.)
+        xbar[imass] = q_radial[imass] / mass[imass]
+
+        # second moments about the center of curvature: S = int(p p^T dm)
+        c3 = rho * (area * rc ** 3 + 3. * rc * i1) + nsm * rc ** 3
+        s_local = np.zeros((self.n, 3, 3), dtype='float64')
+        s_local[:, 0, 0] = c3 * int_rr_1
+        s_local[:, 1, 1] = c3 * int_rr_2
+        s_local[:, 2, 2] = (rho * rc * (i2 + area * zc ** 2) + nsm * rc * zc ** 2) * theta_b
+        s_local[:, 0, 2] = s_local[:, 2, 0] = zc * q_radial
+        eye = np.eye(3)[np.newaxis, :, :]
+        trace = np.trace(s_local, axis1=1, axis2=2)
+        inertia_center = trace[:, np.newaxis, np.newaxis] * eye - s_local
+
+        # parallel axis: center of curvature -> center of mass
+        cg_local = np.column_stack([xbar, np.zeros(self.n), zc])
+        cg2 = (cg_local ** 2).sum(axis=1)
+        inertia_cg = inertia_center - mass[:, np.newaxis, np.newaxis] * (
+            cg2[:, np.newaxis, np.newaxis] * eye - np.einsum('ni,nj->nij', cg_local, cg_local))
+
+        transform = np.stack([e1, e2, e3], axis=2)  # local -> basic (columns)
+        inertia = np.einsum('nij,njk,nlk->nil', transform, inertia_cg, transform)
+        center_of_mass = center + xbar[:, np.newaxis] * e1 + zc[:, np.newaxis] * e3
+        return center_of_mass, mass, inertia
+
     def mass(self) -> np.ndarray:
-        #pid = self.property_id
+        """(rho*A + nsm) * (R + RC) * theta_b"""
         mass_per_length = line_pid_mass_per_length(self.property_id, self.allowed_properties)
-        length = self.length()
-        mass = mass_per_length * length
-        return mass
+        return mass_per_length * self.length()
+
+    def self_inertia(self) -> np.ndarray:
+        """
+        Gets the inertia of each element about its own center of mass,
+        packed as [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] with +int(x*y*dm)
+        (same packing as ``mass_properties``)
+        """
+        inertia = self.centroid_mass_inertia()[2]
+        return np.column_stack([
+            inertia[:, 0, 0], inertia[:, 1, 1], inertia[:, 2, 2],
+            -inertia[:, 0, 1], -inertia[:, 0, 2], -inertia[:, 1, 2]])
 
     def line_vector_length(self) -> tuple[np.ndarray, np.ndarray]:
         line_vector, length = line_vector_length(self.model, self.nodes)
         return line_vector, length
 
     def length(self) -> np.ndarray:
-        nelement = self.n
-        length = np.full(nelement, np.nan, dtype='float64')
-
-        igeom_flag1 = (self.geom_flag == 1)
-        igeom_flag2 = (self.geom_flag == 2)
-        igeom_flag3 = (self.geom_flag == 3)
-        igeom_flag4 = (self.geom_flag == 4)
-        igeom_flag_no = ~(igeom_flag1 | igeom_flag2 | igeom_flag3 | igeom_flag4)
-        if igeom_flag_no.sum():
-            i = np.where(igeom_flag_no)[0]
-            cbends = self.slice_card_by_index(i).write()
-            raise RuntimeError(f'Invalid geom flags (should be [1, 2, 3, 4])\n{cbends}')
-
-        grid = self.model.grid
-        xyz_cid0 = grid.xyz_cid0()
-
-        i = np.full((nelement, 3), np.nan, dtype='float64')
-        j = np.full((nelement, 3), np.nan, dtype='float64')
-        k = np.full((nelement, 3), np.nan, dtype='float64')
-        inode = grid.index(self.nodes)
-
-        inode1 = inode[:, 0]
-        inode2 = inode[:, 1]
-
-        xyz1 = xyz_cid0[inode1, :]
-        xyz2 = xyz_cid0[inode2, :]
-
-        v, cd = get_bar_vector(self, xyz1)
-        cd1 = cd[:, 0]
-        cd1_ref = self.model.coord.slice_card_by_id(cd1, sort_ids=False)
-        xyz0 = cd1_ref.transform_xyz_to_global_assuming_rectangular(v)
-
-        #print('xyz0 =', xyz0)
-        length12 = np.linalg.norm(xyz2 - xyz1, axis=1)
-        if igeom_flag1.sum():
-            xyz1i = xyz1[igeom_flag1, :]
-            xyz2i = xyz2[igeom_flag1, :]
-            xyz0i = xyz0[igeom_flag1, :]
-
-            dxyz10 = xyz1i - xyz0i
-            radius = np.linalg.norm(dxyz10, axis=1)
-            theta = np.arctan2(xyz2i - xyz0i, xyz1i - xyz0i)
-            theta_deg = np.degrees(theta)
-            #iprime1 = xyz1_1 - xyz0_1
-            #j1 = xyz2_1 - xyz0_1
-            #j1_norm = np.linalg.norm(j1, axis=1)
-            #j1 /= j1_norm[:, np.newaxis]
-            #k1 = np.cross(iprime1, j1, axis=1)
-            #k1_norm = np.linalg.norm(k1, axis=1)
-            #k1 /= k1_norm[:, np.newaxis]
-            #i1 = np.cross(k1, j1, axis=1)
-
-            #i[igeom_flag1, :] = i1
-            #j[igeom_flag1, :] = j1
-            #k[igeom_flag1, :] = k1
-            #coord0 = self.model.coord.slice_card_by_id(0)
-            ##for xyz0_1i, xyz1_1i, xyz2_1i in zip(xyz0i, xyz1i, xyz2i):
-                ##coord0.add_cord2c(1, xyz2_1i, xyz0_1i, xyz1_1i)
-            #coord0.parse_cards()
-            #print(i1, j1, k1)
-            chord_sq = radius**2 - length12[igeom_flag1]**2
-            chord = np.full(self.element_id.shape, np.nan, dtype=xyz0.dtype)
-            ipos = chord_sq > 0
-            chord = 2 * np.sqrt(chord_sq[ipos])
-            length[igeom_flag1] = chord[ipos]
-
-        if igeom_flag2.sum():
-            i = np.where(igeom_flag2)[0]
-            cbends = self.slice_card_by_index(i).write()
-            raise RuntimeError(f'Invalid geom flags (should be [1, 2, 3, 4])\n{cbends}')
-        #if igeom_flag3.sum():
-            #i = np.where(igeom_flag2)[0]
-            #cbends = self.slice_card_by_index(i).write()
-            #raise RuntimeError(f'Invalid geom flags (should be [1, 2, 3, 4])\n{cbends}')
-        if igeom_flag4.sum():
-            i = np.where(igeom_flag4)[0]
-            assert len(i), i
-            cbends = self.slice_card_by_index(i).write()
-            raise RuntimeError(f'Invalid geom flags (should be [1, 2, 3, 4])\n{cbends}')
-
-        #length = line_length(self.model, self.nodes)
-        #inan = np.isnan(length)
-        #if np.any(inan):
-            #msg = 'CBEAM has nan length\n'
-            #msg += f'eids={self.element_id[inan]}\n'
-            #msg += f'nid1={self.nodes[inan,0]}\n'
-            #msg += f'nid2={self.nodes[inan,1]}\n'
-            #raise RuntimeError(msg)
-        #print(f'length = {length}')
-        return length
+        """Gets the arc length of the line of centroids, (R + RC) * theta_b"""
+        theta_b, radius_centroid = self.get_arc_geometry()[-2:]
+        return radius_centroid * theta_b
 
     def centroid(self) -> np.ndarray:
-        centroid = line_centroid(self.model, self.nodes)
-        return centroid
-
-    #def get_bar_vector(self, xyz1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        #v, cd = get_bar_vector(self, xyz1)
-        #return v, cd
+        """Gets the geometric centroid of the line of centroids (including RC/ZC)"""
+        pbend, ipid = self._property_index()
+        zc = np.nan_to_num(pbend.zc[ipid])
+        center, r_a, z_axis, unused_radius, theta_b, radius_centroid = self.get_arc_geometry()
+        half = theta_b / 2.
+        bisector = (np.cos(half)[:, np.newaxis] * r_a +
+                    np.sin(half)[:, np.newaxis] * np.cross(z_axis, r_a))
+        xbar = radius_centroid.copy()
+        inonzero = (half != 0.)
+        xbar[inonzero] = radius_centroid[inonzero] * np.sin(half[inonzero]) / half[inonzero]
+        return center + xbar[:, np.newaxis] * bisector + zc[:, np.newaxis] * z_axis
 
     def get_xyz(self) -> tuple[np.ndarray, np.ndarray]:
         grid = self.model.grid
@@ -5085,46 +5248,10 @@ class CBEND(Element):
 
     def center_of_mass(self) -> np.ndarray:
         """
-        Geom flag
-         - 1: Curve from 1->2 (A->B) with center at O
-         -    The center of curvature lies on the line AO (or its extension) or vector v.
-
-              O
-             / \
-            /   \
-           /     \
-          1       2
-
-        i' = n1 - n0
-        j = n2 - n0
-        k = i' x j
-        i = k x j
-
-         - 2: The tangent of centroid arc at end A is parallel to line AO or vector v.
-              Point O (or vector v) and the arc AB must be on the same side of the chord AB.
-            - Let point O to be point T
-            - Let point O be the center as before
-
-          https://www.varsitytutors.com/hotmath/hotmath_help/topics/tangent-to-a-circle
-          AT = given
-          OA = given
-          (OA)^2 + (AT)^2 = (OT)^2
-          OT = sqrt(AT^2 - OA^2)
-          i' = n1 - n0
-          j' = n2 - n0
-          k = i' x j'
-          j = k x i' ??? should be close, might have flipped sign...make a simple test that includes plotting
-
+        Gets the center of mass; slightly outside ``centroid`` because
+        the outer fibers of a curved section are longer
         """
-        #self.check_missing(self.property_id)
-        #log = self.model.log
-
-        xyz1, xyz2 = self.get_xyz()
-        #neids = xyz1.shape[0]
-        centroid = (xyz1 + xyz2) / 2.
-
-        ## TODO: doesn't consider curvature...
-        return centroid
+        return self.centroid_mass_inertia()[0]
 
     def area(self) -> np.ndarray:
         pid = self.property_id
@@ -5253,7 +5380,18 @@ class PBEND(Property):
         #: Mean cross-sectional radius of the curved pipe.
         self.rm = np.array([], dtype='float64')
 
-        self.coincedent_spacing = np.array([], dtype='float64')
+        #: Miter spacing at center line (SACL), one-half miter angle,
+        #: number of flanges (FSI=5; 0 = blank)
+        self.centerline_spacing = np.array([], dtype='float64')
+        self.alpha = np.array([], dtype='float64')
+        self.flange = np.array([], dtype='int32')
+
+        #: Radial/out-of-plane offsets of the geometric centroid
+        self.rc = np.array([], dtype='float64')
+        self.zc = np.array([], dtype='float64')
+
+        #: Radial offset of the neutral axis (blank=nan -> NX default)
+        self.delta_n = np.array([], dtype='float64')
 
         #: For FSI=6, the user defined flexibility factor for the:
         #  - X: torsional moment
@@ -5286,6 +5424,32 @@ class PBEND(Property):
                            #ifile, comment))
         #self.n += 1
         #return self.n - 1
+
+    def add(self, pid: int, mid: int, beam_type: int, A, i1, i2, j,
+            c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
+            nsm, rc, zc, delta_n, fsi, rm, t, p, rb, theta_b,
+            sacl: Optional[float]=None, alpha: Optional[float]=None,
+            flange: Optional[int]=None,
+            kx: Optional[float]=None, ky: Optional[float]=None,
+            kz: Optional[float]=None,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates a PBEND card (see ``BDF.add_pbend``)
+
+        The pipe form (``add_beam_type_2``) is used when ``fsi`` is 1-6;
+        otherwise (fsi=0/None) the general section (``add_beam_type_1``)
+        is used.  ``beam_type`` is unused (it's implied by ``fsi``).
+        """
+        if fsi is not None and fsi > 0:
+            return self.add_beam_type_2(
+                pid, mid, fsi, rm, t, p=p, rb=rb, theta_b=theta_b,
+                nsm=nsm, rc=rc, zc=zc, sacl=sacl, alpha=alpha, flange=flange,
+                kx=kx, ky=ky, kz=kz, ifile=ifile, comment=comment)
+        return self.add_beam_type_1(
+            pid, mid, A, i1, i2, j, rb=rb, theta_b=theta_b,
+            c1=c1, c2=c2, d1=d1, d2=d2, e1=e1, e2=e2, f1=f1, f2=f2,
+            k1=k1, k2=k2, nsm=nsm, rc=rc, zc=zc, delta_n=delta_n,
+            ifile=ifile, comment=comment)
 
     def add_beam_type_1(self, pid, mid,
                         A, i1, i2, j,
@@ -5367,6 +5531,11 @@ class PBEND(Property):
     def add_beam_type_2(self, pid, mid,
                         fsi, rm, t, p=None, rb=None, theta_b=None,
                         nsm=0., rc=0., zc=0.,
+                        sacl: Optional[float]=None, alpha: Optional[float]=None,
+                        flange: Optional[int]=None,
+                        kx: Optional[float]=None, ky: Optional[float]=None,
+                        kz: Optional[float]=None,
+                        sy: Optional[float]=None, sz: Optional[float]=None,
                         ifile: int=0, comment: str=''):
         """
         +-------+------+-------+-----+----+----+--------+----+--------+
@@ -5399,6 +5568,12 @@ class PBEND(Property):
         zc : float; default=None
             Offset of the geometric centroid in a direction perpendicular
             to the plane of points GA and GB and vector v
+        sacl, alpha : float; default=None
+            miter spacing at center line; one-half miter angle (deg)
+        flange : int; default=None
+            number of flanges attached (FSI=5)
+        kx, ky, kz, sy, sz : float; default=None
+            user flexibility / stress intensification factors (FSI=6)
         """
         beam_type = 2
         A = None
@@ -5416,15 +5591,7 @@ class PBEND(Property):
         k1 = None
         k2 = None
         delta_n = None
-        centerline_spacing = 0.1
-        alpha = 1.0
-        flange = 5
-
-        kx = 1.0
-        ky = 1.0
-        kz = 1.0
-        sy = 1.0
-        sz = 1.0
+        centerline_spacing = sacl
 
         #return PBEND(pid, mid, beam_type, A, i1, i2, j,
                      #c1, c2, d1, d2, e1, e2, f1, f2, k1, k2,
@@ -5537,45 +5704,40 @@ class PBEND(Property):
 
             #: Radial offset of the neutral axis from the geometric
             #: centroid, positive is toward the center of curvature
-            delta_n = double_or_blank(card, 22, 'delta_n', default=0.)
+            # blank -> NX computes the default offset (QRG PBEND remark 4),
+            # so blank must stay blank (nan) to round trip
+            delta_n = double_or_blank(card, 22, 'delta_n')
 
-        elif isinstance(value3, int):  # alternate form
+        elif isinstance(value3, int):  # alternate form (curved pipe/elbow)
             beam_type = 2
             #: Flag selecting the flexibility and stress intensification
-            #: factors. See Remark 3. (Integer = 1, 2, or 3)
+            #: factors (MSC: 1-3; NX: 1-6)
             fsi = integer(card, 3, 'fsi')
-            if fsi in [1, 2, 3]:
-                # assuming MSC
-                #: Mean cross-sectional radius of the curved pipe
-                rm = double(card, 4, 'rm')
+            assert fsi in [1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
 
-                #: Wall thickness of the curved pipe
-                t = double(card, 5, 't')
+            #: Mean cross-sectional radius of the curved pipe
+            rm = double(card, 4, 'rm')
 
-                #: Internal pressure
-                p = double_or_blank(card, 6, 'p')
+            #: Wall thickness of the curved pipe (0.0 -> solid section of radius rm)
+            t = double(card, 5, 't')
 
-                # line3
-                # Non-structural mass :math:`nsm`
-                nsm = double_or_blank(card, 11, 'nsm', default=0.)
-                rc = double_or_blank(card, 12, 'rc', default=0.)
-                zc = double_or_blank(card, 13, 'zc', default=0.)
-            elif fsi in [4, 5, 6]:
-                # Non-structural mass :math:`nsm`
-                nsm = double_or_blank(card, 11, 'nsm', default=0.)
-                rc = double_or_blank(card, 12, 'rc', default=0.)
-                zc = double_or_blank(card, 13, 'zc', default=0.)
+            #: Internal pressure
+            p = double_or_blank(card, 6, 'p')
 
-                #sacl = double_or_blank(card, 9, 'sacl')
-                #alpha = double_or_blank(card, 10, 'alpha', 0.)
-                #flange = integer_or_blank(card, 15, 'flange', 0)
-                #kx = double_or_blank(card, 18, 'kx', 1.0)
-                #ky = double_or_blank(card, 19, 'ky', 1.0)
-                #kz = double_or_blank(card, 20, 'kz', 1.0)
-                #sy = double_or_blank(card, 22, 'sy', 1.0)
-                #sz = double_or_blank(card, 23, 'sz', 1.0)
-            else:
-                assert fsi in [1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
+            # line 2; SACL, ALPHA and FLANGE are blank for MSC
+            centerline_spacing = double_or_blank(card, 9, 'sacl')
+            alpha = double_or_blank(card, 10, 'alpha')
+            nsm = double_or_blank(card, 11, 'nsm', default=0.)
+            rc = double_or_blank(card, 12, 'rc', default=0.)
+            zc = double_or_blank(card, 13, 'zc', default=0.)
+            flange = integer_or_blank(card, 14, 'flange')
+
+            # line 3 (NX FSI=6)
+            kx = double_or_blank(card, 17, 'kx')
+            ky = double_or_blank(card, 18, 'ky')
+            kz = double_or_blank(card, 19, 'kz')
+            sy = double_or_blank(card, 21, 'sy')
+            sz = double_or_blank(card, 22, 'sz')
         else:
             raise RuntimeError('Area/FSI on CBEND must be defined...')
         assert fsi in [0, 1, 2, 3, 4, 5, 6], 'pid=%s fsi=%s\ncard:%s' % (pid, fsi, card)
@@ -5612,51 +5774,50 @@ class PBEND(Property):
         ncards = len(self.cards)
         idtype = self.model.idtype
 
-        # common
+        def nans() -> np.ndarray:
+            return np.full(ncards, np.nan, dtype='float64')
+
+        # common; blank (None) floats are stored as nan
         ifile = np.zeros(ncards, dtype='int32')
         property_id = np.zeros(ncards, dtype=idtype)
         material_id = np.zeros(ncards, dtype=idtype)
         nsm = np.zeros(ncards, dtype='float64')
         beam_type = np.zeros(ncards, dtype='int32')
         fsi = np.zeros(ncards, dtype='int32')
-        rb = np.zeros(ncards, dtype='float64')
-        theta_b = np.zeros(ncards, dtype='float64')
-
-        # beam_type = 1
-        A = np.zeros(ncards, dtype='float64')
-        J = np.zeros(ncards, dtype='float64')
-        I1 = np.zeros(ncards, dtype='float64')
-        I2 = np.zeros(ncards, dtype='float64')
-
-        k1 = np.zeros(ncards, dtype='float64')
-        k2 = np.zeros(ncards, dtype='float64')
-
-        c1 = np.zeros(ncards, dtype='float64')
-        c2 = np.zeros(ncards, dtype='float64')
-        d1 = np.zeros(ncards, dtype='float64')
-        d2 = np.zeros(ncards, dtype='float64')
-        e1 = np.zeros(ncards, dtype='float64')
-        e2 = np.zeros(ncards, dtype='float64')
-        f1 = np.zeros(ncards, dtype='float64')
-        f2 = np.zeros(ncards, dtype='float64')
-
+        rb = nans()
+        theta_b = nans()
         rc = np.zeros(ncards, dtype='float64')
         zc = np.zeros(ncards, dtype='float64')
-        delta_n = np.zeros(ncards, dtype='float64')
+
+        # beam_type = 1
+        A = nans()
+        J = nans()
+        I1 = nans()
+        I2 = nans()
+        k1 = nans()
+        k2 = nans()
+        c1 = nans()
+        c2 = nans()
+        d1 = nans()
+        d2 = nans()
+        e1 = nans()
+        e2 = nans()
+        f1 = nans()
+        f2 = nans()
+        delta_n = nans()
 
         # beam_type = 2
-        p = np.full(ncards, np.nan, dtype='float64')
-        t = np.full(ncards, np.nan, dtype='float64')
-
-        rm = np.full(ncards, np.nan, dtype='float64')
-        kx = np.full(ncards, np.nan, dtype='float64')
-        ky = np.full(ncards, np.nan, dtype='float64')
-        kz = np.full(ncards, np.nan, dtype='float64')
-        alpha = np.full(ncards, np.nan, dtype='float64')
-        centerline_spacing = np.full(ncards, np.nan, dtype='float64')
-        flange = np.full(ncards, np.nan, dtype='float64')
-        sy = np.full(ncards, np.nan, dtype='float64')
-        sz = np.full(ncards, np.nan, dtype='float64')
+        p = nans()
+        t = nans()
+        rm = nans()
+        kx = nans()
+        ky = nans()
+        kz = nans()
+        alpha = nans()
+        centerline_spacing = nans()
+        flange = np.zeros(ncards, dtype='int32')  # 0 = blank
+        sy = nans()
+        sz = nans()
 
         comment = {}
         for icard, card in enumerate(self.cards):
@@ -5668,28 +5829,24 @@ class PBEND(Property):
              centerline_spacingi, alphai, flangei, kxi, kyi, kzi, syi, szi,
              ifilei, commenti) = card
 
-            #assert beam_typei == 1, card
             # common
             ifile[icard] = ifilei
             property_id[icard] = pid
             material_id[icard] = mid
-            nsm[icard] = nsmi
+            nsm[icard] = 0. if nsmi is None else nsmi
             beam_type[icard] = beam_typei
-            rc[icard] = rci
-            zc[icard] = zci
+            rc[icard] = 0. if rci is None else rci
+            zc[icard] = 0. if zci is None else zci
             rb[icard] = rbi
+            theta_b[icard] = theta_bi
 
-            # beam_type = 1
             if beam_typei == 1:
                 A[icard] = areai
                 J[icard] = ji
                 I1[icard] = i1i
                 I2[icard] = i2i
-                theta_b[icard] = theta_bi
-
                 k1[icard] = k1i
                 k2[icard] = k2i
-
                 c1[icard] = c1i
                 c2[icard] = c2i
                 d1[icard] = d1i
@@ -5698,18 +5855,13 @@ class PBEND(Property):
                 e2[icard] = e2i
                 f1[icard] = f1i
                 f2[icard] = f2i
+                delta_n[icard] = delta_ni
             elif beam_typei == 2:
                 fsi[icard] = fsii
                 rm[icard] = rmi
                 p[icard] = pi
                 t[icard] = ti
-
-                delta_n[icard] = delta_ni
-
-                # beam_type = 2
-                rm[icard] = rmi
-
-                flange[icard] = flangei
+                flange[icard] = 0 if flangei is None else flangei
                 alpha[icard] = alphai
                 centerline_spacing[icard] = centerline_spacingi
                 kx[icard] = kxi
@@ -5718,7 +5870,7 @@ class PBEND(Property):
                 sy[icard] = syi
                 sz[icard] = szi
             else:  # pragma: no cover
-                raise RuntimeError(beam_type)
+                raise RuntimeError(beam_typei)
 
         self._save(property_id, material_id, beam_type, nsm,
                    rb, theta_b, rc, zc,
@@ -5763,10 +5915,10 @@ class PBEND(Property):
             nsm = np.hstack([self._nsm, nsm])
 
             # beam_type = 1
-            A = np.hstack([self.rc, rc])
-            J = np.hstack([self.rc, rc])
-            I1 = np.hstack([self.rc, rc])
-            I2 = np.hstack([self.rc, rc])
+            A = np.hstack([self.A, A])
+            J = np.hstack([self.J, J])
+            I1 = np.hstack([self.I1, I1])
+            I2 = np.hstack([self.I2, I2])
 
             c1 = np.hstack([self.c1, c1])
             c2 = np.hstack([self.c2, c2])
@@ -5872,6 +6024,7 @@ class PBEND(Property):
         # beam_type = 2 (easy)
         self.p *= pressure_scale
         self.t *= xyz_scale
+        self.rm *= xyz_scale
         self.centerline_spacing *= xyz_scale
 
         # ???
@@ -5882,7 +6035,14 @@ class PBEND(Property):
         prop.ifile = self.ifile[i]
         prop.property_id = self.property_id[i]
         prop.material_id = self.material_id[i]
+        prop.beam_type = self.beam_type[i]
         prop._nsm = self._nsm[i]
+        prop.A = self.A[i]
+        prop.J = self.J[i]
+        prop.I1 = self.I1[i]
+        prop.I2 = self.I2[i]
+        prop.rm = self.rm[i]
+        prop.flange = self.flange[i]
         prop.rc = self.rc[i]
         prop.zc = self.zc[i]
 
@@ -5944,9 +6104,13 @@ class PBEND(Property):
         return rho
 
     def mass_per_length(self) -> np.ndarray:
-        mpl = np.full(self.n, np.nan, dtype='float64')
-        #raise NotImplementedError('PBEND')
-        return mpl
+        """m/L = rho*A + nsm (A from ``area``, so the pipe form works too)"""
+        return self.rho() * self.area() + self._nsm
+
+    @property
+    def is_pipe(self) -> np.ndarray:
+        """True for the curved pipe/elbow (FSI=1-6) form"""
+        return self.beam_type == 2
 
     @property
     def max_id(self) -> int:
@@ -5959,59 +6123,83 @@ class PBEND(Property):
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
 
-        ps = array_default_float_nan(self.p, default=0., size=size, is_double=False)
-        rbs = array_default_float_nan(self.rb, default=0., size=size, is_double=False)
-        for (pid, mid, beam_type, nsm, rc, zc,
+        def blank(value: float) -> Optional[float]:
+            """nan -> blank"""
+            return None if np.isnan(value) else value
+
+        for (pid, mid, beam_type, nsm, rc, zc, rb, theta_b,
              # beam_type=1
-             area, j, i1, i2, rb, theta_b,
+             area, j, i1, i2,
              c1, c2, d1, d2, e1, e2, f1, f2,
              k1, k2, delta_n,
              # beam_type=2
-             fsi, rm, t, p, rb, theta_b,
+             fsi, rm, t, p,
              centerline_spacing, alpha, flange,
-             kx, ky, kz, sy, sz) in zip_longest(self.property_id, self.material_id, self.beam_type,
-                                                self._nsm, self.rc, self.zc,
-                                                # beam_type=1
-                                                self.A, self.J, self.I1, self.I2,
-                                                self.rb, self.theta_b,
-                                                self.c1, self.c2, self.d1, self.d2,
-                                                self.e1, self.e2, self.f1, self.f2,
-                                                self.k1, self.k2,  self.delta_n,
-                                                # beam_type=2
-                                                self.fsi, self.rm, self.t, ps, rbs, self.theta_b,
-                                                self.centerline_spacing, self.alpha, self.flange,
-                                                self.kx, self.ky, self.kz, self.sy, self.sz):
+             kx, ky, kz, sy, sz) in zip_longest(
+                 self.property_id, self.material_id, self.beam_type,
+                 self._nsm, self.rc, self.zc, self.rb, self.theta_b,
+                 # beam_type=1
+                 self.A, self.J, self.I1, self.I2,
+                 self.c1, self.c2, self.d1, self.d2,
+                 self.e1, self.e2, self.f1, self.f2,
+                 self.k1, self.k2, self.delta_n,
+                 # beam_type=2
+                 self.fsi, self.rm, self.t, self.p,
+                 self.centerline_spacing, self.alpha, self.flange,
+                 self.kx, self.ky, self.kz, self.sy, self.sz):
 
             list_fields = ['PBEND', pid, mid, ]  # other
             if beam_type == 1:
                 list_fields += [
-                    area, i1, i2, j, rb, theta_b,
-                    c1, c2, d1, d2, e1, e2, f1, f2,
-                    k1, k2, nsm, rc, zc, delta_n]
-                #print("beam_type=0 I1=%s I2=%s; J=%s RM=%s T=%s P=%s" % (
-                    #i1, i2, j, rm, t, p), list_fields)
+                    area, i1, i2, j, blank(rb), blank(theta_b),
+                    blank(c1), blank(c2), blank(d1), blank(d2),
+                    blank(e1), blank(e2), blank(f1), blank(f2),
+                    blank(k1), blank(k2), nsm, rc, zc, blank(delta_n)]
             elif beam_type == 2:
-                list_fields += [fsi, rm, t, p, rb, theta_b,
-                                centerline_spacing, alpha, nsm, rc, zc, flange, None, None,
-                                kx, ky, kz, None, sy, sz]
-                #print(f'pid={pid} fsi={fsi} rm={rm} t={t} p={p.strip()} rb={rb.strip()} theta_b={theta_b} nsm={nsm} rc={rc} zc={zc}')
-            elif beam_type == 0:
+                list_fields += [
+                    fsi, rm, t, blank(p), blank(rb), blank(theta_b),
+                    blank(centerline_spacing), blank(alpha), nsm, rc, zc,
+                    flange if flange != 0 else None, None, None,
+                    blank(kx), blank(ky), blank(kz), None, blank(sy), blank(sz)]
+            else:  # pragma: no cover
                 raise RuntimeError(beam_type)
-                # dunno
-                #list_fields += [A, i1, i2, j, rb,
-                                #theta_b, c1, c2, d1, d2,
-                                #e1, e2, f1, f2, k1, k2,
-                                #nsm, rc, zc, delta_n]
-
             bdf_file.write(print_card(list_fields))
-        #af
         return
 
     def area(self) -> np.ndarray:
-        area = np.full(self.n, np.nan, dtype='float64')
-        ibeamtype1 = (self.beam_type == 1)
-        area[ibeamtype1] = self.A[ibeamtype1]
+        """
+        Gets the cross-sectional area
+
+        Pipe form (FSI=1-6): A = pi*(ro^2 - ri^2) = 2*pi*RM*T with
+        ro/ri = RM +/- T/2; T=0 is a solid circle of radius RM (QRG remark 5).
+        """
+        area = self.A.copy()
+        ipipe = self.is_pipe
+        if np.any(ipipe):
+            rm = self.rm[ipipe]
+            t = self.t[ipipe]
+            area[ipipe] = np.where(t == 0., np.pi * rm ** 2, 2. * np.pi * rm * t)
         return area
+
+    def area_inertia(self) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Gets the area moments of inertia I1 (plane 1: R-theta; about Z)
+        and I2 (plane 2: theta-Z; about R)
+
+        Pipe form: I1 = I2 = pi/4*(ro^4 - ri^4); T=0 is a solid circle.
+        """
+        i1 = self.I1.copy()
+        i2 = self.I2.copy()
+        ipipe = self.is_pipe
+        if np.any(ipipe):
+            rm = self.rm[ipipe]
+            t = self.t[ipipe]
+            ro = rm + t / 2.
+            ri = np.where(t == 0., 0., rm - t / 2.)
+            ipipe_inertia = np.pi / 4. * (ro ** 4 - ri ** 4)
+            i1[ipipe] = ipipe_inertia
+            i2[ipipe] = ipipe_inertia
+        return i1, i2
 
 def listify(ji, nstations: int) -> np.ndarray:
     if ji is None:

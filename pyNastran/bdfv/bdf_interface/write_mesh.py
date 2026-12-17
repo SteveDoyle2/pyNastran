@@ -665,6 +665,7 @@ class Writer:
         model.pelas.write_file(bdf_file, size=size, is_double=is_double)
         model.pelast.write_file(bdf_file, size=size, is_double=is_double)
         model.pdamp.write_file(bdf_file, size=size, is_double=is_double)
+        model.pdamp5.write_file(bdf_file, size=size, is_double=is_double)
         model.pdampt.write_file(bdf_file, size=size, is_double=is_double)
         model.pvisc.write_file(bdf_file, size=size, is_double=is_double)
         model.pgap.write_file(bdf_file, size=size, is_double=is_double)
@@ -1172,6 +1173,8 @@ class Writer:
                       size: int=8, is_double: bool=False) -> None:
         """Writes the coordinate cards in a sorted order"""
         model = self.model
+        if len(model.coord.cards1) or len(model.coord.cards2):
+            model.coord.parse_cards()
         if model.coord.coord_id.max() > 0:
             bdf_file.write('$COORDS\n')
             model.coord.write_file(bdf_file, size=size, is_double=is_double)
@@ -1222,25 +1225,22 @@ class Writer:
 
     def _write_acoustic(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False) -> None:
-        """Writes the (non-vectorized) acoustic cards sorted by ID"""
+        """Writes the acoustic cards that aren't elements/properties/materials"""
         model = self.model
         is_acoustic = (
-            model.acmodl is not None or model.acmodpe is not None or
-            model.acplnw or model.amlreg or model.micpnt or model.panels or
+            model.acmodl.n or model.acmodpe is not None or
+            model.acplnw or model.amlreg.n or model.micpnt.n or model.panels or
             model.iplanes or model.aloads or model.acoustic_loads)
         if not is_acoustic:
             return
         bdf_file.write('$ACOUSTIC\n')
-        if model.acmodl is not None:
-            bdf_file.write(model.acmodl.write_card(size, is_double))
+        model.acmodl.write_file(bdf_file, size=size, is_double=is_double)
         if model.acmodpe is not None:
             bdf_file.write(model.acmodpe.write_card(size, is_double))
         for (unused_id, acplnw) in sorted(model.acplnw.items()):
             bdf_file.write(acplnw.write_card(size, is_double))
-        for (unused_id, amlreg) in sorted(model.amlreg.items()):
-            bdf_file.write(amlreg.write_card(size, is_double))
-        for (unused_id, micpnt) in sorted(model.micpnt.items()):
-            bdf_file.write(micpnt.write_card(size, is_double))
+        model.amlreg.write_file(bdf_file, size=size, is_double=is_double)
+        model.micpnt.write_file(bdf_file, size=size, is_double=is_double)
         for (unused_name, panel) in sorted(model.panels.items()):
             bdf_file.write(panel.write_card(size, is_double))
         for (unused_id, iplane) in sorted(model.iplanes.items()):

@@ -79,6 +79,8 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         'PAERO1', 'PAERO2', 'PAERO3', 'PAERO4', 'PAERO5',
         'SPLINE1', 'SPLINE2', 'SPLINE3', 'SPLINE4', 'SPLINE5',
         'FLFACT', 'FLUTTER', 'CSSCHD', 'DIVERG', 'CAERO7',
+        # acoustic (no dimensional data)
+        'AMLREG', 'MICPNT',
         # plotting
         'PLOTEL', 'PLOTEL3', 'PLOTEL4', 'PLOTEL6', 'PLOTEL8',
         'PLOTTET', 'PLOTPEN', 'PLOTPYR', 'PLOTHEX',
@@ -89,7 +91,7 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         'LOAD', 'DLOAD',
         #  contact
         'BSURF', 'BSURFS', 'BCPROP', 'BCPROPS', 'BGADD', 'BCTADD',
-        'BLSEG'
+        'BLSEG',
         # superelements
         'SESET',
     }
@@ -126,6 +128,8 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         # aero
         'CAERO1', 'CAERO2', 'CAERO3', 'CAERO4', 'CAERO5',
         'TRIM', 'TRIM2', 'GUST', 'MONPNT1',
+        # acoustic
+        'ACMODL',
         # optimization
         'DVGRID',
         # contact

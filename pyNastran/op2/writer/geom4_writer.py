@@ -8,7 +8,7 @@ from pyNastran.bdf.cards.collpase_card import collapse_thru_packs
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
-from .geom1_writer import write_geom_header, close_geom_table
+from .geom1_writer import MAX_INT32, write_geom_header, close_geom_table
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF, USET, RBE1, RBE2, RBE3, RBAR
     from pyNastran.op2.op2_geom import OP2Geom
@@ -53,6 +53,7 @@ def write_geom4(op2_file, op2_ascii, obj,
         'RBE1', 'RBE2', 'RBE3', 'RBAR', 'RROD',
         # constraints
         'MPC', 'SPC', 'SPC1', 'SPCADD', 'MPCADD',
+        'SPCD', 'SPCOFF1',
     }
 
     is_constraints = False
@@ -153,6 +154,10 @@ def _build_loads_by_type(model: BDF | OP2Geom) -> dict[str, Any]:
     for unused_id, spcs in model.spcs.items():
         for spc in spcs:
             loads_by_type[spc.type].append(spc)
+    for unused_key, spcoffs in model.spcoffs.items():
+        for spcoff in spcoffs:
+            if spcoff.type == 'SPCOFF1':  # TODO: SPCOFF
+                loads_by_type[spcoff.type].append(spcoff)
     for unused_id, mpcs in model.mpcs.items():
         for mpc in mpcs:
             loads_by_type[mpc.type].append(mpc)
@@ -163,6 +168,11 @@ def _build_loads_by_type(model: BDF | OP2Geom) -> dict[str, Any]:
     for unused_id, mpcadds in model.mpcadds.items():
         for mpcadd in mpcadds:
             loads_by_type[mpcadd.type].append(mpcadd)
+    # SPCD is stored in model.loads, but lives in GEOM4
+    for unused_id, loads in model.loads.items():
+        for load in loads:
+            if load.type == 'SPCD':
+                loads_by_type[load.type].append(load)
     #for unused_load_id, load in model.tempds.items():
         #loads_by_type[load.type].append(load)
     return loads_by_type
@@ -287,6 +297,32 @@ def write_spc(card_type: str, cards, ncards: int, op2_file, op2_ascii,
         op2_file.write(struct_size(fmt, size).pack(*data))
     else:  # pragma: no cover
         raise RuntimeError(f'nastran_format={nastran_format} not msc, nx')
+    return nbytes
+
+def write_spcd(card_type: str, cards: list, ncards: int, op2_file, op2_ascii,
+               endian: bytes, log: SimpleLogger,
+               nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes an SPCD (5110,51,256)
+
+    NX:  SID, ID, C, D(RS)          - 4 words
+    MSC: SID, ID, C, UNDEF, D(RX)   - 5 words
+
+    One record per (node, component, enforced) triplet.
+    """
+    key = (5110, 51, 256)
+    is_msc = nastran_format == 'msc'
+    data: list[int | float] = []
+    for spcd in cards:
+        for nid, comp, enforcedi in zip(spcd.node_ids, spcd.components, spcd.enforced):
+            datai = [spcd.sid, nid, int(comp)] + ([0] if is_msc else []) + [enforcedi]
+            op2_ascii.write(f'  SPCD data={datai}\n')
+            data += datai
+    nfields = len(data)
+    nwords = 5 if is_msc else 4
+    fmt = (b'4if' if is_msc else b'3if') * (nfields // nwords)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(endian + fmt, size).pack(*data))
     return nbytes
 
 def write_uset(card_type: str, cards: list[USET],
@@ -571,6 +607,31 @@ def write_rbar(card_type: str, cards: list[RBAR],
     op2_file.write(struct_size(fmt, size).pack(*fields))
     del fields, fmt
     return nbytes
+
+def write_spcoff1(card_type: str, cards, unused_ncards: int,
+                  op2_file, op2_ascii,
+                  endian: bytes,
+                  log: SimpleLogger, nastran_format: str='nx', size: int=4) -> int:
+    """
+    SPCOFF1(6210, 62, 344): C, THRUFLAG=0, ID1, ID2, ..., -1 per card
+
+    Notes
+    -----
+    The ids are written explicitly (THRUFLAG=0).
+    """
+    key = (6210, 62, 344)
+    fields: list[int] = []
+    for spcoff in cards:
+        nodes = list(spcoff.nodes)
+        if size == 4 and max(nodes) > MAX_INT32:
+            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max SPCOFF1 nid={max(nodes)}')
+        fields += [int(spcoff.components), 0] + nodes + [-1]
+    nfields = len(fields)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(endian + b'%ii' % nfields, size).pack(*fields))
+    op2_ascii.write(f'  SPCOFF1 data={fields}\n')
+    return nbytes
+
 
 def write_spc1(card_type: str, cards, unused_ncards: int,
                op2_file, op2_ascii,
@@ -943,6 +1004,8 @@ GEOM4_MAP = {
     'RROD': write_rrod,
     'SPC': write_spc,
     'SPC1': write_spc1,
+    'SPCOFF1': write_spcoff1,
+    'SPCD': write_spcd,
     'SPCADD': write_spcadd,
     'MPCADD': write_spcadd,
     'USET': write_uset,

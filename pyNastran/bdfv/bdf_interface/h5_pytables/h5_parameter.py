@@ -212,6 +212,15 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
                     continue
                 subcases[sid].add_integer_type(mapped_name, valuei)
 
+        # METHOD(FLUID): Nastran copies METHOD into REESETF when no
+        # METHOD(FLUID) is given, so only a differing value is a real request
+        reeset = subcase_data['REESET']
+        reesetf = subcase_data['REESETF']
+        for (sid, valuei, valuei_struct) in zip(sids, reesetf, reeset):
+            if valuei == 0 or valuei == valuei_struct:
+                continue
+            subcases[sid].add_integer_type('METHOD(FLUID)', valuei)
+
         for key in strings:
             # if key not in subcase_data.dtype.names:
             #     continue
@@ -258,23 +267,53 @@ def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
 
         # Log any CASECC fields that aren't handled yet
         handled_fields = (
-            {'SID', 'TITLE', 'VONMISES', 'DOMAIN_ID'}
+            {'SID', 'TITLE', 'VONMISES', 'DOMAIN_ID', 'REESETF',
+             'LCC'}  # LCC: record-layout word count, not a setting
             | basic_ints
             | set(integer_map.keys())
             | set(strings)
             | kvo3_skip
         )
+        # Unmapped CASECC fields whose value means "not set" / default.
+        # Nastran writes these nonzero, so only warn when they differ.
+        # Notes:
+        #  - ROUTxxxx: random-output flag paired with each output request
+        #    (MSC schema, not in the NX DMAP guide); 1 appears to be the
+        #    default RPRINT
+        #  - GPQSTRS/GPQSTRN: CQUAD4 corner stress/strain option; 3 is
+        #    written whenever STRESS/STRAIN is requested without options
+        #  - DFT1-3/DFR1-3, HSUBCASE/HSTEP/HTIME, VCCT, MONITOR: MSC-only
+        #    fields; -1/-99/-2 are their unset values
+        default_values: dict[str, int | float | str] = {
+            'SEID': -1, 'SEMG': -1, 'SEKR': -1, 'SELG': -1, 'SELR': -1,
+            'SEMR': -1, 'SEDR': -1, 'SEDV': -1, 'SERE': -1, 'SECMDFLG': -1,
+            'HSUBCASE': -1, 'HSTEP': -1, 'HTIME': -1.,
+            'EKETHRSH': -1., 'EDETHRSH': -1., 'ESETHRSH': -1.,
+            'DFT1': -1., 'DFT2': -1., 'DFT3': -1.,
+            'DFR1': -1., 'DFR2': -1., 'DFR3': -1.,
+            'VCCT': -99, 'MONITOR': -2,
+            'SORTFLG': 1, 'NOHARMON': 1,
+            'GPQSTRS': 3, 'GPQSTRN': 3,
+            'ROUTDISP': 1, 'ROUTVELO': 1, 'ROUTACCE': 1, 'ROUTLOAD': 1,
+            'ROUTSPCF': 1, 'ROUTFORC': 1, 'ROUTSTRS': 1, 'ROUTSTRN': 1,
+            'ROUTMSCF': 1,
+            'AECONFIG': 'AEROSG2D', 'TICTYPE': 'PHYS',
+        }
         for field_name in subcase_data.dtype.names:
             if field_name in handled_fields:
                 continue
             data = subcase_data[field_name]
+            default = default_values.get(field_name)
             if data.dtype.kind in ('i', 'f'):
-                if (data != 0).any():
+                is_set = (data != 0)
+                if default is not None:
+                    is_set &= (data != default)
+                if is_set.any():
                     log.warning(f'unhandled CASECC field {field_name}: {data}')
             elif data.dtype.kind in ('S', 'U'):
                 for val in data:
                     sval = val.decode('latin1').strip() if isinstance(val, bytes) else val.strip()
-                    if sval:
+                    if sval and sval != default:
                         log.warning(f'unhandled CASECC field {field_name}: {data}')
                         break
 

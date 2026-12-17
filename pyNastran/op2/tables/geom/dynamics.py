@@ -800,8 +800,8 @@ class DYNAMICS(GeomCommon):
                 op2.binary_debug.write('EIGR=%s\n' % str(out))
             method = reshape_bytes_block_strip(method, size=self.size)
             norm = reshape_bytes_block_strip(norm, size=self.size)
-            eigr = op2.add_eigr(sid, method=method, f1=f1, f2=f2, ne=ne, nd=nd,
-                                 norm=norm, G=g, C=c, comment='')
+            # G/C are positional: they're grid/comp in pyNastran.bdfv
+            eigr = op2.add_eigr(sid, method, f1, f2, ne, nd, norm, g, c, comment='')
             eigr.validate()
             n += ntotal
         op2.increase_card_count('EIGR', nentries)

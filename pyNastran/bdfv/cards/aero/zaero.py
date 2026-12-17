@@ -191,6 +191,9 @@ class CAERO7(VectorizedBaseCard):
         self.p_airfoil = p_airfoil
         self.n = len(element_id)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
+
     @property
     def max_id(self) -> int:
         arrays = [

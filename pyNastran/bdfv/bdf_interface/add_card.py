@@ -35,12 +35,12 @@ from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
 from pyNastran.bdf.cards.optimization_nx import GROUP
 from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
 from pyNastran.bdf.cards.elements.acoustic import (
-    ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+    ACMODPE, ACPLNW, PANEL, ALOAD,
     ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE)
 from pyNastran.bdf.cards.bdf_tables import (
     TABLED1, TABLED2, TABLED3, TABLED4,
     TABLEM1, TABLEM2, TABLEM3, TABLEM4,
-    DTABLE,
+    TABRNDG, DTABLE,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -3372,7 +3372,7 @@ class AddAero(BDFAttributes):
         aecomp = self.aecomp.add(name, list_type, lists, comment=comment)
         return aecomp
 
-    def add_aecompl(self, name: str, labels: list[str], comment: str='') -> AECOMPL:
+    def add_aecompl(self, name: str, labels: list[str], comment: str='') -> int:
         """
         Creates an AECOMPL card
 
@@ -5422,17 +5422,19 @@ class AddThermal(BDFAttributes):
 
 
 class AddAcoustic(BDFAttributes):
-    def add_acmodl(self, infor, fset, sset,
-                   normal=0.5, olvpang=60., search_unit='REL', intol=0.2,
-                   area_op=0, ctype='STRONG', method='BW',
-                   sk_neps=0.5, dsk_neps=0.75, all_set='NO', inter='DIFF',
-                   nastran_version='nx', comment: str='') -> ACMODL:
-        acmodl = ACMODL(infor, fset, sset,
-                        normal=normal, olvpang=olvpang, search_unit=search_unit,
-                        intol=intol, area_op=area_op, ctype=ctype, method=method,
-                        sk_neps=sk_neps, dsk_neps=dsk_neps, all_set=all_set,
-                        inter=inter, nastran_version=nastran_version, comment=comment)
-        self._add_methods.add_acmodl_object(acmodl)
+    def add_acmodl(self, infor: str, fset: int | None, sset: int | None,
+                   normal: float=0.5, olvpang: float=60., search_unit: str='REL',
+                   intol: float=0.2, area_op: int=0, ctype: str='STRONG',
+                   method: str='BW', sk_neps: float=0.5, dsk_neps: float=0.75,
+                   all_set: str='NO', inter: str='DIFF',
+                   nastran_version: str='nx', comment: str='') -> int:
+        """Creates an ACMODL card; see ``pyNastran.bdfv.cards.elements.acoustic.ACMODL``"""
+        acmodl = self.acmodl.add(
+            infor, fset, sset,
+            normal=normal, olvpang=olvpang, search_unit=search_unit,
+            intol=intol, area_op=area_op, ctype=ctype, method=method,
+            sk_neps=sk_neps, dsk_neps=dsk_neps, all_set=all_set,
+            inter=inter, nastran_version=nastran_version, comment=comment)
         return acmodl
 
     def add_chacab(self, eid, pid, nodes, comment: str='') -> int:
@@ -5598,18 +5600,15 @@ class AddAcoustic(BDFAttributes):
     def add_amlreg(self, rid: int, sid: int, name: str,
                    infid: list[int],
                    nlayers: int=5,
-                   radsurf: str='AML', comment: str='') -> AMLREG:
-        """Creates an AMLREG card; see ``pyNastran.bdf.cards.elements.acoustic.AMLREG``"""
-        amlreg = AMLREG(rid, sid, name, infid,
-                        nlayers=nlayers, radsurf=radsurf,
-                        comment=comment)
-        self._add_methods.add_amlreg_object(amlreg)
+                   radsurf: str='AML', comment: str='') -> int:
+        """Creates an AMLREG card; see ``pyNastran.bdfv.cards.elements.acoustic.AMLREG``"""
+        amlreg = self.amlreg.add(rid, sid, name, infid,
+                                 nlayers=nlayers, radsurf=radsurf, comment=comment)
         return amlreg
 
-    def add_micpnt(self, eid: int, node_id: int, name: str, comment: str='') -> MICPNT:
+    def add_micpnt(self, eid: int, node_id: int, name: str, comment: str='') -> int:
         """Creates a MICPNT (microphone point) card"""
-        micpnt = MICPNT(eid, node_id, name, comment=comment)
-        self._add_methods.add_micpnt_object(micpnt)
+        micpnt = self.micpnt.add(eid, node_id, name, comment=comment)
         return micpnt
 
     def add_panel(self, names: list[str], set_ids: list[int],
@@ -8780,10 +8779,8 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         return rvdof1
 
     def add_uxvec(self, idi: int, labels: list[str], uxs: list[float],
-                  comment: str='') -> UXVEC:
-        uxvec = UXVEC(idi, labels, uxs, comment=comment)
-        self._add_methods.add_uxvec_object(uxvec)
-        return uxvec
+                  ifile: int=0, comment: str='') -> int:
+        return self.uxvec.add(idi, labels, uxs, ifile=ifile, comment=comment)
 
     # ----------------------------------------------------------------------------------
     # cyclic

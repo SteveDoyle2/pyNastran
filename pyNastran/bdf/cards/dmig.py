@@ -149,7 +149,8 @@ class DTI_UNITS(BaseCard):
         force = self.fields['force']
         length = self.fields['length']
         time = self.fields['time']
-        temp_stress = self.fields['temp_stress']
+        # the OP2 UNITS table may only have MASS, FORCE, LENGTH, TIME
+        temp_stress = self.fields.get('temp_stress')
         list_fields = ['DTI', 'UNITS', '1', mass, force, length, time, temp_stress]
         return list_fields
 

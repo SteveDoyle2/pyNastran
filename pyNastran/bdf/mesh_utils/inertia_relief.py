@@ -1,7 +1,8 @@
 """
 Inertia relief on a ``pyNastran.bdf.bdf.BDF`` model.
 
-This mirrors ``pyNastran.bdfv.mesh_utils.inertia_relief_vectorized``
+This mirrors ``pyNastran.bdfv.mesh_utils.inertia_relief_vectorized`` (and the
+load-id wrappers in ``pyNastran.dev.solverv.loads.inertia_relief_loads``)
 for the object-oriented BDF: it builds the per-grid lumped 6x6 mass blocks
 (``loads.get_grid_mass_blocks``) and the per-grid applied loads, and hands them
 to the model-agnostic ``pyNastran.femutils.inertia_relief.inertia_relief_6x6``.

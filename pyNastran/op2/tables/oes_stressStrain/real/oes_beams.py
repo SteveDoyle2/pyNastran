@@ -7,6 +7,9 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types, float_types, integer_float_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.op2_interface.write_utils import pack_table4_header
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    write_random_rows, bytes_word, words_dtype)
 from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.op2.result_objects.op2_objects import (
     get_times_dtype, combination_inplace)
@@ -836,6 +839,45 @@ class RealNonlinearBeamArray(OES_Object):
         #       FB, long_FB, eqS_FB, tE_FB, eps_FB, ecs_FB,
         #self.xxb = np.zeros(self.ntotal, dtype=fdtype)
         self.data = np.full((self.ntimes, self.ntotal, 5), np.nan, dtype=fdtype)
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (OESNLXR CBEAM nonlinear)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=51) per element:
+          [eid_device,
+           grid_a, ('   C', long, eqs, te, eps, ecs) ... ('   F', ...),
+           grid_b, ('   C', long, eqs, te, eps, ecs) ... ('   F', ...)]
+        (see the OESNLXR CBEAM-94 reader)
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        fdtype = words_dtype(size)
+        ntimes, nrows = self.data.shape[:2]
+        assert nrows % 8 == 0, nrows
+        nelements = nrows // 8
+        # 8 points per element: C, D, E, F at end A, then end B
+        points = np.empty((ntimes, nelements, 8, 6), dtype=fdtype)
+        for ipoint, word in enumerate([b'   C', b'   D', b'   E', b'   F'] * 2):
+            points[:, :, ipoint, 0] = bytes_word(word, size)
+        points[:, :, :, 1:] = self.data.reshape(ntimes, nelements, 8, 5)
+        grids = view_ints_as_fdtype(self.element_node[:, 1], fdtype, size).reshape(nelements, 8)
+        values = np.empty((ntimes, nelements, 50), dtype=fdtype)
+        values[:, :, 0] = grids[:, 0]
+        values[:, :, 1:25] = points[:, :, :4, :].reshape(ntimes, nelements, 24)
+        values[:, :, 25] = grids[:, 4]
+        values[:, :, 26:] = points[:, :, 4:, :].reshape(ntimes, nelements, 24)
+        eids = self.element_node[::8, 0]
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

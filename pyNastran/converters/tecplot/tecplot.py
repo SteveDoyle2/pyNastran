@@ -749,7 +749,7 @@ def read_tecplot(tecplot_filename: PathLike,
     if use_cols:
         tecplot.use_cols = use_cols
         tecplot.dtype = dtype
-    print('tecplot_filename =', tecplot_filename)
+    tecplot.log.debug(f'tecplot_filename = {tecplot_filename}')
     tecplot.read_tecplot(tecplot_filename,
                          filetype=filetype,
                          zones_to_exclude=zones_to_exclude,

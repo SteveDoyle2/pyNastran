@@ -85,15 +85,6 @@ class DLOAD(LoadCombination):
         return super().add(
             sid, scale, scale_factors, load_ids, comment=comment)
 
-    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
-        used_dict['load_id'].append(self.load_ids)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        ncards_removed = remove_unused_primary(
-            self, load_id, self.load_id, 'load_id')
-        return ncards_removed
-
     def get_loads_by_load_id(self) -> dict[int, Loads]:
         model = self.model
         """"""
@@ -1493,6 +1484,10 @@ class LSEQ(VectorizedBaseCard):  # Requires LOADSET in case control deck
         self.temp_id = temperature_id
         self.n = nloads
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """DAREA/load references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.load_id.max(),
@@ -1551,11 +1546,27 @@ class TIC(VectorizedBaseCard):
         self.tic_id = np.array([], dtype='int32')
         self.node_id = np.array([], dtype='int32')
 
-    def add(self, sid: int, nid: int, components: int=0,
-            u0: float=0.0, v0: float=0.0, comment: str='') -> int:
-        assert isinstance(components, int), components
-        self.cards.append((sid, nid, components, u0, v0, comment))
-        self.n += 1
+    def add(self, sid: int, nid: int | list[int], components: int | list[int]=0,
+            u0: float | list[float]=0.0, v0: float | list[float]=0.0,
+            comment: str='') -> int:
+        """
+        Adds a TIC; ``nid``/``components``/``u0``/``v0`` may be lists
+        (one TIC per node)
+        """
+        if isinstance(nid, int):
+            assert isinstance(components, int), components
+            self.cards.append((sid, nid, components, u0, v0, comment))
+            self.n += 1
+            return self.n - 1
+
+        nnodes = len(nid)
+        assert len(components) == nnodes, (nid, components)
+        u0s = u0 if isinstance(u0, (list, tuple, np.ndarray)) else [u0] * nnodes
+        v0s = v0 if isinstance(v0, (list, tuple, np.ndarray)) else [v0] * nnodes
+        for nidi, componenti, u0i, v0i in zip(nid, components, u0s, v0s):
+            self.cards.append((sid, nidi, int(componenti), u0i, v0i, comment))
+            comment = ''
+        self.n += nnodes
         return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
@@ -2499,6 +2510,10 @@ class QVECT(VectorizedBaseCard):
             #thermal_element=(all_thermal_elements, uthermal_element),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.control_node[self.control_node > 0])
+        used_dict['coord_id'].append(self.ce[self.ce >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.load_id.max(),
@@ -2793,6 +2808,13 @@ class RANDPS(VectorizedBaseCard):
         self.n = 0
         self.load_id = np.array([], dtype='int32')
 
+    def add(self, sid: int, j: int, k: int, x: float=0., y: float=0.,
+            tid: int=0, comment: str='') -> int:
+        """Creates a RANDPS card (see ``BDF.add_randps``)"""
+        self.cards.append((sid, j, k, x, y, tid, comment))
+        self.n += 1
+        return self.n - 1
+
     #def slice_card_by_index(self, i: np.ndarray) -> RANDPS:
         #load = RANDPS(self.model)
         #self.__apply_slice__(load, i)
@@ -2862,16 +2884,24 @@ class RANDPS(VectorizedBaseCard):
         assert len(self.load_id) == self.n
         self.cards = []
 
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
     def _save(self, load_id,
               subcase_excite_load, subcase_applied_load,
               xy, tabrnd1_id) -> None:
         if len(self.load_id) != 0:
-            sadf
+            load_id = np.hstack([self.load_id, load_id])
+            subcase_excite_load = np.hstack([self.subcase_excite_load, subcase_excite_load])
+            subcase_applied_load = np.hstack([self.subcase_applied_load, subcase_applied_load])
+            xy = np.vstack([self.xy, xy])
+            tabrnd1_id = np.hstack([self.tabrnd1_id, tabrnd1_id])
         self.load_id = load_id
         self.subcase_excite_load = subcase_excite_load
         self.subcase_applied_load = subcase_applied_load
         self.xy = xy
         self.tabrnd1_id = tabrnd1_id
+        self.n = len(load_id)
 
     def __apply_slice__(self, load: RANDPS, i: np.ndarray) -> None:
         load.n = len(i)
@@ -2894,6 +2924,10 @@ class RANDPS(VectorizedBaseCard):
     @y.setter
     def y(self, y: np.ndarray) -> None:
         self.xy[:, 1] = y
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """TABRND1 references are not tracked"""
+        pass
 
     @property
     def max_id(self) -> int:

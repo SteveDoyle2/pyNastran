@@ -12,7 +12,7 @@ from pyNastran.bdfv.cards.base_card import (
     Element, Property, parse_check, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int, get_print_card_size)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.utils import hstack_msg
 from .utils import get_mass_from_property
 if TYPE_CHECKING:  # pragma: no cover
@@ -446,6 +446,14 @@ class CMASS3(Element):
     def centroid(self) -> np.ndarray:
         return self.center_of_mass()
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        spoint = self.model.spoint
+        pids = stack_ids([self.model.pmass], 'property_id')
+        geom_check(self,
+                   missing,
+                   spoint=(spoint, self.spoints),
+                   property_id=(pids, self.property_id))
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(), self.spoints.max())
@@ -692,6 +700,9 @@ class PMASS(Property):
         prop.n = len(i)
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
         pass
 
     @property

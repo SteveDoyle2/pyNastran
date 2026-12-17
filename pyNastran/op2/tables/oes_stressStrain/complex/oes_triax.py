@@ -2,6 +2,9 @@ import numpy as np
 from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import OES_Object
 #from pyNastran.f06.f06_formatting import write_imag_floats_13e, write_float_13e
@@ -61,7 +64,8 @@ class ComplexTriaxArray(OES_Object):
         #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
-        self._times = np.zeros(self.ntimes, 'float32' if self.size == 4 else 'float64')
+        # analysis_fmt: int modes (complex eigenvalues), float freqs
+        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
         #self.ntotal = self.nelements * nnodes
 
         # TODO: could be more efficient by using nelements for cid
@@ -189,10 +193,101 @@ class ComplexTriaxArray(OES_Object):
         # dt, eid, loc, rs, azs, As, ss
         assert isinstance(eid, int), eid
         self.data[self.itime, self.itotal] = [rs, azs, As, ss]
-        self.element_node[self.itotal, :] = [eid, 0]  # 0 is center
+        # loc: 0 is the center; then the corner grid ids
+        self.element_node[self.itotal, :] = [eid, loc]
         #self.fiber_curvature[self.itotal] = fdr
         #self.ielement += 1
         self.itotal += 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (CTRIAX6; SORT1 only)
+
+        record = [eid_device, loc, rsr, rsi, azsr, azsi, asr, asi, ssr, ssi]
+                 + 3 * [loc, rsr, rsi, azsr, azsi, asr, asi, ssr, ssi]
+        (num_wide=37; see oes_ctriax_complex_37)
+
+        Notes
+        -----
+        The real/imag vs. magnitude/phase choice follows ``format_code``
+        (it's written in the IDENT record), not ``is_mag_phase``.
+        """
+        from struct import Struct
+        write_caller(op2_ascii, self, 'write_op2')
+        if not self.is_sort1:  # pragma: no cover
+            # TODO: SORT2 complex CTRIAX6 writing
+            raise NotImplementedError('SORT2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        nnodes = self.nnodes_per_element
+        ntotal_nodes = self.element_node.shape[0]
+        assert ntotal_nodes % nnodes == 0, (ntotal_nodes, nnodes)
+        nelements = ntotal_nodes // nnodes
+        ntotali = self.num_wide
+        assert ntotali == 1 + 9 * nnodes, ntotali
+        ntotal = ntotali * nelements
+
+        max_id = self.element_node.max()
+        if size == 4 and max_id > 99999999:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
+
+        is_mag_phase_out = self.format_code == 3
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eids_device = self.element_node[::nnodes, 0] * 10 + self.device_code
+        eids_device_floats = view_ints_as_fdtype(
+            eids_device.reshape(nelements, 1), fdtype, size)
+        locs_floats = view_ints_as_fdtype(
+            self.element_node[:, 1].reshape(ntotal_nodes, 1), fdtype, size)
+
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        op2_ascii.write(f'nelements={nelements:d}\n')
+        struct_i = Struct(endian + b'i')
+        struct_13i = Struct(endian + b'13i')
+        nvalues = self.data.shape[2]
+        for itime in range(self.ntimes):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write('r4 [4, 0, 4]\n')
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+
+            datai = self.data[itime, :, :]
+            # interleaved: [r0, i0, r1, i1, ...]
+            real_imag = np.empty((ntotal_nodes, 2 * nvalues), dtype=fdtype)
+            if is_mag_phase_out:
+                real_imag[:, 0::2] = np.abs(datai)
+                real_imag[:, 1::2] = np.angle(datai, deg=True)
+            else:
+                real_imag[:, 0::2] = datai.real
+                real_imag[:, 1::2] = datai.imag
+            node_data = np.hstack([locs_floats, real_imag]).reshape(
+                nelements, nnodes * (1 + 2 * nvalues))
+            data_out = np.ascontiguousarray(np.hstack([eids_device_floats, node_data]))
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
+
+            itable -= 1
+            op2_file.write(struct_i.pack(size * ntotal))
+            op2_ascii.write(f'footer = {[size * ntotal]}\n')
+            new_result = False
+        return itable
+
 
 class ComplexTriaxStressArray(ComplexTriaxArray):
     @property

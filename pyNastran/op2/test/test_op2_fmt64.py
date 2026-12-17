@@ -77,6 +77,7 @@ class TestOP2Fmt64(unittest.TestCase):
         Denormals (blank-field integer markers, e.g. margins of safety) count
         as 0; modal *HH matrices are compared in magnitude (mode-shape signs).
         """
+        npairs = 0
         for name in CASES:
             op2_filename32 = MODEL_PATH / f'{name}.op2'
             op2_filename64 = MODEL_PATH / f'{name}_op2fmt64.op2'
@@ -84,6 +85,7 @@ class TestOP2Fmt64(unittest.TestCase):
                 continue
             if not op2_filename64.exists():
                 continue
+            npairs += 1
             m32 = _read(op2_filename32)
             m64 = _read(op2_filename64)
             nchecked = 0
@@ -122,6 +124,8 @@ class TestOP2Fmt64(unittest.TestCase):
                 self.assertLess(_error(d32, d64), TOL, msg=f'{name}: {mname}')
                 nchecked += 1
             self.assertGreater(nchecked, 0, msg=name)
+        if npairs == 0:
+            self.skipTest('no 32/64-bit pairs found')
 
     def test_output2_kdict_op2fmt64(self):
         """
@@ -136,7 +140,10 @@ class TestOP2Fmt64(unittest.TestCase):
         them rounded) and the identity / 45-degree rotation; KELM float64,
         one column per element.
         """
-        model = _read(MODEL_PATH / 'output2_kelm_kdict_op2fmt64.op2')
+        op2_filename = MODEL_PATH / 'output2_kelm_kdict_op2fmt64.op2'
+        if not op2_filename.exists():
+            self.skipTest(f'{op2_filename.name} not found')
+        model = _read(op2_filename)
         kdict = model.matdicts['KDICT']
         self.assertEqual(kdict.element_types, [33, 74])
         self.assertEqual(kdict.forms, [4, 4])
@@ -167,7 +174,10 @@ class TestOP2Fmt64(unittest.TestCase):
         eigenvectors (64-bit): mode_cycle == sqrt(eign) / 2 pi (1e-12) and a
         stale 'cycle' attribute is not printed.
         """
-        model = _read(MODEL_PATH / 'beam_meffmass_op2fmt64.op2')
+        op2_filename = MODEL_PATH / 'beam_meffmass_op2fmt64.op2'
+        if not op2_filename.exists():
+            self.skipTest(f'{op2_filename.name} not found')
+        model = _read(op2_filename)
         eigenvectors = next(iter(model.eigenvectors.values()))
         eigenvectors.cycle = 999.25   # stale value of a previous table
         msg = eigenvectors.code_information()

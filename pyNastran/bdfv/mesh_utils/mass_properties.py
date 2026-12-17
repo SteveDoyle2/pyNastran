@@ -30,6 +30,9 @@ def mass_properties(
     mass_cg = np.zeros(3, dtype="float64")
     mass_list = []
     center_of_mass_list = []
+    # inertia of each row about its own center of mass (e.g., the CBEND arc);
+    # [Ixx, Iyy, Izz, Ixy, Ixz, Iyz] with +int(x*y*dm); zeros for point masses
+    self_inertia_list = []
     element_cards = [
         card for card in model.element_cards if card.n > 0 and card.type not in NO_MASS
     ]
@@ -57,6 +60,7 @@ def mass_properties(
             element_ids_all.append(element_id_nsm)
             mass_list.append(mass_nsm)
             center_of_mass_list.append(centroid_nsm)
+            self_inertia_list.append(np.zeros((neidi, 6), dtype="float64"))
 
     if include_base_mass:
         for card in element_cards:
@@ -75,6 +79,10 @@ def mass_properties(
                 log.error(f"{card.type} has nan center_of_mass; center_of_mass={center_of_massi}")
                 raise RuntimeError(f"{card.type} has nan center_of_mass; center_of_mass={center_of_massi}")
             center_of_mass_list.append(center_of_massi)
+            if hasattr(card, "self_inertia"):
+                self_inertia_list.append(card.self_inertia())
+            else:
+                self_inertia_list.append(np.zeros((card.n, 6), dtype="float64"))
 
     if len(mass_list) == 0:
         element_id = np.array([-1], dtype="int32")
@@ -138,6 +146,7 @@ def mass_properties(
     Ixz = mass * (dx * dz)
     Iyz = mass * (dy * dz)
     inertia = np.stack([Ixx, Iyy, Izz, Ixy, Ixz, Iyz], axis=1, out=None)
+    inertia += np.vstack(self_inertia_list)
 
     nrows = len(mass)
     assert inertia.shape == (nrows, 6), inertia.shape

@@ -1210,45 +1210,37 @@ class GEOM2:
         13 GEOM I Element geometry option
         """
         op2 = self.op2
-        op2.log.warning('skipping CBEND')
-        return len(data)
+        size = self.size
         ntotal = 52 * self.factor # 4*13
         nentries = (len(data) - n) // ntotal
-        fstruc = Struct(op2._endian + b'4i 3f 6i')
-        istruc = Struct(op2._endian + b'4i 3i 6i')
+        fstruc = Struct(mapfmt(op2._endian + b'4i 3f 6i', size))
+        istruc = Struct(mapfmt(op2._endian + b'4i 3i 6i', size))
+        struct_i = op2.struct_i if size == 4 else op2.struct_q
 
         for unused_i in range(nentries):
-            edata = data[n:n + 52]  # 13*4
-            fe, = op2.struct_i.unpack(edata[28:32])
+            edata = data[n:n + ntotal]  # 13*4
+            fe, = struct_i.unpack(edata[7*size:8*size])
             # per DMAP: F = FE bit-wise AND with 3
             f = fe & 3
-            if f == 0:
+            if f in (0, 1):
                 out = fstruc.unpack(edata)
                 (eid, pid, ga, gb, x1, x2, x3, fe,
                  unused_dunnoa, unused_dunnob, unused_dunnoc, unused_dunnod, geom) = out
-                data_in = [[eid, pid, ga, gb, geom],
-                           [f, x1, x2, x3]]
-            elif f == 1:
-                out = fstruc.unpack(edata)
-                (eid, pid, ga, gb, x1, x2, x3, fe,
-                 unused_dunnoa, unused_dunnob, unused_dunnoc, unused_dunnod, geom) = out
-                data_in = [[eid, pid, ga, gb, geom],
-                           [f, x1, x2, x3]]
+                g0 = None
+                x = [x1, x2, x3]
             elif f == 2:
                 out = istruc.unpack(edata)
                 (eid, pid, ga, gb, g0, unused_junk1, unused_junk2, fe,
                  unused_dunnoa, unused_dunnob, unused_dunnoc, unused_dunnod, geom) = out
-                data_in = [[eid, pid, ga, gb, geom],
-                           [f, g0]]
+                x = None
             else:
                 raise RuntimeError(f'invalid f value...f={f}')
-            elem = CBEND.add_op2_data(data_in)
-            elem.validate()
-            assert f == fe, 'f=%s type(f)=%s fe=%s\n%s' % (f, type(f), fe, elem)
-
-            self.add_op2_element(elem)
-            n += 52
-        self.op2.increase_card_count('CBEND', nentries)
+            if op2.is_debug_file:
+                op2.binary_debug.write(f'  CBEND={out}\n')
+            assert f == fe, f'f={f} type(f)={type(f)} fe={fe}; CBEND={out}'
+            op2.add_cbend(eid, pid, [ga, gb], g0, x, geom)
+            n += ntotal
+        op2.increase_card_count('CBEND', nentries)
         return n
 
     def read_cbush(self, data: bytes, n: int) -> int:
@@ -2430,7 +2422,7 @@ class GEOM2:
         The MSC version is 8 fields longer.
         """
         n0 = n
-        assert self.factor == 1, self.factor
+        assert self.factor in (1, 2), self.factor
         op2 = self.op2
         if op2.is_nx:
             try:
@@ -3216,52 +3208,34 @@ class GEOM2:
         return n
 
     def read_plotel3(self, data: bytes, n: int) -> int:
-        """NX 2506"""
-        op2 = self.op2
-        ntotal = 16 * self.factor  # 4*4
-        assert len(data) % ntotal == 0, len(data)
-        s = Struct(mapfmt(op2._endian + b'4i', self.size))
-        nelements = (len(data) - n) // ntotal
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-
-            out = s.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  PLOTEL3=%s\n' % str(out))
-            # (eid, pid, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10,
-            #  g11, g12, g13, g14, g15,
-            #  dummy1, dummy2, dummy3, dummy4, dummy5, dummy6, dummy7) = out
-            # dummy = (dummy1, dummy2, dummy3, dummy4, dummy5, dummy6, dummy7)
-            # assert dummy == (0, 0, 0, 0, 0, 0, 0), dummy
-            print(out)
-
-            eid, g1, g2, g3 = out
-            elem = self.add_plotel3(eid, [g1, g2, g3])
-            n += ntotal
-        op2.card_count['PLOTEL3'] = nelements
-        return n
+        """PLOTEL3 (5202, 52, 669); NX 2506"""
+        return self._read_plotel_n(data, n, 'PLOTEL3', self.op2.plotel3, 3)
 
     def read_plotel4(self, data: bytes, n: int) -> int:
-        """NX 2506"""
+        """PLOTEL4 (5203, 52, 670); NX 2506"""
+        return self._read_plotel_n(data, n, 'PLOTEL4', self.op2.plotel4, 4)
+
+    def _read_plotel_n(self, data: bytes, n: int, card_name: str,
+                       element, nnodes: int) -> int:
+        """
+        Reads a PLOTEL3/PLOTEL4
+
+        Word Name Type Description
+        1 EID       I Element identification number
+        2 G(nnodes) I Grid point identification numbers
+        """
         op2 = self.op2
-        ntotal = 20 * self.factor  # 5*4
-        assert len(data) % ntotal == 0, len(data)
-
-        s = Struct(mapfmt(op2._endian + b'5i', self.size))
-        nelements = (len(data) - n) // ntotal
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-
-            out = s.unpack(edata)
+        nfields = 1 + nnodes
+        ntotal = 4 * nfields * self.factor
+        ndatai = len(data) - n
+        assert ndatai % ntotal == 0, f'{card_name}: ndatai={ndatai} ntotal={ntotal}'
+        nelements = ndatai // ntotal
+        n, ints = get_ints(data, n, nelements, nfields, size=op2.size, endian=op2._endian)
+        for eid, *nodes in ints.tolist():
             if op2.is_debug_file:
-                op2.binary_debug.write('  PLOTEL4=%s\n' % str(out))
-            print(out)
-
-            eid, g1, g2, g3, g4 = out
-            elem = self.add_plotel4(eid, [g1, g2, g3, g4])
-            self.add_op2_element(elem)
-            n += ntotal
-        op2.card_count['PLOTEL4'] = nelements
+                op2.binary_debug.write(f'  {card_name}={[eid] + nodes}\n')
+            element.add(eid, nodes)
+        op2.card_count[card_name] = nelements
         return n
 
     def read_cpenta_cz(self, data: bytes, n: int) -> int:
@@ -3356,8 +3330,11 @@ class GEOM2:
             methods, data, n)
 
         nentries = len(elements)
-        for elem in elements:
-            add_method(elem)
+        if add_method is not None:
+            # None: the card reader added the cards itself
+            # (e.g., SPLINE4/SPLINE5 call model.add_spline4/5)
+            for elem in elements:
+                add_method(elem)
         op2.card_count[card_name] = nentries
         return n
 
@@ -4288,9 +4265,8 @@ class GEOM2:
         assert element.T.shape[1] == 3, element.T.shape
         theta, mcid = convert_theta_to_mcid(theta_)
 
+        # _save appends (e.g., CTRIAF is also read as a CTRIA3) and sets n
         element._save(element_id, property_id, nodes, zoffset, mcid, theta, tflag, T)
-        element.write()
-        element.n = nelements
         op2.card_count['CTRIA3'] = nelements
 
         elements = []
@@ -5506,8 +5482,13 @@ class GEOM2:
             i = np.arange(npoints, dtype='int32')[~ibig]
             op2.log.warning(f'filtering SPOINT ids={nids[ibig]}')
             nids = nids[i]
-        op2.spoint.ids = nids.copy()
-        op2.spoint.write()
+        # n must be set too; otherwise the SPOINTs look empty
+        # (e.g., they're dropped by bdf_vectorized_to_bdf/write_op2)
+        spoint = op2.spoint
+        if spoint.n:
+            nids = np.hstack([spoint.ids, nids])
+        spoint.ids = np.unique(nids).astype(op2.idtype8)
+        spoint.n = len(spoint.ids)
         #if op2.is_debug_file:
             #op2.binary_debug.write('SPOINT=%s\n' % nids)
         #spoint = SPOINTs.add_op2_data(nids)

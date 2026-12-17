@@ -98,7 +98,18 @@ class OES_Object(BaseElement):
         raise NotImplementedError(f'overwrite this in {self.class_name}')
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO, new_result,
-                       itable: int, itime: int, size: int=4): #, itable=-3, itime=0):
+                       itable: int, itime: int, size: int=4,
+                       sort2_id: int | None=None): #, itable=-3, itime=0):
+        """
+        Writes the IDENT (table 3) record
+
+        Parameters
+        ----------
+        sort2_id : int; default=None -> SORT1
+            SORT2: element_id * 10 + device_code for IDENT word 5 (the
+            time/frequency is in the data); word 2 gets the original
+            sort code (tCode)
+        """
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -157,7 +168,18 @@ class OES_Object(BaseElement):
         ftable3 = b'i' * 50 + b'128s 128s 128s'
         field6 = 0
         field7 = 0
-        if self.analysis_code == 1:
+        if self.analysis_code == 1 and sort2_id is not None:
+            # SORT2 static (e.g., OES2 from STRESS(SORT2)): the load set id is
+            # in the data; field5 is set to sort2_id below
+            field5 = sort2_id
+        elif self.analysis_code == 1:
+            if not hasattr(self, 'lsdvmns'):
+                # a SORT2 static table (e.g., OES1 from STRESS(SORT2)) is read
+                # as element_id-based data without load set ids; only
+                # writers that pass sort2_id support it
+                raise NotImplementedError(
+                    f'{self.class_name}: writing a SORT2 static table ({self.table_name}) '
+                    f'is not supported; data_names={self.data_names}')
             field5 = self.lsdvmns[itime]
             if np.isnan(field5):  # poor sort2 -> sort1
                 raise RuntimeError('field5 in a static case is nan...; do you have SORT2?')
@@ -217,6 +239,15 @@ class OES_Object(BaseElement):
             field5 = self.lsdvmns[itime] # load set number
         else:  # pragma: no cover
             raise NotImplementedError(self.analysis_code)
+
+        if sort2_id is not None:
+            field5 = sort2_id
+            field6 = 0
+            field7 = 0
+            for ifield in (5, 6, 7):
+                ftable3 = set_table3_field(ftable3, ifield, b'i')
+            table_code = self.data_code['tCode']
+            assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
 
         table3 = [
             approach_code, table_code, element_type, isubcase, field5,

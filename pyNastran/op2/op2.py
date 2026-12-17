@@ -1834,7 +1834,12 @@ def _check_result_slice(result, log: SimpleLogger,
         if obj.nelements != nelements:
             log.warning(f'{class_name} lost/gained elements old={nelements} -> new={obj.nelements}')
     elif hasattr(result, 'slice_by_node_id'):
-        if hasattr(result, 'node_gridtype'):
+        if hasattr(result, 'node') and not hasattr(result, 'node_gridtype'):
+            # grid point stresses (OGS); node is (ntotal, )
+            ids = np.unique(result.node)
+            obj = result.slice_by_node_id(ids)
+            assert obj.data.shape == result.data.shape, (obj.data.shape, result.data.shape)
+        elif hasattr(result, 'node_gridtype'):
             ids = result.node_gridtype[:, 0]
             obj = result.slice_by_node_id(ids)
             assert len(result.node_gridtype) == len(ids), result

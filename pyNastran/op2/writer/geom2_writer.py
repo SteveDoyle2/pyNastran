@@ -26,7 +26,8 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
     nelements = len(model.elements)
     nmic = len(model.micpnt)
     nbc = len(model.bcs)
-    nall = nelements + nplotels + nspoints + nmic + nbc
+    nmasses = len(model.masses)  # CONM2-only models (no elements)
+    nall = nelements + nplotels + nspoints + nmic + nbc + nmasses
     if nall == 0:
         return
     cards_written = {}
@@ -67,8 +68,9 @@ def write_geom2(op2_file: BinaryIO, op2_ascii,
 
     if nspoints:
         out['SPOINT'] = list(model.spoints.keys())
-    if nplotels:
-        out['PLOTEL'] = list(model.plotels.keys())
+    for eid, plotel in model.plotels.items():
+        # PLOTEL, PLOTEL3, PLOTEL4
+        out[plotel.type].append(eid)
 
     # elements with fixed lengths
     allowed_etypes = list(GEOM2_MAP)
@@ -377,6 +379,34 @@ def write_plotel(model: OP2Geom, name, eids, nelements,
         data = [eid] + nids
         op2_ascii.write('  eid=%s nids=%s\n' % (eid, str(nids)))
         op2_file.write(spack.pack(*data))
+    return nbytes
+
+def write_plotel3(model: OP2Geom, name, eids, nelements,
+                  op2_file, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4):
+    """writes the NX PLOTEL3 (5202, 52, 669): EID, G1, G2, G3"""
+    return _write_plotel_n(model, name, (5202, 52, 669), 3, eids, nelements,
+                           op2_file, op2_ascii, endian, size)
+
+def write_plotel4(model: OP2Geom, name, eids, nelements,
+                  op2_file, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4):
+    """writes the NX PLOTEL4 (5203, 52, 670): EID, G1, G2, G3, G4"""
+    return _write_plotel_n(model, name, (5203, 52, 670), 4, eids, nelements,
+                           op2_file, op2_ascii, endian, size)
+
+def _write_plotel_n(model: OP2Geom, name: str, key: tuple[int, int, int], nnodes: int,
+                    eids: list[int], nelements: int,
+                    op2_file, op2_ascii, endian: bytes, size: int) -> int:
+    """writes a PLOTEL3/PLOTEL4 (EID + nnodes node ids)"""
+    nfields = 1 + nnodes
+    spack = struct_size(endian + b'%di' % nfields, size)
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        nids = model.plotels[eid].node_ids
+        assert len(nids) == nnodes, (name, eid, nids)
+        op2_ascii.write(f'  eid={eid} nids={nids}\n')
+        op2_file.write(spack.pack(eid, *nids))
     return nbytes
 
 def write_cbush(model: OP2Geom, name, eids, nelements,
@@ -1079,6 +1109,44 @@ def write_cplsts8(model: OP2Geom, name: str,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_cplstn3(model: OP2Geom, name: str,
+                  eids: list[int], nelements: int,
+                  op2_file, op2_ascii, endian,
+                  nastran_format: str = 'nx', size: int=4) -> int:
+    """writes the CPLSTN3 (1701, 17, 980) record; see GEOM2.read_cplstn3"""
+    key = (1701, 17, 980)
+    spack = struct_size(endian + b'2i 3i f 10i', size)
+    nfields = 16
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        nids = elem.node_ids
+        #(eid, pid, n1, n2, n3, theta, *undef) = out
+        data = [eid, elem.pid] + nids + [elem.theta] + [0] * 10
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
+        assert None not in data, f'  {name} eid={eid} nids={nids}\n{data}'
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
+def write_cplstn4(model: OP2Geom, name: str,
+                  eids: list[int], nelements: int,
+                  op2_file, op2_ascii, endian,
+                  nastran_format: str = 'nx', size: int=4) -> int:
+    """writes the CPLSTN4 (5701, 57, 981) record; see GEOM2.read_cplstn4"""
+    key = (5701, 57, 981)
+    spack = struct_size(endian + b'2i 4i f 9i', size)
+    nfields = 16
+    nbytes = _write_intermediate_block(name, key, nfields, nelements, op2_file, op2_ascii, size=size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        nids = elem.node_ids
+        #(eid, pid, n1, n2, n3, n4, theta, *undef) = out
+        data = [eid, elem.pid] + nids + [elem.theta] + [0] * 9
+        op2_ascii.write(f'  eid={eid} pid={elem.pid} nids={nids}\n')
+        assert None not in data, f'  {name} eid={eid} nids={nids}\n{data}'
+        op2_file.write(spack.pack(*data))
+    return nbytes
+
 def write_cplstn6(model: OP2Geom, name: str,
                   eids: list[int], nelements: int,
                   op2_file, op2_ascii, endian,
@@ -1305,9 +1373,12 @@ def write_elem_nodes_theta(model: OP2Geom, name: str, eids: np.ndarray, nelement
 def write_ctriax(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
                  nastran_format: str = 'nx', size: int=4) -> int:
+    # the 8-word form; GEOM2.read_ctriax tries it first, so it's unambiguous
+    # (a 9-word record with nelements=8*k is also a multiple of 32 bytes).
+    # TODO: THETA/MCID has no slot in the (10108, 101, 512) record
     key = (10108, 101, 512)
-    spack = struct_size(endian + b'9i', size)
-    nfields = 9
+    spack = struct_size(endian + b'8i', size)
+    nfields = 8
     nbytes = _write_intermediate_block(name, key, nfields, nelements,
                                        op2_file, op2_ascii, size=size)
     for eid in sorted(eids):
@@ -1315,8 +1386,8 @@ def write_ctriax(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
         nids = [nid if nid is not None else 0
                 for nid in elem.node_ids]
         pid = elem.pid
-        #eid, pid, n1, n2, n3, n4, n5, n6, unused_undef1 = data
-        data = [eid, pid] + nids + [0]
+        #eid, pid, n1, n2, n3, n4, n5, n6 = data
+        data = [eid, pid] + nids
         assert None not in data, '%s data=%s' % (name, data)
         #print('  CTRIAX eid=%s mid=%s nids=%s data=%s\n' % (eid, pid, str(nids), data[6:]))
         op2_ascii.write('  eid=%s pid=%s nids=%s\n' % (eid, pid, str(nids)))
@@ -1489,8 +1560,38 @@ def write_celas4(model: OP2Geom, name: str, eids: np.ndarray, nelements: int,
         op2_file.write(spack.pack(*data))
     return nbytes
 
+def write_cbend(model: OP2Geom, name: str, eids: list[int], nelements: int,
+                op2_file: BinaryIO, op2_ascii, endian: bytes,
+                nastran_format: str='nx', size: int=4) -> int:
+    """
+    writes the CBEND (4601,46,298)
+
+    EID, PID, GA, GB, (X1, X2, X3 | GO, 0, 0), F, UNDEF(4), GEOM - 13 words
+
+    Notes
+    -----
+    F=0 and F=1 both store X; the CBEND doesn't keep F, so an X vector
+    is written as F=0.
+    """
+    key = (4601, 46, 298)
+    nbytes = _write_intermediate_block(name, key, 13, nelements, op2_file, op2_ascii, size=size)
+    sx = struct_size(endian + b'4i 3f 6i', size)
+    sg0 = struct_size(endian + b'4i 3i 6i', size)
+    for eid in sorted(eids):
+        elem = model.elements[eid]
+        if elem.g0 is None:
+            x1, x2, x3 = elem.x
+            data = [eid, elem.pid, elem.ga, elem.gb, x1, x2, x3, 0, 0, 0, 0, 0, elem.geom]
+            op2_file.write(sx.pack(*data))
+        else:
+            data = [eid, elem.pid, elem.ga, elem.gb, elem.g0, 0, 0, 2, 0, 0, 0, 0, elem.geom]
+            op2_file.write(sg0.pack(*data))
+        op2_ascii.write(f'  CBEND data={data}\n')
+    return nbytes
+
 GEOM2_MAP = {
     'SPOINT': write_spoint,
+    'CBEND': write_cbend,
     # masses
     'CMASS1': write_cmass1,
     'CMASS2': write_cmass2,
@@ -1512,6 +1613,8 @@ GEOM2_MAP = {
 
     # 1d
     'PLOTEL': write_plotel,
+    'PLOTEL3': write_plotel3,
+    'PLOTEL4': write_plotel4,
     'CONROD': write_conrod,
     'CBUSH': write_cbush,
     'CBUSH1D': write_cbush1d,
@@ -1536,6 +1639,8 @@ GEOM2_MAP = {
     'CPLSTS6': write_cplsts6,
     'CPLSTS8': write_cplsts8,
 
+    'CPLSTN3': write_cplstn3,
+    'CPLSTN4': write_cplstn4,
     'CPLSTN6': write_cplstn6,
     'CPLSTN8': write_cplstn8,
 
@@ -1543,6 +1648,7 @@ GEOM2_MAP = {
     'CTRAX6': write_elem_nodes_theta,
     'CQUADX4': write_elem_nodes_theta,
     'CQUADX8': write_elem_nodes_theta,
+    'CTRIAX': write_ctriax,
     'CTRIAX6': write_ctriax6,
 
     'CQUAD': write_cquad_cquadx,

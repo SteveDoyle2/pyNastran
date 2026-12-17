@@ -56,6 +56,7 @@ from pyNastran.bdfv.cards.elements.solid import (
 )
 from pyNastran.bdfv.cards.elements.acoustic import (
     CHACAB, CHACBR, PACBAR, PACABS, PAABSF1, PMIC,
+    ACMODL, AMLREG, MICPNT,
 )
 from pyNastran.bdfv.cards.elements.mass import CONM1, CONM2, MASSSET
 from pyNastran.bdfv.cards.elements.cmass import PMASS, CMASS1, CMASS2, CMASS3, CMASS4
@@ -192,7 +193,7 @@ if TYPE_CHECKING:  # pragma: no cover
         TABDMP1, TABRND1, TABRNDG,
     )
     from pyNastran.bdf.cards.elements.acoustic import (
-        ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+        ACMODPE, ACPLNW, PANEL, ALOAD,
         ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE,
     )
     from pyNastran.bdf.cards.contact.contact_common import BCPARA
@@ -535,12 +536,14 @@ class BDFAttributes:
         # microphone property (CROD, shells, solids)
         self.pmic = PMIC(self)
 
+        # fluid-structure coupling (only one), AML region, microphone point
+        self.acmodl = ACMODL(self)
+        self.amlreg = AMLREG(self)
+        self.micpnt = MICPNT(self)
+
         # acoustic objects (pyNastran.bdf cards; not vectorized)
-        self.acmodl: Optional[ACMODL] = None       # fluid-structure coupling
         self.acmodpe: Optional[ACMODPE] = None     # NX: FEMAO coupling
         self.acplnw: dict[int, ACPLNW] = {}        # plane wave (by sid)
-        self.amlreg: dict[int, AMLREG] = {}        # AML region (by rid)
-        self.micpnt: dict[int, MICPNT] = {}        # microphone point (by eid)
         self.panels: dict[str, PANEL] = {}         # by first panel name
         self.aloads: dict[int, ALOAD] = {}         # by sid
         self.acoustic_loads: dict[int, list[ACPRESS | ACPNVEL | ACPOLE1 | ACPOLE2]] = {}
@@ -976,13 +979,18 @@ class BDFAttributes:
         return properties
 
     @property
+    def acoustic_cards(self) -> list[VectorizedBaseCard]:
+        """acoustic cards that aren't elements/properties/materials"""
+        return [self.acmodl, self.amlreg, self.micpnt]
+
+    @property
     def property_cards(self) -> list[VectorizedBaseCard]:
         acoustic_property_cards = [
             self.paabsf, self.paabsf1, self.pacbar, self.pacabs, self.pmic,
         ]
         zero_d_properties = [
             self.pelas, self.pelast,
-            self.pdamp, self.pdampt,
+            self.pdamp, self.pdamp5, self.pdampt,
             self.pbush, self.pbusht,
             self.pbush1d, # self.pbush2d,
             self.pfast,
@@ -1267,7 +1275,7 @@ class BDFAttributes:
             self.aeros,  # trim
             self.aero, self.mkaeros, # flutter
             # acoustic
-            self.acmodl, self.acmodpe, self.acplnw, self.amlreg, self.micpnt,
+            self.acmodpe, self.acplnw,
             self.panels, self.aloads, self.acoustic_loads, self.iplanes,
             # contact
             self.bctpara, self.bctparm, self.bcpara, self.bgparm,
@@ -1291,7 +1299,8 @@ class BDFAttributes:
         self.plot_element_cards + self.bolt_cards + \
         self.thermal_element_cards + self.thermal_boundary_condition_cards + \
         self.setx_cards + self.set_cards + self.seset_cards + \
-        self.aero_objects + self.dynamic_cards + self.nonstructural_mass_cards + self.contact_cards
+        self.aero_objects + self.dynamic_cards + self.nonstructural_mass_cards + self.contact_cards + \
+        self.acoustic_cards
         #for i, card in enumerate(cards):
             #assert isinstance(card.type, str), card
             #print(card.type)

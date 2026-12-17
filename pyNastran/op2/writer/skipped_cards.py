@@ -5,7 +5,7 @@ Lists the geometry cards that the OP2 geometry writer skips.
 reader stores on the model (``read_op2_geom``) but the OP2 writer
 (``model.write_op2``) drops.  When writing, these cards are removed with a
 ``skipping ...``/``removing ... in OP2 writer`` warning (or, for the CONTACT
-table, silently because there is no table writer).
+table, silently because write_contact only writes BSURFS and AMLREG).
 
 Cards that are partially written are listed in ``PARTIALLY_WRITTEN_CARDS``.
 
@@ -16,8 +16,9 @@ Notes
   CTRI6FD -> CTRIA6, CTETP -> CTETRA).
 - Cards whose reader only skips the record (``read_fake``) are not listed;
   they're never on the model.
-- For nastran_format != 'nx', RLOAD1, RLOAD2, RANDPS, TLOAD1, TLOAD2 and
-  ACSRCE are also skipped (only the NX record layouts are written).
+- For nastran_format != 'nx', RLOAD1, TLOAD2 and ACSRCE are also skipped
+  (only the NX record layouts are written); RANDPS with a constant G(f)
+  raises a NotImplementedError (the MSC record has no slot for it).
 - test_op2_writer.py (test_skipped_cards) checks that no listed card has
   a writer.
 
@@ -29,7 +30,6 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
     'GEOM2': {
         'CBARAO': NO_WRITER,
         'CBEAM3': NO_WRITER,
-        'CBEND': NO_WRITER,
         'CBUSH2D': NO_WRITER,
         'CFASTP': NO_WRITER,
         'CHACAB': NO_WRITER,
@@ -37,18 +37,12 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'CHEXCZ': NO_WRITER,
         'CMFREE': NO_WRITER,
         'CPENTCZ': NO_WRITER,
-        'CPLSTN3': NO_WRITER,
-        'CPLSTN4': NO_WRITER,
-        'CTRIAX': NO_WRITER + ' (also read from CTRIAX3FD)',
-        'FEEDGE': NO_WRITER,
-        'PLOTEL3': NO_WRITER,
-        'PLOTEL4': NO_WRITER,
+        'FEEDGE': NO_WRITER + ' (not supported)',
         'VUBEAM': NO_WRITER + ' (p-element view element)',
         'VUQUAD4': NO_WRITER + ' (p-element view element)',
         'VUTRIA3': NO_WRITER + ' (p-element view element)',
     },
     'GEOM3': {
-        'ACCEL': 'in the write_geom3 cards_to_skip list',
         'HYDROS': NO_WRITER,
         'PLOAD3': NO_WRITER,
         'PLOADB3': NO_WRITER,
@@ -59,36 +53,27 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'GMSPC': 'in the write_geom4 skip_cards list',
         'RBAR1': 'not defined in the DMAP guide; skipped by write_geom4',
         'RSSCON': 'in the write_geom4 skip_cards list',
-        'SEBSET1': NO_WRITER,
         'SEUSET1': NO_WRITER,
-        'SPCD': NO_WRITER + ' (write_geom3 treats it as a wrong-table load)',
-        'SPCOFF1': NO_WRITER,
         'USET1': 'in the write_geom4 skip_cards list',
     },
     'EPT': {
         'PACABS': NO_WRITER,
         'PBCOMP': NO_WRITER,
         'PBEAM3': NO_WRITER,
-        'PBEND': NO_WRITER,
         'PBUSH2D': NO_WRITER,
         'PBUSHT': NO_WRITER,
         'PCOMPG1': NO_WRITER,
         'PCOMPLS': NO_WRITER,
-        'PCOMPS': NO_WRITER,
         'PDAMP5': NO_WRITER,
-        'PPLANE': NO_WRITER,
         'PSET': NO_WRITER,
         'PSOLCZ': NO_WRITER,
         'PVAL': NO_WRITER,
-        'VIEW': NO_WRITER,
         'VIEW3D': NO_WRITER,
     },
     'MPT': {
         'CREEP': NO_WRITER,
-        'MATHP': NO_WRITER,
         'MATORT': NO_WRITER,
         'MATPOR': NO_WRITER,
-        'MATT11': NO_WRITER,
         'MATT3': NO_WRITER,
     },
     'DIT': {
@@ -109,8 +94,6 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'RSPINT': NO_WRITER + ' (rotordynamics)',
     },
     'EDT': {
-        'AECOMP': NO_WRITER,
-        'AECOMPL': NO_WRITER,
         'AEPARM': NO_WRITER,
         'MASSSET': NO_WRITER,
         'MDLPRM': NO_WRITER,
@@ -118,7 +101,6 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'MONDSP1': NO_WRITER,
         'PAERO3': NO_WRITER,
         'PAERO4': NO_WRITER,
-        'PANEL': NO_WRITER,
         'SPBLND1': NO_WRITER,
         'SPLINE5': NO_WRITER,
     },
@@ -128,15 +110,14 @@ SKIPPED_CARDS: dict[str, dict[str, str]] = {
         'DVSET': NO_CARD_CLASS,
     },
     'CONTACT': {
-        'AMLREG': 'no CONTACT table writer',
-        'BCTPARM': 'no CONTACT table writer',
-        'BGPARA': 'no CONTACT table writer',
-        'BSURFS': 'no CONTACT table writer',
+        'BCTPARM': NO_WRITER,
+        'BGPARA': NO_WRITER,
     },
 }
 
 # card -> what isn't written
 PARTIALLY_WRITTEN_CARDS: dict[str, str] = {
+    'CTRIAX': 'THETA/MCID (no slot in the (10108, 101, 512) record)',
     'EIGC': 'CLAN block-size continuation rows (MBLKSZ, IBLKSZ, KSTEPS, NJI)',
     'EIGR': 'CRIT',
     'EIGRL': 'ALPH/NUMS/Fi options',

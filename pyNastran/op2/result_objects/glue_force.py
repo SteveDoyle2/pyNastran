@@ -28,7 +28,9 @@ import warnings
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.bdf import MAX_32_BIT_INT
 from pyNastran.f06.f06_formatting import write_floats_13e, write_float_12e # write_imag_floats_13e
 from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.op2_interface.write_utils import (
@@ -322,7 +324,9 @@ class GlueForceArray(ScalarObject):  # displacement style table
         self.itotal += 1
         #self.itime += 1
 
-    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
+    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
+                       size: int=4):
+        """writes the IDENT (table 3) record; size=4/8 for a 32/64-bit OP2"""
         write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
@@ -336,7 +340,10 @@ class GlueForceArray(ScalarObject):  # displacement style table
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *[4, itable, 4,
                               #4, 1, 4,
@@ -456,7 +463,10 @@ class GlueForceArray(ScalarObject):  # displacement style table
         #print(ftable3[:j])
         #print(table3[:j])
         #pack(ftable3[:j], *table3[:j])
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def set_as_static_case(self):
         analysis_code = 1 # static
@@ -585,8 +595,8 @@ class GlueForceArray(ScalarObject):  # displacement style table
         return 'float64' if self.size == 8 else 'float32'
 
     def write_op2(self, op2_file, fascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
+                  date, is_mag_phase=False, endian='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
             'OUGV1', 'BOUGV1', 'BOPHIG', 'BOPG1',
             'OUPV1', 'OUXY1', # solution set
@@ -606,7 +616,7 @@ class GlueForceArray(ScalarObject):  # displacement style table
         write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
@@ -614,13 +624,13 @@ class GlueForceArray(ScalarObject):  # displacement style table
             op2_format = endian + b'2i6f'
         else:
             raise NotImplementedError('SORT2')
-        s = Struct(op2_format)
+        s = struct_size(op2_format, size)
 
         node = self.node_gridtype[:, 0]
         gridtype = self.node_gridtype[:, 1]
         max_id = node.max()
-        if max_id > 99999999:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
+        if size == 4 and max_id > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
 
         #format_table4_1 = Struct(self._endian + b'15i')
         #format_table4_2 = Struct(self._endian + b'3i')
@@ -643,7 +653,7 @@ class GlueForceArray(ScalarObject):  # displacement style table
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -652,7 +662,10 @@ class GlueForceArray(ScalarObject):  # displacement style table
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable:d}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -670,7 +683,7 @@ class GlueForceArray(ScalarObject):  # displacement style table
                 op2_file.write(s.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
             new_result = False

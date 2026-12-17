@@ -12,7 +12,9 @@ from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object
-from pyNastran.op2.op2_interface.write_utils import to_column_bytes
+from pyNastran.op2.op2_interface.write_utils import to_column_bytes, view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    bytes_word, words_dtype, write_random_rows)
 
 
 class RealSolidCompositeArray(OES_Object):
@@ -485,6 +487,44 @@ class RealSolidCompositeArray(OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2: one record per element/layer of
+
+        * num_wide=11 (center): [eid_device, layer, ' MID', grid, 7 columns]
+        * num_wide=43 (center + corners): [eid_device, layer, ' MID', (grid, 7 columns) * 5]
+
+        with the columns [o11, o22, o33, t12, t2z, t1z, ovm]
+        """
+        if self.num_wide == 11:
+            npoint = 1
+        elif self.num_wide == 43:
+            npoint = 5
+        else:  # pragma: no cover
+            raise NotImplementedError(f'{self.class_name}: num_wide={self.num_wide}')
+        ntimes, nrows, ncol = self.data.shape
+        assert nrows % npoint == 0, (nrows, npoint)
+        nrecords = nrows // npoint
+        eids = self.element_layer_node[::npoint, 0]
+        layers = self.element_layer_node[::npoint, 1]
+        nids = self.element_layer_node[:, 2].reshape(nrecords, npoint)
+
+        fdtype = words_dtype(size)
+        values = np.empty((ntimes, nrecords, 2 + npoint * (1 + ncol)), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(np.ascontiguousarray(layers), fdtype, size)
+        # the reader only accepts the MID location
+        values[:, :, 1] = bytes_word(b' MID', size)
+        data = self.data.reshape(ntimes, nrecords, npoint, ncol)
+        for ipoint in range(npoint):
+            col = 2 + ipoint * (1 + ncol)
+            values[:, :, col] = view_ints_as_fdtype(
+                np.ascontiguousarray(nids[:, ipoint]), fdtype, size)
+            values[:, :, col + 1:col + 1 + ncol] = data[:, :, ipoint, :]
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
     def __write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>'):

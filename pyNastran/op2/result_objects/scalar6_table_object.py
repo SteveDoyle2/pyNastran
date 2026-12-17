@@ -9,8 +9,11 @@ import warnings
 
 import numpy as np
 
-from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.result_objects.op2_objects import ScalarObject, set_as_sort1, _write_table_header
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.op2.result_objects.table_object import append_sort1_sort2, slice_nids_by_index
 from pyNastran.f06.f06_formatting import write_floats_13e, write_float_12e
@@ -67,8 +70,8 @@ class ScalarTableArray(ScalarObject):  # displacement style table
                         (nid, grid_type) = nid_gridtype
                         t1 = self.data[itime, inid, 0]
                         t2 = table.data[itime, inid, 0]
-                        tx1 = t1[0]
-                        tx2 = t2[0]
+                        tx1 = t1
+                        tx2 = t2
                         if not np.allclose(t1, t2):
                         #if not np.array_equal(t1, t2):
                             msg += '(%s, %s)\n  (%s, %s)\n' % (
@@ -369,7 +372,29 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
     def data_type(self) -> str:
         return 'float64' if self.size == 8 else 'float32'
 
-    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0):
+    @property
+    def is_op2_sort2(self) -> bool:
+        """was the table read as SORT2 (it's stored as SORT1)?"""
+        return self.data_code.get('sort_method', 1) == 2
+
+    @property
+    def op2_table_name(self) -> str:
+        """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
+        if self.is_op2_sort2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
+    def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
+                       size: int=4, sort2_id: int | None=None):
+        """
+        writes the IDENT (table 3) record; size=4/8 for a 32/64-bit OP2
+
+        Parameters
+        ----------
+        sort2_id : int; default=None -> SORT1
+            SORT2: node_id * 10 + device_code for IDENT word 5; word 2 gets
+            the original sort code (tCode)
+        """
         write_caller(fascii, self, 'write_table_3')
 
         if new_result and itable != -3:
@@ -383,7 +408,10 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         fascii.write('table_3_header = %s\n' % header)
 
         approach_code = self.approach_code
@@ -441,6 +469,13 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         else:
             raise NotImplementedError(self.analysis_code)
 
+        if sort2_id is not None:
+            # word 5 is the id; the time is in the data
+            field5 = sort2_id
+            ftable3 = set_table3_field(ftable3, 5, b'i')
+            table_code = self.data_code['tCode']
+            assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
+
         table3 = [
             approach_code, table_code, 0, isubcase, field5,
             field6, field7, random_code, format_code, num_wide,
@@ -461,23 +496,36 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #print(fmt)
         #op2_file.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         fascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def write_op2(self, op2_file, fascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
+                  date, is_mag_phase=False, endian='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
 
         # 'OUGV1', 'OQMG1', 'OQG1'
         assert self.table_name in {'OPG1', 'OUGV1', 'TOUGV1', 'OUG1', 'OTEMP1'}, self.table_name
 
         write_caller(fascii, self, 'write_op2')
 
+        if self.is_op2_sort2:
+            # read as SORT2 and stored as SORT1 (set_as_sort1); writing it as
+            # SORT1 would collide with a SORT1 table in the same slot on re-read
+            if itable == -1:
+                subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
+                _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name,
+                                    size=size)
+                itable = -3
+            return self._write_op2_sort2(op2_file, fascii, itable, new_result, size=size)
+
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         if self.is_sort1:
-            s = Struct(endian + b'2i6f')
+            s = struct_size(endian + b'2i6f', size)
         else:
             raise NotImplementedError('SORT2')
 
@@ -490,6 +538,8 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #ntimes = self.data.shape[0]
         nnodes = self.data.shape[1]
         nnodes_device = self.node_gridtype[:, 0] * 10 + self.device_code
+        if size == 4 and self.node_gridtype[:, 0].max() > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={self.node_gridtype[:, 0].max()} requires a 64-bit OP2 (size=8)')
 
         #(2+6) => (node_id, gridtypei, t1i, t2i, t3i, r1i, r2i, r3i)
         ntotal = nnodes * (2 + 6)
@@ -504,7 +554,7 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -513,7 +563,10 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -525,9 +578,54 @@ class RealScalarTableArray(ScalarTableArray):  # temperature style table
                 op2_file.write(s.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
+            new_result = False
+        return itable
+
+    def _write_op2_sort2(self, op2_file, fascii, itable: int, new_result: bool,
+                         size: int=4) -> int:
+        """
+        Writes a SORT2 table: one IDENT/DATA pair per node with
+        (time, gridtype, t1, 0, 0, 0, 0, 0) per row
+
+        Notes
+        -----
+        Only transient results (analysis_code=6) are supported.
+        """
+        if self.analysis_code != 6:
+            raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
+        node = self.node_gridtype[:, 0]
+        if size == 4 and node.max() > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={node.max()} requires a 64-bit OP2 (size=8)')
+        gridtype = self.node_gridtype[:, 1]
+
+        ntimes = self.data.shape[0]
+        ntotal = ntimes * 8
+        idtype, fdtype = ('int32', 'float32') if size == 4 else ('int64', 'float64')
+        record = np.zeros((ntimes, 8), dtype=idtype)
+        recordf = record.view(fdtype)
+        recordf[:, 0] = self._times
+        for inode, (nid, gridtypei) in enumerate(zip(node.tolist(), gridtype.tolist())):
+            self._write_table_3(op2_file, fascii, new_result, itable, 0, size=size,
+                                sort2_id=nid * 10 + self.device_code)
+            itable -= 1
+            if size == 4:
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4*ntotal]
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            fascii.write(f'r4 [4, {itable}, 4]; SORT2 nid={nid}\n')
+            record[:, 1] = gridtypei
+            recordf[:, 2] = self.data[:, inode, 0]
+            op2_file.write(record.tobytes())
+            itable -= 1
+            op2_file.write(pack(b'i', size*ntotal))
             new_result = False
         return itable
 

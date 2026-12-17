@@ -52,7 +52,7 @@ is expressed (but F_net is invariant to this choice).
 Example
 -------
 >>> from pyNastran.bdfv.bdf import BDF
->>> from pyNastran.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
+>>> from pyNastran.bdfv.mesh_utils.mass_matrix import build_mgg_lumped
 >>> from pyNastran.bdfv.mesh_utils.inertia_relief import (
 ...     build_rigid_body_modes, compute_inertia_relief)
 >>> import numpy as np
@@ -90,7 +90,7 @@ Or use the convenience wrapper:
 
 See Also
 --------
-pyNastran.bdfv.solver.matrices.mass_matrix : MGG assembly module.
+pyNastran.bdfv.mesh_utils.mass_matrix : MGG assembly module.
 """
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ from numpy.typing import NDArray
 from scipy import sparse
 from cpylog import SimpleLogger
 
-from pyNastran.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
+from pyNastran.bdfv.mesh_utils.mass_matrix import build_mgg_lumped
 if TYPE_CHECKING:
     from pyNastran.bdfv.bdf import BDF
 

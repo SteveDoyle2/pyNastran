@@ -1,14 +1,52 @@
+import copy
 import warnings
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject, get_times_dtype
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_markers, pack_record, pack_table4_header,
+    view_ints_as_fdtype, strings_as_float64, FDTYPE8)
 from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header, build_pandas_transient_element_node)
 from pyNastran.f06.f06_formatting import (
     write_floats_10e, _eigenvalue_header)
 from pyNastran.op2.writer.utils import fix_table3_types
 from pyNastran.op2.op2_interface.write_utils import set_table3_field
+
+
+def _slice_by_node_id(result, nids: np.ndarray,
+                      assume_exists: bool=False, inplace: bool=False):
+    """
+    Slices a node-keyed grid point stress/strain result (OGS tCode=27/28/35)
+
+    Parameters
+    ----------
+    result : GridPointStressesVolumeDirectArray, ...
+        a result with a 1D ``node`` array and data of shape (ntimes, ntotal, n)
+    nids : np.ndarray
+        the node ids to keep
+    assume_exists : bool; default=False
+        skip the intersection with the nodes in the result
+    inplace : bool; default=False
+        modify the result instead of a deep copy
+
+    Notes
+    -----
+    Nodes are not guaranteed to be sorted/unique (multiple OGS volumes),
+    so np.isin is used instead of searchsorted.
+
+    """
+    nids = np.asarray(nids)
+    if not assume_exists:
+        nids = np.intersect1d(result.node, nids)
+    inid = np.where(np.isin(result.node, nids))[0]
+    obj = result if inplace else copy.deepcopy(result)
+    obj.node = result.node[inid]
+    obj.location = result.location[inid]
+    obj.data = result.data[:, inid, :]
+    obj.ntotal = len(inid)
+    obj.nelements = len(inid)
+    return obj
 
 
 class GridPointSurfaceArray(ScalarObject):
@@ -119,7 +157,8 @@ class GridPointSurfaceArray(ScalarObject):
             data_frame = data_frame.reset_index().set_index(['NodeID', 'ElementID', 'Location'])
         self.data_frame = data_frame
 
-    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime): #, itable=-3, itime=0):
+    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
+                       size: int=4): #, itable=-3, itime=0):
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -136,7 +175,10 @@ class GridPointSurfaceArray(ScalarObject):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *header))
         #else:
@@ -159,7 +201,10 @@ class GridPointSurfaceArray(ScalarObject):
             #'???', '???', '???', '???',
             #'???', 'Title', 'subtitle', 'label']
         #random_code = self.random_code
-        ogs = self.ogs
+        # the reader stores word 3 as ogs_id (it's part of the result key)
+        ogs = getattr(self, 'ogs_id', None)
+        if ogs is None:
+            ogs = self.ogs
         if ogs is None:
             # print(''.join(self.get_stats()))
             # warnings.warn('ogs=0...')
@@ -265,7 +310,10 @@ class GridPointSurfaceArray(ScalarObject):
         #print(data)
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def add_sort1(self, dt, nid, eid, fiber, nx, ny, txy, angle, majorP, minorP, tmax, ovm):
         """unvectorized method for adding SORT1 transient data"""
@@ -358,14 +406,23 @@ class GridPointSurfaceArray(ScalarObject):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>'):
-        """writes an OP2"""
+                  date, is_mag_phase=False, endian='>', size: int=4):
+        """
+        writes an OP2
+
+        [nid_device, eid, fiber (CHAR4), nx, ny, txy, angle, majorp, minorp, tmax, ovm]
+
+        Parameters
+        ----------
+        size : int; default=4
+            4: 32-bit words; 8: 64-bit words with an interlaced 8-byte fiber
+        """
         from struct import Struct
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
             #print('***************', itable)
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -409,32 +466,26 @@ class GridPointSurfaceArray(ScalarObject):
             raise NotImplementedError('SORT2')
         #op2_format = endian + b'2i6f'
 
-        #idtype = self.element_cid.dtype
-        fdtype = self.data.dtype
-        #print(self.size)
-        if self.size == fdtype.itemsize:
-            grid_bytes = b'GRID'
-        else:
-            # warnings.warn(f'downcasting {self.class_name}...')
-            idtype = np.int32(1)
-            fdtype = np.float32(1.0)
-            grid_bytes = b'GRID'
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
 
         #[nids, eids, fibers, nx, ny, txy, angle, majorp, minorp, tmax, ovm]
         nids = self.node_element[:, 0]
         eids = self.node_element[:, 1]
         nids_device = nids * 10 + self.device_code
 
-        nids_device
-
         # speed up transient cases, but slightly slows down static cases
         data_out = np.empty((nnodes, 11), dtype=fdtype)
         # setting:
         #  - [nid_device, eids, location_bytes]
-        data_out[:, 0] = nids_device
-        data_out[:, 1] = eids
-        location_bytes = np.array([loc.encode('ascii') for loc in self.location])
-        data_out[:, 2] = location_bytes.view(fdtype)
+        # the ints are viewed (not cast) as floats
+        data_out[:, 0] = view_ints_as_fdtype(nids_device, fdtype, size)
+        data_out[:, 1] = view_ints_as_fdtype(eids, fdtype, size)
+        # the fiber (e.g., 'Z1', 'MID') is a CHAR4; interlaced to 8 bytes in 64-bit
+        locations = np.array([loc[:4].ljust(4).encode('ascii') for loc in self.location], dtype='S4')
+        if size == 4:
+            data_out[:, 2] = locations.view(fdtype)
+        else:
+            data_out[:, 2] = strings_as_float64(locations, 4)[:, 0]
 
 
         #nx = self.data[itime, :, 0]
@@ -469,7 +520,7 @@ class GridPointSurfaceArray(ScalarObject):
         struct_i = Struct('i')
         struct_13i = Struct('13i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -479,7 +530,10 @@ class GridPointSurfaceArray(ScalarObject):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -496,7 +550,7 @@ class GridPointSurfaceArray(ScalarObject):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(struct_i.pack(*header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -596,10 +650,10 @@ class GridPointStressesVolumePrincipalArray(ScalarObject):
     @property
     def headers(self) -> list[str]:
         headers = [
+            'sa', 'sb', 'sc',
             'lxa', 'lxb', 'lxc',
             'lya', 'lyb', 'lyc',
             'lza', 'lzb', 'lzc',
-            'sa', 'sb', 'sc',
             'epr', 'ovm']
         return headers
 
@@ -616,14 +670,9 @@ class GridPointStressesVolumePrincipalArray(ScalarObject):
                     for inid, nid in enumerate(self.node):
                         t1 = self.data[itime, inid, :]
                         t2 = table.data[itime, inid, :]
-                        (lxa1, lxb1, lxc1, lya1, lyb1, lyc1, lza1, lzb1, lzc1, sa1, sb1, sc1, epr1, ovm1) = t1
-                        (lxa2, lxb2, lxc2, lya2, lyb2, lyc2, lza2, lzb2, lzc2, sa2, sb2, sc2, epr2, ovm2) = t2
                         if not np.allclose(t1, t2):
                         #if not np.array_equal(t1, t2):
-                            msg += '%s\n  (%s, %s, %s, %s, %s, %s, %s)\n  (%s, %s, %s, %s, %s, %s, %s)\n' % (
-                                nid,
-                                lxa1, lxb1, lxc1, lya1, lyb1, lyc1, lza1,
-                                lxa2, lxb2, lxc2, lya2, lyb2, lyc2, lza2)
+                            msg += f'{nid}\n  {t1.tolist()}\n  {t2.tolist()}\n'
                             i += 1
                         if i > 10:
                             print(msg)
@@ -634,6 +683,10 @@ class GridPointStressesVolumePrincipalArray(ScalarObject):
                 print(msg)
                 raise ValueError(msg)
         return True
+
+    def slice_by_node_id(self, nids: np.ndarray,
+                         assume_exists: bool=False, inplace: bool=False):
+        return _slice_by_node_id(self, nids, assume_exists=assume_exists, inplace=inplace)
 
     def _reset_indices(self) -> None:
         self.itotal = 0
@@ -661,7 +714,7 @@ class GridPointStressesVolumePrincipalArray(ScalarObject):
 
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
         self.node = np.zeros(self.ntotal, dtype=idtype)
-        #lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, sa, sb, sc, epr, ovm
+        #sa, sb, sc, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm
         self.data = np.zeros((self.ntimes, self.ntotal, 14), dtype=fdtype)
         self.location = np.empty(self.ntotal, dtype='U8')
 
@@ -739,12 +792,13 @@ class GridPointStressesVolumePrincipalArray(ScalarObject):
         msg += self.get_data_code()
         return msg
 
-    def add_sort1(self, dt, nid, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, sa, sb, sc, epr, ovm):
+    def add_sort1(self, dt, nid, sa, sb, sc,
+                  lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm):
         assert self.sort_method == 1, self
         assert isinstance(nid, int) and nid > 0, 'dt=%s nid=%s' % (dt, nid)
         self._times[self.itime] = dt
         self.node[self.itotal] = nid
-        self.data[self.itime, self.itotal, :] = [lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, sa, sb, sc, epr, ovm]
+        self.data[self.itime, self.itotal, :] = [sa, sb, sc, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm]
         self.itotal += 1
 
     #def write_f06(self, f06_file, header=None, page_stamp='PAGE %s',
@@ -768,6 +822,10 @@ class GridPointStressesVolumeDirectArray(ScalarObject):
     def headers(self) -> list[str]:
         headers = ['ox', 'oy', 'oz', 'txy', 'tyz', 'txz', 'pressure', 'ovm']
         return headers
+
+    def slice_by_node_id(self, nids: np.ndarray,
+                         assume_exists: bool=False, inplace: bool=False):
+        return _slice_by_node_id(self, nids, assume_exists=assume_exists, inplace=inplace)
 
     def _reset_indices(self) -> None:
         self.itotal = 0
@@ -1000,6 +1058,10 @@ class GridPointStressesSurfaceDiscontinutiesArray(ScalarObject): # tCode=35
     def headers(self) -> list[str]:
         headers = ['oxx', 'oyy', 'ozz', 'txy', 'pressure']
         return headers
+
+    def slice_by_node_id(self, nids: np.ndarray,
+                         assume_exists: bool=False, inplace: bool=False):
+        return _slice_by_node_id(self, nids, assume_exists=assume_exists, inplace=inplace)
 
     def _reset_indices(self) -> None:
         self.itotal = 0

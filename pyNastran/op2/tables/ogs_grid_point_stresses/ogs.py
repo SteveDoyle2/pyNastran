@@ -18,6 +18,27 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
 
 
+def _result_name(restype: str, table: str) -> str:
+    """
+    Gets the op2_results slot for a grid point stress/strain table
+
+    Parameters
+    ----------
+    restype : str
+        'stresses' (OGS1) or 'strains' (OGSTR1)
+    table : str
+        'surface', 'volume_direct', 'volume_principal', 'discontinuities'
+
+    Returns
+    -------
+    result_name : str
+        e.g., 'grid_point_stress.volume_principal'
+
+    """
+    word = 'grid_point_strain' if 'strain' in restype else 'grid_point_stress'
+    return f'{word}.{table}'
+
+
 class OGS:
     def __init__(self, op2: OP2):
         self.op2 = op2
@@ -156,27 +177,36 @@ class OGS:
         """
         TCODE =28 Volume with principal
         1 EKEY I 10*grid point identification number + device code
-        2 LXA RS Direction cosine from x to a
-        3 LXB RS Direction cosine from x to b
-        4 LXC RS Direction cosine from x to c
+        2 SA RS Principal in a
+        3 SB RS Principal in b
+        4 SC RS Principal in c
 
-        5 LYA RS Direction cosine from y to a
-        6 LYB RS Direction cosine from y to b
-        7 LYC RS Direction cosine from y to c
+        5 LXA RS Direction cosine from x to a
+        6 LXB RS Direction cosine from x to b
+        7 LXC RS Direction cosine from x to c
 
-        8 LZA RS Direction cosine from z to a
-        9 LZB RS Direction cosine from z to b
-        10 LZC RS Direction cosine from z to c
+        8 LYA RS Direction cosine from y to a
+        9 LYB RS Direction cosine from y to b
+        10 LYC RS Direction cosine from y to c
 
-        11 SA RS Principal in a
-        12 SB RS Principal in b
-        13 SC RS Principal in c
+        11 LZA RS Direction cosine from z to a
+        12 LZB RS Direction cosine from z to b
+        13 LZC RS Direction cosine from z to c
         14 EPR RS Mean pressure
         15 EHVM RS Hencky-von Mises or octahedral
+
+        Notes
+        -----
+        The DMAP guide lists the direction cosines (words 2-10) before the
+        principal values (words 11-13), but NX writes SA, SB, SC first.
+        Verified against eig(volume direct) on NX and MSC OP2s: principal
+        values match to ~1e-7 and [LXA..LZC].reshape(3, 3)[:, j] is the
+        eigenvector of principal j.  For repeated principal values, NX may
+        write zero direction cosines.
         """
         op2 = self.op2
         factor = op2.factor
-        result_name = f'grid_point_{restype}_volume_principal'
+        result_name = _result_name(restype, 'volume_principal')
         if 'strain' in restype:
             obj_vector_real = GridPointStrainsVolumePrincipalArray
         else:
@@ -199,40 +229,33 @@ class OGS:
 
         obj = op2.obj
         dt = op2.nonlinear_factor
-        if op2.use_vector and is_vectorized and 0:
+        if op2.use_vector and is_vectorized:
             n = nelements * ntotal
-            #itotal = obj.ielement
-            #ielement2 = obj.itotal + nelements
-            #itotal2 = ielement2
+            itotal = obj.itotal
+            itotal2 = itotal + nelements
 
-            #floats = frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11).copy()
-            #obj._times[obj.itime] = dt
-            #if obj.itime == 0:
-                #ints = frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11).copy()
-                #nids = ints[:, 0] // 10
-                #eids = ints[:, 1]
-                #assert nids.min() > 0, nids.min()
-                #obj.node_element[itotal:itotal2, 0] = nids
-                #obj.node_element[itotal:itotal2, 1] = eids
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 15)
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 15)
+                nids = ints[:, 0] // 10
+                assert nids.min() > 0, nids.min()
+                obj.node[itotal:itotal2] = nids
 
-            ##[lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, sa, sb, sc, epr, ovm]
-            #strings = frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 11)[:, 2].copy()
-            #obj.location[itotal:itotal2] = strings
-            #obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:]#.copy()
-            #obj.itotal = itotal2
-            #obj.ielement = ielement2
-            #n = ndata
+            #[sa, sb, sc, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm]
+            obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:]
+            obj.itotal = itotal2
+            obj.ielement = itotal2
         else:
             s = Struct(mapfmt(op2._endian + b'i14f', op2.size))
-            #nelements = ndata // 60  # 15*4
             for unused_i in range(nelements):
                 edata = data[n:n+ntotal]
                 out = s.unpack(edata)
-                (eid_device, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, sa, sb, sc, epr, ovm) = out
-                eid = eid_device // 10
-                assert eid > 0, eid
-                #op2.obj.add_sort1(dt, eid, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc,
-                                   #sa, sb, sc, epr, ovm)
+                (nid_device, sa, sb, sc, lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm) = out
+                nid = nid_device // 10
+                assert nid > 0, nid
+                obj.add_sort1(dt, nid, sa, sb, sc,
+                              lxa, lxb, lxc, lya, lyb, lyc, lza, lzb, lzc, epr, ovm)
                 n += ntotal
 
         assert ndata > 0, ndata
@@ -256,7 +279,7 @@ class OGS:
     def _read_ogs1_table26_numwide11(self, data: bytes, ndata: int, restype: str) -> int:
         """surface stresses"""
         op2 = self.op2
-        result_name = f'grid_point_surface_{restype}'
+        result_name = _result_name(restype, 'surface')
         if 'strain' in restype:
             obj_vector_real = GridPointSurfaceStrainsArray
         else:
@@ -298,6 +321,9 @@ class OGS:
             #[fiber, nx, ny, txy, angle, major, minor, tmax, ovm]
             s4 = 'S%i' % op2.size
             strings = np.frombuffer(data, dtype=op2._uendian + s4).reshape(nelements, 11)[:, 2].copy()
+            if op2.size == 8:
+                # the CHAR4 fiber is interlaced: b'Z1  ' -> b'Z1      '
+                strings = strings.astype('S4')
             obj.location[itotal:itotal2] = strings
             obj.data[obj.itime, itotal:itotal2, :] = floats[:, 3:]#.copy()
             obj.itotal = itotal2
@@ -352,7 +378,7 @@ class OGS:
         9 HVM RS Hencky-von Mises or Octahedral
         """
         op2 = self.op2
-        result_name = f'grid_point_{restype}_volume_direct'
+        result_name = _result_name(restype, 'volume_direct')
         is_saved, slot = get_is_slot_saved(op2, result_name)
         if not is_saved:
             op2.log.warning(f'skipping {result_name}')
@@ -424,10 +450,7 @@ class OGS:
         6 PR RS Mean pressure (always -1)
         """
         op2 = self.op2
-        if restype in 'strains':
-            result_name = 'grid_point_strain_discontinuities'
-        else:
-            result_name = 'grid_point_stress_discontinuities'
+        result_name = _result_name(restype, 'discontinuities')
         is_saved, slot = get_is_slot_saved(op2, result_name)
         if not is_saved:
             op2.log.warning(f'skipping {result_name}')

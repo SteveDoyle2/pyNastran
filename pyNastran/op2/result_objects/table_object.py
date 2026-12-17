@@ -746,6 +746,80 @@ class TableArray(ScalarObject):  # displacement style table
         self.itotal += 1
         #self.itime += 1
 
+    @property
+    def is_op2_sort2(self) -> bool:
+        """was the table read as SORT2 (it's stored as SORT1)?"""
+        return self.data_code.get('sort_method', 1) == 2
+
+    @property
+    def op2_table_name(self) -> str:
+        """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
+        if self.is_op2_sort2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
+    def _write_op2_sort2_header(self, op2_file: BinaryIO, fascii: TextIO,
+                                itable: int, date, size: int=4) -> int:
+        """writes the SORT2 table header (e.g., OUGV2) on the first result"""
+        if itable == -1:
+            subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
+            _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name,
+                                size=size)
+            itable = -3
+        return itable
+
+    def _write_op2_sort2(self, op2_file: BinaryIO, fascii: TextIO,
+                         itable: int, new_result: bool, size: int=4) -> int:
+        """
+        Writes a SORT2 table: one IDENT/DATA pair per node with
+        (time/freq, gridtype, 6 real[, 6 imag]) per row
+
+        Notes
+        -----
+        Only frequency/time results (analysis_code=5/6) are supported.
+        """
+        if self.analysis_code not in (5, 6):
+            raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
+        node = self.node_gridtype[:, 0]
+        if size == 4 and node.max() > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={node.max()} requires a 64-bit OP2 (size=8)')
+        gridtype = self.node_gridtype[:, 1]
+        times = self.freqs if self.analysis_code == 5 else self._times
+
+        ntimes = self.data.shape[0]
+        is_complex = self.is_complex
+        nwide = 14 if is_complex else 8
+        ntotal = ntimes * nwide
+        idtype, fdtype = ('int32', 'float32') if size == 4 else ('int64', 'float64')
+        record = np.zeros((ntimes, nwide), dtype=idtype)
+        recordf = record.view(fdtype)
+        recordf[:, 0] = times
+        for inode, (nid, gridtypei) in enumerate(zip(node.tolist(), gridtype.tolist())):
+            self._write_table_3(op2_file, fascii, new_result, itable, 0,
+                                sort2_id=nid * 10 + self.device_code, size=size)
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4*ntotal]
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            fascii.write(f'r4 [4, {itable}, 4]; SORT2 nid={nid}\n')
+            record[:, 1] = gridtypei
+            if is_complex:
+                recordf[:, 2:8] = self.data[:, inode, :].real
+                recordf[:, 8:] = self.data[:, inode, :].imag
+            else:
+                recordf[:, 2:] = self.data[:, inode, :]
+            op2_file.write(record.tobytes())
+            itable -= 1
+            op2_file.write(pack(b'i', size*ntotal))
+            new_result = False
+        return itable
+
     def _write_table_3(self, op2_file, fascii, new_result, itable=-3, itime=0,
                        sort2_id: int | None=None, size: int=4):
         """
@@ -1233,6 +1307,7 @@ class RealTableArray(TableArray):
             'OPHSA',
             'OPGV1',
             'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1', # disp/vel/acc/eigenvector
+            'OUGPK1',  # NX peak
             'OVGATO1', 'OVGCRM1', 'OVGNO1',
             'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1', # acceleration
             'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1', # load vector
@@ -1248,6 +1323,12 @@ class RealTableArray(TableArray):
         assert self.table_name in allowed_tables, self.table_name
 
         write_caller(fascii, self, 'write_op2')
+
+        if self.is_op2_sort2:
+            # read as SORT2 and stored as SORT1 (e.g., OUGPSD2 -> OUGPSD1);
+            # written as SORT2, so it re-reads into the same slot
+            itable = self._write_op2_sort2_header(op2_file, fascii, itable, date, size=size)
+            return self._write_op2_sort2(op2_file, fascii, itable, new_result, size=size)
 
         if itable == -1:
             self._write_table_header(op2_file, fascii, date, size=size)
@@ -2193,11 +2274,7 @@ class ComplexTableArray(TableArray):
             # read as SORT2 and stored as SORT1 (set_as_sort1); writing it as
             # SORT1 would collide with a SORT1 table in the same slot on
             # re-read (e.g., OUGV2 + BOUGV1 -> displacements)
-            if itable == -1:
-                subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
-                _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name,
-                                    size=size)
-                itable = -3
+            itable = self._write_op2_sort2_header(op2_file, fascii, itable, date, size=size)
             return self._write_op2_sort2(op2_file, fascii, itable, new_result, size=size)
 
         if itable == -1:
@@ -2301,65 +2378,6 @@ class ComplexTableArray(TableArray):
             #]
             #op2_file.write(pack(b'%ii' % len(header), *header))
             #fascii.write('footer2 = %s\n' % header)
-        return itable
-
-    @property
-    def is_op2_sort2(self) -> bool:
-        """was the table read as SORT2 (it's stored as SORT1)?"""
-        return self.data_code.get('sort_method', 1) == 2
-
-    @property
-    def op2_table_name(self) -> str:
-        """the table name to write (e.g., OUGV2 for a SORT2 OUGV1)"""
-        if self.is_op2_sort2:
-            return self.data_code['table_name']
-        return self.table_name_str
-
-    def _write_op2_sort2(self, op2_file: BinaryIO, fascii: TextIO,
-                         itable: int, new_result: bool, size: int=4) -> int:
-        """
-        Writes a SORT2 table: one IDENT/DATA pair per node with
-        (time/freq, gridtype, 6 real, 6 imag) per row
-
-        Notes
-        -----
-        Only frequency/time results (analysis_code=5/6) are supported.
-        """
-        if self.analysis_code not in (5, 6):
-            raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
-        node = self.node_gridtype[:, 0]
-        if size == 4 and node.max() > MAX_32_BIT_INT:
-            raise SixtyFourBitError(f'max id={node.max()} requires a 64-bit OP2 (size=8)')
-        gridtype = self.node_gridtype[:, 1]
-        times = self.freqs if self.analysis_code == 5 else self._times
-
-        ntimes = self.data.shape[0]
-        ntotal = ntimes * 14
-        idtype, fdtype = ('int32', 'float32') if size == 4 else ('int64', 'float64')
-        record = np.zeros((ntimes, 14), dtype=idtype)
-        recordf = record.view(fdtype)
-        recordf[:, 0] = times
-        for inode, (nid, gridtypei) in enumerate(zip(node.tolist(), gridtype.tolist())):
-            self._write_table_3(op2_file, fascii, new_result, itable, 0,
-                                sort2_id=nid * 10 + self.device_code, size=size)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4*ntotal]
-            if size == 4:
-                op2_file.write(pack(b'%ii' % len(header), *header))
-            else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            fascii.write(f'r4 [4, {itable}, 4]; SORT2 nid={nid}\n')
-            record[:, 1] = gridtypei
-            recordf[:, 2:8] = self.data[:, inode, :].real
-            recordf[:, 8:] = self.data[:, inode, :].imag
-            op2_file.write(record.tobytes())
-            itable -= 1
-            op2_file.write(pack(b'i', size*ntotal))
-            new_result = False
         return itable
 
     #def write_sort2_as_sort2(self, f06_file, page_num, page_stamp, header, words, is_mag_phase):

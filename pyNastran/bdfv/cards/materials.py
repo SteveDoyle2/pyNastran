@@ -2485,6 +2485,7 @@ class MAT10(Material):
         self.table_id_ge = np.zeros(ncards, dtype=material_id.dtype)
         self.table_id_gamma = np.zeros(ncards, dtype=material_id.dtype)
         self.n = len(material_id)
+        save_ifile_comment(self, ifile, comment)
 
     def __apply_slice__(self, mat: MAT10, i: np.ndarray) -> None:  # ignore[override]
         mat.n = len(i)

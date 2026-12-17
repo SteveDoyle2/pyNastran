@@ -328,6 +328,7 @@ class BSURF(ElementSet):
                    missing,
                    element_id=(eid, self.element_id),)
 
+
 class BSURFS(ElementSet):
     """
     Defines a 3D contact region by the faces of solid elements
@@ -482,6 +483,7 @@ class BCPROPS(PropertySet):
         geom_check(self,
                    missing,
                    property_id=(pid, self.property_id),)
+
 
 class BOUTPUT(NodeSet):
     def geom_check(self, missing: dict[str, np.ndarray]):
@@ -683,6 +685,10 @@ class BGSET(VectorizedBaseCard):
     @property
     def isource(self) -> np.ndarray:
         return make_idim(self.n, self.nsource)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check source/target BSURF/BSURFS ids
+        pass
 
     @property
     def max_id(self) -> int:
@@ -1027,6 +1033,7 @@ class BGADD(ADD):
                    #dconstr_id=(dconstr_id, self.dconstr_ids),
                    #)
 
+
 class BCTADD(ADD):
     _id_name = 'bctadd_id'
     @property
@@ -1235,6 +1242,15 @@ class BCONP(VectorizedBaseCard):
         bconp.coord_id = self.coord_id[i]
         bconp.n = len(i)
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check BLSEG (slave/master) and BFRIC ids
+        cid = self.model.coord.coord_id
+        coord_id = np.unique(self.coord_id)
+        coord_id = coord_id[coord_id >= 0]
+        geom_check(self,
+                   missing,
+                   coord=(cid, coord_id))
+
     @property
     def max_id(self) -> int:
         return max(self.contact_id.max(), self.slave_id.max(),
@@ -1379,6 +1395,11 @@ class BFRIC(VectorizedBaseCard):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         pass
+
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        """BFRIC is only referenced by BCONP (FRICID)"""
+        bfric_id = used_dict['bfric_id']
+        return remove_unused_primary(self, bfric_id, self.friction_id, 'friction_id')
 
     @property
     def max_id(self) -> int:
@@ -1584,7 +1605,8 @@ class BCRPARA(VectorizedBaseCard):
         used_dict['node_id'].append(self.grid_point)
 
     def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        contact_id = used_dict['contact_id']
+        # BCRPARA ids are regions referenced by BCTSET (contact_set_id)
+        contact_id = np.union1d(used_dict['contact_id'], used_dict['contact_set_id'])
         ncards_removed = remove_unused_primary(
             self, contact_id, self.contact_region_id, 'contact_id')
         return ncards_removed
@@ -2488,6 +2510,10 @@ class BCBODY(VectorizedBaseCard):
     #def ielement(self) -> np.ndarray:
         #return make_idim(self.n, self.nelement)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """BSURF/BCPROP references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return self.bcbody_id.max()
@@ -2829,6 +2855,10 @@ class BCBODY1(VectorizedBaseCard):
     #@property
     #def ielement(self) -> np.ndarray:
         #return make_idim(self.n, self.nelement)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """BSURF/BCPROP references are not tracked"""
+        pass
 
     @property
     def max_id(self) -> int:

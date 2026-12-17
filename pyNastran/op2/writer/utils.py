@@ -7,9 +7,9 @@ def fdtype_from_data(data: np.ndarray, size: int):
 
     Notes
     -----
-    The OP2 writer is 32-bit only (op2_writer.py: size=4), so float64 data
-    read from a 64-bit OP2 (size=8) is downcast too; keeping float64 there
-    writes 8-byte floats into a 32-bit file.
+    Only for 32-bit (size=4) writing: float64 data (e.g., read from a
+    64-bit OP2) is downcast; keeping float64 there writes 8-byte floats
+    into a 32-bit file. 64-bit (size=8) writers use FDTYPE8 instead.
     """
     fdtype = data.dtype
     if fdtype.itemsize == 4:

@@ -54,7 +54,6 @@ def load_h5_table(model: BDF, input_group: Group):
                 log.warning(f'skipping {table_name} in _load_h5_table header')
             continue
         table_name = h5_element.name
-        print(f'checking {table_name}')
         data = h5_table.read()
 
         skip_elements = {
@@ -179,7 +178,7 @@ def load_h5_element(model: BDF, input_group: Group):
         try:
             elem.write()
         except RuntimeError:
-            print(elem.get_stats())
+            log.error(elem.get_stats())
             raise
     return
     #for (element_name, h5_element) in input_group._v_children.items():

@@ -10,6 +10,7 @@ from cpylog import get_logger, SimpleLogger
 
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
+from pyNastran.op2.op2_interface.nx_tables import NX_VERSIONS
 from pyNastran.op2.op2_interface.write_utils import (
     TrashWriter, _write_markers, pack_markers, pack_record, struct_size)
 #from pyNastran.op2.errors import FatalError
@@ -24,7 +25,9 @@ from .edt_writer import write_edt
 from .edom_writer import write_edom
 from .dynamic_writer import write_dynamic
 from .dit_writer import write_dit
+from .contact_writer import write_contact
 from .trim_writer import write_trim_tables
+from .flutter_writer import write_ovg
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -120,13 +123,13 @@ class OP2Writer(OP2_F06_Common):
             Lagely this is automatic, but it might be needed.
         size : int; default=4
             4: 32-bit OP2
-            8: 64-bit NX OP2 (int64/float64; float64 data isn't downcast);
-               little endian, post=-1, results only. Supported results have
-               a ``size`` argument in their write_op2 (currently the real
-               SORT1 node, grid point force, rod/bar/beam/plate force and
-               rod/bar/beam/plate/composite/solid stress/strain tables);
-               others raise NotImplementedError before the file is opened.
-               TODO: PARAMs, geometry, eigenvalues, complex/random results
+            8: 64-bit NX OP2 (PARAM,OP2FMT,64 layout: 8-byte ints/floats,
+               interlaced strings; float64 data isn't downcast). Geometry,
+               PARAMs and results are written. Results whose write_op2 has
+               no ``size`` argument raise NotImplementedError before the
+               file is opened (use skips).
+               TODO: MSC 64-bit (strings aren't interlaced), big endian,
+               post=-2
         #is_mag_phase : bool; default=False
             #should complex data be written using Magnitude/Phase
             #instead of Real/Imaginary (default=False; Real/Imag)
@@ -190,14 +193,27 @@ class OP2Writer(OP2_F06_Common):
                 op2_file.close()
                 fop2_ascii.close()
             raise
-        assert total_case_count > 0, (table_names, total_case_count)
-        assert len(table_names) > 0, table_names
+        matrices = getattr(self, 'matrices', {})
+        if matrices:
+            # TODO: write op2.matrices (OP2StreamWriter.write_matrix is 32-bit only)
+            self.log.warning(f'matrices are not written: {sorted(matrices)}')
+        if total_case_count == 0:
+            # a geometry/PARAM-only OP2 (e.g., a matrix-only or EXTSEOUT OP2)
+            # nodes: non-vectorized model, grid: vectorized model
+            nnodes = len(getattr(self, 'nodes', {})) or len(getattr(self, 'grid', []))
+            assert len(getattr(self, 'params', {})) or nnodes, (
+                table_names, total_case_count)
+        else:
+            assert len(table_names) > 0, table_names
         # print(f'table_names = {table_names}')
         return total_case_count
 
 
 #: op2_results that aren't written
-SKIP_RESULTS = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm'}
+#: vg_vf_response: written by write_ovg
+#: TODO: cddata (CDDATA Campbell diagram) has no writer
+SKIP_RESULTS = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm',
+                'vg_vf_response', 'cddata'}
 GEOM_TABLES = {'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'DYNAMIC',
                'EDT', 'EDOM', 'DIT'}
 
@@ -212,22 +228,6 @@ def _check_size8(model: OP2Writer, skips: set[str], endian: bytes) -> None:
 
     # results without a size argument in write_op2 are 32-bit only
     unsupported = set()
-    if 'grid_point_weight' not in skips and model.grid_point_weight:
-        unsupported.add('grid_point_weight')
-    for key in ('eigenvalues', 'eigenvalues_fluid'):
-        if key not in skips and getattr(model, key):
-            unsupported.add(key)
-    if hasattr(model, 'op2_results'):
-        trim = model.op2_results.trim
-        for key, results in [('aero_pressure', trim.aero_pressure),
-                             ('aero_force', trim.aero_force),
-                             ('trim_variables', trim.variables),
-                             ('control_surface_position_hinge_moment',
-                              trim.control_surface_position_hinge_moment),
-                             ('trim_derivatives', trim.derivatives),
-                             ('hinge_moment_derivatives', trim.hinge_moment_derivatives)]:
-            if key not in skips and results:
-                unsupported.add(f'trim.{key}')
     for table_type in model.get_table_types():
         if table_type in SKIP_RESULTS or table_type in skips or table_type.startswith(('responses.', 'trim.')):
             continue
@@ -235,9 +235,7 @@ def _check_size8(model: OP2Writer, skips: set[str], endian: bytes) -> None:
         if not isinstance(res_dict, dict):
             continue
         for res in res_dict.values():
-            if hasattr(res, 'table_name_str') and res.table_name_str in {'LAMA'}:
-                unsupported.add(table_type)
-            elif not hasattr(res, 'write_op2') or 'size' not in inspect.signature(res.write_op2).parameters:
+            if not hasattr(res, 'write_op2') or 'size' not in inspect.signature(res.write_op2).parameters:
                 unsupported.add(f'{table_type} ({res.__class__.__name__})')
     if unsupported:
         raise NotImplementedError(
@@ -325,14 +323,17 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     if hasattr(obj, 'params'):
         write_params(op2_file, fop2_ascii, obj, obj.params,
                      endian=endian, size=size)
+    dti_units = getattr(obj, 'dti', {}).get('UNITS')
+    if dti_units is not None and 'UNITS' not in skips:
+        write_units(op2_file, fop2_ascii, obj, dti_units,
+                    endian=endian, size=size)
 
     if not obj_type.endswith("OP2'>"):
         if hasattr(obj, 'grid'):
-            if size != 4:
-                raise NotImplementedError('64-bit OP2 writing of a vectorized BDF is not supported')
+            # vectorized model (bdfv/op2v)
             from pyNastran.op2v.geom_writer.geom1_writer import write_geomv
-            write_geomv(skips, op2_file, fop2_ascii, obj,
-                        endian=endian, nastran_format=nastran_format)
+            write_geomv(skips, op2_file, fop2_ascii, obj, op2_flags=op2_flags,
+                        endian=endian, nastran_format=nastran_format, size=size)
         else:
             write_geom(skips, op2_file, fop2_ascii,
                        op2_flags, obj,
@@ -340,7 +341,7 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
 
     if 'grid_point_weight' not in skips:
         for key, weight in obj.grid_point_weight.items():
-            weight.write_op2(op2_file, fop2_ascii, date, endian=endian)
+            weight.write_op2(op2_file, fop2_ascii, date, endian=endian, size=size)
 
     #is_mag_phase = False
     # we write all the other tables
@@ -352,11 +353,18 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     aero_table_names = []
     if hasattr(obj, 'op2_results'):
         naero, aero_table_names = write_trim_tables(
-            op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian)
+            op2_file, fop2_ascii, obj.op2_results.trim, skips, endian=endian, size=size)
+
+    # SOL 145 flutter (OVG)
+    nflutter = 0
+    if hasattr(obj, 'op2_results') and 'vg_vf_response' not in skips:
+        nflutter = write_ovg(op2_file, fop2_ascii, obj.op2_results.vg_vf_response, size=size)
+        if nflutter:
+            aero_table_names = aero_table_names + ['OVG']
 
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips, size=size)
-    case_count += naero
+    case_count += naero + nflutter
     table_names = aero_table_names + table_names
     return case_count, table_names
 
@@ -365,7 +373,17 @@ def write_geom(skips: set[str],
                op2_flags: dict[str, dict[str, bool]],
                obj: OP2, endian: bytes=b'<', nastran_format: str='nx',
                size: int=4) -> None:
-    """writes the geometry tables; size=8 writes 64-bit tables"""
+    """
+    writes the geometry tables; size=8 writes 64-bit tables
+
+    Notes
+    -----
+    OptiStruct geometry is written in the MSC layout.
+    TODO: verify the OptiStruct layouts for the dual-format records
+          (e.g., SPC, RBAR, PBUSH); the readers accept both MSC and NX
+    """
+    if nastran_format == 'optistruct':
+        nastran_format = 'msc'
     kwargs = {'endian': endian, 'nastran_format': nastran_format, 'size': size}
     if 'GEOM1' not in skips:  # nodes
         write_geom1(op2_file, fop2_ascii, obj, **kwargs)
@@ -388,6 +406,8 @@ def write_geom(skips: set[str],
         write_edom(op2_file, fop2_ascii, obj, **kwargs)
     if 'DIT' not in skips:  # tables
         write_dit(op2_file, fop2_ascii, obj, **kwargs)
+    if 'CONTACT' not in skips:  # BSURFS, AMLREG
+        write_contact(op2_file, fop2_ascii, obj, **kwargs)
 
 def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                          struct_3i,
@@ -423,6 +443,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         # random displacement-style tables
         'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1',  # disp/vel/acc/eigenvector
         'OUGATO2', 'OUGCRM2', 'OUGNO2', 'OUGPSD2', 'OUGRMS2',
+        'OUGPK1',  # NX peak (stored in rms.*)
 
         'OVGATO1', 'OVGCRM1', 'OVGNO1', 'OVGPSD1', 'OVGRMS1',  # velocity
         'OVGATO2', 'OVGCRM2', 'OVGNO2', 'OVGPSD2', 'OVGRMS2',
@@ -456,6 +477,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'OEF1XMC',
         'OEFATO1', 'OEFCRM1', 'OEFNO1', 'OEFPSD1', 'OEFRMS1',
         'OEFATO2', 'OEFCRM2', 'OEFNO2', 'OEFPSD2', 'OEFRMS2',
+        'OEFPK1',  # NX peak (stored in rms.*)
 
         # ---------------
         # stress
@@ -490,7 +512,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
 
         # ---------------
         'OGPFB1',
-        'ONRGY', 'ONRGY1',
+        'ONRGY', 'ONRGY1', 'ONRGY2', 'OEKE1',
         'OGS1', 'OGSTR1',
         'OEFIT', 'OESRT',
         'OSPDS1', 'OSPDSI1',
@@ -540,9 +562,15 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     if not sort_subcases:
         for table_name, results in sorted(res_categories2.items()):
             assert table_name in table_order, table_name
+    else:
+        # tables that aren't in table_order aren't written
+        unwritten = sorted({table_name for (unused_subcase, table_name) in res_categories2
+                            if table_name not in table_order})
+        if unwritten:
+            log.warning(f'result tables not in the OP2 writer table order are not written: {unwritten}')
 
     total_case_count = 0
-    pretables = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', ]  # 'CLAMA'
+    pretables = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', 'CLAMA']
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
     # The eigenvalue tables (LAMA) have no subcase id when read from an op2
     # (isubcase is unset/None), so they're attached to the first subcase,
@@ -579,9 +607,6 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     #  - value:  displacment/stress/etc.
 
     skip_tables = [
-        # BucklingEigenvalues has no write_op2
-        # (LAMA was skipped until 2026; RealEigenvalues now round-trips)
-        'BLAMA',
         #'OGPFB1',
         #'OESVM1', 'OESVM1C',
         #'OSTRVM1',
@@ -814,9 +839,12 @@ def _write_op2_header8(model: OP2, op2_file: BinaryIO,
     assert model.is_nx, 'only NX supports 64-bit OP2 writing'
     if post != -1:
         raise NotImplementedError(f'64-bit OP2 writing requires post=-1; post={post}')
-    if nastran_revision in {None, ''}:
+    if nastran_revision in {None, ''} or nastran_revision.strip() not in NX_VERSIONS:
+        # the 64-bit reader only accepts known NX versions (e.g., an NX model
+        # with an MSC-style 'XXXXXXXX' revision)
         nastran_revision = '8.5'
-    nastran_version = f'NX{nastran_revision:6s}'.encode('utf8')
+    # the version record is 8 characters
+    nastran_version = f'NX{nastran_revision[:6]:6s}'.encode('utf8')
     month, day, year = model.date
     op2_file.write(b''.join([
         pack_markers([3], 8),
@@ -827,6 +855,51 @@ def _write_op2_header8(model: OP2, op2_file: BinaryIO,
         pack_record(b'8s', [nastran_version], 8),
         pack_markers([-1, 0], 8),
     ]))
+
+
+def write_units(op2_file: BinaryIO,
+                op2_ascii,
+                op2: OP2,
+                dti_units: Any,
+                endian: bytes=b'<',
+                size: int=4) -> None:
+    """
+    Writes the UNITS table (DTI,UNITS)
+
+    Layout (matches what OP2Reader._read_units expects):
+      [2] 'UNITS   ' [-1] [7] (101, 32767, 32767, 32767, 32767, 32767, 32767)
+      [-2, 1, 0] [2] 'UNITS   '
+      [-3, 1, 0] [8] (MASS(2), FORCE(2), LENGTH(2), TIME(2))  CHAR4
+      [-4, 1, 0] [0]
+
+    Notes
+    -----
+    MSC DMAP 2020 has a 5th word pair (STRESS), but the reader only
+    accepts the 4 word pairs, so STRESS/TEMPERATURE isn't written.
+    The reader is 32-bit only, so the table is skipped for size=8.
+    """
+    if size != 4:
+        op2.log.warning('the UNITS table (DTI,UNITS) is not written for 64-bit OP2s')
+        return
+
+    fields = dti_units.fields
+    words = []
+    for key in ['mass', 'force', 'length', 'time']:
+        value = fields.get(key)
+        value = '' if value is None else value.strip()
+        assert len(value) <= 8, f'DTI,UNITS {key}={value!r} is too long'
+        words.append(b'%-8s' % value.encode('ascii'))
+
+    table_name = b'UNITS   '
+    op2_file.write(pack(endian + b'3i i8si', 4, 2, 4, 8, table_name, 8))
+    op2_file.write(pack(endian + b'3i 3i', 4, -1, 4, 4, 7, 4))
+    op2_file.write(pack(endian + b'9i', 28, 101, 32767, 32767, 32767, 32767, 32767, 32767, 28))
+    op2_file.write(pack(endian + b'9i 3i', 4, -2, 4, 4, 1, 4, 4, 0, 4, 4, 2, 4))
+    op2_file.write(pack(endian + b'i8si', 8, table_name, 8))
+    op2_file.write(pack(endian + b'9i 3i', 4, -3, 4, 4, 1, 4, 4, 0, 4, 4, 8, 4))
+    op2_file.write(pack(endian + b'i 8s8s8s8s i', 32, *words, 32))
+    op2_file.write(pack(endian + b'9i 3i', 4, -4, 4, 4, 1, 4, 4, 0, 4, 4, 0, 4))
+    op2_ascii.write(f'UNITS = {words}\n')
 
 
 def write_params(op2_file: BinaryIO,
@@ -883,8 +956,11 @@ def write_params(op2_file: BinaryIO,
             else:
                 raise NotImplementedError(f'invalid length=1 PARAM\n{str(param)}')
         elif nvalue == 2:
+            # flag=5 (CMPLXS); the reader stores every flag=5 PARAM as 2 floats
+            # (e.g., the NX ZUZRC* superelement PARAMs)
             if param_name in FLOAT2_PARAMS or (
-                    param_name[0] == 'G' and param_name[1:].isdigit()):  # flag=5  CMPLXS
+                    param_name[0] == 'G' and param_name[1:].isdigit()) or all(
+                    isinstance(value, float_types) for value in values):
                 values_list = [param_name_bytes, 5] + list(values)
                 fmt = b'8s i 2f'
             else:

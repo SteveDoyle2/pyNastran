@@ -167,7 +167,7 @@ class CSHEAR(Element):
             if size == 8:
                 msg = 'CSHEAR  %8s%8s%8s%8s%8s%8s\n' % tuple(data)
             else:
-                msg = print_card_16(data)
+                msg = print_card_16(['CSHEAR'] + data)
             bdf_file.write(msg)
         return
 

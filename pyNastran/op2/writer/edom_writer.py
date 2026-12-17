@@ -8,7 +8,7 @@ from pyNastran.op2.tables.geom.edom import (
     DSCREEN_RTYPE_TO_INT, DRESP_FLAG_TO_RESP_MSC, DRESP_FLAG_TO_RESP_NX)
 from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
-from .edt_writer import write_header_nvalues
+from .geom4_writer import write_header_nvalues
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.optimization import DVPREL2, DVMREL2, DTABLE

@@ -3,6 +3,9 @@ import numpy as np
 from numpy import zeros, searchsorted, ravel
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_table4_header, view_ints_as_fdtype, FDTYPE8)
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
@@ -279,6 +282,79 @@ class RealTriaxArray(OES_Object):
         if self.nonlinear_factor in (None, np.nan):
             page_num -= 1
         return page_num
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (CTRIAX6; SORT1 only)
+
+        record = [eid_device, loc, radial, azimuthal, axial, shear, omax, oms, ovm]
+                 + 3 * [loc, radial, azimuthal, axial, shear, omax, oms, ovm]
+        (num_wide=33; see oes_ctriax6_real_33)
+        """
+        from struct import Struct
+        write_caller(op2_ascii, self, 'write_op2')
+        if not self.is_sort1:  # pragma: no cover
+            # TODO: SORT2 CTRIAX6 writing
+            raise NotImplementedError('SORT2')
+
+        if itable == -1:
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        nnodes = self.nnodes_per_element
+        ntotal_nodes = self.element_node.shape[0]
+        assert ntotal_nodes % nnodes == 0, (ntotal_nodes, nnodes)
+        nelements = ntotal_nodes // nnodes
+        ntotali = self.num_wide
+        assert ntotali == 1 + 8 * nnodes, ntotali
+        ntotal = ntotali * nelements
+
+        max_id = self.element_node.max()
+        if size == 4 and max_id > 99999999:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
+
+        fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+        eids_device = self.element_node[::nnodes, 0] * 10 + self.device_code
+        eids_device_floats = view_ints_as_fdtype(
+            eids_device.reshape(nelements, 1), fdtype, size)
+        locs_floats = view_ints_as_fdtype(
+            self.element_node[:, 1].reshape(ntotal_nodes, 1), fdtype, size)
+
+        op2_ascii.write(f'  ntimes = {self.ntimes}\n')
+        op2_ascii.write(f'nelements={nelements:d}\n')
+        struct_i = Struct(endian + b'i')
+        struct_13i = Struct(endian + b'13i')
+        for itime in range(self.ntimes):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+            # record 4
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write('r4 [4, 0, 4]\n')
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+
+            datai = self.data[itime, :, :].astype(fdtype)
+            node_data = np.hstack([locs_floats, datai]).reshape(nelements, nnodes * 8)
+            data_out = np.ascontiguousarray(np.hstack([eids_device_floats, node_data]))
+            assert data_out.size == ntotal, (data_out.shape, ntotal)
+            op2_file.write(data_out.tobytes())
+
+            itable -= 1
+            op2_file.write(struct_i.pack(size * ntotal))
+            op2_ascii.write(f'footer = {[size * ntotal]}\n')
+            new_result = False
+        return itable
 
 
 class RealTriaxStressArray(RealTriaxArray, StressObject):

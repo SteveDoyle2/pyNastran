@@ -203,7 +203,10 @@ def oes_csolid(oes: OES,
                                 nelements, dt,
                                 element_name, nnodes_expected,
                                 preline1, preline2)
-            obj.check_stress(obj.itime)
+            if sort_method == 1:
+                # a SORT2 block is a single element, so element_node is
+                # only partially filled until the last block is read
+                obj.check_stress(obj.itime)
 
     elif op2.format_code in [2, 3] and op2.num_wide == numwide_imag:  # complex
         # op2.log.debug(f'numwide_imag={numwide_imag}')

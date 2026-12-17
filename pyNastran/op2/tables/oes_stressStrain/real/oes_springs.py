@@ -19,6 +19,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.f06.f06_formatting import write_float_13e, write_float_13e_long, _eigenvalue_header
 from pyNastran.op2.op2_interface.write_utils import set_table3_field, view_dtype, view_idtype_as_fdtype
 from pyNastran.op2.writer.utils import fdtype_from_data
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
 
 ELEMENT_NAME_TO_ELEMENT_TYPE = {
     'CELAS1': 11,
@@ -806,6 +807,25 @@ class RealNonlinearSpringStressArray(OES_Object):
         self.element[self.ielement] = eid
         self.data[self.itime, self.ielement, :] = [force, stress]
         self.ielement += 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (OESNLXR CELAS1/CELAS3)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=3) per element: [eid_device, force, stress]
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, self.data, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

@@ -4289,7 +4289,9 @@ def oes_composite_solid_nx_real_172(op2: OP2, data: bytes,
     n = 0
     #size = op2.size
 
-    structa = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'i 4s', op2.size)) # 3
+    # the location string is 8 bytes (interlaced) in a 64-bit OP2
+    structa = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'i', op2.size) +
+                     (b'4s' if op2.size == 4 else b'8s'))  # 3
     structb = Struct(op2._endian + mapfmt(b'i 7f', op2.size)) # 8
     #sort_method = op2.sort_method
     #add_eid_sort_x = getattr(obj, 'add_eid_sort' + str(op2.sort_method))
@@ -4305,7 +4307,7 @@ def oes_composite_solid_nx_real_172(op2: OP2, data: bytes,
         eid, dt = get_eid_dt_from_eid_device(
             eid_device, op2.nonlinear_factor, op2.sort_method)
 
-        location = location_bytes.strip().decode('latin1')
+        location = reshape_bytes_block_strip(location_bytes, size=op2.size)
         assert location == 'MID', out
         #print(out)
         n += ntotal1

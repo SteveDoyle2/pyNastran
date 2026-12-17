@@ -8,6 +8,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     #integer_double_or_blank,
     fields)
 
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import Element, parse_check
 from pyNastran.bdfv.cards.base_card import hslice_by_idim, make_idim # , VectorizedBaseCard, searchsorted_filter
 from pyNastran.bdfv.cards.write_utils import array_str, get_print_card_size # , array_default_int
@@ -418,6 +419,19 @@ class GENEL(Element):
     @property
     def idim_ud(self) -> np.ndarray:
         return make_idim(self.n, self.nud)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.ul[:, 0])
+        used_dict['node_id'].append(self.ud[:, 0])
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # component 0 is a SPOINT; only GRIDs are checked
+        nid = self.model.grid.node_id
+        ul_ud = np.vstack([self.ul, self.ud])
+        nodes = ul_ud[ul_ud[:, 1] > 0, 0]
+        geom_check(self,
+                   missing,
+                   node=(nid, nodes))
 
     @property
     def max_id(self) -> int:

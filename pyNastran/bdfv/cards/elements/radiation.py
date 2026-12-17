@@ -162,6 +162,10 @@ class RADCAV(VectorizedBaseCard):
     def iset(self) -> np.ndarray:
         return make_idim(self.n, self.nset)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no node/coord/property/material references"""
+        pass
+
     @property
     def max_id(self) -> int:
         set_max = 0 if len(self.sets) == 0 else self.sets.max()
@@ -285,6 +289,10 @@ class RADLST(VectorizedBaseCard):
     @property
     def ielement(self) -> np.ndarray:
         return make_idim(self.n, self.nelement)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no node/coord/property/material references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -525,6 +533,10 @@ class VIEW(VectorizedBaseCard):
         view.dislin = self.dislin[i]
         view.n = len(i)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no node/coord/property/material references"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.iview.max(), self.icavity.max())
@@ -659,6 +671,14 @@ class VIEW3D(VectorizedBaseCard):
         view.warp_tol = self.warp_tol[i]
         view.rad_check = self.rad_check[i]
         view.n = len(i)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check RADCAV ids
+        pass
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no node/coord/property/material references"""
+        pass
 
     @property
     def max_id(self) -> int:

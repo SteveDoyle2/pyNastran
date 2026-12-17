@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.utils.numpy_utils import integer_types, float_types
 #from pyNastran.bdf import MAX_INT
 from pyNastran.bdfv.cards.base_card import (
-    hslice_by_idim, remove_unused_primary, parse_check,
+    hslice_by_idim, parse_check,
     save_ifile_comment) #, BaseCard, _node_ids, expand_thru
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double, double_or_blank, integer_or_string,
@@ -157,14 +157,15 @@ class MODTRAK(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         pass
 
-    #def geom_check(self, missing: dict[str, np.ndarray]):
-        #pass
-
     #def index(self, desvar_id: np.ndarray) -> np.ndarray:
         #assert len(self.desvar_id) > 0, self.desvar_id
         #desvar_id = np.atleast_1d(np.asarray(desvar_id, dtype=self.desvar_id.dtype))
         #idesvar = np.searchsorted(self.desvar_id, desvar_id)
         #return idesvar
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: nothing to cross-reference
+        pass
 
     @property
     def max_id(self) -> int:
@@ -341,11 +342,6 @@ class DESVAR(VectorizedBaseCard):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['ddval_id'].append(self.ddval[self.ddval > 0])
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        desvar_id = used_dict['desvar_id']
-        ncards_removed = remove_unused_primary(self, desvar_id, self.desvar_id, 'desvar_id')
-        return ncards_removed
 
     def index(self, desvar_id: np.ndarray) -> np.ndarray:
         assert len(self.desvar_id) > 0, self.desvar_id
@@ -524,6 +520,10 @@ class DDVAL(VectorizedBaseCard):
     @property
     def iddval(self) -> np.ndarray:
         return make_idim(self.n, self.nddval)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -2252,11 +2252,6 @@ class DVPREL1(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['property_id'].append(self.property_id)
 
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        dvprel_id = used_dict['dvprel_id']
-        ncards_removed = remove_unused_primary(self, dvprel_id, self.dvprel_id, 'dvprel_id')
-        return ncards_removed
-
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
         #ptype_to_pids = {}
         for ptype in np.unique(self.property_type):
@@ -3387,11 +3382,6 @@ class DVCREL1(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['element_id'].append(self.element_id)
 
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        dvcrel_id = used_dict['dvcrel_id']
-        ncards_removed = remove_unused_primary(self, dvcrel_id, self.dvcrel_id, 'dvcrel_id')
-        return ncards_removed
-
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
         #ptype_to_pids = {}
         for etype in np.unique(self.element_type):
@@ -3703,6 +3693,10 @@ class DVCREL2(VectorizedBaseCard):
     @property
     def ilabel(self) -> np.ndarray:
         return make_idim(self.n, self.nlabel)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """element/DEQATN references are not tracked"""
+        pass
 
     @property
     def max_id(self) -> int:

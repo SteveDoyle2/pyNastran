@@ -18,8 +18,7 @@ from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check,
-    make_idim, hslice_by_idim, save_ifile_comment,
-    remove_unused_primary, remove_unused_duplicate)
+    make_idim, hslice_by_idim, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int, array_default_float,
     array_float, get_print_card_size)
@@ -310,6 +309,10 @@ class CHBDYE(ThermalElement):
     def rad_mid_back(self, rad_mid_back: np.ndarray) -> None:
         self.rad_mid[:, 1] = rad_mid_back
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """references elements, VIEW and RADM only"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.iview.max(), self.rad_mid.max())
@@ -487,6 +490,10 @@ class CONV(VectorizedBaseCard):
                    pconv_id=(self.model.pconv.pconv_id, self.pconv_id),
                    )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = np.hstack([self.film_node.ravel(), self.control_node.ravel()])
+        used_dict['node_id'].append(nodes[nodes > 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.pconv_id.max(), self.control_node.max())
@@ -638,12 +645,6 @@ class CHBDYG(ThermalElement):
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['node_id'].append(self.grid)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        node_id = used_dict['node_id']
-        ncards_removed = remove_unused_primary(
-            self, node_id, self.grid, 'node_id')
-        return ncards_removed
 
     @property
     def igrid(self) -> np.ndarray:
@@ -951,6 +952,10 @@ class CHBDYP(ThermalElement):
     def rad_mid_back(self, rad_mid_back: np.ndarray) -> None:
         self.rad_mid[:, 1] = rad_mid_back
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = self.nodes.ravel()
+        used_dict['node_id'].append(nodes[nodes > 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(), self.nodes.max(),
@@ -1193,6 +1198,10 @@ class PHBDY(VectorizedBaseCard):
         prop.area_factor = self.area_factor[i]
         prop.diameter = self.diameter[i, :]
         prop.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -1538,6 +1547,10 @@ class PCONV(VectorizedBaseCard):
         prop.e = self.e[i]
         prop.n = len(i)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.grid_inlet[self.grid_inlet > 0])
+        used_dict['material_id'].append(self.material_id[self.material_id > 0])
+
     @property
     def max_id(self) -> int:
         return max(self.pconv_id.max(), self.material_id.max(), self.table_id.max(),
@@ -1749,6 +1762,10 @@ class CONVM(VectorizedBaseCard):
         elem.mdot = self.mdot[i]
         elem.n = len(i)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = np.hstack([self.film_node.ravel(), self.temp_ambient.ravel()])
+        used_dict['node_id'].append(nodes[nodes > 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.pconvm_id.max(),
@@ -1935,6 +1952,9 @@ class PCONVM(VectorizedBaseCard):
         prop.exppi = self.exppi[i]
         prop.exppo = self.exppo[i]
         prop.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['material_id'].append(self.material_id[self.material_id > 0])
 
     @property
     def max_id(self) -> int:

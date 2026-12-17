@@ -346,6 +346,10 @@ class MONPNT2(VectorizedBaseCard):
                    ##aecomp=(all_aecomp_names, aecomp_names),
                    #)
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check element ids by element_type
+        pass
+
     @property
     def max_id(self) -> int:
         return self.element_id.max()

@@ -4735,8 +4735,8 @@ class GEOM2:
     def _read_ctriax_8(self, card_obj, data: bytes, n: int) -> tuple[int, list[CTRIAX]]:
         """(10108, 101, 512)"""
         op2: OP2Geom = self.op2
-        ntotal = 32 * self.factor  # 9*4
-        struc = Struct(op2._endian + b'8i')
+        ntotal = 32 * self.factor  # 8*4
+        struc = Struct(mapfmt(op2._endian + b'8i', self.size))
 
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
@@ -4759,7 +4759,7 @@ class GEOM2:
         """(10108, 101, 512)"""
         op2: OP2Geom = self.op2
         ntotal = 36 * self.factor  # 9*4
-        struc = Struct(op2._endian + b'9i')
+        struc = Struct(mapfmt(op2._endian + b'9i', self.size))
 
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
@@ -4789,7 +4789,7 @@ class GEOM2:
         """
         op2: OP2Geom = self.op2
         ntotal = 40 * self.factor  # 10*4
-        struc = Struct(op2._endian + b'10i')
+        struc = Struct(mapfmt(op2._endian + b'10i', self.size))
 
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0

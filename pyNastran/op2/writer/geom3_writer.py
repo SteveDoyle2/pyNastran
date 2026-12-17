@@ -52,7 +52,7 @@ def write_geom3(op2_file: BinaryIO, op2_ascii,
         'RANDT1', 'ACSRCE',
     ]
     cards_to_skip = [
-        'TEMPRB', 'ACCEL',
+        'TEMPRB',
 
         # haven't checked correct table
         'LOADCYN', 'RFORCE1',
@@ -325,21 +325,27 @@ def write_accel(load_type, loads, nloads, op2_file, op2_ascii, endian,
     7 LOCi   RS Location along direction DIR in coordinate system
     8 VALi   RS The load scale factor associated with location LOCi
     Words 7 through 8 repeat until (-1,-1) occurs.
+
+    The CHAR1/CHAR4 DIR is written as a 4 character word (interlaced
+    to 8 for size=8).
     """
-    raise NotImplementedError(load_type)
-    #key = (7401, 74, 601)
-    #fmt = endian
-    #data = []
-    #for load in loads:
-        #nids = load.node_ids
-        #fmt += b'iif%ii' % (len(nids) + 1)
-        #datai = [load.sid, load.Cid(), load.scale] + nids + [-1]
-        #op2_ascii.write('  LOAD data=%s\n' % str(datai))
-        #data += datai
-    #nfields = len(data)
-    #nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
-    #op2_file.write(struct_size(fmt, size).pack(*data))
-    #return nbytes
+    key = (11302, 113, 600) if nastran_format == 'msc' else (7401, 74, 601)
+    fmt = endian
+    data = []
+    for load in loads:
+        nlocs = len(load.locs)
+        fmt += b'2i 3f 4s %if 2i' % (2 * nlocs)
+        direction = f'{load.direction:<4s}'.encode('latin1')
+        datai = [load.sid, load.Cid(), *load.N.tolist(), direction]
+        for loc, val in zip(load.locs, load.vals):
+            datai += [loc, val]
+        datai += [-1, -1]
+        op2_ascii.write(f'  ACCEL data={datai}\n')
+        data += datai
+    nfields = len(data)
+    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
+    return nbytes
 
 def write_accel1(load_type, loads, nloads: int,
                  op2_file, op2_ascii, endian,
@@ -768,7 +774,7 @@ LOAD_MAP = {
 
     'LOAD': write_load,
     'LSEQ': write_lseq,
-    # 'ACCEL': write_accel,
+    'ACCEL': write_accel,
     'ACCEL1': write_accel1,
     'SLOAD': write_sload,
     'RFORCE': write_rforce,

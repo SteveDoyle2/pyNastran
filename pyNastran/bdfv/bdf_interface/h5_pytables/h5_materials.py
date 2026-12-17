@@ -73,8 +73,8 @@ def load_h5_material(model: BDF, input_group: Group):
         mat.n = nmaterials
         try:
             mat.write()
-        except:  # pragma: no cover
-            print(mat.get_stats())
+        except Exception:  # pragma: no cover  # dump card stats, then re-raise
+            model.log.error(mat.get_stats())
             raise
         x = 1
     x = 2

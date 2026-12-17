@@ -122,6 +122,9 @@ class TestVectorDampers(unittest.TestCase):
         bdamp = 3.0e3
         pdamp5_id = model.add_pdamp5(pid, mid, bdamp, comment='pdamp5')
         cdamp5_id = model.add_cdamp5(eid, pid, [s1, s2], comment='cdamp5')
+        model.add_mat4(mid, 1.0)
+        model.add_grid(s1, [0., 0., 0.])
+        model.add_grid(s2, [1., 0., 0.])
         model.cdamp5.write(size=8, is_double=False)
         model.pdamp5.write(size=8, is_double=False)
         save_load_deck(model)

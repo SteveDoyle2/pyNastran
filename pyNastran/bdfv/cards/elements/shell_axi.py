@@ -15,7 +15,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 )
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     Element, searchsorted_filter, parse_check,
     save_ifile_comment) # Property, hslice_by_idim, make_idim
@@ -177,6 +177,11 @@ class AxisymmetricShellElement(Element):
             geom_check(self,
                        missing,
                        node=(nid, midside_nodes), filter_node0=True)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = self.nodes.ravel()
+        used_dict['node_id'].append(nodes[nodes > 0])
+        used_dict['property_id'].append(self.property_id)
 
 
 class AxiShellElement(Element):
@@ -426,6 +431,11 @@ class AxiShellElement(Element):
             geom_check(self,
                        missing,
                        node=(nid, midside_nodes), filter_node0=True)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = self.nodes.ravel()
+        used_dict['node_id'].append(nodes[nodes > 0])
+        used_dict['property_id'].append(self.property_id)
 
 
 class CTRIAX(AxisymmetricShellElement):
@@ -708,6 +718,19 @@ class CTRIAX6(Element):
         mats = [mat for mat in all_mats if mat.n > 0]
         assert len(mats) > 0, all_mats
         return mats
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = self.nodes.ravel()
+        used_dict['node_id'].append(nodes[nodes > 0])
+        used_dict['material_id'].append(self.material_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        nid = self.model.grid.node_id
+        mids = stack_ids(self.all_materials, 'material_id')
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes), filter_node0=True,
+                   material_id=(mids, self.material_id))
 
     @property
     def max_id(self) -> int:

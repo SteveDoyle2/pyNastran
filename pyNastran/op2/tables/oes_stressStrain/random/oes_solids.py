@@ -10,9 +10,11 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject,
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, solid_values, write_random_rows)
 
 
-class RandomSolidArray(OES_Object):
+class RandomSolidArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]
@@ -322,6 +324,17 @@ class RandomSolidArray(OES_Object):
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>',
+                  size: int=4) -> int:
+        """
+        writes an OP2: one record per element of
+        [eid_device, cid, 'GRID', nnodes, (grid, 6 columns) * (nnodes + 1)]
+        """
+        eids, values = solid_values(self, size)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
 
 class RandomSolidStressArray(RandomSolidArray, StressObject):

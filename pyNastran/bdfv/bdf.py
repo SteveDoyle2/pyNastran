@@ -136,7 +136,7 @@ from pyNastran.bdf.cards.dynamic import (
                               #CREEP, EQUIV)
 from pyNastran.bdf.cards.materials import NXSTRAT
 from pyNastran.bdf.cards.elements.acoustic import (
-    ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+    ACMODPE, ACPLNW, PANEL, ALOAD,
     ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE)
 #from .cards.material_deps import (
     #MATT3, MATT4, MATT5, MATT9, MATS1)
@@ -2313,8 +2313,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # acoustic (pyNastran.bdf objects)
             'ACMODPE' : (ACMODPE, add_methods.add_acmodpe_object),
             'ACPLNW' : (ACPLNW, add_methods.add_acplnw_object),
-            'AMLREG' : (AMLREG, add_methods.add_amlreg_object),
-            'MICPNT' : (MICPNT, add_methods.add_micpnt_object),
             'PANEL' : (PANEL, add_methods.add_panel_object),
             'IPLANE' : (IPLANE, add_methods.add_iplane_object),
             'ALOAD' : (ALOAD, add_methods.add_aload_object),
@@ -2648,6 +2646,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'PAABSF': partial(self._prepare_card, self.paabsf),
             'PAABSF1': partial(self._prepare_card, self.paabsf1),
             'PMIC': partial(self._prepare_card, self.pmic),
+            'ACMODL': partial(self._prepare_card, self.acmodl),
+            'AMLREG': partial(self._prepare_card, self.amlreg),
+            'MICPNT': partial(self._prepare_card, self.micpnt),
 
             # acoustic absorber element
             'CHACAB' : partial(self._prepare_card, self.chacab),
@@ -2993,7 +2994,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BEAMOR': self._prepare_beamor,
             'BDYOR': self._prepare_bdyor,
 
-            'ACMODL': self._prepare_acmodl,
         }
         ncards_supported = len(self._card_parser_prepare) + len(self._card_parser)
         #print(f'ncards = {ncards_supported}')
@@ -3232,13 +3232,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
     #     for ring in rings:
     #         self._add_methods.add_ringfl_object(ring)
     #     return rings
-
-    def _prepare_acmodl(self, unused_card: list[str], card_obj: BDFCard,
-                        ifile: int, comment: str='') -> None:
-        assert isinstance(ifile, integer_types), ifile
-        acmodl = ACMODL.add_card(card_obj, self._nastran_format, comment=comment)
-        self._add_methods.add_acmodl_object(acmodl)
-        return acmodl
 
     def add_card_ifile(self, ifile: int, card_lines: list[str], card_name: str,
                        comment: str='', is_list: bool=True, has_none: bool=True) -> Any:
@@ -4770,7 +4763,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             msg += str(card) + '\n'
 
         card_count = {}
-        singletons = {'AERO', 'AEROS', 'DTABLE', 'DOPTPRM', 'ACMODL', 'ACMODPE'}
+        singletons = {'AERO', 'AEROS', 'DTABLE', 'DOPTPRM', 'ACMODPE'}
         for card in self._cards_not_setup:
             if card is None:
                 continue

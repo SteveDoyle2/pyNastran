@@ -1550,10 +1550,12 @@ class CBEND(LineElement):
             property id (PBEND)
         nids : list[int, int]
             node ids; connected grid points at ends A and B
-        g0 : int
-            ???
-        x : list[float, float, float]
-            ???
+        g0 : int / None
+            int : grid point defining the orientation vector v (GA -> G0)
+            None : use x
+        x : list[float, float, float] / None
+            list : orientation vector v in the displacement (CD) frame of GA
+            None : use g0
         geom : int
             1 : The center of curvature lies on the line AO (or its extension) or vector v.
             2 : The tangent of centroid arc at end A is parallel to line AO or vector v.
@@ -1662,258 +1664,265 @@ class CBEND(LineElement):
         #x3 = set_blank_if_default(self.x[2], 0.0)
         return list(self.x)
 
-    def make_circle(self, origin, R: float, theta1, theta: float):
-        ntheta = 11
-        dtheta = theta
-        theta2 = theta1 - dtheta
-        theta0 = min(theta1, theta2)  # start
-        theta0d = theta0 + dtheta
-        #thetas = np.linspace(0., theta, ntheta)
-        #thetas = np.linspace(theta1, theta2, ntheta)
-        thetas = np.linspace(theta0, theta0d, ntheta)
-        #x0 = 0. #origin[0]
-        #y0 = 0. #origin[1]
-        x0 = origin[0]
-        y0 = origin[1]
-        #z0 = origin[2]
-        #zero = np.zeros(ntheta)
-        xy = np.column_stack([
-            x0 + R * np.sin(thetas),
-            y0 + R * np.cos(thetas), ])
-        return xy
-
-    def make_circle2(self, origin: np.ndarray,
-                     xform: np.ndarray,
-                     R: float,
-                     theta1: float, theta2: float,
-                     ntheta: int=11):
-        assert xform.shape == (3, 3), xform.shape
-        print(theta1, theta2)
-        thetas = np.linspace(theta1, theta2, num=ntheta)
-        thetas.sort()
-        print(f'thetas = {thetas}')
-        #x0 = 0. #origin[0]
-        #y0 = 0. #origin[1]
-        x0 = origin[0]
-        y0 = origin[1]
-        #z0 = origin[2]
-        #zero = np.zeros(ntheta)
-        xyz = np.column_stack([
-            R * np.cos(thetas),
-            R * np.sin(thetas),
-            np.zeros(ntheta),
-        ])
-        print('xform')
-        print(xform)
-        print(xyz.shape, xform.shape)
-        xyz_xform = xyz @ xform
-        print(xyz_xform.shape)
-        xyz_out = origin[np.newaxis, :] + xyz_xform
-        return xyz_out
-
-    def plot(self, ifig: int=1):
+    def get_v_basic(self) -> np.ndarray:
         """
-        L = R*theta
-        m = rho*A*L = rho*A*R*theta
-        dm = rho*A*R * dtheta
+        Gets the orientation vector v in the basic frame
 
-        ycg = int( R*sin(theta)*dm ) / m
-            = R^2*rho*A* int(sin(theta)*theta) / rho*A*R*theta
-            = R* int(sin(theta)*theta) / theta
-            Int = -theta* cos(theta) + sin(theta)
-            Int|pi = pi
-            = R* (-theta* cos(theta) + sin(theta)) / theta
-            = R* (sin(theta) -theta* cos(theta)) / theta
-            = R* (sin(theta)/theta -cos(theta))
+        G0 : v = xyz(G0) - xyz(GA)
+        X  : v is defined in the displacement (CD) frame of GA
+        """
+        xyz_a = self.ga_ref.get_position()
+        if self.g0 is not None:
+            return self.g0_ref.get_position() - xyz_a
+        x = np.asarray(self.x, dtype='float64')
+        cd_ref = self.ga_ref.cd_ref
+        if cd_ref is not None and cd_ref.cid != 0:
+            x = cd_ref.transform_vector_to_global(x)
+        return x
+
+    def get_arc_geometry(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                        float, float, float]:
+        """
+        Gets the circular arc of the element (all in the basic frame)
+
+        Returns
+        -------
+        center : (3,) float np.ndarray
+            center of curvature
+        r_a : (3,) float np.ndarray
+            unit R-direction at end A (from the center of curvature to GA)
+        z_axis : (3,) float np.ndarray
+            unit element Z (arc normal); the arc goes from end A (theta=0)
+            to end B (theta=theta_b) about +Z
+        radius : float
+            radius of the arc through GA and GB
+        theta_b : float
+            arc angle (radians)
+        radius_centroid : float
+            radius of the line of centroids = radius + RC
+
+        Notes
+        -----
+        Verified against NX Nastran 2412 OGPWG (see test_cbend_mass_nx):
+         - Z = AB x v for GEOM=1 and v x AB for GEOM=2/3/4 (ZC is along +Z)
+         - RC > 0 moves the centroid away from the center of curvature,
+           so the line of centroids has radius R + RC
+         - RB (GEOM=3) is the radius of the line of centroids, so the arc
+           through GA/GB has radius RB - RC
+         - the arc runs from A about +Z; a GEOM=1 arc over 180 degrees
+           (O on the far side of A) is NX UFM 5004, so it raises
+         - GEOM=2 can exceed 180 degrees (tangent-chord angle = theta_b/2)
+        """
+        xyz_a = self.ga_ref.get_position()
+        xyz_b = self.gb_ref.get_position()
+        v = self.get_v_basic()
+        chord = xyz_b - xyz_a
+        chord_length = norm(chord)
+        if chord_length == 0.:
+            raise RuntimeError(f'CBEND eid={self.eid} has coincident GA/GB\n{self}')
+        i_chord = chord / chord_length
+        prop = self.pid_ref
+        rc = prop.rc if prop.rc is not None else 0.
+
+        if self.geom == 1:
+            # center of curvature lies on line AO (or its extension)
+            normal = np.cross(chord, v)
+            vhat = v / norm(v)
+            vdot = vhat @ chord
+            if vdot == 0.:
+                raise RuntimeError(f'CBEND eid={self.eid} GEOM=1: v is perpendicular to AB\n{self}')
+            s = chord_length ** 2 / (2. * vdot)
+            center = xyz_a + s * vhat
+            radius = abs(s)
+            z_axis = normal / norm(normal)
+            r_a = (xyz_a - center) / radius
+            r_b = (xyz_b - center) / radius
+            # the arc runs from A about +Z, so it can be the major arc
+            theta_b = np.arctan2(np.cross(r_a, r_b) @ z_axis, r_a @ r_b) % (2 * np.pi)
+            if theta_b > np.pi:
+                raise RuntimeError(
+                    f'CBEND eid={self.eid} GEOM=1 arc={np.degrees(theta_b):g} deg exceeds 180 deg '
+                    f'(NX UFM 5004); O must lie on the center-of-curvature side of A\n{self}')
+        else:
+            normal = np.cross(v, chord)
+            z_axis = normal / norm(normal)
+            if self.geom == 2:
+                # tangent at A is parallel to v; v and the arc are on the
+                # same side of the chord; tangent-chord angle = theta_b/2
+                tangent = v / norm(v)
+                alpha = np.arccos(np.clip(tangent @ i_chord, -1., 1.))
+                theta_b = 2. * alpha
+                radius = chord_length / (2. * np.sin(alpha))
+                inward = i_chord - (i_chord @ tangent) * tangent
+                inward /= norm(inward)
+                center = xyz_a + radius * inward
+            else:
+                # O (or v) is on the opposite side of AB from the center
+                vperp = v - (v @ i_chord) * i_chord
+                vperp /= norm(vperp)
+                half_chord = chord_length / 2.
+                if self.geom == 3:
+                    if prop.rb is None:
+                        raise RuntimeError(f'CBEND eid={self.eid} GEOM=3 requires RB on PBEND\n{self}{prop}')
+                    radius = prop.rb - rc
+                    if radius < half_chord:
+                        raise RuntimeError(
+                            f'CBEND eid={self.eid} GEOM=3: RB-RC={radius} < |AB|/2={half_chord}\n{self}{prop}')
+                    theta_b = 2. * np.arcsin(half_chord / radius)
+                elif self.geom == 4:
+                    if prop.theta_b is None:
+                        raise RuntimeError(f'CBEND eid={self.eid} GEOM=4 requires THETAB on PBEND\n{self}{prop}')
+                    theta_b = np.radians(prop.theta_b)
+                    radius = half_chord / np.sin(theta_b / 2.)
+                else:  # pragma: no cover
+                    raise RuntimeError(f'CBEND eid={self.eid} geom={self.geom} is invalid')
+                height = radius * np.cos(theta_b / 2.)
+                center = (xyz_a + xyz_b) / 2. - height * vperp
+            r_a = (xyz_a - center) / radius
+        radius_centroid = radius + rc
+        return center, r_a, z_axis, radius, theta_b, radius_centroid
+
+    def get_arc_points(self, npoints: int=21, centroid: bool=True) -> np.ndarray:
+        """
+        Gets (npoints, 3) points along the arc in the basic frame
+
+        centroid=True offsets the points by RC/ZC (the line of centroids);
+        centroid=False gives the arc through GA and GB.
+        """
+        center, r_a, z_axis, radius, theta_b, radius_centroid = self.get_arc_geometry()
+        t_a = np.cross(z_axis, r_a)
+        theta = np.linspace(0., theta_b, num=npoints)
+        if centroid:
+            prop = self.pid_ref
+            zc = prop.zc if prop.zc is not None else 0.
+            radius = radius_centroid
+            center = center + zc * z_axis
+        xyz = (center[np.newaxis, :] +
+               radius * (np.cos(theta)[:, np.newaxis] * r_a +
+                         np.sin(theta)[:, np.newaxis] * t_a))
+        return xyz
+
+    def centroid_mass_inertia(self) -> tuple[np.ndarray, float, np.ndarray]:
+        """
+        Gets the exact (continuum) mass properties of the curved element
+
+        Returns
+        -------
+        centroid : (3,) float np.ndarray
+            center of mass in the basic frame
+        mass : float
+            (rho*A + nsm) * Rc * theta_b
+        inertia : (3, 3) float np.ndarray
+            inertia tensor about the center of mass in the basic frame
+            (CONM2 sign convention: off-diagonals are -int(x*y*dm))
+
+        Notes
+        -----
+        The section is swept about the center of curvature, so a fiber
+        at radial offset r from the centroid (radius Rc = R + RC, offset
+        ZC along Z) has length (Rc + r)*dphi.  With p = (Rc + r) R(phi) + (z + ZC) Z:
+         - mass  = rho*A*Rc*theta_b + nsm*Rc*theta_b     (int(r dA) = 0)
+         - int(p dm) = [rho*(A*Rc^2 + I1) + nsm*Rc^2] * int(R dphi) + mass*ZC*Z
+         - int(p p^T dm) uses int((Rc + r)^3 dA) = A*Rc^3 + 3*Rc*I1 and
+           int((Rc + r)(z + ZC)^2 dA) = Rc*(I2 + A*ZC^2)
+        so the CG sits slightly outside the line of centroids
+        (Rc*(1 + I1/(A*Rc^2))*sin(theta_b/2)/(theta_b/2) for nsm=0) and
+        the section rotary inertia is included.  Third-order section
+        moments (int(r^3 dA), int(r z^2 dA), int(r^2 z dA)) are neglected,
+        as NX does (QRG PBEND remark 6); they are zero for doubly-symmetric
+        sections.  I12 is taken as 0 (principal axes are R/Z).
+
+        This matches NX Nastran 2412 OGPWG (mass, CG and inertia) for
+        GEOM=1-4, RC/ZC, and the pipe form (1 element = 9 elements).
+        Above 180 degrees (GEOM=2) NX's in-plane translational masses are
+        inconsistent (UWM 3042), so NX only agrees on the out-of-plane mass.
+        """
+        prop = self.pid_ref
+        center, r_a, z_axis, unused_radius, theta_b, rc = self.get_arc_geometry()
+        zc = prop.zc if prop.zc is not None else 0.
+        rho = prop.mid_ref.Rho()
+        area = prop.Area()
+        nsm = prop.Nsm()
+        i1 = prop.I11()
+        i2 = prop.I22()
+        mass = (rho * area + nsm) * rc * theta_b
+
+        # local frame: e1 = bisector, e2 = in-plane, e3 = Z
+        t_a = np.cross(z_axis, r_a)
+        half = theta_b / 2.
+        e1 = np.cos(half) * r_a + np.sin(half) * t_a
+        e2 = np.cross(z_axis, e1)
+        e3 = z_axis
+
+        # arc integrals: int(R dphi) = 2*sin(half)*e1
+        #                int(R R^T dphi) = diag((theta+sin)/2, (theta-sin)/2, 0)
+        sin_t = np.sin(theta_b)
+        int_r = 2. * np.sin(half)
+        int_rr = np.diag([(theta_b + sin_t) / 2., (theta_b - sin_t) / 2., 0.])
+
+        # first moment about the center of curvature
+        q_radial = (rho * (area * rc ** 2 + i1) + nsm * rc ** 2) * int_r
+        if mass == 0.:
+            cg_local = np.array([0., 0., zc])
+        else:
+            cg_local = np.array([q_radial / mass, 0., zc])
+
+        # second moments about the center of curvature: S = int(p p^T dm)
+        s_local = (rho * (area * rc ** 3 + 3. * rc * i1) + nsm * rc ** 3) * int_rr
+        s_local[2, 2] = rho * rc * (i2 + area * zc ** 2) * theta_b + nsm * rc * zc ** 2 * theta_b
+        s_local[0, 2] = s_local[2, 0] = zc * q_radial
+        inertia_center = np.trace(s_local) * np.eye(3) - s_local
+
+        # parallel axis: center of curvature -> center of mass
+        inertia_cg = inertia_center - mass * (
+            (cg_local @ cg_local) * np.eye(3) - np.outer(cg_local, cg_local))
+
+        transform = np.column_stack([e1, e2, e3])  # local -> basic
+        inertia = transform @ inertia_cg @ transform.T
+        centroid = center + cg_local[0] * e1 + zc * e3
+        return centroid, mass, inertia
+
+    def plot(self, ifig: int=1, show: bool=False):
+        """
+        Plots the element in its plane (x-y of the basic frame)
+
+        Shows GA, GB, G0, the center of curvature, the arc and the CG.
         """
         import matplotlib.pyplot as plt
         fig = plt.figure(ifig)
         ax = fig.gca()
-        A = self.nodes_ref[0].get_position()
-        B = self.nodes_ref[1].get_position()
-        O = self.g0_ref.get_position()
-        half_point = (A + B) / 2
-        print(f'half_point = {half_point}')
-        print(f'geom = {self.geom}')
-        if self.geom == 2:
-            ba = B - A
-            oa = O - A
-            ob = O - B
-            n = np.cross(oa, ba)
-            v = np.cross(n, ba)
-            v /= np.linalg.norm(v)
-            print(f'n = {n}')
-            print(f'v = {v}')
-
-            denom = np.linalg.norm(ba) * np.linalg.norm(oa)
-            cos_theta = np.dot(ba, oa) / denom
-            print(f'cos_theta = {cos_theta:g}')
-            theta = np.arccos(cos_theta)
-            print(f'theta = {theta:g}')
-
-            crossa = half_point - A
-            y = np.linalg.norm(crossa)
-            h = y / np.tan(theta)
-            radius = np.sqrt(h**2 + y**2)
-            C = half_point + v * h
-            print(f'y = {y:g}')
-            print(f'h = {h:g}')
-            print(f'R = {radius:g}')
-            print(f'C,origin1 = {C}')
-            #(x-x0)^2 + (y-y0)^2 = r^2
-            #(x-x0)^2 + (y-y0)^2 = r^2
-            #(x-1)^2 + (y-2)^2 = R**2
-            #x0,y0 + Rs
-            ca = C - A
-            cb = C - B
-            ca_mag = np.linalg.norm(ca)
-            cb_mag = np.linalg.norm(cb)
-            cos_theta_inner = np.dot(ca, cb) / (ca_mag * cb_mag)
-            theta_inner = np.arccos(cos_theta_inner)
-            theta1 = np.arctan2(ob[1], ob[0])
-        elif self.geom == 3:
-            radius = self.pid_ref.rb
-            ao = O - A
-            ab = B - A
-            bo = O - B
-            ab_mag = np.linalg.norm(ab)
-            iaxis = ab / ab_mag
-            ab_mag_2 = ab_mag / 2
-            normal = np.cross(ao, ab)
-            normal /= np.linalg.norm(normal)
-
-            jaxis = np.cross(normal, ab)
-            jaxis /= np.linalg.norm(jaxis)
-            cos_theta = ab_mag_2 / radius
-            theta = np.arccos(cos_theta)
-            height = radius * np.sin(theta)
-            halfwidth = ab_mag_2
-            C = half_point + jaxis * height
-            #ac = C - A
-            #bc = C - B
-            # good but too obvious
-            # -height is very specific
-            # -> need an xform
-            # theta1 = np.arctan2(-height, halfwidth)
-            # theta2 = np.arctan2(-height, -halfwidth)
-            # about x
-            theta1 = np.arctan2(halfwidth, height)
-            theta2 = np.arctan2(-halfwidth, height)
-            #theta2 = -theta1
-            thetas = np.array([theta1, theta2])
-
-            # thetas = [ -70.52877937 -109.47122063]
-            #print('thetas', np.degrees(thetas))
-        else:  # pragma: no cover
-            raise RuntimeError(self.geom)
-        origin = C
-
-        #print(f'theta1 = {theta1}')
-        ax.plot(A[0], A[1], marker='o', label='A')
-        ax.plot(B[0], B[1], marker='o', label='B')
-        ax.plot(O[0], O[1], marker='o', label='O')
-        ax.plot(origin[0], origin[1], marker='o', label='C,origin')
-        # R cos(theta1) = h
-
-        #print('ijk')
-        #print(iaxis, jaxis, normal)
-        xform_out = np.column_stack([iaxis, jaxis, normal])
-        #ct = np.cos(theta1)
-        #st = np.sin(theta1)
-        # xform_cyl = np.column_stack([
-        #     [ct, st, 0.],
-        #     [-st, ct, 0.],
-        #     [0., 0., 1.]])
-        #
-        # kaxis = np.cross(jaxis, -iaxis)
-        # xform_cyl = np.column_stack([
-        #     jaxis, -iaxis, kaxis,])
-        xform_cyl = np.array([
-            [0., -1., 0.],
-            [1.,  0., 0.],
-            [0.,  0., 1.],
-        ])
-        # print('xform_cyl')
-        # print(xform_cyl)
-        xform = xform_out @ xform_cyl
-        ixform = np.where(np.abs(xform) < 0.0001)
-        xform[ixform] = 0.
-        xyz = self.make_circle2(origin, xform,
-                                radius, 0., 2*np.pi-0.0001, ntheta=41)
-        assert xyz.shape == (41, 3), xyz.shape
-        ax.plot(xyz[:, 0], xyz[:, 1], label='circle')
-        dxyz = xyz[1:, :] - xyz[:-1, :]
-        assert len(xyz) == len(dxyz) + 1
-        length = np.linalg.norm(dxyz, axis=1)
-        assert len(dxyz) == len(length), (len(dxyz), len(length))
-        length2 = 2 * np.pi * radius
-        print(f'length={length.sum()} length2={length2}')
-
-        xyz = self.make_circle2(origin, xform,
-                                radius, theta1, theta2, ntheta=51)
-        dxyz = xyz[1:, :] - xyz[:-1, :]
-        xyzi_cg = (xyz[1:, :] + xyz[:-1, :]) / 2
-        length = np.linalg.norm(dxyz, axis=1)
-        rho = 1.
-        area = 1.
-        nsm = 0.
-        mass = (rho * area + nsm) * length
-        xyz_cg = (mass[:, np.newaxis] * xyzi_cg).sum(axis=0) / mass.sum()
-        print(f'xyz_cg = {xyz_cg}')
-        ax.plot(xyz[:, 0], xyz[:, 1], label='theta', linewidth=7)
-
-        #xy = self.make_circle(origin, radius, theta1, theta_inner)
-        ax.plot(xyz[:, 0], xyz[:, 1], label='circle')
-        ax.plot(xyz_cg[0], xyz_cg[1],
-                marker='o', markersize=20,
-                label='CG')
+        xyz_a = self.ga_ref.get_position()
+        xyz_b = self.gb_ref.get_position()
+        center = self.get_arc_geometry()[0]
+        arc = self.get_arc_points(npoints=51, centroid=False)
+        centroid_line = self.get_arc_points(npoints=51, centroid=True)
+        cg = self.Centroid()
+        ax.plot(xyz_a[0], xyz_a[1], marker='o', label='A')
+        ax.plot(xyz_b[0], xyz_b[1], marker='o', label='B')
+        if self.g0 is not None:
+            xyz_o = self.g0_ref.get_position()
+            ax.plot(xyz_o[0], xyz_o[1], marker='o', label='O')
+        ax.plot(center[0], center[1], marker='+', label='center')
+        ax.plot(arc[:, 0], arc[:, 1], label='arc (GA-GB)')
+        ax.plot(centroid_line[:, 0], centroid_line[:, 1], '--', label='centroids')
+        ax.plot(cg[0], cg[1], marker='x', markersize=10, label='CG')
         ax.grid(True)
-        # ax.set_aspect('equal', adjustable='box')
+        ax.set_aspect('equal', adjustable='box')
         ax.legend()
         ax.set_xlabel('x')
         ax.set_ylabel('y')
-        plt.show()
+        if show:  # pragma: no cover
+            plt.show()
+        return fig, ax
 
-    def Length(self):
-        # TODO: consider w1a and w1b in the length formulation
-        L = np.linalg.norm(self.gb_ref.get_position() - self.ga_ref.get_position())
-        assert isinstance(L, float)
-        return L
+    def Length(self) -> float:
+        """Gets the arc length of the line of centroids, (R + RC) * theta_b"""
+        theta_b, radius_centroid = self.get_arc_geometry()[-2:]
+        return radius_centroid * theta_b
 
-        #prop = self.pid_ref
-        #bend_radius = prop.rb
-        #theta_bend = prop.thetab
-        #length_oa = None
-        #if self.geom == 1:
-            #The center of curvature lies on the line AO
-            #(or its extension) or vector .
-            #pass
-        #elif self.geom == 2:
-            # The tangent of centroid arc at end A is
-            # parallel to line AO or vector . Point O (or
-            # vector) and the arc must be on the
-            # same side of the chord .
-            #pass
-        #elif self.geom == 3:
-            # The bend radius (RB) is specified on the
-            # PBEND entry: Points A, B, and O (or
-            # vector ) define a plane parallel or
-            # coincident with the plane of the element
-            # arc. Point O (or vector ) lies on the
-            # opposite side of line AB from the center of
-            # the curvature.
-            #pass
-        #elif self.geom == 4:
-            # THETAB is specified on the PBEND entry.
-            # Points A, B, and O (or vector ) define a
-            # plane parallel or coincident with the plane
-            # of the element arc. Point O (or vector )
-            # lies on the opposite side of line AB from the
-            # center of curvature.
-            #pass
-        #else:
-            #raise RuntimeError('geom=%r is not supported on the CBEND' % self.geom)
-        #return L
+    def Mass(self) -> float:
+        """Gets the mass, (rho*A + nsm) * (R + RC) * theta_b"""
+        return self.MassPerLength() * self.Length()
 
     def validate(self):
         if self.g0 is not None:
@@ -1964,8 +1973,9 @@ class CBEND(LineElement):
         self.ga_ref = values[0]
         self.gb_ref = values[1]
 
-    def Area(self):
-        if isinstance(self.pid, integer_types):
+    def Area(self) -> float:
+        """cross-sectional area (PBEND A, or the pipe area for FSI=1-6)"""
+        if self.pid_ref is None:
             msg = 'Element eid=%i has not been cross referenced.\n%s' % (self.eid, str(self))
             raise RuntimeError(msg)
         return self.pid_ref.Area()
@@ -2011,14 +2021,25 @@ class CBEND(LineElement):
         self.g0_ref = None
         self.pid_ref = None
 
-    def Centroid(self):
+    def Centroid(self) -> np.ndarray:
+        """Gets the geometric centroid of the line of centroids (including RC/ZC)"""
         if self.pid_ref is None:
             msg = 'Element eid=%i has not been cross referenced.\n%s' % (self.eid, str(self))
             raise RuntimeError(msg)
-        return (self.ga_ref.get_position() + self.gb_ref.get_position()) / 2.
+        center, r_a, z_axis, unused_radius, theta_b, radius_centroid = self.get_arc_geometry()
+        prop = self.pid_ref
+        zc = prop.zc if prop.zc is not None else 0.
+        half = theta_b / 2.
+        bisector = np.cos(half) * r_a + np.sin(half) * np.cross(z_axis, r_a)
+        xbar = radius_centroid if half == 0. else radius_centroid * np.sin(half) / half
+        return center + xbar * bisector + zc * z_axis
 
-    def center_of_mass(self):
-        return self.Centroid()
+    def center_of_mass(self) -> np.ndarray:
+        """
+        Gets the center of mass; slightly outside ``Centroid`` because
+        the outer fibers of a curved section are longer
+        """
+        return self.centroid_mass_inertia()[0]
 
     def raw_fields(self):
         (x1, x2, x3) = self.get_x_g0_defaults()

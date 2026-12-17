@@ -1217,12 +1217,12 @@ class GEOM4(GeomCommon):
         #in_data = [sid, components, nids]
         #constraint = SPC1.add_op2_data(in_data)
         #op2._add_methods.add_constraint_spc_object(constraint)
-        if thru_check and len(out) > 5:
-            #card = out[5:]
-            self._add_spc1_card(out[5:])
-        else:
-            op2.add_spc1(sid, components, nids)
+        # a THRU entry (sid, comp, 1, g1, g2) has no -1, so the next
+        # card may follow it in the same record
+        op2.add_spc1(sid, components, nids)
         op2.increase_card_count('SPC1', 1)
+        if thru_check and len(out) > 5:
+            self._add_spc1_card(out[5:])
 
 
     def _read_spcadd(self, data: bytes, n: int) -> int:
@@ -1420,10 +1420,14 @@ class GEOM4(GeomCommon):
         if op2.is_debug_file:
             op2.binary_debug.write('  SUPORT1=%s\n' % str(suport))
 
+        # the last record has no -1/-1 terminator in out, but may still
+        # have multiple (nid, comp) pairs
         #print('***suport', suport)
-        assert len(suport) == 3, suport
-        sid, nid, comp = suport
-        op2.add_suport1(sid, [nid], [str(comp)])
+        assert len(suport) >= 3 and len(suport) % 2 == 1, suport
+        sid = suport[0]
+        nids = list(suport[1::2])
+        comps = [str(comp) for comp in suport[2::2]]
+        op2.add_suport1(sid, nids, comps)
         #suporti = SUPORT1.add_op2_data(suport)
         #op2._add_methods.add_suport_object(suporti) # extracts [sid, nid, c]
         nsuports += 1

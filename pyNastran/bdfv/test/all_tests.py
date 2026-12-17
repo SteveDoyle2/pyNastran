@@ -22,9 +22,6 @@ from pyNastran.bdfv.test.test_vector_nodal_averaging import *
 from pyNastran.bdfv.test.test_vector_result_transforms import *
 
 from pyNastran.bdfv.cards.test.all_tests import *
-if IS_SCIPY:
-    # the solver is built on scipy.sparse/scipy.linalg
-    from pyNastran.bdfv.solver.all_tests import *
 
 
 if __name__ == '__main__':  # pragma: no cover

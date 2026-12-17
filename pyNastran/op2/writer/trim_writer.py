@@ -146,7 +146,8 @@ def _sym_refs(obj, cref: float, bref: float, sref: float) -> tuple[bytes, list]:
 
 def _write_trim_table(op2_file: BinaryIO, fop2_ascii: TextIO,
                       table_name: bytes, header_code: int,
-                      blocks: list[tuple[bytes, bytes]], size: int=4) -> int:
+                      blocks: list[tuple[bytes, bytes]], size: int=4,
+                      subtable_name: bytes | None=None) -> int:
     """
     Writes one aero trim table
 
@@ -160,6 +161,8 @@ def _write_trim_table(op2_file: BinaryIO, fop2_ascii: TextIO,
         the packed table 3/4 records for each subcase
     size : int
         4/8 for a 32/64-bit OP2
+    subtable_name : bytes; default=None -> table_name
+        8 characters of the second name record (e.g., b'OVGX    ' for OVG)
 
     Returns
     -------
@@ -175,7 +178,8 @@ def _write_trim_table(op2_file: BinaryIO, fop2_ascii: TextIO,
     _write_int_records(op2_file, [-1, 7], size)
     _write_record(op2_file, struct_size(b'<7i', size).pack(header_code, 1, 0, 0, 0, 0, 0))
     _write_int_records(op2_file, [-2, 1, 0, 2], size)
-    _write_record(op2_file, name_bytes)
+    _write_record(op2_file, name_bytes if subtable_name is None else
+                  _word_bytes(subtable_name, size))
 
     itable = -3
     for table3, table4 in blocks:

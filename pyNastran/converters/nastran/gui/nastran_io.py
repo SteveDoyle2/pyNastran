@@ -2906,7 +2906,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             out = get_load_arrays(
                 model, subcase_id,
                 eid_map=self.eid_map, node_ids=self.node_ids,
-                normals=self.normals, nid_map=self.nid_map,)
+                normals=self.normals, nid_map=self.nid_map,
+                dependents_nodes=self.dependents_nodes)
             is_loads, is_temperatures, temperature_data, load_data = out
 
             #log.info('subcase_id=%s is_loads=%s is_temperatures=%s' % (

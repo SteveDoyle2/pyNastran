@@ -7,7 +7,8 @@ import warnings
 import numpy as np
 
 from pyNastran.bdf import MAX_32_BIT_INT
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_table4_header, ints_as_float64, FDTYPE8)
 #from pyNastran.op2.result_objects.op2_objects import (
     #ScalarObject, get_sort_node_sizes, set_as_sort1,
     #NULL_GRIDTYPE, SORT1_TABLES, SORT2_TABLES)
@@ -54,8 +55,8 @@ class RealBoltArray(RealTableArray):
                                      is_mag_phase=is_mag_phase, is_sort1=is_sort1)
 
     def write_op2(self, op2_file, fascii, itable: int, new_result,
-                  date, is_mag_phase: bool=False, endian: str='>'):
-        """writes an OP2"""
+                  date, is_mag_phase: bool=False, endian: str='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
             'OBOLT1',
         ]
@@ -65,7 +66,7 @@ class RealBoltArray(RealTableArray):
         write_caller(fascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
@@ -83,11 +84,15 @@ class RealBoltArray(RealTableArray):
 
         nnodes = len(node)
         max_id = node.max()
-        if max_id > MAX_32_BIT_INT:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
+        if size == 4 and max_id > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
 
-        fdtype = fdtype_from_data(self.data, self.size)
-        node_floats = view_idtype_as_fdtype(nnodes_device, fdtype)
+        if size == 4:
+            fdtype = fdtype_from_data(self.data, self.size)
+            node_floats = view_idtype_as_fdtype(nnodes_device, fdtype)
+        else:
+            fdtype = FDTYPE8
+            node_floats = ints_as_float64(nnodes_device)
 
         #print(node_gridtype_floats)
         #node_gridtype_floats = nodedevice_gridtype.view(fdtype) # .reshape(nnodes, 2)
@@ -108,7 +113,7 @@ class RealBoltArray(RealTableArray):
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -117,7 +122,10 @@ class RealBoltArray(RealTableArray):
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable:d}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -129,7 +137,7 @@ class RealBoltArray(RealTableArray):
             #print(self.data.shape, ntotal)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
             new_result = False

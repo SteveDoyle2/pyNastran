@@ -90,6 +90,7 @@ class CBUSH(Element):
             a comment for the card
 
         """
+        nids = [0 if n is None else n for n in nids]
         self.cards.append((eid, pid, nids, cid, g0, x, s, ocid, si, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -203,6 +204,8 @@ class CBUSH(Element):
         self.n = len(self.property_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = np.hstack([self.nodes.ravel(), self.g0])
+        used_dict['node_id'].append(nodes[nodes > 0])
         used_dict['property_id'].append(self.property_id)
         coords = np.unique(np.hstack([self.coord_id, self.ocid]))
         coords = coords[coords >= 0]

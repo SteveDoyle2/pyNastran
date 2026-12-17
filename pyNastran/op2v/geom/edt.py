@@ -17,6 +17,7 @@ from pyNastran.bdf.cards.aero.aero import (
 from pyNastran.op2.errors import DoubleCardError
 from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block, reshape_bytes_block_size
 from pyNastran.bdf.cards.elements.acoustic import ACMODL
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
 from .utils import get_minus1_start_end
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2v.op2_geom import OP2Geom
@@ -454,7 +455,7 @@ class EDT:
             #Word 3 repeats NDESC times
             group_id, ndesc = ints[i:i+2]
             i += 2
-            n += 8
+            n += 2 * size
             group_desc = reshape_bytes_block_size(b''.join(strs[i:i+ndesc]), size=size)
             #if self.factor == 1:
                 #group_desc = ''.join(stri.decode('latin1') for stri in strs[i:i+ndesc]).strip()
@@ -462,7 +463,7 @@ class EDT:
                 #group_desc_bytes = reshape_bytes_block(b''.join(strs[i:i+ndesc]))
                 #group_desc = group_desc_bytes.decode('latin1').rstrip()
             i += ndesc
-            n += 4 * ndesc
+            n += size * ndesc
 
             #------------------------------
             #gtype, nmeta, mdesc
@@ -511,8 +512,10 @@ class EDT:
                     #print('strs[i:istop] =', strs[i:istop])
                     #print('istop =', istop, ints[istop])
                     #meta_desc = ''.join(stri.decode('latin1') for stri in strs[i:istop])
-                    datai = data[n+(i+1)*size:n+istop*size]
-                    meta_desc = datai.decode('latin1')
+                    # n is the byte offset of ints[i] (NMETA); NMETA counts
+                    # the -1 terminator
+                    datai = data[n+size:n+nmeta*size]
+                    meta_desc = reshape_bytes_block_strip(datai, size=size)
                     data_dict['meta'] = meta_desc
                     i += nmeta + 1
                     n += size * (nmeta + 1)
@@ -1691,7 +1694,7 @@ class EDT:
         try:
             n = op2.reader_geom2._read_double_card(
                 card_name, card_obj,
-                op2._add_methods.add_spline_object,
+                None,  # added by _read_spline4_*
                 methods, data, n)
         except DoubleCardError:
             raise
@@ -1801,7 +1804,8 @@ class EDT:
         }
         try:
             n = op2.reader_geom2._read_double_card(
-                card_name, card_obj, op2._add_methods.add_spline_object,
+                card_name, card_obj,
+                None,  # added by _read_spline5_*
                 methods, data, n)
         except DoubleCardError:
             raise
@@ -1916,7 +1920,7 @@ class EDT:
             thx = dthx
             thy = dthy
             dtor = dtorzy
-            spline = SPLINE5(
+            spline = op2.add_spline5(
                 eid, caero, aelist, setg, thx, thy,
                 dz=dz, dtor=dtor, cid=cid,
                 usage=usage, method=method,
@@ -2457,7 +2461,10 @@ class EDT:
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out1 = struct1.unpack(edata)
-            (aesurf_id, label_bytes, cid1, alid1, cid2, alid2, eff, ldw_int, crefc, crefs,
+            (aesurf_id, label_bytes,
+             cid1, aelist_id1,
+             cid2, aelist_id2,
+             eff, ldw_int, crefc, crefs,
              pllim, pulim, hmllim, hmulim, tqllim, tqulim) = out1
             #print(out1)
             label = reshape_bytes_block_size(label_bytes, self.size)
@@ -2483,13 +2490,17 @@ class EDT:
                 pulim = pulim2 if pulim != nan else None
 
                 hmllim = hmllim2 if hmllim != nan else None
-                hmulim = hmulim if hmulim != nan else None
+                hmulim = hmulim2 if hmulim != nan else None
 
                 tqllim = tqllim2 if tqllim != nan else None
                 tqulim = tqulim2 if tqulim != nan else None
                 #print('pllim, pulim, hmllim, hmulim, tqllim, tqulim', pllim, pulim, hmllim, hmulim, tqllim, tqulim)
 
-            op2.add_aesurf(aesurf_id, label, cid1, alid1, cid2=None, alid2=None,
+            if aelist_id2 == 0:
+                # the 2nd component is blank (CID2 is written as 0)
+                cid2 = None
+                aelist_id2 = None
+            op2.add_aesurf(aesurf_id, label, cid1, aelist_id1, cid2=cid2, aelist_id2=aelist_id2,
                            eff=eff, ldw=ldw, crefc=crefc, crefs=crefs,
                            #pllim=-np.pi/2., pulim=np.pi/2.,
                            pllim=pllim, pulim=pulim,
@@ -2594,23 +2605,17 @@ def _read_group_elem_prop_nids(ints, i, n, size) -> tuple[int, int, Any]:
     #print(ints[iminus1:])
     #grids = ints[i+1:iminus1].tolist()
     #print('ints[i:]', ints[i:])
-    assert ints[i:][0] > 0, ints[i:]
+    assert ints[i:][0] > 0 or ints[i:][0] == -7, ints[i:]
     for j, nj in enumerate(ints[i:]):
         if nj == -1:
             break
-    grids = ints[i+1:i+j].tolist()
-    print('grids', grids)
+    grids = ints[i:i+j].tolist()
     grids2 = _expand_vals(grids)
-    print(f'  grids = {grids2}')
     assert 'THRU' != grids2[0]
     assert 'BY' != grids2[0]
-    assert 'ALL' != grids2[0]
 
-    #minus1_count += 1
-
-    nstop = len(grids) + 2
+    # the ids and the -1
+    nstop = len(grids) + 1
     i += nstop
     n += nstop * size
-    #i = iminus1
-    #n = iminus1 * 4
-    return grids2
+    return i, n, grids2

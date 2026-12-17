@@ -9,7 +9,7 @@ from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
-from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_random_rows
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import RandomSort2Mixin, write_random_rows
 
 #oxx = 0. # max from bending and axial
 #txz = 1. # from transverse shear; txz=Vz/(Kz*A)
@@ -17,7 +17,7 @@ from pyNastran.op2.tables.oes_stressStrain.random.random_writer import write_ran
 #t = 2. # from torsional stress; t=T*C/J
 #ovm = (oxx**2 + 3 * (txy**2 + txz**2 + t**2))**0.5
 
-class RandomBarArray(OES_Object):
+class RandomBarArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)
         #self.code = [self.format_code, self.sort_code, self.s_code]

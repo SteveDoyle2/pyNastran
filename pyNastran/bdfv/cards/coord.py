@@ -102,10 +102,11 @@ class COORD(VectorizedBaseCard):
             used_dict['coord_id'].append(self.ref_coord_id)
 
     def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        coord_id = used_dict['coord_id']
+        # used ids may reference missing coords
+        coord_id = np.intersect1d(used_dict['coord_id'], self.coord_id)
         ncards_removed = len(self.coord_id) - len(coord_id)
         if ncards_removed:
-            self.slice_card_by_id(coord_id, assume_sorted=True, sort_ids=False)
+            self.slice_card_by_id_inplace(coord_id)
         return ncards_removed
 
     def convert(self, xyz_scale: float=1.0, **kwargs) -> None:
@@ -244,7 +245,8 @@ class COORD(VectorizedBaseCard):
     def sort(self) -> None:
         if np.array_equal(self.coord_id, np.unique(self.coord_id)):
             return
-        isort = np.argsort(self.coord_id)
+        # stable, so the last duplicate stays last (see parse_cards)
+        isort = np.argsort(self.coord_id, kind='stable')
         self.__apply_slice__(self, isort)
 
     #def slice_card_by_coord_id(self, coord_id: np.ndarray) -> COORD:
@@ -559,8 +561,12 @@ class COORD(VectorizedBaseCard):
         self.sort()
         ucoords = np.unique(self.coord_id)
         if len(self.coord_id) != len(ucoords):
+            # keep the last definition of a duplicate coord, like the
+            # non-vectorized reader: an OP2's CSTM table adds normalized
+            # coords before GEOM1 adds the input CORD2x cards
             #print('slicing for unique coords')
-            i = self.index(ucoords)
+            is_last = np.append(self.coord_id[1:] != self.coord_id[:-1], True)
+            i = np.flatnonzero(is_last)
             #self.slice_card_by_id(ucoords)
             self.__apply_slice__(self, i)
 
