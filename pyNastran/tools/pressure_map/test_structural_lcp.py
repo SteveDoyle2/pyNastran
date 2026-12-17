@@ -6,7 +6,7 @@ import numpy as np
 
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import BDF, read_bdf
-from pyNastran.dev.tools.pressure_map.structural_lcp import (
+from pyNastran.tools.pressure_map.structural_lcp import (
     structural_lcp_map, structural_loads_to_lcp_model, get_nodal_loads,
     consistent_pressure_nodal_forces, _sorted_xyz)
 

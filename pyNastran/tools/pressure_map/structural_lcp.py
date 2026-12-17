@@ -91,8 +91,8 @@ from cpylog import SimpleLogger
 
 from pyNastran.utils import PathLike
 from pyNastran.bdf.bdf import BDF, read_bdf
-from pyNastran.dev.tools.pressure_map.setup_structure import get_structure_xyz
-from pyNastran.dev.tools.pressure_map.pressure_map import (
+from pyNastran.tools.pressure_map.setup_structure import get_structure_xyz
+from pyNastran.tools.pressure_map.pressure_map import (
     lump_loads_to_lcp, add_lcp_force_moment_cards, _write_lcp_pressure_file)
 
 TRI_TYPES = {'CTRIA3', 'CTRIAR', 'CTRIA6'}

@@ -12,12 +12,12 @@ from pyNastran.converters.cart3d.cart3d import Cart3D
 from pyNastran.converters.fluent.fluent import Fluent
 from pyNastran.converters.fluent.nastran_to_fluent import nastran_to_fluent
 
-from pyNastran.dev.tools.pressure_map.pressure_map import (
+from pyNastran.tools.pressure_map.pressure_map import (
     pressure_map, pressure_filename_to_fa2j, pressure_filename_to_wkk_diag,
     map_panel_force_moment_centroid, pressure_map_to_panel_model,
     pressure_map_to_structure_model, pressure_map_to_lcp_model,
     _check_lcp_group_location, _setup_panel_groups)
-from pyNastran.dev.tools.pressure_map.setup_aero import (
+from pyNastran.tools.pressure_map.setup_aero import (
     get_aero_model, get_aero_pressure_centroid, log_aero_force_moment)
 
 PKG_PATH = Path(pyNastran.__path__[0])
@@ -1428,7 +1428,7 @@ class TestFullModelForce(unittest.TestCase):
 
     def test_closest_point_triangles(self):
         """vectorized point-triangle distance vs brute-force sampling"""
-        from pyNastran.dev.tools.pressure_map.pressure_map import _closest_point_triangles
+        from pyNastran.tools.pressure_map.pressure_map import _closest_point_triangles
         rng = np.random.default_rng(0)
         n = 200
         tri = rng.normal(size=(n, 3, 3))

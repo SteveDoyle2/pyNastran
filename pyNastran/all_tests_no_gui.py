@@ -49,6 +49,7 @@ from pyNastran.femutils.test.all_tests import *
 
 # converters
 from pyNastran.converters.test_formats import *
+from pyNastran.tools.all_tests import *
 
 # gui - just tests the imports
 from pyNastran.gui.test.all_tests_no_gui import *
