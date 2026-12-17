@@ -3372,7 +3372,7 @@ class AddAero(BDFAttributes):
         aecomp = self.aecomp.add(name, list_type, lists, comment=comment)
         return aecomp
 
-    def add_aecompl(self, name: str, labels: list[str], comment: str='') -> AECOMPL:
+    def add_aecompl(self, name: str, labels: list[str], comment: str='') -> int:
         """
         Creates an AECOMPL card
 

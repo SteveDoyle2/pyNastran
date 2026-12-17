@@ -47,6 +47,14 @@ import pyNastran.dev
 from pyNastran.dev.tools.all_tests import *
 if IS_TABLES:
     from pyNastran.bdfv.test.all_tests import *
+    try:
+        import scipy
+        IS_SCIPY = True
+    except ImportError:
+        IS_SCIPY = False
+    if IS_SCIPY:
+        # the vectorized solver is built on scipy.sparse/scipy.linalg
+        from pyNastran.dev.solverv.all_tests import *
 
 
 if __name__ == "__main__":  # pragma: no cover

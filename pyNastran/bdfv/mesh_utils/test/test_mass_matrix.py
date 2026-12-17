@@ -25,7 +25,7 @@ import numpy.testing as npt
 from scipy import sparse
 
 from pyNastran.bdfv.bdf import read_bdf
-from pyNastran.bdfv.solver.matrices.mass_matrix import (
+from pyNastran.bdfv.mesh_utils.mass_matrix import (
     build_mgg_lumped,
     get_grid_point_weight,
 )

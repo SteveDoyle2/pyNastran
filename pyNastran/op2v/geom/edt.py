@@ -1694,7 +1694,7 @@ class EDT:
         try:
             n = op2.reader_geom2._read_double_card(
                 card_name, card_obj,
-                op2._add_methods.add_spline_object,
+                None,  # added by _read_spline4_*
                 methods, data, n)
         except DoubleCardError:
             raise
@@ -1804,7 +1804,8 @@ class EDT:
         }
         try:
             n = op2.reader_geom2._read_double_card(
-                card_name, card_obj, op2._add_methods.add_spline_object,
+                card_name, card_obj,
+                None,  # added by _read_spline5_*
                 methods, data, n)
         except DoubleCardError:
             raise
@@ -1919,7 +1920,7 @@ class EDT:
             thx = dthx
             thy = dthy
             dtor = dtorzy
-            spline = SPLINE5(
+            spline = op2.add_spline5(
                 eid, caero, aelist, setg, thx, thy,
                 dz=dz, dtor=dtor, cid=cid,
                 usage=usage, method=method,

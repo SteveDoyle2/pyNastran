@@ -170,6 +170,7 @@ class TestOP2vGeomWriter(unittest.TestCase):
         - CBEND/PBEND, NLPARM, TEMPD, VIEW, RADM/PCONV/PHBDY/CONV (32/64-bit)
         - NX GRID (4501,45,810001)/CORD2R-NX; coord ids > 1e8
         - EDT aero (CAERO1, SPLINE1, AESURF, TRIM, FLUTTER, MONPNT1)
+        - SUPORT1 with multiple (nid, comp) pairs, AECOMPL, SPLINE4 (freedlm)
         - acoustic CQUAD4F/CTRIAF faces (appended to CQUAD4/CTRIA3), MAT10, PANEL
         """
         log = SimpleLogger('error')
@@ -188,6 +189,7 @@ class TestOP2vGeomWriter(unittest.TestCase):
             MODEL_PATH / 'op2fmt64' / 'geom_thermal_view_op2fmt64.op2',
             MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2',
             MODEL_PATH / 'aero' / 'bah_plane' / 'bah_plane.op2',
+            MODEL_PATH / 'aero' / 'freedlm' / 'freedlm.op2',
             MODEL_PATH / 'aero' / '2_mode_flutter' / '0012_flutter.op2',
             MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_capsule_modes.op2',
             MODEL_PATH / 'nx' / 'acoustic' / 'acoustic_duct_loads108.op2',

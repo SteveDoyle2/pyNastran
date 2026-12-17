@@ -3330,8 +3330,11 @@ class GEOM2:
             methods, data, n)
 
         nentries = len(elements)
-        for elem in elements:
-            add_method(elem)
+        if add_method is not None:
+            # None: the card reader added the cards itself
+            # (e.g., SPLINE4/SPLINE5 call model.add_spline4/5)
+            for elem in elements:
+                add_method(elem)
         op2.card_count[card_name] = nentries
         return n
 

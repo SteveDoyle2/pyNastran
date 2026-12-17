@@ -264,6 +264,27 @@ class AECOMPL(VectorizedBaseCard):
         self.nlabels = np.array([], dtype='int32')
         self.labels = np.array([], dtype='|U8')
 
+    def add(self, name: str, labels: list[str] | str,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates an AECOMPL card
+
+        Parameters
+        ----------
+        name : str
+            the name of the component
+        labels : list[str, str, ...]; str
+            the names of other AECOMP/AECOMPL components
+        comment : str; default=''
+            a comment for the card
+
+        """
+        if isinstance(labels, str):
+            labels = [labels]
+        self.cards.append((name, list(labels), ifile, comment))
+        self.n += 1
+        return self.n - 1
+
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """
         Adds an AECOMPL card from ``BDF.add_card(...)``
