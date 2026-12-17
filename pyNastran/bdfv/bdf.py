@@ -135,6 +135,9 @@ from pyNastran.bdf.cards.dynamic import (
                               #MATG, MATHE, MATEV,
                               #CREEP, EQUIV)
 from pyNastran.bdf.cards.materials import NXSTRAT
+from pyNastran.bdf.cards.elements.acoustic import (
+    ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+    ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE)
 #from .cards.material_deps import (
     #MATT3, MATT4, MATT5, MATT9, MATS1)
 
@@ -179,6 +182,12 @@ from pyNastran.bdf.cards.bdf_tables import (
 )
 from pyNastran.bdf.cards.contact.nx_contact import (
     BCTPARA, BCTPARM) # BLSEG
+from pyNastran.bdf.cards.contact.contact_common import BCPARA
+from pyNastran.bdf.cards.contact.nx_glue import BGPARM
+from pyNastran.bdf.cards.elements.shell import SNORM
+from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
+from pyNastran.bdf.cards.optimization_nx import GROUP
+from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
 #from .cards.parametric.geometry import PSET, PVAL, FEEDGE, FEFACE, GMCURV, GMSURF
 
 # core vectorized
@@ -258,7 +267,7 @@ MISSING_CARDS = {
     'CACINF3', 'CACINF4',
 
     # Non Linear (SOL 400)
-    'BCBODY', 'BSURF', 'BCTABLE', 'BCPARA', 'PSLDN1',
+    'BCBODY', 'BSURF', 'BCTABLE', 'PSLDN1',
 
     # Implicit Nonlinear (SOL 600) - marc
     'PARAMARC', 'MARCIN', 'MARCOUT',
@@ -296,7 +305,7 @@ MISSING_CARDS = {
     'BCBODY', 'BCHANGE',
     'GMNURB', 'BSURF', 'BCBOX', 'BCPROP', 'BCMATL',
     # contact parameters
-    'BCONTACT', 'BCPARA',
+    'BCONTACT',
     # contact table
     'BCTABLE',
     # contact movement
@@ -348,12 +357,12 @@ MISSING_CARDS = {
     'MATDT01', 'MATDIGI', 'MATUSR', 'MATTC',
     'MATORT', 'MATTORT', 'MATTHE', 'MATPLCY',
     'MATSMA', 'MAT8A', 'MATTEP',
-    'MATPOR',  # 'MATDMG',
+    # 'MATDMG',
     'MAT2F', 'MAT8F',
 
     # loads
     'FORCDST', 'PLOADX', 'PLOADB3', 'PLOADG', 'QBDY4', 'SLOADN1',
-    'TTEMP', 'RGYRO', 'PLOADE1', 'RCROSSC', 'LOADCYT',
+    'TTEMP', 'RGYRO', 'PLOADE1', 'LOADCYT',
     'TEMPN1',
 
     # boundaries
@@ -362,10 +371,7 @@ MISSING_CARDS = {
     'SPCR',
 
     # aero
-    'UXVEC', 'GUST2', 'RVDOF', 'RVDOF1', 'AEFORCE', 'AEPRESS',
-
-    # acoustics
-    'MICPNT',
+    'UXVEC', 'GUST2', 'AEFORCE',
 
     # coords
     'CORD1RX', 'CORD3G',
@@ -391,14 +397,14 @@ MISSING_CARDS = {
     'TABLED5',
     'TIMNAT', 'ROTHYBD',
     'GRIA',
-    'PANEL', 'TRMCPL',
-    'DAMPING', 'DAMPGBL',
+    'TRMCPL',
+    'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
     'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROP', 'BCPROPS', 'BCBMRAD',
-    'BGPARM', 'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
+    'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
     'DELETE', 'RENAME',
-    'ITER', 'GROUP', 'LIST',
+    'ITER', 'LIST',
     'MATRIG',
     'DVSHAP', 'DVBSHAP',
     'DISTORT', 'UNGLUE',
@@ -416,7 +422,7 @@ MISSING_CARDS = {
     'SWLDPRM', 'PLOTOPT', 'PLOTE', 'PLOTG',
     'FTGEVNT', 'RADBND', 'RADMT', 'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',
     'NLFREQ1', 'NLRGAP',
-    'ACADAPT', 'ACORDER', 'AMLREG',
+    'ACADAPT', 'ACORDER',
     'NLCNTL', 'NLCNTLG', 'NLCNTL2', 'NLSTRAT', 'NLRSFD', 'NLHARM',
     'DMRLAW',
     'TABLE3D', 'TABL3D0',
@@ -429,7 +435,7 @@ MISSING_CARDS = {
     'MTAB', 'TIC3', 'TABSCTL', 'SPLINEX', 'BCONECT', 'BCONPRG',
     'BCSURF', 'BCGRID', 'PAXISYM', 'BEADVAR', 'BLDOUT', 'GRIDMOD',
     'IPSTRAIN', 'RESTART', 'TICD',
-    'RCROSS', 'CYSUP', 'FBODYLD', 'BDYOR', 'RANDVAR',
+    'CYSUP', 'FBODYLD', 'BDYOR', 'RANDVAR',
     'L16MOD', 'SECTAX',
     'ACIFPRM', 'BCBDPRP', 'MDMIOUT', 'MPROCS', 'FBODYSB',
     'CCRSFIL', 'COMBWLD',
@@ -464,7 +470,7 @@ MISSING_CARDS = {
     'COHESIV', 'CSSHLM', 'PBMARB6', 'PBMNUM6', 'DMIGROT', 'GRNDSPR', 'SUPORT6',
     'MARPRN', 'MATNLE2', 'MATNLE3', 'MATNLE4', 'MATNLE5', 'MATNLE6', 'MATPDR',
     'MGRSPR', 'MIXTURE', 'MNF600', 'MT16SEL', 'MTABRV', 'NLBSH3D', 'MONCNCM',
-    'FREQV', 'VATVFS', 'PMIC', 'MAT10C', 'ALOAD', 'ELAR', 'ATVBULK', 'AMLREG',
+    'FREQV', 'VATVFS', 'ELAR', 'ATVBULK',
     'ATVFS', 'BOLTLD', 'BCTPAR2', 'MATFT', 'PLOTEL4', 'CYCADD', 'MATT11'
 }
 OBJ_CARDS = {
@@ -477,7 +483,9 @@ OBJ_CARDS = {
     'AERO', 'AEROS',
     'MKAERO1', 'MKAERO2',
     # contact
-    'BCTPARA', 'BCTPARM',
+    'BCTPARA', 'BCTPARM', 'BCPARA', 'BGPARM',
+    # misc
+    'SNORM', 'DAMPING', 'GROUP', 'RCROSS', 'RCROSSC', 'RVDOF', 'RVDOF1',
     # optimization
     'DOPTPRM',
     # tables
@@ -487,6 +495,9 @@ OBJ_CARDS = {
     'TABDMP1',
     'TABRND1', 'TABRNDG',
     'DTABLE',
+    # acoustic (pyNastran.bdf objects)
+    'ACMODL', 'ACMODPE', 'ACPLNW', 'AMLREG', 'MICPNT', 'PANEL', 'IPLANE',
+    'ALOAD', 'ACPRESS', 'ACPNVEL', 'ACPOLE1', 'ACPOLE2',
 }
 
 
@@ -643,7 +654,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CTRIA3', 'CTRIA6', 'CTRIAR',
             'CQUAD4', 'CQUAD8', 'CQUADR', 'CQUAD',
             'CTRAX3', 'CTRAX6', 'CTRIAX', 'CTRIAX6', 'CQUADX', 'CQUADX4', 'CQUADX8',
-            #'SNORM',
+            'SNORM',  # normals
 
             'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8',  # plate strain
             'CPLSTS3', 'CPLSTS4', 'CPLSTS6', 'CPLSTS8',  # plate stress
@@ -655,15 +666,17 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # acoustic
             'CHACAB',
             'CAABSF', 'CHACBR',
-            #'PACABS',
-            'PAABSF', 'PACBAR', # 'ACMODL',
+            'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
+            'MATF10C', 'MATPOR',
+            'ACMODL', 'ACMODPE', 'ACPLNW', 'AMLREG', 'MICPNT', 'PANEL', 'IPLANE',
+            'ALOAD', 'ACPRESS', 'ACPNVEL', 'ACPOLE1', 'ACPOLE2',
 
             # crack
             #'CRAC2D', 'CRAC3D',
 
             # rigid_elements
             'RBAR', 'RBAR1',
-            'RBE1', 'RBE2', 'RBE3', 'RROD', # 'RSPLINE', 'RSSCON',
+            'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', # 'RSSCON',
 
             ## bolts
             'MBOLT', 'MBOLTUS',
@@ -774,7 +787,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'AESURFS',  # aesurfs
             'CAERO1', 'CAERO2', 'CAERO3', 'CAERO4', 'CAERO5', 'CAERO7', ## caeros
             'PAERO1', 'PAERO2', 'PAERO3', 'PAERO4', 'PAERO5', ## paeros
-            'AEFORCE',
+            'AEFORCE', 'AEPRESS', 'AEDW',
             #'GUST2',
 
             'MONPNT1', 'MONPNT2', 'MONPNT3', 'MONDSP1', ## monitor_points
@@ -791,7 +804,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CORD2R', 'CORD2C', 'CORD2S',
 
             # temperature cards
-            'TEMP', 'TEMPD', # 'TEMPB3', 'TEMPAX',
+            'TEMP', 'TEMPD', 'TEMPB3', # 'TEMPAX',
             'QBDY1', 'QBDY2', 'QBDY3', 'QHBDY',
             'CHBDYE', 'CHBDYG', 'CHBDYP', 'BDYOR',
             'PCONV', 'PCONVM', 'PHBDY',
@@ -811,6 +824,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TSTEPNL', 'TSTEP1',  # tstepnls
             'TF',  # transfer_functions
             'TIC',  # initial conditions - sid (set ID)
+            'DAMPING',  # dampings
+            'RCROSS', 'RCROSSC',  # rcrosses
 
             # frequencies
             'FREQ', 'FREQ1', 'FREQ2', 'FREQ3', 'FREQ4', 'FREQ5',
@@ -829,7 +844,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DSCREEN',
 
             # nx optimization
-            'DVTREL1', # 'GROUP', 'DMNCON',
+            'DVTREL1', 'GROUP', # 'DMNCON',
 
             # sets
             'SET1', 'SET3',  ## sets
@@ -841,6 +856,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CSET', 'CSET1',  # csets
             'QSET', 'QSET1',  # qsets
             'USET', 'USET1',  # usets
+            'RVDOF', 'RVDOF1',  # rvdofs
 
             'RADSET',  # radset
 
@@ -919,7 +935,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #: contact
             'BCBODY', 'BCBODY1',  ## bcbody
             'BCSURF', 'BCRGSRF', 'BCTABL1', 'BWIDTH',
-            #'BCPARA',  ## bcpara
+            'BCPARA',  ## bcpara
 
             # cohesive zone
             'CIFQDX', 'CIFQUAD', 'PCOHE',
@@ -938,7 +954,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # not glue...
             'BCRPARA',  ## bcrpara
+            'BCTPARA', ## bctpara
             'BCTPARM', ## bctparm
+            'BGPARM',  ## bgparm
             'BCTADD',  ## bctadd
             'BCTSET',   ## bctset  - contact_id to source/target_ids
             'BSURF',    ## bsurf   - source/target_id to shell eid
@@ -949,7 +967,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BLSEG', ## blseg - glue edge
             'BFRIC',  # bfric
 
-            #'TEMPBC',
+            'TEMPBC',
             #'RADMT',
             'RADLST', # 'RADMTX', 'RADBND',
             'TEMPP1', 'TEMPRB',
@@ -2243,8 +2261,18 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'PANEL' : (Crash, None),
 
             # nx contact
-            #'BCPARA' : (BCPARA, add_methods.add_bcpara_object),
+            'BCPARA' : (BCPARA, add_methods.add_bcpara_object),
+            'BCTPARA' : (BCTPARA, add_methods.add_bctpara_object),
             'BCTPARM' : (BCTPARM, add_methods.add_bctparm_object),
+            'BGPARM' : (BGPARM, add_methods.add_bgparm_object),
+
+            # misc (pyNastran.bdf objects)
+            'SNORM' : (SNORM, add_methods.add_snorm_object),
+            'DAMPING' : (DAMPING, add_methods.add_damping_object),
+            'RCROSS' : (RCROSS, add_methods.add_rcross_object),
+            'RCROSSC' : (RCROSSC, add_methods.add_rcross_object),
+            'RVDOF' : (RVDOF, add_methods.add_rvdof_object),
+            'RVDOF1' : (RVDOF1, add_methods.add_rvdof_object),
 
             #'CBEAR', 'PBEAR', 'ROTORB',
             #'CBEAR' : (Crash, None),
@@ -2281,6 +2309,19 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             'PARAM' : (PARAM, add_methods.add_param_object),
             'MDLPRM' : (MDLPRM, add_methods.add_mdlprm_object),
+
+            # acoustic (pyNastran.bdf objects)
+            'ACMODPE' : (ACMODPE, add_methods.add_acmodpe_object),
+            'ACPLNW' : (ACPLNW, add_methods.add_acplnw_object),
+            'AMLREG' : (AMLREG, add_methods.add_amlreg_object),
+            'MICPNT' : (MICPNT, add_methods.add_micpnt_object),
+            'PANEL' : (PANEL, add_methods.add_panel_object),
+            'IPLANE' : (IPLANE, add_methods.add_iplane_object),
+            'ALOAD' : (ALOAD, add_methods.add_aload_object),
+            'ACPRESS' : (ACPRESS, add_methods.add_acoustic_load_object),
+            'ACPNVEL' : (ACPNVEL, add_methods.add_acoustic_load_object),
+            'ACPOLE1' : (ACPOLE1, add_methods.add_acoustic_load_object),
+            'ACPOLE2' : (ACPOLE2, add_methods.add_acoustic_load_object),
 
             # parametric
             #'PSET' : (PSET, add_methods.add_pset),
@@ -2358,7 +2399,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DTABLE' : (DTABLE, add_methods.add_dtable_object),
             'DVTREL1' : (RuntimeCrash, None), # dvtrels
             #'DVTREL1' : (DVTREL1, add_methods.add_dvtrel_object), # dvtrels
-            #'GROUP' : (GROUP, add_methods.add_group_object), # group
+            'GROUP' : (GROUP, add_methods.add_group_object), # group
             #'DMNCON' : (DMNCON, add_methods.add_dmncon_object), # dmncon
 
             # tables
@@ -2605,10 +2646,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # acoustic absorber element; shells?
             'CAABSF': partial(self._prepare_card, self.caabsf),
             'PAABSF': partial(self._prepare_card, self.paabsf),
+            'PAABSF1': partial(self._prepare_card, self.paabsf1),
+            'PMIC': partial(self._prepare_card, self.pmic),
 
             # acoustic absorber element
             'CHACAB' : partial(self._prepare_card, self.chacab),
-            #'PACABS': (PACABS, add_methods.add_acoustic_property_object),  # goes with CHACAB
+            'PACABS': partial(self._prepare_card, self.pacabs),  # goes with CHACAB
 
             # acoustic barrier element
             'CHACBR' : partial(self._prepare_card, self.chacbr),
@@ -2659,6 +2702,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TEMPD': partial(self._prepare_card, self.tempd),
             'TEMPP1': partial(self._prepare_card, self.tempp1),
             'TEMPRB': partial(self._prepare_card, self.temprb),
+            'TEMPB3': partial(self._prepare_card, self.tempb3),
             #'DTEMP': partial(self._prepare_card, self.dtemp),
             'LSEQ': partial(self._prepare_card, self.lseq),
             'SPCD' : partial(self._prepare_card, self.spcd), # enforced displacement; load
@@ -2709,6 +2753,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'MAT10': partial(self._prepare_card, self.mat10),
             'MAT11': partial(self._prepare_card, self.mat11),
             'MAT10C': partial(self._prepare_card, self.mat10c),
+            'MATF10C': partial(self._prepare_card, self.matf10c),
+            'MATPOR': partial(self._prepare_card, self.matpor),
             'MATORT': partial(self._prepare_card, self.matort),
 
             'MATS1': partial(self._prepare_card, self.mats1),
@@ -2739,8 +2785,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'RBE3': partial(self._prepare_card, self.rbe3),
             'RROD': partial(self._prepare_card, self.rrod),
             #'RSSCON': partial(self._prepare_card, self.rsscon),  # not supported
-            #'RSPLINE': (RSPLINE, add_methods.add_rigid_element_object),
-            'RSPLINE': RuntimeCrash,
+            'RSPLINE': partial(self._prepare_card, self.rspline),
             'BCSURF': RuntimeCrash,
             'BCRGSRF': RuntimeCrash,
 
@@ -2789,12 +2834,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BCBODY1': partial(self._prepare_card, self.bcbody1),
 
             # ??? contact
-            #'BCPARA': (BCPARA, add_methods.add_bcpara_object),
             'BCONP': partial(self._prepare_card, self.bconp),
             'BFRIC': partial(self._prepare_card, self.bfric),
             'BLSEG': partial(self._prepare_card, self.blseg),
             'BCRPARA': partial(self._prepare_card, self.bcrpara),
-            'BCTPARA': (BCTPARA, add_methods.add_bctpara_object),
 
             # cohesive zone
             'CIFQDX': RuntimeCrash,
@@ -2893,7 +2936,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TRIM2': partial(self._prepare_card, self.trim2),
             'UXVEC': partial(self._prepare_card, self.uxvec),
             'AEFORCE': partial(self._prepare_card, self.aeforce),
-            # 'AEPRESS': partial(self._prepare_card, self.aepress),
+            'AEPRESS': partial(self._prepare_card, self.aepress),
+            'AEDW': partial(self._prepare_card, self.aedw),
             'DIVERG': partial(self._prepare_card, self.diverg),
             # diverg
 
@@ -2949,7 +2993,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BEAMOR': self._prepare_beamor,
             'BDYOR': self._prepare_bdyor,
 
-            #'ACMODL': self._prepare_acmodl,
+            'ACMODL': self._prepare_acmodl,
         }
         ncards_supported = len(self._card_parser_prepare) + len(self._card_parser)
         #print(f'ncards = {ncards_supported}')
@@ -4726,7 +4770,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             msg += str(card) + '\n'
 
         card_count = {}
-        singletons = {'AERO', 'AEROS', 'DTABLE', 'DOPTPRM'}
+        singletons = {'AERO', 'AEROS', 'DTABLE', 'DOPTPRM', 'ACMODL', 'ACMODPE'}
         for card in self._cards_not_setup:
             if card is None:
                 continue
@@ -4735,7 +4779,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 for cardi in card:
                     card_counti[cardi.type] += 1
                 card_counti = dict(card_counti)
-                for name, counti in sorted(card_count.items()):
+                for name, counti in sorted(card_counti.items()):
                     card_count[name] = counti
 
             elif isinstance(card, dict):
@@ -4749,7 +4793,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     else:
                         card_counti[cardi.type] += 1
                 card_counti = dict(card_counti)
-                for name, counti in sorted(card_count.items()):
+                for name, counti in sorted(card_counti.items()):
                     card_count[name] = counti
 
             elif card.type in singletons:
@@ -5000,18 +5044,18 @@ def main() -> None:  # pragma: no cover
     node1 = model.nodes[1]
 
     # decode when we receive, encode on send
-    note = 'helló wörld from two'  # must be same encoding as the header (utf-8)
-    #note = b'helló wörld from two\n'.decode('utf-8')
+    note = 'hellÃƒÂ³ wÃƒÂ¶rld from two'  # must be same encoding as the header (utf-8)
+    #note = b'hellÃƒÂ³ wÃƒÂ¶rld from two\n'.decode('utf-8')
     print(note)
 
     # this will be wrong because it's inconsistent with the header (utf-8)
-    #note = b'á'.decode('latin-1')
+    #note = b'ÃƒÂ¡'.decode('latin-1')
 
     # this will work
-    note = 'á'
+    note = 'ÃƒÂ¡'
 
     # so will this
-    #note = b'á'.decode('utf-8')
+    #note = b'ÃƒÂ¡'.decode('utf-8')
 
     # The encoding that goes into the comment must be consistent with the local
     # file, so if your print doesn't work right, your comment will be bad too.

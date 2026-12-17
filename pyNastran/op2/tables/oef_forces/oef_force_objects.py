@@ -5,7 +5,7 @@ import copy
 import warnings
 from struct import Struct, pack
 from abc import abstractmethod
-from typing import BinaryIO, TextIO, Optional
+from typing import BinaryIO, Callable, TextIO, Optional
 
 import numpy as np
 
@@ -32,11 +32,42 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.op2.op2_interface.write_utils import (
     # view_dtype, get_title_subtitle_label,
     view_idtype_as_fdtype, view_ints_as_fdtype, strings_as_float64,
-    pack_table4_header, FDTYPE8,
+    pack_table4_header, struct_size, FDTYPE8,
     set_table3_field, )
 from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.op2.writer.utils import (
     fix_table3_types, fdtype_from_data, op2_stringify)
+
+
+def strings_as_fdtype(str_array: np.ndarray, nchars: int, fdtype, size: int=4) -> np.ndarray:
+    """
+    Views strings (e.g., 'CEN/' or element names) as float words
+
+    Parameters
+    ----------
+    str_array : (n,) np.ndarray
+        bytes ('S') or unicode ('U') strings; padded with blanks to nchars
+    nchars : int
+        the number of characters (a multiple of 4)
+    fdtype : np.dtype
+        the float word type (float32 for size=4)
+    size : int
+        4: 4 characters per float32 word
+        8: NX 64-bit interlaced words (4 characters + 4 blanks per float64)
+
+    Returns
+    -------
+    words : (n, nchars//4) np.ndarray
+        the words
+    """
+    if size == 8:
+        return strings_as_float64(str_array, nchars)
+    assert nchars % 4 == 0, nchars
+    assert np.dtype(fdtype).itemsize == 4, fdtype
+    if str_array.dtype.kind == 'U':
+        str_array = np.char.encode(str_array, 'latin1')
+    bytes_array = np.char.ljust(str_array, nchars).astype(f'S{nchars}')
+    return np.frombuffer(bytes_array.tobytes(), dtype='float32').reshape(len(str_array), nchars // 4)
 
 
 TABLE_NAME_TO_TABLE_CODE = {
@@ -160,6 +191,82 @@ def _oef_data_code(table_name: str,
     return data_code
 
 
+def write_op2_rows(obj, op2_file: BinaryIO, op2_ascii: TextIO,
+                   itable: int, new_result: bool, date,
+                   get_rows: Callable[[int, np.dtype, np.ndarray], np.ndarray],
+                   endian: bytes=b'>', size: int=4,
+                   eids: Optional[np.ndarray]=None) -> int:
+    """
+    Writes a SORT1 OEF table with one row of num_wide words per element
+
+    Parameters
+    ----------
+    obj : result object
+        needs element, data, num_wide, device_code, ntimes,
+        _write_table_header and _write_table_3
+    get_rows : Callable[[itime, fdtype, eid_device_words], np.ndarray]
+        builds the (nelements, num_wide) words of time itime with
+        dtype=fdtype; eid_device_words are the eid*10+device_code words
+    size : int
+        4: float32/int32 words
+        8: float64/int64 words (NX PARAM,OP2FMT,64)
+    eids : (nelements,) int np.ndarray; default=None -> obj.element
+        the element ids
+
+    Returns
+    -------
+    itable : int
+        the next table marker
+    """
+    write_caller(op2_ascii, obj, 'write_op2')
+    if not obj.is_sort1:  # pragma: no cover
+        raise NotImplementedError(f'SORT2; {obj.__class__.__name__}')
+
+    if itable == -1:
+        obj._write_table_header(op2_file, op2_ascii, date, size=size)
+        itable = -3
+
+    if eids is None:
+        eids = obj.element
+    nelements = len(eids)
+    ntotali = obj.num_wide
+    ntotal = ntotali * nelements
+    fdtype = np.dtype('float32') if size == 4 else FDTYPE8
+    eids_device = eids * 10 + obj.device_code
+    eid_device_words = view_ints_as_fdtype(eids_device, fdtype, size)
+    op2_ascii.write(f'  ntimes = {obj.ntimes}\n')
+    op2_ascii.write(f'{obj.element_name}-nelements={nelements:d}\n')
+
+    struct_13i = Struct(endian + b'13i')
+    for itime in range(obj.ntimes):
+        obj._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+
+        # record 4
+        itable -= 1
+        if size == 4:
+            op2_file.write(struct_13i.pack(4, itable, 4,
+                                           4, 1, 4,
+                                           4, 0, 4,
+                                           4, ntotal, 4,
+                                           4 * ntotal))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
+        op2_ascii.write('r4 [4, 0, 4]\n'
+                        f'r4 [4, {itable:d}, 4]\n'
+                        f'r4 [4, {4 * ntotal:d}, 4]\n')
+
+        rows = get_rows(itime, fdtype, eid_device_words)
+        assert rows.shape == (nelements, ntotali), (rows.shape, (nelements, ntotali))
+        assert rows.dtype == fdtype, (rows.dtype, fdtype)
+        op2_file.write(np.ascontiguousarray(rows).tobytes())
+
+        itable -= 1
+        op2_file.write(pack(b'i', size * ntotal))
+        op2_ascii.write(f'footer = {[size * ntotal]}\n')
+        new_result = False
+    return itable
+
+
 class ForceObject(BaseElement):
     def __init__(self, data_code, isubcase, apply_data_code=True):
         self.element_type = None
@@ -205,7 +312,17 @@ class ForceObject(BaseElement):
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
                        new_result: bool, itable: int, itime: int,
-                       size: int=4):  # itable=-3, itime=0):
+                       size: int=4,
+                       element_type: Optional[int]=None):  # itable=-3, itime=0):
+        """
+        Writes the table 3 header record
+
+        Parameters
+        ----------
+        element_type : int; default=None -> self.element_type
+            the element type; the thermal CHBDY objects reuse
+            ``self.element_type`` as an array of element type names
+        """
         write_caller(op2_ascii, self, 'write_table_3')
 
         # print('new_result=%s itable=%s' % (new_result, itable))
@@ -229,8 +346,9 @@ class ForceObject(BaseElement):
         approach_code = self.approach_code
         table_code = self.table_code
         isubcase = self.isubcase
-        element_type = self.element_type
-        assert isinstance(self.element_type, int), self.element_type
+        if element_type is None:
+            element_type = self.element_type
+        assert isinstance(element_type, int), element_type
         # [
         #     'aCode', 'tCode', 'element_type', 'isubcase',
         #     '???', '???', '???', 'load_set'
@@ -288,7 +406,8 @@ class ForceObject(BaseElement):
             if hasattr(self, 'lsdvmns'):
                 field5 = self.lsdvmns[itime]  # load set number
             elif hasattr(self, 'loadIDs'):
-                field5 = self.loadIDs[itime]
+                # loadIDs may be a float array (e.g., buckling)
+                field5 = int(self.loadIDs[itime])
             else:  # pragma: no cover
                 print(self.get_stats())
                 raise NotImplementedError('cant find lsdvmns or loadIDs on analysis_code=8')
@@ -358,6 +477,16 @@ class RealForceObject(ForceObject):
     @property
     def is_complex(self) -> bool:
         return False
+
+    def _write_op2_eid_floats(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                              itable: int, new_result: bool, date,
+                              endian: bytes=b'>', size: int=4) -> int:
+        """writes an OP2 with [eid_device, data...] per element (num_wide = 1 + ncolumns)"""
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            return np.column_stack([eid_device_words,
+                                    self.data[itime, :, :].astype(fdtype, copy=False)])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size)
 
     @classmethod
     def _set_case(cls, table_name, element_name, isubcase,
@@ -970,12 +1099,13 @@ class RealSpringDamperForceArray(RealForceObject):
 
     def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
                   itable: int, new_result: bool,
-                  date, is_mag_phase: bool=False, endian: bytes=b'>'):
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #eids = self.element
@@ -1003,20 +1133,20 @@ class RealSpringDamperForceArray(RealForceObject):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'if')
+            struct1 = Struct(endian + mapfmt(b'if', size))
         else:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
         write_vectorized = False
         eid_device_floats = np.array([])
         if write_vectorized:
-            fdtype = fdtype_from_data(self.data, self.size)
-            eid_device_floats = view_idtype_as_fdtype(eids_device, fdtype)
+            fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
+            eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write('%s-nelements=%i\n' % (self.element_name, nelements))
         struct_13i = Struct(endian + b'13i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -1025,7 +1155,10 @@ class RealSpringDamperForceArray(RealForceObject):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n'
                             f'r4 [4, {itable:d}, 4]\n'
                             f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -1042,7 +1175,7 @@ class RealSpringDamperForceArray(RealForceObject):
                     op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -2685,12 +2818,13 @@ class RealCShearForceArray(RealForceObject):
 
     def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
                   itable: int, new_result: bool,
-                  date, is_mag_phase: bool=False, endian: bytes=b'>'):
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -2726,22 +2860,22 @@ class RealCShearForceArray(RealForceObject):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i 16f')
+            struct1 = Struct(endian + mapfmt(b'i 16f', size))
         else:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
         write_vectorized = False
         eid_device_floats = np.array([])
         if write_vectorized:
-            fdtype = fdtype_from_data(self.data, self.size)
+            fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
             # eid_floats = view_idtype_as_fdtype(eids_device, fdtype)
-            eid_device_floats = view_idtype_as_fdtype(eids_device, fdtype)
+            eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
         struct_13i = Struct(endian + b'13i')
         for itime in range(self.ntimes):
             #print('3, %s' % itable)
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -2752,7 +2886,10 @@ class RealCShearForceArray(RealForceObject):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n'
                             f'r4 [4, {itable:d}, 4]\n'
                             f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -2806,7 +2943,7 @@ class RealCShearForceArray(RealForceObject):
                                 kick1i, tau12i, kick2i, tau23i, kick3i, tau34i, kick4i, tau41i))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -3127,6 +3264,14 @@ class RealViscForceArray(RealForceObject):  # 24-CVISC
                     raise ValueError(msg)
         return True
 
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, axial, torsion] per element"""
+        return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result, date,
+                                          endian=endian, size=size)
+
 
 class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -3305,19 +3450,12 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
             msg += '%s\n' % str(self.code_information())
             i = 0
             for itime in range(self.ntimes):
-                for ie, e in enumerate(self.element_node):
-                    (eid, nid) = e
+                # one row per element: [mx, my, mxy, bmx, bmy, bmxy, tx, ty]
+                for ie, eid in enumerate(self.element):
                     t1 = self.data[itime, ie, :]
                     t2 = table.data[itime, ie, :]
-                    (fiber_dist1, oxx1, oyy1, txy1, angle1, majorP1, minorP1, ovm1) = t1
-                    (fiber_dist2, oxx2, oyy2, txy2, angle2, majorP2, minorP2, ovm2) = t2
-
-                    # vm stress can be NaN for some reason...
-                    if not np.array_equal(t1[:-1], t2[:-1]):
-                        msg += '(%s, %s)    (%s, %s, %s, %s, %s, %s, %s, %s)  (%s, %s, %s, %s, %s, %s, %s, %s)\n' % (
-                            eid, nid,
-                            fiber_dist1, oxx1, oyy1, txy1, angle1, majorP1, minorP1, ovm1,
-                            fiber_dist2, oxx2, oyy2, txy2, angle2, majorP2, minorP2, ovm2)
+                    if not np.array_equal(t1, t2):
+                        msg += f'({eid})    {t1.tolist()}  {t2.tolist()}\n'
                         i += 1
                         if i > 10:
                             print(msg)
@@ -4879,6 +5017,14 @@ class RealConeAxForceArray(RealForceObject):
             page_num += 1
         return page_num - 1
 
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, hopa, bmu, bmv, tm, su, sv] per element"""
+        return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result, date,
+                                          endian=endian, size=size)
+
 
 class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
     """
@@ -5079,12 +5225,13 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
 
     def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
                   itable: int, new_result: bool,
-                  date, is_mag_phase: bool=False, endian: bytes=b'>'):
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -5129,10 +5276,10 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
         # f.write(''.join(words))
 
         # ntimes = self.data.shape[0]
-        struct1 = Struct(endian + b'i7f')
+        struct1 = Struct(endian + mapfmt(b'i7f', size))
         struct_13i = Struct(endian + b'13i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             # print('stress itable = %s' % itable)
@@ -5142,7 +5289,10 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n'
                             f'r4 [4, {itable:d}, 4]\n'
                             f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -5166,7 +5316,7 @@ class RealCBar100ForceArray(RealForceObject):  # 100-CBAR
                 op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
@@ -5405,6 +5555,14 @@ class RealCGapForceArray(RealForceObject):  # 38-CGAP
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, fx, sfy, sfz, u, v, w, sv, sw] per element"""
+        return self._write_op2_eid_floats(op2_file, op2_ascii, itable, new_result, date,
+                                          endian=endian, size=size)
 
 
 class RealBendForceArray(RealForceObject):  # 69-CBEND
@@ -5904,6 +6062,21 @@ class RealSolidPressureForceArray(RealForceObject):  # 77-PENTA_PR,78-TETRA_PR
 # F:\work\pyNastran\examples\Dropbox\move_tpl\beamp11.op2
 
 
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, ename, ax, ay, az, vx, vy, vz, pressure] per element"""
+        ename = {76: b'HEXPR', 77: b'PENPR', 78: b'TETPR'}[self.element_type]
+        enames = np.full(len(self.element), ename, dtype='|S8')
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            return np.column_stack([eid_device_words,
+                                    strings_as_fdtype(enames, 8, fdtype, size),
+                                    self.data[itime, :, :].astype(fdtype, copy=False)])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size)
+
+
 class RealForceMomentArray(RealForceObject):
     """
     CBushForceArray
@@ -6173,12 +6346,13 @@ class RealForceMomentArray(RealForceObject):
 
     def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
                   itable: int, new_result: bool,
-                  date, is_mag_phase: bool=False, endian: bytes=b'>'):
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -6214,19 +6388,19 @@ class RealForceMomentArray(RealForceObject):
         #assert ntotal == 193, ntotal
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i6f')
+            struct1 = Struct(endian + mapfmt(b'i6f', size))
         else:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
         write_vectorized = False
         if write_vectorized:
-            fdtype = fdtype_from_data(self.data, self.size)
-            eid_device_floats = view_idtype_as_fdtype(eids_device, fdtype)
+            fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
+            eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write('%s-nelements=%d\n' % (self.element_name, nelements))
         struct_13i = Struct(endian + b'13i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -6235,7 +6409,10 @@ class RealForceMomentArray(RealForceObject):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n'
                             f'r4 [4, {itable:d}, 4]\n'
                             f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -6257,7 +6434,7 @@ class RealForceMomentArray(RealForceObject):
                     op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

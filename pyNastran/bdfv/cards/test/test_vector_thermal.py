@@ -382,6 +382,52 @@ class TestVectorThermal(unittest.TestCase):
         model.validate()
         save_load_deck(model)
 
+    def test_tempbc_tempb3(self):
+        """
+        TEMPBC and TEMPB3 read/write.
+
+        Tests (exact match):
+        - TEMPBC: STAT type, temperature/node pairs across a continuation
+        - TEMPB3: T, TPY/TPZ, TC-TF at ends A/B/C; THRU element list;
+          blank fields default to 0.0 and a card with no element list
+        - 8/16/double write -> re-read via save_load_deck
+        """
+        model = BDF(debug=False)
+        for nid in range(1, 5):
+            model.add_grid(nid, [float(nid), 0., 0.])
+        model.add_card(['TEMPBC', 20, 'STAT', 100., 1, 200., 2, 300., 3, 400., 4], 'TEMPBC')
+        values = [float(i) for i in range(1, 22)]  # TPY/TPZ (6) + TC-TF (12) + T (3)
+        model.add_card(['TEMPB3', 30, 5] + values + [None, 6, 'THRU', 9], 'TEMPB3')
+        model.add_card(['TEMPB3', 31, 5, 10.], 'TEMPB3')
+        model.setup()
+
+        tempbc = model.tempbc
+        assert tempbc.n == 1, tempbc.n
+        assert list(tempbc.bc_type) == ['STAT']
+        assert np.array_equal(tempbc.nodes, [1, 2, 3, 4])
+        assert np.allclose(tempbc.temperature, [100., 200., 300., 400.])
+
+        tempb3 = model.tempb3
+        assert tempb3.n == 2, tempb3.n
+        assert np.allclose(tempb3.temperature, [[1., 2., 3.], [10., 0., 0.]])
+        assert np.allclose(tempb3.tpy[0], [4., 6., 8.])
+        assert np.allclose(tempb3.tpz[0], [5., 7., 9.])
+        assert np.allclose(tempb3.tc[0], [10., 14., 18.])
+        assert np.allclose(tempb3.tf[0], [13., 17., 21.])
+        assert np.array_equal(tempb3.nelement, [4, 0])
+        assert np.array_equal(tempb3.elements, [6, 7, 8, 9])
+
+        tempbc.write(size=8)
+        tempb3.write(size=16)
+        model2 = BDF(debug=False)
+        model2.read_bdf(StringIO('BEGIN BULK\n' + tempbc.write(size=16) +
+                                 tempb3.write(size=8) + 'ENDDATA\n'), punch=True)
+        model2.setup()
+        assert np.allclose(model2.tempb3.tf, tempb3.tf)
+        assert np.array_equal(model2.tempb3.elements, tempb3.elements)
+        assert np.allclose(model2.tempbc.temperature, tempbc.temperature)
+        save_load_deck(model)
+
 
 if __name__ == '__main__':   # pragma: no cover
     np.seterr(all='raise')

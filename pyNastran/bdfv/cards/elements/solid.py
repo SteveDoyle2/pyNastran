@@ -91,7 +91,8 @@ class SolidElement(Element):
     @property
     def allowed_properties(self) -> list[Any]:
         model = self.model
-        allowed_properties = [model.psolid, model.plsolid, model.pcomps]
+        allowed_properties = [model.psolid, model.plsolid, model.pcomps,
+                              model.pmic]  # PMIC: massless microphone
         return [prop for prop in allowed_properties if prop.n > 0]
 
     def rho(self) -> np.ndarray:
@@ -1083,14 +1084,16 @@ class CPENTA(SolidPenta):
     @property
     def allowed_properties(self) -> list[Any]:
         model = self.model
-        allowed_properties = [model.psolid, model.plsolid, model.pcomps, model.pcompls]
+        allowed_properties = [model.psolid, model.plsolid, model.pcomps, model.pcompls,
+                              model.pmic]  # PMIC: massless microphone
         return [prop for prop in allowed_properties if prop.n > 0]
 
 class CHEXA(SolidHex):
     @property
     def allowed_properties(self) -> list[Any]:
         model = self.model
-        allowed_properties = [model.psolid, model.plsolid, model.pcomps, model.pcompls]
+        allowed_properties = [model.psolid, model.plsolid, model.pcomps, model.pcompls,
+                              model.pmic]  # PMIC: massless microphone
         return [prop for prop in allowed_properties if prop.n > 0]
 
 
@@ -1351,7 +1354,9 @@ class PSOLID(Property):
         if model.is_thermal:
             all_materials = [model.mat4, model.mat5]
         else:
-            all_materials = [model.mat1, model.mat9, model.mat10, model.mat11]
+            # MAT10C/MATPOR: fluid/porous (FCTN=PFLUID); MATF10C shares the MAT10C id
+            all_materials = [model.mat1, model.mat9, model.mat10, model.mat11,
+                             model.mat10c, model.matpor]
         materials = [mat for mat in all_materials if mat.n > 0]
         assert len(materials) > 0, f'{self.type}: all_allowed_materials={all_materials}\nall_materials={self.model.material_cards}'
         return materials

@@ -11,7 +11,10 @@ from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_
 from pyNastran.f06.f06_formatting import (
     write_float_13e, write_floats_13e_long, _eigenvalue_header)
 from pyNastran.op2.op2_interface.write_utils import (
-    set_table3_field, get_title_subtitle_label)
+    set_table3_field, get_title_subtitle_label,
+    struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.bdf import MAX_32_BIT_INT
+from pyNastran.op2.errors import SixtyFourBitError
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import slice_eids_by_index
 from pyNastran.op2.writer.utils import fix_table3_types
 from pyNastran.op2.result_objects.op2_objects import set_as_sort1
@@ -827,13 +830,22 @@ class RealEnergyArray(BaseElement):
 
     def write_op2(self, op2_file, op2_ascii, itable: int,
                   new_result, date,
-                  is_mag_phase: bool=False, endian: bytes=b'>'):
-        """writes an OP2"""
-        from struct import Struct, pack
+                  is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4):
+        """
+        writes an OP2; size=4/8 for a 32/64-bit OP2
+
+        Notes
+        -----
+        Elements without energy at a time step (e.g., rigid body modes,
+        where only the total row is written) are stored as eid=0 padding
+        at the end of the row and aren't written.
+        """
+        from struct import pack
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         ntotali = self.num_wide
@@ -847,16 +859,24 @@ class RealEnergyArray(BaseElement):
         apply_device_code = True
         eids_dtype_kind = self.element.dtype.kind
         if eids_dtype_kind == 'i':
-            struct1 = Struct(endian + b'i 3f')
+            struct1 = struct_size(endian + b'i 3f', size)
         elif eids_dtype_kind == 'U':
             apply_device_code = False
-            struct1 = Struct(endian + b'4s 3f')
+            struct1 = struct_size(endian + b'4s 3f', size)
         else:  # pragma: no cover
             raise NotImplementedError(f'{self.class_name}: element.dtype.kind = {eids_dtype_kind!r}')
 
         for itime in range(self.ntimes):
             eids = self.element[itime, :]
+            if apply_device_code:
+                # the reader pads time steps with fewer elements with eid=0
+                ivalid = np.where(eids > 0)[0]
+            else:
+                ivalid = np.arange(len(eids))
+            eids = eids[ivalid]
             nelements = len(eids)
+            if apply_device_code and size == 4 and nelements and eids.max() > MAX_32_BIT_INT:
+                raise SixtyFourBitError(f'max id={eids.max()} requires a 64-bit OP2 (size=8)')
             ntotal = ntotali * nelements
             op2_ascii.write(f'nelements={nelements:d}\n')
 
@@ -864,7 +884,7 @@ class RealEnergyArray(BaseElement):
                 eids_device = eids * 10 + self.device_code
             else:
                 eids_device = eids.view('|S4')
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -873,14 +893,17 @@ class RealEnergyArray(BaseElement):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
-            energy = self.data[itime, :, 0]
-            percent = self.data[itime, :, 1]
-            density = self.data[itime, :, 2]
+            energy = self.data[itime, ivalid, 0]
+            percent = self.data[itime, ivalid, 1]
+            density = self.data[itime, ivalid, 2]
             for (eid, eid_device, energyi, percenti, densityi) in zip(eids, eids_device, energy, percent, density):
                 data = [eid_device, energyi, percenti, densityi]
 
@@ -895,14 +918,14 @@ class RealEnergyArray(BaseElement):
                 op2_file.write(struct1.pack(*data))
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
 
     def _write_table_3(self, op2_file, op2_ascii, new_result,
-                       itable, itime):
+                       itable, itime, size: int=4):
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -918,7 +941,10 @@ class RealEnergyArray(BaseElement):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
 
         approach_code = self.approach_code
@@ -1051,7 +1077,10 @@ class RealEnergyArray(BaseElement):
         fmt = b'i' + ftable3 + b'i'
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
 
 class RealStrainEnergyArray(RealEnergyArray):

@@ -1012,7 +1012,7 @@ class GEOM4(GeomCommon):
         #self.show_data(data, types='if')
 
         constraints = []
-        struc = Struct(op2._endian + b'iiiif')
+        struc = Struct(mapfmt(op2._endian + b'iiiif', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             (sid, nid, comp, xxx, dx) = struc.unpack(edata)

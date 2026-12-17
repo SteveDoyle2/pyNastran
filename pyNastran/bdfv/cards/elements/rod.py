@@ -436,7 +436,8 @@ class CROD(Element):
 
     @property
     def allowed_properties(self):
-        return [prop for prop in [self.model.prod]
+        # PMIC: massless microphone
+        return [prop for prop in [self.model.prod, self.model.pmic]
                 if prop.n > 0]
 
     def get_edge_ids(self) -> np.ndarray:

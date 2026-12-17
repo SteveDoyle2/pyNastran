@@ -3346,6 +3346,38 @@ class TestVectorAero(unittest.TestCase):
         os.remove('zaero.bdf')
         model2.zaero.convert_to_nastran()
 
+    def test_aepress_aedw(self):
+        """
+        AEPRESS and AEDW (same layout) read/write.
+
+        Tests (exact match):
+        - mach, symmetry flags, UXID, DMIJ/DMIJI (blank DMIJI -> '')
+        - add() matches add_card()
+        - 8/16/double write -> re-read via save_load_deck
+        """
+        model = BDF(debug=False)
+        model.add_card(['AEPRESS', 0.9, 'SYMM', 'ASYMM', 101, 'ALP1'], 'AEPRESS')
+        model.add_card(['AEDW', 0.8, 'SYMM', 'ANTI', 102, 'ALP2', 'INT2'], 'AEDW')
+        model.aepress.add(0.7, 'ASYMM', 'SYMM', 103, dmij='ALP3')
+        model.setup()
+
+        aepress = model.aepress
+        aedw = model.aedw
+        assert aepress.n == 2, aepress.n
+        assert aedw.n == 1, aedw.n
+        assert np.allclose(aepress.mach, [0.9, 0.7])
+        assert list(aepress.sym_xz) == ['SYMM', 'ASYMM']
+        assert np.array_equal(aepress.ux_id, [101, 103])
+        assert list(aepress.dmij) == ['ALP1', 'ALP3']
+        assert list(aepress.dmiji) == ['', '']
+        assert list(aedw.sym_xy) == ['ANTI']
+        assert list(aedw.dmiji) == ['INT2']
+
+        msg = aedw.write(size=8)
+        assert msg.startswith('AEDW          .8    SYMM    ANTI     102    ALP2    INT2'), msg
+        aepress.write(size=16)
+        save_load_deck(model)
+
 
 def build_structure_from_caero(model: BDF,
                                caero_bdf_filename: str,

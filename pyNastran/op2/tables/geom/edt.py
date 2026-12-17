@@ -261,8 +261,10 @@ class EDT:
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        assert self.factor == 1, self.factor
-        structi = Struct(op2._endian + b'f 8s 8s i 8s i 8s')
+        if self.size == 4:
+            structi = Struct(op2._endian + b'f 8s 8s i 8s i 8s')
+        else:
+            structi = Struct(op2._endian + b'd 16s 16s q 16s q 16s')
         elements = []
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
@@ -295,8 +297,10 @@ class EDT:
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        assert self.factor == 1, self.factor
-        structi = Struct(op2._endian + b'f 8s 8s i 8s i 8s 8s')
+        if self.size == 4:
+            structi = Struct(op2._endian + b'f 8s 8s i 8s i 8s 8s')
+        else:
+            structi = Struct(op2._endian + b'd 16s 16s q 16s q 16s 16s')
         elements = []
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
@@ -334,8 +338,10 @@ class EDT:
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        assert self.factor == 1, self.factor
-        structi = Struct(op2._endian + b'f 8s 8s i 8s 8s')
+        if self.size == 4:
+            structi = Struct(op2._endian + b'f 8s 8s i 8s 8s')
+        else:
+            structi = Struct(op2._endian + b'd 16s 16s q 16s 16s')
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
@@ -828,7 +834,7 @@ class EDT:
         #ncards = ndatai // ntotal
         #assert ndatai % ntotal == 0
         struct1 = Struct(mapfmt(op2._endian + b'i', self.size))
-        struct2 = Struct(mapfmt(op2._endian + b'8s f', self.size))
+        struct2 = Struct(op2._endian + (b'8s f' if self.size == 4 else b'16s d'))
         struct_end = Struct(mapfmt(op2._endian + b'2i', self.size))
         #for unused_i in range(ncards):
             #edata = data[n:n + ntotal]
@@ -1078,11 +1084,11 @@ class EDT:
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 64 # 4*16
+        ntotal = 64 * self.factor # 4*16
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        structi = Struct(op2._endian + b'8i 8f')
+        structi = Struct(mapfmt(op2._endian + b'8i 8f', self.size))
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
@@ -1189,9 +1195,14 @@ class EDT:
              thi1, thn1,
              thi2, thn2,
              thi3, thn3) = out
-            lth = [lth1, lth2]
+            # 0 = blank
+            lth = [None if lthi == 0 else lthi for lthi in (lth1, lth2)]
             thi = [thi1, thi2, thi3]
             thn = [thn1, thn2, thn3]
+            # unused (THI, THN) pairs are written as 0
+            while len(thi) > 1 and thi[-1] == 0 and thn[-1] == 0:
+                thi.pop()
+                thn.pop()
             orient = reshape_bytes_block_size(orient_bytes, self.size)
             assert isinstance(orient, str), orient
             paero2 = op2.add_paero2(pid, orient, width, ar,
@@ -1653,12 +1664,11 @@ class EDT:
         """
         op2: OP2Geom = self.op2
         ints = np.frombuffer(data[n:], op2.idtype8).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
             sid = ints[i0]
-            elements = floats[i0+1:i1].tolist()
+            elements = ints[i0+1:i1].tolist()
             assert ints[i1] == -1, ints[i1]
             op2.add_aelist(sid, elements)
             #n += ntotal
@@ -1719,7 +1729,7 @@ class EDT:
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0, (ndatai, ntotal)
         #structi = Struct(op2._endian + b'4i f 8s 8s 3i f') # msc
-        structi = Struct(op2._endian + b'2i 6f')
+        structi = Struct(mapfmt(op2._endian + b'2i 6f', self.size))
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
@@ -2081,20 +2091,23 @@ class EDT:
         op2: OP2Geom = self.op2
         # 792/4 = 198
         # 198 = 2 * 99 = 2 * 11 * 9
-        ntotal = 44 # 4 * 11
+        ntotal = 44 * self.factor # 4 * 11
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
         #structi = Struct(op2._endian + b'4i f 8s 8s 3i f') # msc
-        structi = Struct(op2._endian + b'4i f 8s 8s 2i')
+        if self.size == 4:
+            structi = Struct(op2._endian + b'4i f 8s 8s 2i')
+        else:
+            structi = Struct(op2._endian + b'4q d 16s 16s 2q')
         splines = []
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
             #eid, caero, aelist, setg, dz, method_bytes, usage_bytes, nelements, melements, ftype, rcore = out  # msc
             eid, caero, aelist, setg, dz, method_bytes, usage_bytes, nelements, melements = out
-            method = method_bytes.rstrip().decode('ascii')
-            usage = usage_bytes.rstrip().decode('ascii')
+            method = reshape_bytes_block_size(method_bytes, size=self.size)
+            usage = reshape_bytes_block_size(usage_bytes, size=self.size)
             spline = SPLINE4(eid, caero, aelist, setg,
                              dz, method, usage,
                              nelements, melements)
@@ -2565,7 +2578,10 @@ class EDT:
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        structi = Struct(op2._endian + b'8s 56s 4i 3f 2i')  # msc
+        if self.size == 4:
+            structi = Struct(op2._endian + b'8s 56s 4i 3f 2i')  # msc
+        else:
+            structi = Struct(op2._endian + b'16s 112s 4q 3d 2q')
         monpnts = []
 
         #XFLAG Exclusion flag. Exclude the indicated Grid Point Force types from summation at the
@@ -2976,13 +2992,17 @@ class EDT:
                 pulim = pulim2 if pulim != nan else None
 
                 hmllim = hmllim2 if hmllim != nan else None
-                hmulim = hmulim if hmulim != nan else None
+                hmulim = hmulim2 if hmulim != nan else None
 
                 tqllim = tqllim2 if tqllim != nan else None
                 tqulim = tqulim2 if tqulim != nan else None
                 #print('pllim, pulim, hmllim, hmulim, tqllim, tqulim', pllim, pulim, hmllim, hmulim, tqllim, tqulim)
 
-            op2.add_aesurf(aesurf_id, label, cid1, aelist_id1, cid2=None, aelist_id2=None,
+            if aelist_id2 == 0:
+                # the 2nd component is blank (CID2 is written as 0)
+                cid2 = None
+                aelist_id2 = None
+            op2.add_aesurf(aesurf_id, label, cid1, aelist_id1, cid2=cid2, aelist_id2=aelist_id2,
                            eff=eff, ldw=ldw, crefc=crefc, crefs=crefs,
                            #pllim=-np.pi/2., pulim=np.pi/2.,
                            pllim=pllim, pulim=pulim,
@@ -3010,7 +3030,7 @@ class EDT:
         if self.size == 4:
             struct1 = Struct(op2._endian + b'i 8s 2i')
         else:
-            struct1 = Struct(op2._endian + b'i 16s 2i')
+            struct1 = Struct(op2._endian + b'q 16s 2q')
 
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]

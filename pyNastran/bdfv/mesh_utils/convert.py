@@ -114,7 +114,7 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         'CTRIA3', 'CQUAD4', 'CTRIAR', 'CQUADR', 'CTRIA6', 'CQUAD8',
         'PSHELL', 'PCOMP', 'PCOMPG', 'PLPLANE',
         'PCOMPS', 'PCOMPLS',
-        'RBE1', 'RBE2', 'RBE3', 'RBAR', 'RBAR1', 'RROD',
+        'RBE1', 'RBE2', 'RBE3', 'RBAR', 'RBAR1', 'RROD', 'RSPLINE',
         'MAT1', 'MAT2', 'MAT8', 'MAT9', 'MAT10', 'MAT10C',
         'MATT1',
         # loads

@@ -1439,17 +1439,18 @@ class GEOM2:
         CDAMP5(10608,106,404) - the marker for Record 20
         """
         op2: OP2Geom = self.op2
-        s = Struct(op2._endian + b'4i')
-        nelements = (len(data) - n) // 16
+        s = Struct(mapfmt(op2._endian + b'4i', self.size))
+        ntotal = 16 * self.factor  # 4*4
+        nelements = (len(data) - n) // ntotal
         for unused_i in range(nelements):
-            edata = data[n:n + 16]  # 4*4
+            edata = data[n:n + ntotal]
             out = s.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CDAMP5=%s\n' % str(out))
             #(eid, pid, s1, s2) = out
             elem = CDAMP5.add_op2_data(out)
             self.add_op2_element(elem)
-            n += 16
+            n += ntotal
         op2.card_count['CDAMP5'] = nelements
         return n
 
@@ -2553,15 +2554,14 @@ class GEOM2:
         """
         op2: OP2Geom = self.op2
         #C:\Users\sdoyle\Dropbox\move_tpl\ht15330.op2
-        ntotal6 = 24  # 6*4
-        ntotal7 = 28  # 7*4
+        ntotal6 = 24 * self.factor  # 6*4
+        ntotal7 = 28 * self.factor  # 7*4
         ndata = len(data)
         nelements6 = (ndata - n) // ntotal6
         nelements7 = (ndata - n) // ntotal7
 
         is_six = (ndata - n) % ntotal6 == 0
         is_seven = (ndata - n) % ntotal7 == 0
-        assert self.factor == 1, self.factor
 
         if is_six and is_seven:
             try:
@@ -2586,10 +2586,11 @@ class GEOM2:
 
     def read_convm6(self, data, nelements, n):
         op2: OP2Geom = self.op2
-        structi = Struct(op2._endian + b'6i')
+        structi = Struct(mapfmt(op2._endian + b'6i', self.size))
+        ntotal = 24 * self.factor
         elements = []
         for unused_i in range(nelements):
-            edata = data[n:n+24]
+            edata = data[n:n+ntotal]
             out = structi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CONVM=%s\n' % str(out))
@@ -2602,16 +2603,17 @@ class GEOM2:
             mdot = 0.
             data_in = [eid, pcon_id, film_node, control_node, ta1, ta2, mdot]
             elem = CONVM.add_op2_data(data_in)
-            n += 24
+            n += ntotal
             elements.append(elem)
         return elements, n
 
     def read_convm7(self, data, nelements, n):
         op2: OP2Geom = self.op2
-        structi = Struct(op2._endian + b'6if')
+        structi = Struct(mapfmt(op2._endian + b'6if', self.size))
+        ntotal = 28 * self.factor
         elements = []
         for unused_i in range(nelements):
-            edata = data[n:n+28]
+            edata = data[n:n+ntotal]
             out = structi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  CONVM=%s\n' % str(out))
@@ -2624,7 +2626,7 @@ class GEOM2:
                                    f'control_node={control_node} ta1={ta1} ta2={ta2} < 0')
             data_in = [eid, pcon_id, film_node, control_node, ta1, ta2, mdot]
             elem = CONVM.add_op2_data(data_in)
-            n += 28
+            n += ntotal
             elements.append(elem)
         return elements, n
 
@@ -5184,7 +5186,7 @@ class GEOM2:
         #(-99, 1.0, 0, 101)
         #radbc   101     1.0             -99
         #RADBC NODAMB   FAMB CNTRLND     EID1 EID2 EID3
-        structi = Struct(op2._endian + b'ifii')
+        structi = Struct(mapfmt(op2._endian + b'ifii', self.size))
         ntotal = 16 * self.factor
         nelements = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0

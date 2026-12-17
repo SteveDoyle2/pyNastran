@@ -329,12 +329,143 @@ class BSURF(ElementSet):
                    element_id=(eid, self.element_id),)
 
 class BSURFS(ElementSet):
-    #_id_name = 'bsurf_id'
+    """
+    Defines a 3D contact region by the faces of solid elements
+
+    +--------+------+------+-------+-------+--------+------+------+------+
+    |    1   |   2  |   3  |   4   |   5   |    6   |  7   |   8  |   9  |
+    +========+======+======+=======+=======+========+======+======+======+
+    | BSURFS |  ID  |      |       |       |  EID1  |  G1  |  G2  |  G3  |
+    +--------+------+------+-------+-------+--------+------+------+------+
+    |        | EID2 |  G1  |  G2   |  G3   |  EID3  |  G1  |  G2  |  G3  |
+    +--------+------+------+-------+-------+--------+------+------+------+
+
+    Notes
+    -----
+    The element ids are stored like the other ElementSets (``element_id``);
+    the 3 corner grids of each face are in ``face_nodes`` (one row per
+    element id).  Unlike BSURF, there is no THRU form.
+    """
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.n_ids = np.array([], dtype='int32')
+        self.ids = np.array([], dtype='int32')
+        self.face_nodes = np.zeros((0, 3), dtype='int32')
+
+    def add(self, sid: int, element_ids: list[int],
+            face_nodes: list[list[int]] | np.ndarray,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates a BSURFS card
+
+        Parameters
+        ----------
+        sid : int
+            contact region id
+        element_ids : list[int]
+            solid element ids
+        face_nodes : (nelement, 3) int list/array
+            3 corner grids of the face on each element
+        ifile : int; default=0
+            the file index
+        comment : str; default=''
+            a comment for the card
+        """
+        face_nodes = np.asarray(face_nodes, dtype='int32').reshape(len(element_ids), 3)
+        self.cards.append((sid, list(element_ids), face_nodes, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'id')
+        element_ids = []
+        face_nodes = []
+        nfields = card.nfields - 5
+        i = 0
+        j = 1
+        while i < nfields:
+            element_ids.append(integer(card, 5 + i, f'eid{j}'))
+            face_nodes.append([
+                integer(card, 5 + i + 1, f'g1_{j}'),
+                integer(card, 5 + i + 2, f'g2_{j}'),
+                integer(card, 5 + i + 3, f'g3_{j}'),
+            ])
+            j += 1
+            i += 4
+        assert len(element_ids) > 0, f'BSURFS has no faces\ncard={card}'
+        self.cards.append((sid, element_ids, np.array(face_nodes, dtype='int32'),
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        n_ids = np.zeros(ncards, dtype=idtype)
+        ids_list = []
+        face_nodes_list = []
+        for icard, card in enumerate(self.cards):
+            (sidi, element_ids, face_nodesi, ifilei, unused_commenti) = card
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            n_ids[icard] = len(element_ids)
+            ids_list.extend(element_ids)
+            face_nodes_list.append(face_nodesi)
+        ids = np.array(ids_list, dtype=idtype)
+        face_nodes = np.vstack(face_nodes_list).astype(idtype)
+        self._save(sid, n_ids, ids, face_nodes, ifile=ifile)
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, n_ids: np.ndarray, ids: np.ndarray,
+              face_nodes: np.ndarray, ifile=None,
+              comment: dict[int, str] | None=None) -> None:
+        if len(self.sid) != 0:
+            face_nodes = np.vstack([self.face_nodes, face_nodes])
+        super()._save(sid, n_ids, ids, ifile=ifile, comment=comment)
+        self.face_nodes = face_nodes
+
+    def __apply_slice__(self, eset: BSURFS, i: np.ndarray) -> None:
+        i_id = self.i_id
+        eset.face_nodes = vslice_by_idim(i, i_id, self.face_nodes)
+        super().__apply_slice__(eset, i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        super().set_used(used_dict)
+        used_dict['node_id'].append(self.face_nodes.ravel())
+
+    def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
+        """helper for bdf_equivalence_nodes"""
+        face_nodes = self.face_nodes.ravel()
+        for i, nid1 in enumerate(face_nodes):
+            face_nodes[i] = nid_old_to_new.get(nid1, nid1)
+
     def geom_check(self, missing: dict[str, np.ndarray]):
         eid = self.model.solid_element_ids
+        nid = self.model.grid.node_id
         geom_check(self,
                    missing,
-                   element_id=(eid, self.element_id),)
+                   element_id=(eid, self.element_id),
+                   node=(nid, self.face_nodes))
+
+    @property
+    def max_id(self) -> int:
+        return max(self.sid.max(), self.ids.max(), self.face_nodes.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for sid, (i0, i1) in zip(self.sid, self.i_id):
+            list_fields = ['BSURFS', sid, None, None, None]
+            for eid, nodes in zip(self.ids[i0:i1], self.face_nodes[i0:i1, :]):
+                list_fields += [eid] + nodes.tolist()
+            bdf_file.write(print_card(list_fields))
+        return
 
 
 class BCPROP(PropertySet):

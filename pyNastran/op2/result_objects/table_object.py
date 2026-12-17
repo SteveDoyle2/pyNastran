@@ -2172,8 +2172,9 @@ class ComplexTableArray(TableArray):
         #return page_num
 
     def write_op2(self, op2_file: BinaryIO, fascii: TextIO, itable: int, new_result,
-                  date, is_mag_phase=False, endian: str='>'):
-        """writes an OP2"""
+                  date, is_mag_phase=False, endian: str='>',
+                  size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         allowed_tables = [
             'OUGV1', 'BOUGV1',
             'OQG1', 'OQMG1',
@@ -2194,12 +2195,13 @@ class ComplexTableArray(TableArray):
             # re-read (e.g., OUGV2 + BOUGV1 -> displacements)
             if itable == -1:
                 subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
-                _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name)
+                _write_table_header(op2_file, fascii, date, self.op2_table_name, subtable_name,
+                                    size=size)
                 itable = -3
-            return self._write_op2_sort2(op2_file, fascii, itable, new_result)
+            return self._write_op2_sort2(op2_file, fascii, itable, new_result, size=size)
 
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         #print('nonlinear_factor =', self.nonlinear_factor)
@@ -2210,8 +2212,8 @@ class ComplexTableArray(TableArray):
 
         node = self.node_gridtype[:, 0]
         max_id = node.max()
-        if max_id > 99999999:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={max_id}')
+        if size == 4 and max_id > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={max_id} requires a 64-bit OP2 (size=8)')
 
         gridtype = self.node_gridtype[:, 1]
         #format_table4_1 = Struct(self._endian + b'15i')
@@ -2229,13 +2231,14 @@ class ComplexTableArray(TableArray):
         #node_gridtype_floats = np.frombuffer(node_gridtype_bytes,
                                              #dtype=fdtype).reshape(nnodes, 2)
 
-        # fdtype = self.data.dtype
-        if self.size != 4:
-            raise RuntimeError('64-bit not supported in complex eigenvectors')
-
-        fdtype = fdtype_from_data(self.data, self.size)
         nodedevice_gridtype = np.column_stack([nnodes_device, gridtype])
-        node_gridtype_floats = view_idtype_as_fdtype(nodedevice_gridtype, fdtype)
+        if size == 4:
+            # complex128 data (read from a 64-bit OP2) is downcast
+            fdtype = np.dtype('float32')
+            node_gridtype_floats = view_idtype_as_fdtype(nodedevice_gridtype, fdtype)
+        else:
+            fdtype = FDTYPE8
+            node_gridtype_floats = ints_as_float64(nodedevice_gridtype)
 
         #(2+2*6) => (node_id, gridtypei,
         #            t1r, t2r, t3r, r1r, r2r, r3r,  # 6
@@ -2252,7 +2255,7 @@ class ComplexTableArray(TableArray):
         #fmt = '%2i %6f'
         #print('ntotal=%s' % (ntotal))
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, fascii, new_result, itable, itime)
+            self._write_table_3(op2_file, fascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -2261,7 +2264,10 @@ class ComplexTableArray(TableArray):
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write('r4 [4, 0, 4]\n')
             fascii.write(f'r4 [4, {itable}, 4]\n')
             fascii.write(f'r4 [4, {4*ntotal:d}, 4]\n')
@@ -2284,7 +2290,7 @@ class ComplexTableArray(TableArray):
             assert ntotal == node_gridtype_data.size
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack(b'i', *header))
             fascii.write('footer = %s\n' % header)
             new_result = False
@@ -2310,7 +2316,7 @@ class ComplexTableArray(TableArray):
         return self.table_name_str
 
     def _write_op2_sort2(self, op2_file: BinaryIO, fascii: TextIO,
-                         itable: int, new_result: bool) -> int:
+                         itable: int, new_result: bool, size: int=4) -> int:
         """
         Writes a SORT2 table: one IDENT/DATA pair per node with
         (time/freq, gridtype, 6 real, 6 imag) per row
@@ -2321,36 +2327,38 @@ class ComplexTableArray(TableArray):
         """
         if self.analysis_code not in (5, 6):
             raise NotImplementedError(f'SORT2 analysis_code={self.analysis_code}')
-        if self.size != 4:
-            raise RuntimeError('64-bit not supported in complex tables')
         node = self.node_gridtype[:, 0]
-        if node.max() > 99999999:
-            raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max id={node.max()}')
+        if size == 4 and node.max() > MAX_32_BIT_INT:
+            raise SixtyFourBitError(f'max id={node.max()} requires a 64-bit OP2 (size=8)')
         gridtype = self.node_gridtype[:, 1]
         times = self.freqs if self.analysis_code == 5 else self._times
 
         ntimes = self.data.shape[0]
         ntotal = ntimes * 14
-        record = np.zeros((ntimes, 14), dtype='int32')
-        recordf = record.view('float32')
+        idtype, fdtype = ('int32', 'float32') if size == 4 else ('int64', 'float64')
+        record = np.zeros((ntimes, 14), dtype=idtype)
+        recordf = record.view(fdtype)
         recordf[:, 0] = times
         for inode, (nid, gridtypei) in enumerate(zip(node.tolist(), gridtype.tolist())):
             self._write_table_3(op2_file, fascii, new_result, itable, 0,
-                                sort2_id=nid * 10 + self.device_code)
+                                sort2_id=nid * 10 + self.device_code, size=size)
             itable -= 1
             header = [4, itable, 4,
                       4, 1, 4,
                       4, 0, 4,
                       4, ntotal, 4,
                       4*ntotal]
-            op2_file.write(pack(b'%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack(b'%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             fascii.write(f'r4 [4, {itable}, 4]; SORT2 nid={nid}\n')
             record[:, 1] = gridtypei
             recordf[:, 2:8] = self.data[:, inode, :].real
             recordf[:, 8:] = self.data[:, inode, :].imag
             op2_file.write(record.tobytes())
             itable -= 1
-            op2_file.write(pack(b'i', 4*ntotal))
+            op2_file.write(pack(b'i', size*ntotal))
             new_result = False
         return itable
 

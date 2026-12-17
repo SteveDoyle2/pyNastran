@@ -692,7 +692,7 @@ class EPT:
             values = floats[i0+5:i1:2].tolist()
             #print(ids, values)
             assert len(ids) == len(values)
-            nsm_type = prop_bytes.decode('latin1').rstrip()
+            nsm_type = reshape_bytes_block_size(prop_bytes, size=size)
             nsml = op2.add_nsml(sid, nsm_type, ids, values)
             #print(nsml)
             str(nsml)
@@ -816,7 +816,7 @@ class EPT:
             #data = (4, ELEMENT, 2.1, 1, 3301, -1, -2)
             assert ints[i1] == -2, ints[i1]
             sid = ints[i0]
-            nsm_type = data[n0+(i0+1)*size:n0+(i0+3)*size].decode('latin1').rstrip()
+            nsm_type = reshape_bytes_block_size(data[n0+(i0+1)*size:n0+(i0+3)*size], size=size)
             value = float(floats[i0+3])
             #print(f'sid={sid} nsm_type={nsm_type} value={value}')
 
@@ -834,7 +834,8 @@ class EPT:
                 if spec_opt == 1:
                     # 6 ID I Property of element identification number
 
-                    ivalues = list(range(istarti, iendi))
+                    # skip the SPECOPT word
+                    ivalues = list(range(istarti + 1, iendi))
                     #print('ivalues =', ivalues)
                     pid_eids = ints[ivalues].tolist()
                     #print('pid_eids =', pid_eids)
@@ -966,7 +967,7 @@ class EPT:
             # 4 ORIGIN   I Entry origin
             # 5 VALUE   RS Nonstructural mass value
             # 6 SPECOPT  I Specification option
-            nsm_type = data[n0+(i0+1)*size:n0+(i0+3)*size].decode('latin1').rstrip()
+            nsm_type = reshape_bytes_block_size(data[n0+(i0+1)*size:n0+(i0+3)*size], size=size)
             zero_two = ints[i0+3]
             value = float(floats[i0+4])
             spec_opt = ints[i0+5]
@@ -1058,7 +1059,7 @@ class EPT:
             sid = ints[i0]
             prop_type = data[n0+(i0+1)*size:n0+(i0+3)*size]
             elem_type = data[n0+(i0+3)*size:n0+(i0+4)*size]
-            nsm_type = prop_type.decode('latin1').rstrip()
+            nsm_type = reshape_bytes_block_size(prop_type, size=size)
             dunno_int = ints[i0+3]
             #print(ints[i0+4:i1])
             #print(floats[i0+4:i1])
@@ -1146,13 +1147,17 @@ class EPT:
         properties = []
 
         #NX: C:\Users\sdoyle\Dropbox\move_tpl\nsmlcr2s.op2
-        struct1 = Struct(op2._endian + b'i 8s ii f')
-        ndelta = 24
+        size = self.size
+        if size == 4:
+            struct1 = Struct(op2._endian + b'i 8s ii f')
+        else:
+            struct1 = Struct(op2._endian + b'q 16s qq d')
+        ndelta = 6 * size
         #op2.show_data(data[12:], 'ifs')
 
         i = 0
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
 
         unused_packs = break_by_minus1(ints)
         #for pack in packs:
@@ -1173,7 +1178,7 @@ class EPT:
             i += 6
             n += ndelta
 
-            prop_set = prop_set.decode('utf8').rstrip(' ') # \x00
+            prop_set = reshape_bytes_block_size(prop_set, size=size)
             pids = [pid]
             values = [value]
             #print('ints[i:]=', ints[i:].tolist())
@@ -1183,7 +1188,7 @@ class EPT:
                 assert pid != -1
                 pids.append(pid)
                 values.append(value2)
-                n += 8
+                n += 2 * size
                 i += 2
 
             for pid, value in zip(pids, values):
@@ -1203,7 +1208,7 @@ class EPT:
 
             # handle the trailing -1
             i += 1
-            n += 4
+            n += size
             #ipack += 1
         return n, properties
 
@@ -1623,8 +1628,8 @@ class EPT:
         for unused_i, (istarti, iendi) in enumerate(zip(istart, iend)):
             idata = data[n+istarti*size : n+(istarti+6)*size]
             pid, mid, group, beam_type = struct1.unpack(idata)
-            group = group.decode('latin1').strip()
-            beam_type = beam_type.decode('latin1').strip()
+            group = reshape_bytes_block_size(group, size=size).strip()
+            beam_type = reshape_bytes_block_size(beam_type, size=size).strip()
             fvalues = floats[istarti+6: iendi]
             if op2.is_debug_file:
                 op2.binary_debug.write('     %s\n' % str(fvalues))
@@ -2937,8 +2942,8 @@ class EPT:
         8 EXPPO RS Prandtl number convection exponent out of the working fluid
         """
         op2: OP2Geom = self.op2
-        ntotal = 32  # 8*4
-        structi = Struct(op2._endian + b'4i 4f')
+        ntotal = 32 * self.factor  # 8*4
+        structi = Struct(mapfmt(op2._endian + b'4i 4f', self.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
             out = structi.unpack(data[n:n+ntotal])
@@ -3106,7 +3111,7 @@ class EPT:
         nproperties = (len(data) - n) // ntotal
         delta = (len(data) - n) % ntotal
         assert delta == 0, 'len(data)-n=%s n=%s' % (len(data) - n, (len(data) - n) / 48.)
-        struct1 = Struct(op2._endian + b'ifii 8f')
+        struct1 = Struct(mapfmt(op2._endian + b'ifii 8f', self.size))
         for unused_i in range(nproperties):
             edata = data[n:n+ntotal]
             out = struct1.unpack(edata)
@@ -3466,7 +3471,7 @@ class EPT:
             out_f = struct_f.unpack(data[n:n+ntotal])
 
             pid, mid, cgid = out_i[:3]
-            t = out_f[4]
+            t = out_f[3]
 
             kn_type, kr1_type, kr2_type, csopt = out_i[8], out_i[10], out_i[12], out_i[14]
             kn = out_i[9] if kn_type != 2 else out_f[9]
@@ -3553,7 +3558,7 @@ class EPT:
         for unused_i in range(nentries):
             out = struct1.unpack(data[n:n+ntotal])
             pid, mid, location, unused_csopt, unused_null_a, unused_null_b, unused_null_c = out
-            location = location.decode('latin1')
+            location = reshape_bytes_block_size(location, size=self.size)
             #op2.show_data(data[n:n+ntotal], 'ifs')
             op2.add_plsolid(pid, mid, stress_strain=location, ge=0.)
             n += ntotal

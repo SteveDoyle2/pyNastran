@@ -2174,10 +2174,11 @@ def pbeaml_op2_data_to_init(data, valid_types: dict[str, int]):
             continue
         isections.append(i)
 
+        # NX writes SO=1.0 for a default (YES) station (models/aero/aerobeam.op2)
         so_float = section[0]
-        if so_float == 0.:
+        if so_float == 1.:
             so_string = 'YES'
-        elif so_float == 1.:
+        elif so_float == 0.:
             so_string = 'NO'
         else:
             msg = 'so_float=%r; expected 0.0 or 1.0; data=%s' % (so_float, data)

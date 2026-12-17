@@ -472,10 +472,9 @@ class GRAV(BaseCard):
         """
         sid = data[0]
         cid = data[1]
-        unused_a = data[2]
+        scale = data[2]
         N = np.array(data[3:6])
         mb = data[6]
-        scale = 1.
         assert len(data) == 7
         return GRAV(sid, scale, N, cid=cid, mb=mb, comment=comment)
 

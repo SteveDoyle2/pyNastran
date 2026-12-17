@@ -48,7 +48,9 @@ def get_density_from_material(material_id: np.ndarray,
             print('material_id_check = ', material_id_check)
             print('mat_material_ids = ', mat_material_ids)
 
-        rho[i_lookup] = mat.rho[i_all]
+        # MAT10C: complex density -> use the real part
+        rhoi = mat.real_density() if mat.type == 'MAT10C' else mat.rho
+        rho[i_lookup] = rhoi[i_all]
         #if debug:  # pragma: no cover
             #print('material_id_check = ', material_id_check)
             #print('mat_material_ids = ', mat_material_ids)
@@ -158,6 +160,8 @@ def expanded_mass_material_id(element_id: np.ndarray,
             property_idi2 = property_idi[i_all]
             assert np.array_equal(property_idi1, property_idi2)
 
+            # one row per element (not one per property)
+            property_idi = property_idi2
             material_idi = mass_midi[i_all]
         else:
             element_idi, property_idi, mass_midi = prop.expanded_mass_material_id_lookup(

@@ -579,7 +579,10 @@ class QBDY2(ThermalLoad):  # not tested
         """
         sid = data[0]
         eid = data[1]
-        qfluxs = [data[2]]
+        # Q0(8); the writer pads with zeros, so trailing zeros are dropped
+        qfluxs = list(data[2:])
+        while len(qfluxs) > 1 and qfluxs[-1] == 0.0:
+            qfluxs.pop()
         return QBDY2(sid, eid, qfluxs, comment=comment)
 
     def get_loads(self):

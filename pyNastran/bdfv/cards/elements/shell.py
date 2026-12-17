@@ -88,6 +88,7 @@ class ShellElement(Element):
         all_props = [
             model.pshell, model.pcomp,
             model.pcompg, model.plplane,
+            model.pmic,  # massless microphone
             ]  # shells
         return all_props
 
@@ -285,13 +286,13 @@ class ShellElement(Element):
     def mass_material_id(self) -> np.ndarray:
         element_id, property_id, material_id = expanded_mass_material_id(
             self.element_id, self.property_id, self.allowed_properties)
-        assert material_id.min() > 0, material_id
+        _check_mass_material_id(self.model, property_id, material_id)
         return material_id
 
     def detailed_mass(self) -> np.ndarray:
         element_id, property_id, material_id = expanded_mass_material_id(
             self.element_id, self.property_id, self.allowed_properties)
-        assert material_id.min() > 0, material_id
+        _check_mass_material_id(self.model, property_id, material_id)
         return material_id
 
     def total_thickness(self) -> np.ndarray:
@@ -328,7 +329,9 @@ class ShellElement(Element):
         if inan.sum():
             self.model.log.error(thickness[inan])
         if not self.model.allow_nan_thickness:
-            assert thickness.sum() > 0., thickness
+            # PMIC (microphone) shells are massless and have no thickness
+            is_pmic = np.isin(self.property_id, self.model.pmic.property_id)
+            assert thickness.sum() > 0. or is_pmic.all(), thickness
         return thickness
 
     def mass_per_area(self) -> np.ndarray:
@@ -3233,7 +3236,9 @@ class CAABSF(Element):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['property_id'].append(self.property_id)
-        used_dict['node_id'].append(self.nodes.ravel())
+        # blank nodes (1-3 grid absorbers, triangles) are 0
+        nodes = self.nodes.ravel()
+        used_dict['node_id'].append(nodes[nodes > 0])
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
@@ -3344,3 +3349,14 @@ def shell_center_of_mass(self) -> np.ndarray:
         zoffset[~is_finite] = 0.
         return centroid + zoffset[:, np.newaxis] * normal
     return centroid
+
+
+def _check_mass_material_id(model, property_id: np.ndarray,
+                            material_id: np.ndarray) -> None:
+    """
+    Every shell has a material, except massless PMIC (microphone) shells,
+    which have a material id of -1
+    """
+    is_pmic = np.isin(property_id, model.pmic.property_id)
+    material_id_check = material_id[~is_pmic]
+    assert len(material_id_check) == 0 or material_id_check.min() > 0, material_id

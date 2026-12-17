@@ -1400,8 +1400,7 @@ class RFORCE(Load):
             a comment for the card
 
         """
-        sid, nid, cid, a, r1, r2, r3, method, racc, mb = data
-        scale = 1.0
+        sid, nid, cid, scale, r1, r2, r3, method, racc, mb = data
         return RFORCE(sid, nid, scale, [r1, r2, r3], cid=cid, method=method, racc=racc, mb=mb,
                       idrf=0, comment=comment)
 

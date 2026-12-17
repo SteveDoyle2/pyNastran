@@ -5,6 +5,7 @@ import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
 from pyNastran.f06.f06_formatting import _eigenvalue_header, write_floats_13e #, get_key0
@@ -224,12 +225,13 @@ class RealFastArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -266,19 +268,19 @@ class RealFastArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        #struct1 = Struct(endian + b'i 6f')
+        #struct1 = struct_size(endian + b'i 6f', size)
 
-        fdtype = fdtype_from_data(self.data, self.size)
+        fdtype = fdtype_from_data(self.data, self.size) if size == 4 else FDTYPE8
 
         # [eid, force_x, force_y, force_z, moment_x, moment_y, moment_z]
         data_out = np.empty((nelements, 7), dtype=fdtype)
-        data_out[:, 0] = eids_device.view(fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
             #print('3, %s' % itable)
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -289,7 +291,10 @@ class RealFastArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -299,7 +304,7 @@ class RealFastArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

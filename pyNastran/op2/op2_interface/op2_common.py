@@ -2326,7 +2326,7 @@ class OP2Common(Op2Codes, F06Writer):
             #self.fdtype8 = np.dtype(self._uendian + 'f4')
             #self.idtype8 = np.dtype(self._uendian + 'i4')
 
-            self.log.warning('64-bit precision is poorly supported')
+            # self.log.warning('64-bit precision is poorly supported')
             #raise NotImplementedError('64-bit precision is not supported')
             self.struct_q = Struct(self._endian + b'q')
             self.struct_16s = Struct(self._endian + b'16s')

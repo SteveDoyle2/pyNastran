@@ -1119,7 +1119,7 @@ class RealSolidArray(OES_Object):
 
         idtype = self.element_cid.dtype
         fdtype = self.data.dtype
-        if self.size == fdtype.itemsize:
+        if fdtype.itemsize == 4 and idtype.itemsize == 4:
             grid_bytes = b'GRID'
         else:
             # warnings.warn(f'downcasting {self.class_name}...')
@@ -1136,9 +1136,10 @@ class RealSolidArray(OES_Object):
         assert len(element_device) == nelements, f'element_device.shape={element_device.shape} nelements={nelements}'
         assert len(cen_array) == nelements, f'cen_array.shape={cen_array.shape} cen_array={nelements}'
         if size == 4:
+            # int64 ids (64-bit OP2 read) are cast (not viewed) to int32
             element_wise_data = to_column_bytes([
-                element_device, # ints
-                cids3, # ints
+                element_device.astype('int32', copy=False), # ints
+                cids3.astype('int32', copy=False), # ints
                 cen_array, # bytes
                 nnodes_no_centroid_array, # ints
             ], fdtype, debug=False)
@@ -1215,7 +1216,7 @@ class RealSolidArray(OES_Object):
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             col_inputs = [
-                nodes if size == 4 else nodes.astype('<i8'),  # int64 is viewed (not cast) as float64
+                nodes.astype('<i4' if size == 4 else '<i8', copy=False),  # ints are viewed (not cast) as floats
                 oxx[itime, :], txy[itime, :], omax[itime, :], vi[:, 0, 1], vi[:, 0, 2], vi[:, 0, 0], p[itime, :], ovm[itime, :],
                 oyy[itime, :], tyz[itime, :], omin[itime, :], vi[:, 1, 1], vi[:, 1, 2], vi[:, 1, 0],
                 ozz[itime, :], txz[itime, :], omid[itime, :], vi[:, 2, 1], vi[:, 2, 2], vi[:, 2, 0],

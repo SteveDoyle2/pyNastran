@@ -89,7 +89,7 @@ class SetMethods:
                 elif elem.type == 'RBE3':
                     print(elem.get_stats())
                     rbe3
-                elif elem.type in {'RBAR', 'RBAR1', 'RROD', 'RBE1'}:
+                elif elem.type in {'RBAR', 'RBAR1', 'RROD', 'RBE1', 'RSPLINE'}:
                     log.warning(f'skipping {elem.type}...')
                 else:  # pragma: no cover
                     raise RuntimeError(elem.type)

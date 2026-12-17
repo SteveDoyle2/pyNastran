@@ -802,10 +802,11 @@ class TEMPBC(VectorizedBaseCard):
     def clear(self) -> None:
         self.n = 0
         self.spc_id = np.array([], dtype='int32')
+        self.bc_type = np.array([], dtype='|U4')
         #self.control_node = np.array([], dtype='int32')
         self.temperature = np.array([], dtype='float64')
         self.nodes = np.array([], dtype='int32')
-        self.nnode = np.zeros((0, 2), dtype='int32')
+        self.nnode = np.array([], dtype='int32')
 
     #def slice_card_by_index(self, i: np.ndarray) -> TEMPBC:
         #load = TEMPBC(self.model)
@@ -857,9 +858,9 @@ class TEMPBC(VectorizedBaseCard):
         all_temps = []
         all_nodes = []
         for icard, card in enumerate(self.cards):
-            (sid, bc_type, temps, nodes, comment) = card
+            (sid, bc_typei, temps, nodes, comment) = card
             spc_id[icard] = sid
-            bc_type[icard] = bc_type
+            bc_type[icard] = bc_typei
             #control_node[icard] = control_point
             nnode[icard] = len(nodes)
             all_nodes.extend(nodes)
@@ -869,6 +870,20 @@ class TEMPBC(VectorizedBaseCard):
         temperature = np.array(all_temps, dtype='float64')
         self._save(spc_id, bc_type, nnode, nodes, temperature)
         self.cards = []
+
+    def _save(self, spc_id, bc_type, nnode, nodes, temperature) -> None:
+        if len(self.spc_id) != 0:
+            spc_id = np.hstack([self.spc_id, spc_id])
+            bc_type = np.hstack([self.bc_type, bc_type])
+            nnode = np.hstack([self.nnode, nnode])
+            nodes = np.hstack([self.nodes, nodes])
+            temperature = np.hstack([self.temperature, temperature])
+        self.spc_id = spc_id
+        self.bc_type = bc_type
+        self.nnode = nnode
+        self.nodes = nodes
+        self.temperature = temperature
+        self.n = len(spc_id)
 
     #def slice_card_by_index(self, i: np.ndarray) -> TEMPBC:
         #load = TEMPBC(self.model)
@@ -925,6 +940,213 @@ class TEMPBC(VectorizedBaseCard):
             list_fields = ['TEMPBC', sid, bc_type]
             for temp, node in zip(temps, nodes):
                 list_fields.extend([temp, node])
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class TEMPB3(Load):
+    """
+    Defines a temperature field for CBEAM3 elements.
+
+    +--------+--------+--------+--------+-------+-------+--------+--------+--------+
+    |   1    |    2   |    3   |    4   |   5   |   6   |    7   |    8   |   9    |
+    +========+========+========+========+=======+=======+========+========+========+
+    | TEMPB3 |   SID  |   EID  |  T(A)  |  T(B) |  T(C) | TPY(A) | TPZ(A) | TPY(B) |
+    +--------+--------+--------+--------+-------+-------+--------+--------+--------+
+    |        | TPZ(B) | TPY(C) | TPZ(C) | TC(A) | TD(A) |  TE(A) |  TF(A) |  TC(B) |
+    +--------+--------+--------+--------+-------+-------+--------+--------+--------+
+    |        |  TD(B) |  TE(B) |  TF(B) | TC(C) | TD(C) |  TE(C) |  TF(C) |        |
+    +--------+--------+--------+--------+-------+-------+--------+--------+--------+
+    |        | Element ID List                                                     |
+    +--------+--------+--------+--------+-------+-------+--------+--------+--------+
+
+    Notes
+    -----
+    - Each card stores EID plus an optional list of other elements
+      (THRU/BY allowed) that share the same temperature field.
+    - Each (n, 3) array is the value at ends A, B and C.
+
+    """
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.element_id = np.array([], dtype='int32')
+        self.temperature = np.zeros((0, 3), dtype='float64')
+        self.tpy = np.zeros((0, 3), dtype='float64')
+        self.tpz = np.zeros((0, 3), dtype='float64')
+        self.tc = np.zeros((0, 3), dtype='float64')
+        self.td = np.zeros((0, 3), dtype='float64')
+        self.te = np.zeros((0, 3), dtype='float64')
+        self.tf = np.zeros((0, 3), dtype='float64')
+        self.nelement = np.array([], dtype='int32')
+        self.elements = np.array([], dtype='int32')
+
+    def add(self, sid: int, eid: int, t: list[float],
+            tpy: list[float], tpz: list[float],
+            tc: list[float], td: list[float], te: list[float], tf: list[float],
+            eids: list[int], ifile: int=0, comment: str='') -> int:
+        """
+        Creates a TEMPB3 card
+
+        Parameters
+        ----------
+        sid : int
+            temperature load set id
+        eid : int
+            CBEAM3 element id
+        t, tpy, tpz, tc, td, te, tf : list[float]
+            values at ends A, B, C
+        eids : list[int]
+            other elements that share the temperature field
+        """
+        self.cards.append((sid, eid, t, tpy, tpz, tc, td, te, tf, list(eids), ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        eid = integer(card, 2, 'eid')
+        t = [double_or_blank(card, 3 + i, f'T({end})', default=0.0)
+             for i, end in enumerate('ABC')]
+        tpy = []
+        tpz = []
+        ifield = 6
+        for end in 'ABC':
+            tpy.append(double_or_blank(card, ifield, f'TPY({end})', default=0.0))
+            tpz.append(double_or_blank(card, ifield + 1, f'TPZ({end})', default=0.0))
+            ifield += 2
+        tc = []
+        td = []
+        te = []
+        tf = []
+        for end in 'ABC':
+            tc.append(double_or_blank(card, ifield, f'TC({end})', default=0.0))
+            td.append(double_or_blank(card, ifield + 1, f'TD({end})', default=0.0))
+            te.append(double_or_blank(card, ifield + 2, f'TE({end})', default=0.0))
+            tf.append(double_or_blank(card, ifield + 3, f'TF({end})', default=0.0))
+            ifield += 4
+        ifield += 1  # skip the blank field 9 of the third line
+        eids = []
+        if len(card) > ifield:
+            eid_fields = [field for field in card[ifield:] if field is not None]
+            if eid_fields:
+                eids = expand_thru_by(eid_fields, set_fields=True, sort_fields=True,
+                                      require_int=True, allow_blanks=False)
+        self.cards.append((sid, eid, t, tpy, tpz, tc, td, te, tf, eids, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype=idtype)
+        element_id = np.zeros(ncards, dtype=idtype)
+        temperature = np.zeros((ncards, 3), dtype='float64')
+        tpy = np.zeros((ncards, 3), dtype='float64')
+        tpz = np.zeros((ncards, 3), dtype='float64')
+        tc = np.zeros((ncards, 3), dtype='float64')
+        td = np.zeros((ncards, 3), dtype='float64')
+        te = np.zeros((ncards, 3), dtype='float64')
+        tf = np.zeros((ncards, 3), dtype='float64')
+        nelement = np.zeros(ncards, dtype='int32')
+        all_elements = []
+        for icard, card in enumerate(self.cards):
+            (sid, eid, ti, tpyi, tpzi, tci, tdi, tei, tfi, eids, ifilei, comment) = card
+            load_id[icard] = sid
+            element_id[icard] = eid
+            temperature[icard, :] = ti
+            tpy[icard, :] = tpyi
+            tpz[icard, :] = tpzi
+            tc[icard, :] = tci
+            td[icard, :] = tdi
+            te[icard, :] = tei
+            tf[icard, :] = tfi
+            nelement[icard] = len(eids)
+            all_elements.extend(eids)
+        elements = np.array(all_elements, dtype=idtype)
+        self._save(load_id, element_id, temperature, tpy, tpz,
+                   tc, td, te, tf, nelement, elements)
+        self.cards = []
+
+    def _save(self, load_id, element_id, temperature, tpy, tpz,
+              tc, td, te, tf, nelement, elements) -> None:
+        if len(self.load_id) != 0:
+            load_id = np.hstack([self.load_id, load_id])
+            element_id = np.hstack([self.element_id, element_id])
+            temperature = np.vstack([self.temperature, temperature])
+            tpy = np.vstack([self.tpy, tpy])
+            tpz = np.vstack([self.tpz, tpz])
+            tc = np.vstack([self.tc, tc])
+            td = np.vstack([self.td, td])
+            te = np.vstack([self.te, te])
+            tf = np.vstack([self.tf, tf])
+            nelement = np.hstack([self.nelement, nelement])
+            elements = np.hstack([self.elements, elements])
+        self.load_id = load_id
+        self.element_id = element_id
+        self.temperature = temperature
+        self.tpy = tpy
+        self.tpz = tpz
+        self.tc = tc
+        self.td = td
+        self.te = te
+        self.tf = tf
+        self.nelement = nelement
+        self.elements = elements
+        self.n = len(load_id)
+
+    def __apply_slice__(self, load: TEMPB3, i: np.ndarray) -> None:
+        load.n = len(i)
+        load.load_id = self.load_id[i]
+        load.element_id = self.element_id[i]
+        load.temperature = self.temperature[i, :]
+        load.tpy = self.tpy[i, :]
+        load.tpz = self.tpz[i, :]
+        load.tc = self.tc[i, :]
+        load.td = self.td[i, :]
+        load.te = self.te[i, :]
+        load.tf = self.tf[i, :]
+        load.elements = hslice_by_idim(i, self.ielement, self.elements)
+        load.nelement = self.nelement[i]
+
+    @property
+    def ielement(self) -> np.ndarray:
+        return make_idim(self.n, self.nelement)
+
+    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        used_dict['element_id'].append(self.element_id)
+        used_dict['element_id'].append(self.elements)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        max_id = max(self.load_id.max(), self.element_id.max())
+        if len(self.elements):
+            max_id = max(max_id, self.elements.max())
+        return max_id
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        element_ids = array_str(self.element_id, size=size)
+        for sid, eid, t, tpy, tpz, tc, td, te, tf, (ieid0, ieid1) in zip(
+                load_ids, element_ids, self.temperature, self.tpy, self.tpz,
+                self.tc, self.td, self.te, self.tf, self.ielement):
+            list_fields = ['TEMPB3', sid, eid] + t.tolist()
+            for tpyi, tpzi in zip(tpy, tpz):
+                list_fields.extend([tpyi, tpzi])
+            for tci, tdi, tei, tfi in zip(tc, td, te, tf):
+                list_fields.extend([tci, tdi, tei, tfi])
+            eids = self.elements[ieid0:ieid1].tolist()
+            if eids:
+                list_fields.append(None)
+                list_fields.extend(collapse_thru_by(eids))
             bdf_file.write(print_card(list_fields))
         return
 

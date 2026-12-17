@@ -166,6 +166,78 @@ def pack_record(fmt: bytes, values: list[Any], size: int=4) -> bytes:
     return nbytes + data + nbytes
 
 
+_FMT_TOKEN = re.compile(rb'(\d*)([ifsdqx])')
+
+
+class Struct8:
+    """
+    A ``struct.Struct`` look-alike that packs a 32-bit OP2 format as 64-bit
+    (size=8): i -> q, f -> d, Ns -> interlaced 2Ns; d/q/x are unchanged
+    (a double is 8 bytes in both formats).
+
+    Notes
+    -----
+    Strings must be bytes with a length that's a multiple of 4 (OP2 words);
+    each 4 characters are followed by 4 spaces (see interlace_bytes).
+    """
+    def __init__(self, fmt: bytes | str):
+        if isinstance(fmt, str):
+            fmt = fmt.encode('ascii')
+        endian = b'<'
+        if fmt[:1] in (b'<', b'>', b'=', b'!', b'@'):
+            assert fmt[:1] in (b'<', b'='), f'64-bit OP2 writing is little endian; fmt={fmt!r}'
+            fmt = fmt[1:]
+        fmt8 = [endian]
+        #: (value index, nchars) of the strings
+        self._istrings: list[int] = []
+        ivalue = 0
+        for count_bytes, code in _FMT_TOKEN.findall(fmt):
+            count = int(count_bytes) if count_bytes else 1
+            if code == b's':
+                assert count % 4 == 0, f'strings must be a multiple of 4 characters; fmt={fmt!r}'
+                fmt8.append(b'%ds' % (2 * count))
+                self._istrings.append(ivalue)
+                ivalue += 1
+            elif code == b'x':
+                fmt8.append(b'%dx' % (2 * count))
+            else:
+                code8 = {b'i': b'q', b'f': b'd'}.get(code, code)
+                fmt8.append(count_bytes + code8)
+                ivalue += count
+        self._struct = Struct(b''.join(fmt8))
+        self.format = self._struct.format
+        self.size = self._struct.size
+
+    def pack(self, *values) -> bytes:
+        """packs the values (strings are interlaced)"""
+        if self._istrings:
+            values = list(values)
+            for ivalue in self._istrings:
+                value = values[ivalue]
+                if isinstance(value, str):
+                    value = value.encode('latin1')
+                values[ivalue] = interlace_bytes(value)
+        return self._struct.pack(*values)
+
+
+def struct_size(fmt: bytes | str, size: int=4) -> Struct | Struct8:
+    """
+    Gets a Struct for a 32-bit OP2 format that writes ``size`` byte words
+
+    >>> struct_size(b'<ii 3f 3i', 8).size
+    64
+    """
+    if size == 4:
+        return Struct(fmt)
+    assert size == 8, size
+    return Struct8(fmt)
+
+
+def pack_size(fmt: bytes | str, size: int, *values) -> bytes:
+    """``struct.pack`` for a 32-bit OP2 format that writes ``size`` byte words"""
+    return struct_size(fmt, size).pack(*values)
+
+
 def pack_table4_header(itable: int, ntotal: int, size: int=4) -> bytes:
     """
     Packs the markers before a table 4 data record and its leading length:

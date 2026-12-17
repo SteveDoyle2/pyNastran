@@ -6,7 +6,9 @@ from typing import TextIO, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import BaseScalarObject
-from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, struct_size, pack_markers, pack_record, pack_table4_header)
+from pyNastran.op2.result_objects.op2_objects import _write_table_header8
 from pyNastran.op2.op2_interface.write_utils import write_table_header # set_table3_field,
 from pyNastran.f06.f06_formatting import write_floats_13e
 from pyNastran.op2.writer.utils import fix_table3_types
@@ -175,12 +177,12 @@ class RealEigenvalues(BaseScalarObject):
         return page_num
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
-        """writes an OP2"""
+                  is_mag_phase=False, endian='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            _write_table_header(self.table_name, op2_file, op2_ascii, date)
+            _write_table_header(self.table_name, op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -209,9 +211,9 @@ class RealEigenvalues(BaseScalarObject):
         nmodes = len(self.mode)
         ntotal = nmodes * 7
 
-        structi = Struct(endian + b'ii5f')
+        structi = struct_size(endian + b'ii5f', size)
 
-        self._write_table_3(op2_file, op2_ascii, new_result, itable, 0)
+        self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
 
         # record 4
         #print('stress itable = %s' % itable)
@@ -222,7 +224,10 @@ class RealEigenvalues(BaseScalarObject):
                   4, 0, 4,
                   4, ntotal, 4,
                   4 * ntotal]
-        op2_file.write(pack('%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack('%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
         op2_ascii.write('r4 [4, 0, 4]\n')
         op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
         op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -247,12 +252,13 @@ class RealEigenvalues(BaseScalarObject):
             op2_file.write(structi.pack(*data))
 
         itable -= 1
-        header = [4 * ntotal,]
+        header = [size * ntotal,]
         op2_file.write(pack('i', *header))
         op2_ascii.write('footer = %s\n' % header)
         return itable
 
-    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime): #itable=-3, itime=0):
+    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
+                       size: int=4): #itable=-3, itime=0):
         write_caller(op2_ascii, self, 'write_table_3')
 
         #print('new_result=%s itable=%s' % (new_result, itable))
@@ -267,7 +273,10 @@ class RealEigenvalues(BaseScalarObject):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
 
         #approach_code = self.approach_code
@@ -338,7 +347,10 @@ class RealEigenvalues(BaseScalarObject):
         #print(data)
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def __repr__(self) -> str:
         if self.data_frame is not None:
@@ -368,13 +380,22 @@ class RealEigenvalues(BaseScalarObject):
             Khh = np.diag(Khh)
         return Mhh, Khh
 
-def _write_table_header(table_name: str | bytes, op2_file, fascii, date):
+def _write_table_header(table_name: str | bytes, op2_file, fascii, date,
+                        size: int=4) -> None:
+    """writes the eigenvalue table header; size=4/8 for a 32/64-bit OP2"""
     if isinstance(table_name, bytes):
         # the op2 reader stores the eigenvalue table_name as bytes (b'LAMA');
         # '%-8s' % b'LAMA' would give "b'LAMA'"
         table_name = table_name.decode('latin1')
     table_name = '%-8s' % table_name.strip() # 'BOUGV1  '
     fascii.write('%s._write_table_header\n' % table_name)
+    if size == 8:
+        # NX 64-bit: the second header record is the table name (no date);
+        # the 64-bit reader rejects the 32-bit OUG1 + date record
+        _write_table_header8(op2_file, date, table_name,
+                             table_name.encode('latin1'), include_date=False)
+        return
+    assert size == 4, size
     #get_nmarkers- [4, 0, 4]
     #marker = [4, 2, 4]
     #table_header = [8, 'BOUGV1  ', 8]
@@ -555,12 +576,12 @@ class ComplexEigenvalues(BaseScalarObject):
 
     def write_op2(self, op2_file, op2_ascii, itable: int,
                   new_result, date,
-                  is_mag_phase: bool=False, endian: str='>'):
-        """writes an OP2"""
+                  is_mag_phase: bool=False, endian: str='>', size: int=4):
+        """writes an OP2; size=4/8 for a 32/64-bit OP2"""
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            _write_table_header(self.table_name, op2_file, op2_ascii, date)
+            _write_table_header(self.table_name, op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -587,11 +608,11 @@ class ComplexEigenvalues(BaseScalarObject):
         #print('ntotal=%s' % (ntotal))
         #assert ntotal == 193, ntotal
         nmodes = len(self.mode)
-        ntotal = nmodes * 7
+        ntotal = nmodes * 6
 
-        structi = Struct(endian + b'ii4f')
+        structi = struct_size(endian + b'ii4f', size)
 
-        self._write_table_3(op2_file, op2_ascii, new_result, itable, 0)
+        self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
 
         # record 4
         #print('stress itable = %s' % itable)
@@ -602,7 +623,10 @@ class ComplexEigenvalues(BaseScalarObject):
                   4, 0, 4,
                   4, ntotal, 4,
                   4 * ntotal]
-        op2_file.write(pack('%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack('%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
         op2_ascii.write('r4 [4, 0, 4]\n')
         op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
         op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -624,12 +648,13 @@ class ComplexEigenvalues(BaseScalarObject):
             op2_file.write(structi.pack(*data))
 
         itable -= 1
-        header = [4 * ntotal,]
+        header = [size * ntotal,]
         op2_file.write(pack('i', *header))
         op2_ascii.write('footer = %s\n' % header)
         return itable
 
-    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime): #itable=-3, itime=0):
+    def _write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
+                       size: int=4): #itable=-3, itime=0):
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -645,7 +670,10 @@ class ComplexEigenvalues(BaseScalarObject):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
 
         #approach_code = self.approach_code
@@ -716,7 +744,10 @@ class ComplexEigenvalues(BaseScalarObject):
         #print(data)
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
 
     def __repr__(self):
         table_name_str = self.table_name.decode('ascii')
@@ -828,6 +859,53 @@ class BucklingEigenvalues(BaseScalarObject):
         self.omegas[imode] = omega
         self.generalized_mass[imode] = mass
         self.generalized_stiffness[imode] = stiff
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result, date,
+                  is_mag_phase: bool=False, endian: bytes=b'<', size: int=4) -> int:
+        """
+        writes the BLAMA table; size=4/8 for a 32/64-bit OP2
+
+        Notes
+        -----
+        The record is (mode, extraction_order, eigenvalue, omega, freq,
+        generalized_mass, generalized_stiffness); see
+        LAMA._read_buckling_eigenvalue_4.
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        if itable == -1:
+            _write_table_header(self.table_name, op2_file, op2_ascii, date, size=size)
+            itable = -3
+
+        nmodes = len(self.mode)
+        ntotal = nmodes * 7
+        structi = struct_size(endian + b'ii5f', size)
+        self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size)
+
+        itable -= 1
+        if size == 4:
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            op2_file.write(pack(b'13i', *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
+        for imode, mode_num in enumerate(self.mode):
+            data = [mode_num, self.extraction_order[imode], self.eigenvalues[imode],
+                    self.omegas[imode], self.freqs[imode],
+                    self.generalized_mass[imode], self.generalized_stiffness[imode]]
+            op2_file.write(structi.pack(*data))
+
+        itable -= 1
+        op2_file.write(pack(b'i', size * ntotal))
+        return itable
+
+    def _write_table_3(self, op2_file, op2_ascii, new_result, itable: int, itime: int,
+                       size: int=4) -> None:
+        """writes the BLAMA IDENT record (same layout as LAMA)"""
+        RealEigenvalues._write_table_3(self, op2_file, op2_ascii, new_result,
+                                       itable, itime, size=size)
 
     #def add_op2_data(self, data):
         #for i, line in enumerate(data):

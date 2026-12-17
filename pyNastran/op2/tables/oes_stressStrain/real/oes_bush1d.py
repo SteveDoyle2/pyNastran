@@ -6,6 +6,7 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types, integer_float_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype, combination_inplace
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import OES_Object, slice_eids_by_index
@@ -280,13 +281,14 @@ class RealBush1DStressArray(OES_Object):
         return page_num
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #if isinstance(self.nonlinear_factor, float):
@@ -323,16 +325,18 @@ class RealBush1DStressArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        struct1 = Struct(endian + b'i6f')
+        struct1 = struct_size(endian + b'i6f', size)
 
         fdtype = self.data.dtype
-        if self.size == fdtype.itemsize:
+        if fdtype.itemsize == 4:
             pass
         else:
             # print(f'downcasting {self.class_name}...')
             #cen_word_bytes = b'CEN/    '
             idtype = np.int32(1)
             fdtype = np.float32(1.0)
+        if size == 8:
+            fdtype = FDTYPE8
 
         #self.element = np.zeros(self.ntotal, dtype='int32')
         #self.is_failed = np.zeros((self.ntimes, self.ntotal, 1), dtype='int32')
@@ -341,13 +345,13 @@ class RealBush1DStressArray(OES_Object):
         #  element_force, axial_displacement, axial_velocity, axial_stress, axial_strain, plastic_strain,
         #  is_failed]
         data_out = np.empty((nelements, 8), dtype=fdtype)
-        data_out[:, 0] = eids_device.view(fdtype)
+        data_out[:, 0] = view_ints_as_fdtype(eids_device, fdtype, size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         for itime in range(self.ntimes):
             #print('3, %s' % itable)
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             #print('stress itable = %s' % itable)
@@ -358,7 +362,10 @@ class RealBush1DStressArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -368,12 +375,13 @@ class RealBush1DStressArray(OES_Object):
             #  is_failed]
             data_out[:, 1:-1] = self.data[itime, :, :]
             #print(data_out[:, -1].shape, self.is_failed[itime, :, 0].shape)
-            data_out[:, -1] = self.is_failed[itime, :, 0] # .reshape(nelements, 1).view(fdtype)
+            # is_failed is an int (see utils_cbush1d)
+            data_out[:, -1] = view_ints_as_fdtype(self.is_failed[itime, :, 0], fdtype, size)
             assert data_out.size == ntotal, f'data_out.shape={data_out.shape} size={data_out.size}; ntotal={ntotal}'
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

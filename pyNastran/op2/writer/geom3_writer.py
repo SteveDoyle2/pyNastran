@@ -1,18 +1,20 @@
 import warnings
-from struct import pack, Struct
+from struct import pack
 from collections import defaultdict
 from cpylog import SimpleLogger
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf import MAX_INT
 from pyNastran.op2.errors import SixtyFourBitError
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
 from .geom4_writer import write_header, write_header_nvalues
 from typing import BinaryIO
 
 
 def write_geom3(op2_file: BinaryIO, op2_ascii,
-                obj, endian=b'<', nastran_format: str='nx'):
+                obj, endian=b'<', nastran_format: str='nx',
+                size: int=4) -> None:
     log = obj.log
     if not hasattr(obj, 'loads') and not hasattr(obj, 'load_combinations'):
         log.warning('missing loads/load_combinations')
@@ -76,7 +78,7 @@ def write_geom3(op2_file: BinaryIO, op2_ascii,
 
     if not is_loads:
         return
-    write_geom_header(b'GEOM3', op2_file, op2_ascii)
+    write_geom_header(b'GEOM3', op2_file, op2_ascii, size=size)
     cards_written = {}
 
     itable = -3
@@ -93,7 +95,7 @@ def write_geom3(op2_file: BinaryIO, op2_ascii,
         try:
             nbytes = write_card(
                 op2_file, op2_ascii, load_type, loads, endian, obj.log,
-                nastran_format=nastran_format)
+                nastran_format=nastran_format, size=size)
             cards_written[load_type] = len(loads)
         except Exception:  # pragma: no cover
             log.error(f'failed GEOM3-{load_type}')
@@ -107,24 +109,24 @@ def write_geom3(op2_file: BinaryIO, op2_ascii,
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     obj.log.debug(str(cards_written))
     #-------------------------------------
 
 def write_card(op2_file: BinaryIO, op2_ascii, load_type: str, loads,
                endian: bytes, log: SimpleLogger,
-               nastran_format: str='nx'):
+               nastran_format: str='nx', size: int=4):
     nloads = len(loads)
 
     if load_type in LOAD_MAP:
         func = LOAD_MAP[load_type]
         nbytes = func(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                      nastran_format=nastran_format)
+                      nastran_format=nastran_format, size=size)
     else:  # pragma: no cover
         load0 = loads[0]
         raise NotImplementedError(load0)
@@ -132,11 +134,11 @@ def write_card(op2_file: BinaryIO, op2_ascii, load_type: str, loads,
 
 
 def write_force(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     key = (4201, 42, 18)
     nfields = 7
-    spack = Struct(endian + b'3i 4f')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'3i 4f', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         data = [load.sid, load.node_id, load.Cid(), load.mag] + list(load.xyz)
         op2_ascii.write('  FORCE data=%s\n' % str(data))
@@ -145,11 +147,11 @@ def write_force(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_force1(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (4001, 40, 20)
     nfields = 5
-    spack = Struct(endian + b'iifii')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iifii', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         # (sid, node, mag, n1, n2) = out
         data = [load.sid, load.node_id, load.mag, load.G1(), load.G2()]
@@ -159,11 +161,11 @@ def write_force1(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_force2(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (4101, 41, 22)
     nfields = 7
-    spack = Struct(endian + b'iif4i')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iif4i', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         # (sid, node_id, mag, n1, n2, n3, n4) = out
         data = [load.sid, load.node_id, load.mag,
@@ -174,11 +176,11 @@ def write_force2(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_moment(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (4801, 48, 19)
     nfields = 7
-    spack = Struct(endian + b'3i 4f')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'3i 4f', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         data = [load.sid, load.node_id, load.Cid(), load.mag] + list(load.xyz)
         op2_ascii.write('  MOMENT data=%s\n' % str(data))
@@ -187,11 +189,11 @@ def write_moment(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_moment1(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (4601, 46, 21)
     nfields = 5
-    spack = Struct(endian + b'iifii')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iifii', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         # (sid, node, mag, n1, n2) = out
         data = [load.sid, load.node_id, load.mag, load.G1(), load.G2()]
@@ -201,11 +203,11 @@ def write_moment1(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_moment2(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (4701, 47, 23)
     nfields = 7
-    spack = Struct(endian + b'iif4i')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iif4i', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         # (sid, node_id, mag, n1, n2, n3, n4) = out
         data = [load.sid, load.node_id, load.mag,
@@ -216,7 +218,7 @@ def write_moment2(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 
 def write_pload4(load_type, loads, nloads: int,
-                 op2_file, op2_ascii, endian, nastran_format='nx'):
+                 op2_file, op2_ascii, endian, nastran_format='nx', size: int=4):
     """writes the PLOAD4s"""
     key = (7209, 72, 299)
     nloads = 0
@@ -225,8 +227,8 @@ def write_pload4(load_type, loads, nloads: int,
 
     if nastran_format == 'msc':
         nfields = 16
-        spack = Struct(endian + b'2i 4f 3i 3f 8s 8s')
-        nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+        spack = struct_size(endian + b'2i 4f 3i 3f 8s 8s', size)
+        nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
         for load in loads:
             #surf_or_line = surf_or_line.rstrip().decode('latin1')
             #line_load_dir = line_load_dir.rstrip().decode('latin1')
@@ -254,8 +256,9 @@ def write_pload4(load_type, loads, nloads: int,
             pnn = pressures + nids_cid + nvector
             for eid in load.eids:
                 #(sid, eid, p1, p2, p3, p4, g1, g34, cid, n1, n2, n3, surf_or_line, line_load_dir) = out
-                surf_or_line = load.surf_or_line.encode('ascii')
-                line_load_dir = load.line_load_dir.encode('ascii')
+                # space padded (CHAR4 x 2); the reader strips trailing spaces
+                surf_or_line = b'%-8s' % load.surf_or_line.encode('ascii')
+                line_load_dir = b'%-8s' % load.line_load_dir.encode('ascii')
                 data = [load.sid, eid] + pnn + [surf_or_line, line_load_dir]
                 assert None not in data, data
                 op2_ascii.write('  PLOAD4 data=%s\n' % str(data))
@@ -270,8 +273,8 @@ def write_pload4(load_type, loads, nloads: int,
         #9  CID         I Coordinate system identification number
         #10 N(3)       RS Components of a vector coordinate system defined by CID
         nfields = 12
-        spack = Struct(endian + b'2i 4f 3i 3f')
-        nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+        spack = struct_size(endian + b'2i 4f 3i 3f', size)
+        nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
         for load in loads:
             pressures = list(load.pressures)
             g1 = load.g1 if load.g1 is not None else 0
@@ -309,7 +312,7 @@ def _get_nloads_from_elements(loads: list) -> int:
     return nloads
 
 def write_accel(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """
     ACCEL(7401, 74, 601) - NX  (uses CHAR1)
     ACCEL(11302,113,600) - MSC (uses CHAR4)
@@ -334,13 +337,13 @@ def write_accel(load_type, loads, nloads, op2_file, op2_ascii, endian,
         #op2_ascii.write('  LOAD data=%s\n' % str(datai))
         #data += datai
     #nfields = len(data)
-    #nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii)
-    #op2_file.write(pack(fmt, *data))
+    #nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
+    #op2_file.write(struct_size(fmt, size).pack(*data))
     #return nbytes
 
 def write_accel1(load_type, loads, nloads: int,
                  op2_file, op2_ascii, endian,
-                 nastran_format='nx'):
+                 nastran_format='nx', size: int=4):
     """
     ACCEL1(7501, 75, 602) - NX
     ACCEL1(11402,114,601) - MSC
@@ -364,18 +367,18 @@ def write_accel1(load_type, loads, nloads: int,
         op2_ascii.write('  ACCEL1 data=%s\n' % str(datai))
         data += datai
     nfields = len(data)
-    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_grav(load_type, loads, nloads, op2_file, op2_ascii, endian,
-               nastran_format='nx'):
+               nastran_format='nx', size: int=4):
     """writes the GRAVs"""
     key = (4401, 44, 26)
     nfields = 7
     #(sid, cid, a, n1, n2, n3, mb) = out
-    spack = Struct(endian + b'ii4fi')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'ii4fi', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         data = [load.sid, load.Cid(), load.scale] + list(load.N) + [load.mb]
         op2_ascii.write('  GRAV data=%s\n' % str(data))
@@ -384,7 +387,7 @@ def write_grav(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 def write_load(load_type, loads, nloads: int,
                op2_file, op2_ascii, endian,
-               nastran_format='nx'):
+               nastran_format='nx', size: int=4):
     """writes the LOADs"""
     key = (4551, 61, 84)
     fmt = endian
@@ -395,7 +398,7 @@ def write_load(load_type, loads, nloads: int,
         datai = [load.sid, load.scale, ]
 
         load_ids = load.load_ids
-        if max(load_ids) > MAX_INT:  #  is the max 2147483647?  2^31-1
+        if size == 4 and max(load_ids) > MAX_INT:  #  is the max 2147483647?  2^31-1
             raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max LOAD id={max(load_ids)}')
 
         for scale, load_id in zip(load.scale_factors, load_ids):
@@ -405,18 +408,18 @@ def write_load(load_type, loads, nloads: int,
         op2_ascii.write('  LOAD data=%s\n' % str(datai))
         data += datai
     nfields = len(data)
-    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_lseq(load_type, loads, nloads, op2_file, op2_ascii,
                endian: bytes,
-               nastran_format: str='nx'):
+               nastran_format: str='nx', size: int=4):
     """writes the LSEQs"""
     key = (3609, 36, 188)
     nfields = 5
-    spack = Struct(endian + b'5i')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'5i', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, darea, load_id, temperature_id, undef) = out
         tid = 0 if load.tid is None else load.tid
@@ -429,12 +432,12 @@ def write_lseq(load_type, loads, nloads, op2_file, op2_ascii,
     return nbytes
 
 def write_pload(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the PLOADs"""
     key = (5101, 51, 24)
     nfields = 6
-    spack = Struct(endian + b'i f 4i')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i f 4i', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, pressure, n1, n2, n3, n4) = out
         nids = list(load.node_ids)
@@ -446,12 +449,12 @@ def write_pload(load_type, loads, nloads, op2_file, op2_ascii, endian,
     return nbytes
 
 def write_pload1(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                 nastran_format='nx'):
+                 nastran_format='nx', size: int=4):
     """writes the PLOAD1s"""
     key = (6909, 69, 198)
     nfields = 8
-    spack = Struct(endian + b'4i4f')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'4i4f', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, eid, load_type, scale, x1, p1, x2, p2) = out
         load_typei = load.valid_types.index(load.load_type) + 1 # 1-based
@@ -464,14 +467,14 @@ def write_pload1(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 def write_pload2(load_type, loads, nloads: int,
                  op2_file, op2_ascii, endian,
-                 nastran_format='nx'):
+                 nastran_format='nx', size: int=4):
     """writes the PLOAD2s"""
     key = (6802, 68, 199)
     nfields = 3
-    spack = Struct(endian + b'ifi')
+    spack = struct_size(endian + b'ifi', size)
 
     nloads = _get_nloads_from_eids(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, p, eid) = out
         for eid in load.eids:
@@ -482,11 +485,11 @@ def write_pload2(load_type, loads, nloads: int,
 
 
 def write_ploadx1(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                  nastran_format='nx'):
+                  nastran_format='nx', size: int=4):
     key = (7309, 73, 351)
     nfields = 7
-    spack = Struct(endian + b'2i2f iif')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'2i2f iif', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         # (sid, eid, pa, pb, ga, gb, theta) = out
         data = [load.sid, load.eid, load.pa, load.pb, load.ga, load.gb, load.theta]
@@ -497,14 +500,14 @@ def write_ploadx1(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 def write_qbdy1(load_type, loads, nloads: int,
                 op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the QBDY1s"""
     key = (4509, 45, 239)
     nfields = 3
-    spack = Struct(endian + b'ifi')
+    spack = struct_size(endian + b'ifi', size)
 
     nloads = _get_nloads_from_eids(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, q0, eid) = out
         for eid in load.eids:
@@ -514,12 +517,12 @@ def write_qbdy1(load_type, loads, nloads: int,
     return nbytes
 
 def write_qbdy2(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the QBDY2s"""
     key = (4909, 49, 240)
     nfields = 10
-    spack = Struct(endian + b'ii8f')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'ii8f', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, eid, q1, q2, q3, q4, q5, q6, q7, q8) = out
         qflux = list(load.qfluxs)
@@ -534,14 +537,14 @@ def write_qbdy2(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 def write_qbdy3(load_type, loads, nloads: int,
                 op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the QBDY3s"""
     key = (2109, 21, 414)
     nfields = 4
-    spack = Struct(endian + b'ifii')
+    spack = struct_size(endian + b'ifii', size)
 
     nloads = _get_nloads_from_eids(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, q0, control_node, eid) = out
         for eid in load.eids:
@@ -551,12 +554,12 @@ def write_qbdy3(load_type, loads, nloads: int,
     return nbytes
 
 def write_qhbdy(load_type, loads, nloads: int,
-                 op2_file, op2_ascii, endian, nastran_format='nx'):
+                 op2_file, op2_ascii, endian, nastran_format='nx', size: int=4):
     """writes the QHBDYs"""
     key = (4309, 43, 233)
     nfields = 12
-    spack = Struct(endian + b'2i 2f 8i')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'2i 2f 8i', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #1 SID   I Load set identification number
         #2 FLAG  I Face type
@@ -603,15 +606,15 @@ def write_qhbdy(load_type, loads, nloads: int,
 
 def write_qvect(load_type, loads, nloads: int,
                 op2_file, op2_ascii, endian,
-                nastran_format='nx') -> int:
+                nastran_format='nx', size: int=4) -> int:
     """writes the QVECTs"""
     # ntotal = 48 * self.factor  # 12*4
     key = (2209, 22, 241)
     nfields = 12
-    spack = Struct(endian + b'i 2f i if if if 2i')
+    spack = struct_size(endian + b'i 2f i if if if 2i', size)
 
     nloads = _get_nloads_from_eids(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, qvol, control_node, eid) = out
         # flags = [flag1, flag2, flag3]
@@ -641,14 +644,14 @@ def write_qvect(load_type, loads, nloads: int,
 
 def write_qvol(load_type, loads, nloads: int,
                op2_file, op2_ascii, endian,
-               nastran_format='nx'):
+               nastran_format='nx', size: int=4):
     """writes the QVOLs"""
     key = (2309, 23, 416)
     nfields = 4
-    spack = Struct(endian + b'if2i')
+    spack = struct_size(endian + b'if2i', size)
 
     nloads = _get_nloads_from_elements(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #(sid, qvol, control_node, eid) = out
         for eid in load.elements:
@@ -665,7 +668,7 @@ def _get_nloads_from_temperatures(loads):
 
 def write_sload(load_type, loads, nloads: int,
                 op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the SLOADs"""
     key = (5401, 54, 25)
     data = []
@@ -677,18 +680,18 @@ def write_sload(load_type, loads, nloads: int,
             data += datai
     nfields = len(data)
     nloads = nfields // 3
-    spack = Struct(endian + b'iif' * nloads)
-    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iif' * nloads, size)
+    nbytes = write_header_nvalues(load_type, nfields, key, op2_file, op2_ascii, size=size)
     op2_file.write(spack.pack(*data))
     return nbytes
 
 def write_rforce(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                 nastran_format='nx'):
+                 nastran_format='nx', size: int=4):
     """writes the RFORCEs"""
     key = (5509, 55, 190)
     nfields = 10
-    spack = Struct(endian + b'3i 4f ifi')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'3i 4f ifi', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #self.idrf = idrf
         #sid, nid, cid, a, r1, r2, r3, method, racc, mb = data
@@ -703,14 +706,14 @@ def write_rforce(load_type, loads, nloads, op2_file, op2_ascii, endian,
 
 def write_temp(load_type, loads, nloads: int,
                op2_file: BinaryIO, op2_ascii, endian,
-               nastran_format='nx'):
+               nastran_format='nx', size: int=4):
     """writes the TEMPs"""
     key = (5701, 57, 27)
     nfields = 3
-    spack = Struct(endian + b'iif')
+    spack = struct_size(endian + b'iif', size)
 
     nloads = _get_nloads_from_temperatures(loads)
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         for nid, temp in sorted(load.temperatures.items()):
             #(sid, g, T) = out
@@ -720,12 +723,12 @@ def write_temp(load_type, loads, nloads: int,
     return nbytes
 
 def write_tempd(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                nastran_format='nx'):
+                nastran_format='nx', size: int=4):
     """writes the TEMPDs"""
     key = (5641, 65, 98)
     nfields = 2
-    spack = Struct(endian + b'if')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'if', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #sid, T = data
         data = [load.sid, load.temperature]
@@ -734,12 +737,12 @@ def write_tempd(load_type, loads, nloads, op2_file, op2_ascii, endian,
     return nbytes
 
 def write_tempp1(load_type, loads, nloads, op2_file, op2_ascii, endian,
-                 nastran_format='nx'):
+                 nastran_format='nx', size: int=4):
     """writes the TEMPP1s"""
     key = (8109, 81, 201)
     nfields = 6
-    spack = Struct(endian + b'2i 4f')
-    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'2i 4f', size)
+    nbytes = write_header(load_type, nfields, nloads, key, op2_file, op2_ascii, size=size)
     for load in loads:
         #sid, eid, t, tprime, ts1, ts2 = data
         data = [load.sid, load.eid, load.tbar, load.tprime] + load.t_stress

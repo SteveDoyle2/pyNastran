@@ -10,7 +10,7 @@ from pyNastran.bdf.cards.methods import EIGB
 from pyNastran.bdf.cards.dynamic import FREQ1, TF, DELAY, DPHASE
 from pyNastran.bdf.cards.loads.dloads import TLOAD1, TLOAD2, RLOAD1, RLOAD2, ACSRCE
 from pyNastran.op2.op2_interface.op2_reader import mapfmt # , reshape_bytes_block
-from pyNastran.op2.op2_interface.utils import reshape_bytes_block_strip
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block, reshape_bytes_block_strip
 from pyNastran.op2.tables.geom.geom_common import GeomCommon
 from pyNastran.op2.tables.geom.dit import get_iend_from_ints
 
@@ -544,8 +544,8 @@ class DYNAMICS(GeomCommon):
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGB=%s\n' % str(out))
             #print('out = %s' % str(out))
-            method = method.strip().decode('latin1')
-            norm = norm.strip().decode('latin1')
+            method = reshape_bytes_block_strip(method, size=self.size)
+            norm = reshape_bytes_block_strip(norm, size=self.size)
             # G/C are 0 when blank (NORM=MAX)
             eigb = EIGB(sid, method, L1, L2, nep, ndp, ndn, norm, g or None, c or None)
             op2._add_methods.add_method_object(eigb)
@@ -620,8 +620,8 @@ class DYNAMICS(GeomCommon):
         nentries = 0
         while i < nfields:
             sid = ints[i+0]
-            method = (strings[i+1] + strings[i+2]).strip().decode('latin1')
-            norm = (strings[i+3] + strings[i+4]).strip().decode('latin1')
+            method = reshape_bytes_block_strip(strings[i+1] + strings[i+2], size=self.size)
+            norm = reshape_bytes_block_strip(strings[i+3] + strings[i+4], size=self.size)
             grid = ints[i+5]
             component = ints[i+6]
             epsilon = floats[i+7]
@@ -741,10 +741,10 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16
+        ntotal = 16 * self.factor
         nentries = (len(data) - n) // ntotal
         op2.increase_card_count('EIGP', nentries)
-        struct1 = Struct(op2._endian + b'i2fi')
+        struct1 = Struct(mapfmt(op2._endian + b'i2fi', self.size))
         # each pole is an entry; an EIGP with 2 poles is 2 entries with the same SID
         poles_by_sid: dict[int, list[tuple[float, float, int]]] = {}
         for unused_i in range(nentries):
@@ -798,8 +798,8 @@ class DYNAMICS(GeomCommon):
              null_c, null_d, null_e, null_f, null_g) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('EIGR=%s\n' % str(out))
-            method = method.strip().decode('latin1')
-            norm = norm.strip().decode('latin1')
+            method = reshape_bytes_block_strip(method, size=self.size)
+            norm = reshape_bytes_block_strip(norm, size=self.size)
             eigr = op2.add_eigr(sid, method=method, f1=f1, f2=f2, ne=ne, nd=nd,
                                  norm=norm, G=g, C=c, comment='')
             eigr.validate()
@@ -864,6 +864,8 @@ class DYNAMICS(GeomCommon):
             #large: sid=12 v1=0.0 v2=0.0 nd=1 msglvl=0 maxset=0 shfscl=0.0 flag1=0 flag2=-1 norm=b'MASS\x00\x00\x00\x00' alpha=0.0 nums=0
             #small: sid=12 v1=0.0 v2=0.0 nd=1 msglvl=0 maxset=0 shfscl=0.0 flag1=0 flag2=-1 norm=b'MASS\x00\x00\x00\x00' alpha=0.0 nums=538976288
 
+            if size == 8:
+                norm = reshape_bytes_block(norm)
             norm = norm.decode('latin1').rstrip('\x00 ')
             #op2.log.warning(f'EIGRL: sid={sid} v1={v1} v2={v2} nd={nd} msglvl={msglvl} maxset={maxset} '
                             #f'shfscl={shfscl} flag1={flag1} flag2={flag2} norm={norm} alpha={alpha} nums={nums}')
@@ -1523,8 +1525,8 @@ class DYNAMICS(GeomCommon):
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 16  # 4*4
-        struct1 = Struct(op2._endian + b'2i 2f')
+        ntotal = 16 * self.factor  # 4*4
+        struct1 = Struct(mapfmt(op2._endian + b'2i 2f', self.size))
         nentries = (len(data) - n) // ntotal
         for unused_i in range(nentries):
             out = struct1.unpack(data[n:n+ntotal])
@@ -2121,10 +2123,10 @@ class DYNAMICS(GeomCommon):
         #nid1, component1, a0, a1, a2
 
         ndata = len(data)
-        struct1 = Struct(op2._endian + b'3i3f')
-        struct2 = Struct(op2._endian + b'2i3f')
+        struct1 = Struct(mapfmt(op2._endian + b'3i3f', self.size))
+        struct2 = Struct(mapfmt(op2._endian + b'2i3f', self.size))
         while n < ndata:
-            n2 = n + 24 # 20=4*6
+            n2 = n + 24 * self.factor # 24=4*6
             sid, nid, component, b0, b1, b2 = struct1.unpack(data[n:n2])
             if op2.is_debug_file:
                 op2.binary_debug.write('TF header -> %s\n' % ([sid, nid, component, b0, b1, b2]))
@@ -2134,7 +2136,7 @@ class DYNAMICS(GeomCommon):
             a = []
             irow = 0
             while 1:
-                n3 = n2 + 20 # 20=4*5
+                n3 = n2 + 20 * self.factor # 20=4*5
                 nid1, component1, a0, a1, a2 = struct2.unpack(data[n2:n3])
 
                 if op2.is_debug_file:
@@ -2319,6 +2321,9 @@ class DYNAMICS(GeomCommon):
             delay = delayi
             if delayi == 0:
                 delay = delayr
+            # NX 2412 writes a blank US0/VS0 as -1.0e10
+            us0 = None if us0 < -0.99e10 else us0
+            vs0 = None if vs0 < -0.99e10 else vs0
             dload = TLOAD1(sid, darea, tid, delay=delay, Type=load_type,
                            us0=us0, vs0=vs0)
             #dload.validate()
@@ -2613,10 +2618,13 @@ class DYNAMICS(GeomCommon):
         op2: OP2Geom = self.op2
 
         #op2.show_data(data[n:])
-        ntotal = 32 # 4*8
+        ntotal = 32 * self.factor # 4*8
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
-        struc = Struct(op2._endian + b'i 4s 2i 4s 2i i')
+        if self.size == 4:
+            struc = Struct(op2._endian + b'i 4s 2i 4s 2i i')
+        else:
+            struc = Struct(op2._endian + b'q 8s 2q 8s 2q q')
 
         allowed = {'DISP', 'VELO', 'ACCEL', 'OLOAD', 'SPCF', 'MPCF', 'STRESS', 'STRAIN', 'FORCE', 'PRESS'}
         #DISP Displacement Vector
@@ -2649,8 +2657,8 @@ class DYNAMICS(GeomCommon):
             if op2.is_debug_file:
                 op2.binary_debug.write('  RCROSS=%s\n' % str(out))
 
-            rtype1 = map_type[rtype1.decode('latin1').rstrip()]
-            rtype2 = map_type[rtype2.decode('latin1').rstrip()]
+            rtype1 = map_type[reshape_bytes_block_strip(rtype1, size=self.size)]
+            rtype2 = map_type[reshape_bytes_block_strip(rtype2, size=self.size)]
             assert rtype1 in allowed, rtype1
             assert rtype2 in allowed, rtype2
             op2.add_rcross(sid, rtype1, id1, comp1, rtype2, id2, comp2, curid)

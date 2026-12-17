@@ -158,7 +158,7 @@ def build_Mbb(model: BDF, subcase: Subcase,
                     Me = consistent_mass(
                         areai, lengthi, rho_eff,
                         i1, i2, j,
-                        k1, k2, nsm=0.0)
+                        k1, k2, nsm=0.0, E=e, G=g)
                 else:
                     Me = lumped_mass(
                         areai, lengthi, rho_eff,

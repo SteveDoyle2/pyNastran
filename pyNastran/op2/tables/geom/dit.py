@@ -219,15 +219,16 @@ class DIT:
         GUST(1005,10,174) - the marker for Record 1
         """
         op2: OP2Geom = self.op2
-        nentries = (len(data) - n) // 20  # 5*4
-        struct_2i3f = Struct('ii3f')
+        ntotal = 20 * self.factor  # 5*4
+        nentries = (len(data) - n) // ntotal
+        struct_2i3f = Struct(mapfmt(op2._endian + b'ii3f', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 20]
+            edata = data[n:n + ntotal]
             out = struct_2i3f.unpack(edata)
             # (sid, dload, wg, x0, V) = out
             gust = GUST.add_op2_data(out)
             op2._add_methods.add_gust_object(gust)
-            n += 20
+            n += ntotal
         return n
 
 #TABDMP1
@@ -276,8 +277,9 @@ class DIT:
             if tid > 100000000:
                 tid = -(tid - 100000000)
 
-            xs = []
-            ys = []
+            # the first (x, y) pair is in the header struct
+            xs = [x]
+            ys = [y]
             if add_codes:
                 data_in = [tid, extrap, code_x, code_y, xs, ys]
             else:
@@ -298,6 +300,9 @@ class DIT:
                     xs.append(x)
                     ys.append(y)
 
+            if not add_codes:
+                # TABLES1.add_op2_data takes [tid, x1, y1, x2, y2, ...]
+                data_in = [tid] + [value for xy in zip(xs, ys) for value in xy]
             #print('data_in =', data_in)
             table = cls.add_op2_data(data_in)
             if tid in slot:
@@ -514,7 +519,8 @@ class DIT:
                 (tid, x1, x2, x3, x4, unused_a, unused_b, unused_c, x, test_minus1) = out
                 assert (unused_a, unused_b, unused_c) == (0, 0, 0), (unused_a, unused_b, unused_c)
 
-                a = []
+                # the first A is in the header struct
+                a = [x]
                 data_in = [tid, x1, x2, x3, x4, a]
                 n += ntotal2
                 if test_minus1 == -1:

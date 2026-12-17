@@ -409,6 +409,165 @@ class TestOP2Writer(unittest.TestCase):
         for key, value in doptprm_expected.items():
             assert model2.doptprm.params[key] == value, (key, model2.doptprm.params)
 
+    def test_write_mpt_dit_dynamic_64bit(self):
+        """
+        Round trips the MPT, DIT and DYNAMIC cards at size=4 and size=8
+        (NX PARAM,OP2FMT,64 layout).
+
+        Tests
+        -----
+        - every card is written and read back at both sizes
+        - str(card) at size=8 matches size=4 (8-field BDF format)
+        - str(card) matches the input for the cards whose blank fields have
+          no defaults that the writer fills in (e.g., NLPARM EPSU)
+        - TABLED1/TABLEM1/TABLED4 keep their first point and TABLED2/TABLEM2
+          their first 2 points (old reader/writer bugs)
+
+        Tolerances
+        ----------
+        Exact string match; the values are chosen to be exact in float32.
+        NLPARM/TSTEPNL floats: rtol=1e-7 (defaults such as FSTRESS=0.2
+        aren't exact in float32).
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        model = read_op2_geom(MODEL_PATH / 'op2fmt64' / 'geom_static.op2',
+                              xref=False, log=log)
+        # MPT
+        model.add_mat2(20, 1., 2., 3., 4., 5., 6., rho=0.5, a1=1., a2=2., a3=3.,
+                       tref=1., ge=0.5, St=1., Sc=2., Ss=3., mcsid=0)
+        model.add_mat3(21, 1., 2., 3., 0.25, 0.25, 0.25, rho=1., gzx=4.,
+                       ax=1., ath=2., az=3., tref=4., ge=0.5)
+        model.add_mat4(22, 1.5, cp=2.5, rho=3.5, H=4.5, mu=5.5, hgen=6.5,
+                       ref_enthalpy=7.5, tch=8.5, tdelta=9.5, qlat=10.5)
+        model.add_mat5(23, kxx=1., kxy=2., kxz=3., kyy=4., kyz=5., kzz=6., cp=7., rho=8., hgen=9.)
+        model.add_mat8(24, 1e7, 2e6, 0.25, 3e6, 4e6, 5e6, rho=0.5, a1=1., a2=2., tref=3.,
+                       Xt=1., Xc=2., Yt=3., Yc=4., S=5., ge=0.5, F12=0.25, strn=0.)
+        model.add_mat9(25, G11=1., G22=2., G33=3., rho=0.5)
+        model.add_mat10(26, 11., 12., 13., ge=14.0)
+        model.add_mat11(27, 1., 2., 3., 0.25, 0.25, 0.25, 4., 5., 6., rho=0.5,
+                        a1=1., a2=2., a3=3., tref=4., ge=0.5)
+        model.add_mats1(1, 'PLASTIC', 1.5, 1, 1, 2.5, 3.5)
+        model.add_matt1(1, e_table=1, g_table=2)
+        model.add_matt2(20, g11_table=1, rho_table=2)
+        model.add_matt4(22, k_table=1, cp_table=2, h_table=3, mu_table=4, hgen_table=5)
+        model.add_matt5(23, 1, 2, 3, 4, 5, 6, 7, 8)
+        model.add_matt8(24, e1_table=1, xt_table=2)
+        model.add_matt9(25, g11_table=2)
+        model.add_nlparm(100, ninc=5)
+        model.add_tstepnl(101, 10, 0.5, 1)
+        model.add_radm(300, 0.5, [0.25, 0.75])
+        model.add_radm(301, 0.25, [0.5, 1.0])
+        # DIT
+        x = [0., 1., 2.]
+        y = [0., 10., 20.]
+        model.add_tabled1(1, x, y)
+        model.add_tabled2(2, 0.5, x, y)
+        model.add_tabled3(3, 0.5, 1.5, x, y)
+        model.add_tabled4(4, 0.5, 1.5, 0., 10., [1., 2., 3.])
+        model.add_tablem1(5, x, y)
+        model.add_tablem2(6, 0.5, x, y)
+        model.add_tablem3(7, 0.5, 1.5, x, y)
+        model.add_tablem4(8, 0.5, 1.5, 0., 10., [1., 2., 3.])
+        model.add_tabdmp1(9, [0., 100.], [0.25, 0.5])
+        model.add_tabrnd1(10, [1., 100.], [0.25, 0.5])
+        model.add_tabrndg(11, 1, 1.5, 2.5)
+        model.add_tables1(12, [0., 1.], [0., 100.])
+        model.add_tablest(13, [0., 100.], [12, 12])
+        model.add_gust(400, 401, 1.5, 0.5, 100.)
+        # DYNAMIC
+        model.add_darea(10, [1, 2], [3, 4], [1.5, 2.5])
+        model.add_delay(16, [1], [1], [0.25])
+        model.add_dphase(17, [1], [1], [0.5])
+        model.add_dload(5, 1.5, [1.5, 2.5], [10, 11])
+        model.add_tload1(10, 10, 3, delay=0.5, Type='LOAD')
+        model.add_tload1(11, 10, 3, delay=7, Type='DISP', us0=0.5, vs0=1.5)
+        model.add_tload2(12, 10, delay=2, Type='VELO', T1=0.25, T2=1.5,
+                         frequency=3.5, phase=4.5, c=5.5, b=6.5)
+        model.add_rload1(18, 10, delay=0.5, dphase=2, tc=3, td=1.5, Type='LOAD')
+        model.add_rload2(13, 10, delay=0.5, dphase=2, tb=3, tp=1.5, Type='LOAD')
+        model.add_randps(19, 1, 1, 1.5, 2.5, 10)
+        model.add_acsrce(14, 10, 1.25, 3.5, delay=0.5, dphase=2, power=3)
+        model.add_randt1(15, 5, 0.5, 1.5)
+        model.add_eigb(20, 'INV', 0.5, 1.5, 2, 3, 4, 'MAX', None, None)
+        model.add_eigc(21, 'HESS', 1e-6, 10)
+        model.add_eigc(22, 'INV', 0.125, 4, norm='MAX',
+                       alphaAjs=[0.5], omegaAjs=[1.5], alphaBjs=[2.5], omegaBjs=[3.5],
+                       LJs=[1.25], NEJs=[3], NDJs=[2])
+        model.add_eigp(23, 1.5, 2.5, 3, 4.5, 5.5, 6)
+        model.add_eigr(24, 'AHOU', 1.5, 100., 5, 10, norm='MASS')
+        model.add_eigrl(25, v1=1., v2=100., nd=10, maxset=7, shfscl=0.5, norm='MASS')
+        model.add_freq(30, [1.5, 2.5])
+        model.add_freq1(35, 1.5, 0.5, 10)
+        model.add_freq2(31, 1.5, 10., 5)
+        model.add_freq3(32, 1.5, 10., 'LOG', 4, 1.5)
+        model.add_freq4(33, 1.5, 10., 0.125, 3)
+        model.add_freq5(34, [0.5, 1.5], 1.5, 10.)
+        model.add_tf(40, 1, 2, 1.5, 2.5, 3.5, [3, 4], [1, 2],
+                     [[1.5, 2.5, 3.5], [4.5, 5.5, 6.5]])
+        model.add_tic(41, [1, 2], [1, 3], u0=[1.5, 2.5], v0=[3.5, 4.5])
+        model.add_tstep(42, [10, 20], [0.125, 0.25], [1, 2])
+        model.add_epoint([100001, 100002])
+        model.add_rcross(44, 'DISP', 1, 2, 'STRESS', 3, 4, 5)
+        model.add_acplnw(45, 'REAL', 1.5, 2.5, 3, 1, [0.5, 1.5, 2.5], 2, [1., 0., 0.])
+
+        def get_cards(modeli: OP2Geom) -> dict[str, str]:
+            cards = {
+                'materials': modeli.materials, 'thermal_materials': modeli.thermal_materials,
+                'MATS1': modeli.MATS1, 'MATT1': modeli.MATT1, 'MATT2': modeli.MATT2,
+                'MATT4': modeli.MATT4, 'MATT5': modeli.MATT5, 'MATT8': modeli.MATT8,
+                'MATT9': modeli.MATT9, 'nlparms': modeli.nlparms,
+                'tstepnls': modeli.tstepnls, 'bcs': modeli.bcs,
+                'tables': modeli.tables, 'tables_d': modeli.tables_d,
+                'tables_m': modeli.tables_m, 'tables_sdamping': modeli.tables_sdamping,
+                'random_tables': modeli.random_tables, 'gusts': modeli.gusts,
+                'darea': modeli.dareas, 'delays': modeli.delays, 'dphases': modeli.dphases,
+                'dload': modeli.dloads, 'dload_entries': modeli.dload_entries,
+                'methods': modeli.methods, 'cmethods': modeli.cMethods,
+                'frequencies': modeli.frequencies, 'tf': modeli.transfer_functions,
+                'tic': modeli.tics, 'tstep': modeli.tsteps, 'epoint': modeli.epoints,
+                'rcross': modeli.rcrosses, 'acplnw': modeli.acplnw,
+            }
+            return {name: _cards_to_str(cards_dict) for name, cards_dict in cards.items()}
+
+        expected = get_cards(model)
+        # only GEOM1, MPT, DIT and DYNAMIC are written
+        skips = ['GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'EDT', 'EDOM']
+        op2_flags = {'MAT10': {'include_alpha': True}}
+        actuals = {}
+        with tempfile.TemporaryDirectory() as dirname:
+            for size in [4, 8]:
+                op2_filename_out = Path(dirname) / f'mpt_dit_dynamic_{size}.op2'
+                try:
+                    model.write_op2(op2_filename_out, size=size, skips=skips,
+                                    op2_flags=op2_flags, nastran_format='nx')
+                except AssertionError as error:
+                    # no result tables are written; the file is complete
+                    assert str(error) == '([], 0)', str(error)
+                model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+                actuals[size] = get_cards(model2)
+                nlparm_fields = model2.nlparms[100].raw_fields()
+                tstepnl_fields = model2.tstepnls[101].raw_fields()
+                # the NLPARM/TSTEPNL defaults (e.g., FSTRESS=0.2) aren't exact in float32
+                for card, fields in [(model.nlparms[100], nlparm_fields),
+                                     (model.tstepnls[101], tstepnl_fields)]:
+                    for value_a, value_b in zip(card.raw_fields(), fields):
+                        if isinstance(value_a, float) and isinstance(value_b, float):
+                            assert np.isclose(value_a, value_b, rtol=1e-7), (size, card.raw_fields(), fields)
+
+        for name, actual8 in actuals[8].items():
+            if name in {'nlparms', 'tstepnls'}:
+                continue
+            assert actual8 == actuals[4][name], f'{name}:\nsize=4:\n{actuals[4][name]}\nsize=8:\n{actual8}'
+
+        # the writer fills in blank NLPARM/TSTEPNL/EIGRL/MAT10 defaults
+        for name in ['MATS1', 'MATT1', 'MATT2', 'MATT4', 'MATT5', 'MATT8', 'MATT9',
+                     'thermal_materials', 'bcs', 'tables', 'tables_d', 'tables_m',
+                     'tables_sdamping', 'random_tables', 'gusts', 'darea', 'delays',
+                     'dphases', 'dload', 'dload_entries', 'cmethods', 'frequencies',
+                     'tf', 'tic', 'tstep', 'epoint', 'rcross', 'acplnw']:
+            actual = actuals[8][name]
+            assert actual == expected[name], f'{name}:\nexpected:\n{expected[name]}\nactual:\n{actual}'
+
     def test_skipped_cards(self):
         """
         Checks that the cards listed in skipped_cards.SKIPPED_CARDS have no writer.

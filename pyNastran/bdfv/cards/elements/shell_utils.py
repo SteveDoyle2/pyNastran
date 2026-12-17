@@ -436,7 +436,7 @@ def shell_mass_per_area(model: BDF,
         if len(iall) == 0:
             continue
 
-        if prop.type in {'PCOMP', 'PCOMPG', 'PLPLANE'}:
+        if prop.type in {'PCOMP', 'PCOMPG', 'PLPLANE', 'PMIC'}:
             mass_per_areai = prop.mass_per_area()
             mass_per_areai_all = mass_per_areai[iall]
             mass_per_area[ilookup] = mass_per_areai_all
@@ -534,13 +534,13 @@ def shell_mass_per_area_breakdown(model: BDF,
         if len(iall) == 0:
             continue
 
-        if prop.type in {'PCOMP', 'PLPLANE'}:
+        if prop.type in {'PCOMP', 'PLPLANE', 'PMIC'}:
             if prop.type == 'PCOMP':
                 breakdowni = prop.mass_per_area_breakdown() # nsm, mass_per_area
                 assert breakdowni.shape[1] == 2, breakdowni.shape
                 mass_per_area_breakdown[ilookup, 0] = breakdowni[iall, 0]
                 mass_per_area_breakdown[ilookup, 3] = breakdowni[iall, 1]
-            elif prop.type == 'PLPLANE':
+            elif prop.type in {'PLPLANE', 'PMIC'}:
                 mass_per_areai = prop.mass_per_area()
                 mass_per_areai_all = mass_per_areai[iall]
                 mass_per_area_breakdown[ilookup, 3] = mass_per_areai_all

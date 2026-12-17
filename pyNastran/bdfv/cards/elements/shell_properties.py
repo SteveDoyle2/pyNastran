@@ -816,7 +816,7 @@ class PAABSF(Property):
         print_card, size = get_print_card_size(size, self.max_id)
 
         for pid, table_real, table_imag, s, a, b, k, rhoc in zip_longest(self.property_id,
-                                                                         self.table_reactance_real, self.table_reactance_real,
+                                                                         self.table_reactance_real, self.table_reactance_imag,
                                                                          self.s, self.a, self.b, self.k, self.rho_c):
             list_fields = [
                 'PAABSF', pid, table_real, table_imag, s, a, b, k, rhoc]

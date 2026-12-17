@@ -1335,5 +1335,172 @@ class UXVEC(VectorizedBaseCard):
             bdf_file.write(print_card(list_fields))
         return
 
-AEPRESS = None
-AEDW = None
+class AeroParametricLoad(VectorizedBaseCard):
+    """
+    Common base for AEPRESS/AEDW, which have the same layout.
+
+    +---------+------+-------+-------+------+------+-------+
+    |    1    |   2  |   3   |   4   |   5  |  6   |   7   |
+    +=========+======+=======+=======+======+======+=======+
+    | AEPRESS | MACH | SYMXZ | SYMXY | UXID | DMIJ | DMIJI |
+    +---------+------+-------+-------+------+------+-------+
+    """
+    _id_name = 'ux_id'
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.mach = np.array([], dtype='float64')
+        self.sym_xz = np.array([], dtype='|U8')
+        self.sym_xy = np.array([], dtype='|U8')
+        self.ux_id = np.array([], dtype='int32')
+        self.dmij = np.array([], dtype='|U8')
+        self.dmiji = np.array([], dtype='|U8')
+
+    def add(self, mach: float, sym_xz: str, sym_xy: str, ux_id: int,
+            dmij: str='', dmiji: str='',
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates an AEPRESS/AEDW card
+
+        Parameters
+        ----------
+        mach : float
+            Mach number
+        sym_xz, sym_xy : str
+            symmetry of the vector (SYMM, ASYMM, ANTI)
+        ux_id : int
+            UXVEC id that defines the control parameter vector
+        dmij : str; default=''
+            DMI/DMIJ name (pressure or downwash per unit q)
+        dmiji : str; default=''
+            DMIJI name for CAERO2 interference elements
+        """
+        self.cards.append((mach, sym_xz, sym_xy, ux_id, dmij, dmiji, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        mach = double(card, 1, 'mach')
+        sym_xz = string(card, 2, 'sym_xz')
+        sym_xy = string(card, 3, 'sym_xy')
+        ux_id = integer(card, 4, 'ux_id')
+        dmij = string_or_blank(card, 5, 'dmij', default='')
+        dmiji = string_or_blank(card, 6, 'dmiji', default='')
+        assert len(card) <= 7, f'len({self.type} card) = {len(card):d}\ncard={card}'
+        self.cards.append((mach, sym_xz, sym_xy, ux_id, dmij, dmiji, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        ifile = np.zeros(ncards, dtype='int32')
+        mach = np.zeros(ncards, dtype='float64')
+        sym_xz = np.empty(ncards, dtype='|U8')
+        sym_xy = np.empty(ncards, dtype='|U8')
+        ux_id = np.zeros(ncards, dtype='int32')
+        dmij = np.empty(ncards, dtype='|U8')
+        dmiji = np.empty(ncards, dtype='|U8')
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (machi, sym_xzi, sym_xyi, ux_idi, dmiji_, dmijii, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            if commenti:
+                comment[icard] = commenti
+            mach[icard] = machi
+            sym_xz[icard] = sym_xzi
+            sym_xy[icard] = sym_xyi
+            ux_id[icard] = ux_idi
+            dmij[icard] = dmiji_
+            dmiji[icard] = dmijii
+        self._save(mach, sym_xz, sym_xy, ux_id, dmij, dmiji,
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, mach, sym_xz, sym_xy, ux_id, dmij, dmiji,
+              ifile=None, comment=None) -> None:
+        ncards = len(ux_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.ux_id):
+            mach = np.hstack([self.mach, mach])
+            sym_xz = np.hstack([self.sym_xz, sym_xz])
+            sym_xy = np.hstack([self.sym_xy, sym_xy])
+            ux_id = np.hstack([self.ux_id, ux_id])
+            dmij = np.hstack([self.dmij, dmij])
+            dmiji = np.hstack([self.dmiji, dmiji])
+        save_ifile_comment(self, ifile, comment)
+        self.mach = mach
+        self.sym_xz = sym_xz
+        self.sym_xy = sym_xy
+        self.ux_id = ux_id
+        self.dmij = dmij
+        self.dmiji = dmiji
+        self.n = len(ux_id)
+
+    def __apply_slice__(self, load: AeroParametricLoad, i: np.ndarray) -> None:
+        load.n = len(i)
+        load.mach = self.mach[i]
+        load.sym_xz = self.sym_xz[i]
+        load.sym_xy = self.sym_xy[i]
+        load.ux_id = self.ux_id[i]
+        load.dmij = self.dmij[i]
+        load.dmiji = self.dmiji[i]
+
+    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        geom_check(self, missing)
+
+    @property
+    def max_id(self) -> int:
+        return self.ux_id.max()
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike, size: int=8,
+                   is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        card_name = self.type
+        for mach, sym_xz, sym_xy, ux_id, dmij, dmiji in zip(
+                self.mach, self.sym_xz, self.sym_xy, self.ux_id,
+                self.dmij, self.dmiji):
+            list_fields = [card_name, mach, sym_xz, sym_xy, ux_id,
+                           dmij if dmij else None,
+                           dmiji if dmiji else None]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class AEPRESS(AeroParametricLoad):
+    """
+    Parametric Pressure Loading for Aerodynamics
+
+    Defines a vector of pressure/unit dynamic pressure associated with a
+    particular control vector (nonlinear static aeroelastic trim).
+
+    +---------+------+-------+-------+------+------+-------+
+    |    1    |   2  |   3   |   4   |   5  |  6   |   7   |
+    +=========+======+=======+=======+======+======+=======+
+    | AEPRESS | MACH | SYMXZ | SYMXY | UXID | DMIJ | DMIJI |
+    +---------+------+-------+-------+------+------+-------+
+    | AEPRESS | 0.90 | SYMM  | ASYMM | 101  | ALP1 |       |
+    +---------+------+-------+-------+------+------+-------+
+    """
+
+
+class AEDW(AeroParametricLoad):
+    """
+    Parametric Normal Wash Loading for Aerodynamics
+
+    Defines a downwash vector associated with a particular control vector
+    (nonlinear static aeroelastic trim).
+
+    +------+------+-------+-------+------+------+-------+
+    |  1   |   2  |   3   |   4   |   5  |  6   |   7   |
+    +======+======+=======+=======+======+======+=======+
+    | AEDW | MACH | SYMXZ | SYMXY | UXID | DMIJ | DMIJI |
+    +------+------+-------+-------+------+------+-------+
+    | AEDW | 0.90 | SYMM  | ASYMM | 101  | ALP1 |       |
+    +------+------+-------+-------+------+------+-------+
+    """

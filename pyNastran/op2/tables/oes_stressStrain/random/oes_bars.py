@@ -287,10 +287,11 @@ class RandomBarArray(OES_Object):
         return page_num
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2 (one record per element: [eid_device, columns...])"""
         return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
-                                 self.element, self.data)
+                                 self.element, self.data, size=size)
 
 
 class RandomBarStressArray(RandomBarArray, StressObject):

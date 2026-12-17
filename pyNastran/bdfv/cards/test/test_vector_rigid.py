@@ -485,6 +485,39 @@ class TestVectorRigid(unittest.TestCase):
         #rbe3.update_field(4, 6)
         save_load_deck(model)
 
+    def test_rspline(self):
+        """
+        RSPLINE read/write; G1 has no component and a blank Ci (stored as 0)
+        marks an independent grid.
+
+        Tests (exact match):
+        - parsed nodes, components and D/L (blank -> 0.1)
+        - add() matches add_card()
+        - 8/16/double write -> re-read via save_load_deck
+        """
+        model = BDF(debug=False)
+        for nid in range(1, 5):
+            model.add_grid(nid, [float(nid), 0., 0.])
+        rspline = model.rspline
+        rspline.add_card(BDFCard(['RSPLINE', 10, 0.2, 1, 2, '123', 3, '123456', 4]), ifile=0)
+        rspline.add_card(BDFCard(['RSPLINE', 11, None, 1, 2, '12', 4]), ifile=0)
+        rspline.add(12, 1, [2, 3], ['123', ''], diameter_ratio=0.3)
+        model.setup()
+        assert rspline.n == 3, rspline.n
+        assert np.array_equal(rspline.element_id, [10, 11, 12])
+        assert np.allclose(rspline.diameter_ratio, [0.2, 0.1, 0.3])
+        assert np.array_equal(rspline.nnode, [4, 3, 3])
+        assert np.array_equal(rspline.nodes, [1, 2, 3, 4, 1, 2, 4, 1, 2, 3])
+        assert np.array_equal(rspline.components,
+                              [0, 123, 123456, 0, 0, 12, 0, 0, 123, 0])
+        assert np.array_equal(np.unique(rspline.dependent_nodes), [2, 3])
+
+        msg = rspline.write(size=8)
+        assert 'RSPLINE       10      .2       1       2     123       3  123456       4' in msg, msg
+        rspline.write(size=16)
+        save_load_deck(model)
+
+
 def check_rbe(rbe):
     """simple RBE checks"""
     model = BDF(debug=None)

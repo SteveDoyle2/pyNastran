@@ -1159,7 +1159,7 @@ class RealPlateArray(OES_Object):
         cen_word_bytes = b'CEN/'
         idtype = self.element_node.dtype
         fdtype = self.data.dtype
-        if self.size == fdtype.itemsize:
+        if fdtype.itemsize == 4:
             pass
         else:
             # print(f'downcasting {self.class_name}...')

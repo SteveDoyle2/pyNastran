@@ -1,5 +1,6 @@
 #pylint disable=C0103,C0301
 import copy
+from typing import BinaryIO, TextIO
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
@@ -11,6 +12,51 @@ from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.element_table_object import RealElementTableArray
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     slice_eids_by_index,)
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oef_forces.oef_force_objects import (
+    ForceObject, write_op2_rows, strings_as_fdtype)
+
+
+def _write_thermal_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                           new_result: bool, itable: int, itime: int,
+                           size: int=4) -> None:
+    """
+    Writes the table 3 record of a thermal OEF object (ForceObject._write_table_3)
+
+    Notes
+    -----
+    The element type comes from data_code because RealChbdyHeatFluxArray
+    overwrites ``element_type`` with an array of element type names.
+    """
+    ForceObject._write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
+                               size=size, element_type=self.data_code['element_type'])
+
+
+def _write_thermal_op2(obj, op2_file: BinaryIO, op2_ascii: TextIO,
+                       itable: int, new_result: bool, date,
+                       etypes: np.ndarray, nzed: int,
+                       endian: bytes=b'>', size: int=4) -> int:
+    """
+    Writes a thermal flux table:
+      [eid_device, etype (8 characters; 2 words), data..., zed (nzed int words)]
+
+    Parameters
+    ----------
+    etypes : (nelements,) str np.ndarray
+        the element type names (e.g., 'HEXA'); blank if unknown
+    nzed : int
+        the number of trailing zero int words (1 for 3D elements)
+    """
+    nelements = len(obj.element)
+    def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+        etype_words = strings_as_fdtype(etypes, 8, fdtype, size)
+        columns = [eid_device_words, etype_words,
+                   obj.data[itime, :, :].astype(fdtype, copy=False)]
+        if nzed:
+            columns.append(np.zeros((nelements, nzed), dtype=fdtype))  # 0 is 0 for int/float
+        return np.column_stack(columns)
+    return write_op2_rows(obj, op2_file, op2_ascii, itable, new_result, date,
+                          get_rows, endian=endian, size=size)
 
 
 class Real1DHeatFluxArray(BaseElement):
@@ -243,6 +289,18 @@ class Real1DHeatFluxArray(BaseElement):
             page_num += 1
         return page_num - 1
 
+    _write_table_3 = _write_thermal_table_3
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux, (zed)]"""
+        nzed = self.num_wide - 9  # 9: 1D/2D; 10: 3D (trailing zed)
+        assert nzed in (0, 1), self.num_wide
+        return _write_thermal_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                                  self.element_data_type, nzed, endian=endian, size=size)
+
 
 class RealHeatFlux_2D_3DArray(RealElementTableArray):
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -297,6 +355,18 @@ class RealHeatFlux_2D_3DArray(RealElementTableArray):
     @property
     def headers(self) -> list[str]:
         return ['grad1', 'grad2', 'grad3', 'flux1', 'flux2', 'flux3']
+
+    _write_table_3 = _write_thermal_table_3
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, etype, xgrad, ygrad, zgrad, xflux, yflux, zflux, (zed)]"""
+        nzed = self.num_wide - 9  # 9: 1D/2D; 10: 3D (trailing zed)
+        assert nzed in (0, 1), self.num_wide
+        return _write_thermal_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                                  self.element_data_type, nzed, endian=endian, size=size)
 
 
 class RealConvHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
@@ -526,6 +596,23 @@ class RealConvHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
             page_num += 1
         return page_num - 1
 
+    _write_table_3 = _write_thermal_table_3
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, free_conv, cntl_node, free_conv_k]"""
+        assert self.num_wide == 4, self.num_wide
+        nids = self.element_node[:, 1]
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            datai = self.data[itime, :, :].astype(fdtype, copy=False)
+            nid_words = view_ints_as_fdtype(nids, fdtype, size)
+            return np.column_stack([eid_device_words, datai[:, 0], nid_words, datai[:, 1]])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size,
+                              eids=self.element_node[:, 0])
+
 
 class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
     def __init__(self, data_code, is_sort1, isubcase, dt):
@@ -649,7 +736,8 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         assert self.is_sort1 == table.is_sort1
         if not np.array_equal(self.data, table.data):
             msg = 'table_name=%r class_name=%s\n' % (self.table_name, self.__class__.__name__)
-            msg += '%s\n' % str(self.code_information())
+            # code_information fails: element_type is an array of names (see build)
+            msg += f'element_name={self.element_name!r}\n'
             i = 0
             for itime in range(self.ntimes):
                 for ie, e in enumerate(self.element):
@@ -758,6 +846,18 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
             f06_file.write(page_stamp % page_num)
             page_num += 1
         return page_num - 1
+
+    _write_table_3 = _write_thermal_table_3
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """writes an OP2: [eid_device, etype, fapplied, free_conv, force_conv, frad, ftotal]"""
+        assert self.num_wide == 8, self.num_wide
+        # self.element_type is an array of names (blank for a vectorized read)
+        return _write_thermal_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                                  self.element_type, 0, endian=endian, size=size)
 
 
 class RealHeatFluxVUShellArray(BaseElement):

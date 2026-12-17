@@ -458,11 +458,12 @@ class RandomPlateVMArray(OES_Object):
             ilayer0 = not ilayer0
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2 (centroidal CQUAD4 / CTRIA3: [eid_device, fd1, c1..., fd2, c2...])"""
-        eids, values = plate_fiber_values(self)
+        eids, values = plate_fiber_values(self, size)
         return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
-                                 eids, values)
+                                 eids, values, size=size)
 
 
 def _get_plate_msg(self, is_mag_phase=True, is_sort1=True, has_von_mises: bool=False):

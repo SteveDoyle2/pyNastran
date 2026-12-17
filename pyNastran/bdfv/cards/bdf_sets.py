@@ -2197,7 +2197,7 @@ class SET3(VectorizedBaseCard):
     @VectorizedBaseCard.clear_check
     def clear(self) -> None:
         self.set_id = np.array([], dtype='int32')
-        self.desc = np.array([], dtype='|U5')  #  POINT
+        self.desc = np.array([], dtype='|U7')  #  ELEMENT (longest desc)
         self.ids = np.array([], dtype='int32')
         self.num_ids = np.array([], dtype='int32')
 
@@ -2246,7 +2246,7 @@ class SET3(VectorizedBaseCard):
         idtype = self.model.idtype
 
         set_id = np.zeros(ncards, dtype='int32')
-        desc = np.zeros(ncards, dtype='|U5')  #  POINT
+        desc = np.zeros(ncards, dtype='|U7')  #  ELEMENT (longest desc)
         num_ids = np.zeros(ncards, dtype='int32')
 
         all_ids = []
@@ -2296,6 +2296,15 @@ class SET3(VectorizedBaseCard):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         pass
+
+    def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
+        """helper for bdf_equivalence_nodes; only GRID/POINT sets hold node ids"""
+        for desc, (i0, i1) in zip(self.desc, self.inid):
+            if desc not in {'GRID', 'POINT'}:
+                continue
+            for i in range(i0, i1):
+                nid = self.ids[i]
+                self.ids[i] = nid_old_to_new.get(nid, nid)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         pass

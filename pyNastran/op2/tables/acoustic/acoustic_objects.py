@@ -21,7 +21,8 @@ from typing import BinaryIO, TextIO, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.result_objects.op2_objects import ScalarObject
-from pyNastran.op2.op2_interface.write_utils import write_caller, get_title_subtitle_label
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, get_title_subtitle_label, interlace_bytes, pack_markers, pack_table4_header)
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
 
@@ -86,28 +87,39 @@ def _align_records(records: list[tuple[float, np.ndarray, np.ndarray]],
     return freqs, ids_all, data
 
 
-def _panel_words(names: np.ndarray) -> np.ndarray:
+def _int_float_dtypes(size: int) -> tuple[str, str]:
+    """the OP2 word dtypes: (int32, float32) or (int64, float64) for size=8"""
+    return ('int32', 'float32') if size == 4 else ('int64', 'float64')
+
+
+def _panel_words(names: np.ndarray, size: int=4) -> np.ndarray:
     """
-    Packs panel names into 2 int32 words per name
+    Packs panel names into 2 int32 (int64 for size=8) words per name
 
     Notes
     -----
     The reader maps NX's '0       ' TOTAL row to b'TOTAL'; this undoes it.
+    size=8 names are interlaced ('ABCD    EFGH    ').
     """
     names8 = [b'%-8s' % (b'0' if name == TOTAL else name.strip()) for name in names.tolist()]
-    return np.frombuffer(b''.join(names8), dtype='int32').reshape(len(names8), 2)
+    if size == 8:
+        names8 = [interlace_bytes(name) for name in names8]
+    idtype = _int_float_dtypes(size)[0]
+    return np.frombuffer(b''.join(names8), dtype=idtype).reshape(len(names8), 2)
 
 
-def _new_ident() -> tuple[np.ndarray, np.ndarray]:
-    """the 50 word IDENT record as int32 and a float32 view of it"""
-    ints = np.zeros(50, dtype='int32')
-    return ints, ints.view('float32')
+def _new_ident(size: int=4) -> tuple[np.ndarray, np.ndarray]:
+    """the 50 word IDENT record as int32 (int64) and a float32 (float64) view of it"""
+    idtype, fdtype = _int_float_dtypes(size)
+    ints = np.zeros(50, dtype=idtype)
+    return ints, ints.view(fdtype)
 
 
-def _new_record(nrows: int, nwide: int) -> tuple[np.ndarray, np.ndarray]:
-    """a DATA record as int32 and a float32 view of it"""
-    ints = np.zeros((nrows, nwide), dtype='int32')
-    return ints, ints.view('float32')
+def _new_record(nrows: int, nwide: int, size: int=4) -> tuple[np.ndarray, np.ndarray]:
+    """a DATA record as int32 (int64) and a float32 (float64) view of it"""
+    idtype, fdtype = _int_float_dtypes(size)
+    ints = np.zeros((nrows, nwide), dtype=idtype)
+    return ints, ints.view(fdtype)
 
 
 def _split_complex(values: np.ndarray) -> np.ndarray:
@@ -167,7 +179,7 @@ class AcousticArrayBase(ScalarObject):
     def _write_ident_data(self, op2_file: BinaryIO, fascii: TextIO,
                           itable: int, new_result: bool,
                           ident: np.ndarray, record: np.ndarray,
-                          endian: bytes) -> int:
+                          endian: bytes, size: int=4) -> int:
         """
         Writes one IDENT (table 3) / DATA (table 4) pair.
 
@@ -181,10 +193,15 @@ class AcousticArrayBase(ScalarObject):
         if ident[8] == 0:
             ident[8] = getattr(self, 'format_code', 2 if self.is_complex else 1)
         ident[9] = nwide
-        dtype = np.dtype('int32').newbyteorder(endian.decode('latin1'))
+        idtype = _int_float_dtypes(size)[0]
+        dtype = np.dtype(idtype).newbyteorder(endian.decode('latin1'))
         title, subtitle, label = get_title_subtitle_label(
             self.title, self.subtitle, self.label,
             getattr(self, 'superelement_adaptivity_index', ''))
+        if size == 8:
+            assert endian == b'<', endian
+            title, subtitle, label = (interlace_bytes(title), interlace_bytes(subtitle),
+                                      interlace_bytes(label))
 
         # table 3
         if new_result and itable != -3:
@@ -194,11 +211,14 @@ class AcousticArrayBase(ScalarObject):
                       4, 1, 4,
                       4, 0, 4,
                       4, 146, 4]
-        fmt = endian + b'%ii' % len(header)
-        op2_file.write(pack(fmt, *header))
-        op2_file.write(pack(endian + b'i', 584))
+        if size == 4:
+            fmt = endian + b'%ii' % len(header)
+            op2_file.write(pack(fmt, *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
+        op2_file.write(pack(endian + b'i', 146 * size))
         op2_file.write(ident.astype(dtype).tobytes() + title + subtitle + label)
-        op2_file.write(pack(endian + b'i', 584))
+        op2_file.write(pack(endian + b'i', 146 * size))
         fascii.write(f'{self.table_name_str} ident = {ident.tolist()}\n')
 
         # table 4
@@ -209,9 +229,12 @@ class AcousticArrayBase(ScalarObject):
                   4, 0, 4,
                   4, ntotal, 4,
                   4 * ntotal]
-        op2_file.write(pack(endian + b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(endian + b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_table4_header(itable, ntotal, size))
         op2_file.write(record.astype(dtype).tobytes())
-        op2_file.write(pack(endian + b'i', 4 * ntotal))
+        op2_file.write(pack(endian + b'i', size * ntotal))
         fascii.write(f'r4 [4, {itable:d}, 4]; nrows={nrows} nwide={nwide}\n')
         itable -= 1
         return itable
@@ -304,7 +327,7 @@ class AcousticResultArray(AcousticArrayBase):
 
     def write_op2(self, op2_file: BinaryIO, fascii: TextIO, itable: int,
                   new_result: bool, date, is_mag_phase: bool=False,
-                  endian: bytes=b'<') -> int:
+                  endian: bytes=b'<', size: int=4) -> int:
         """
         Writes the table in its original sort (see oac.OAC._read_oac_4 for
         the layouts).
@@ -317,7 +340,7 @@ class AcousticResultArray(AcousticArrayBase):
         """
         write_caller(fascii, self, 'write_op2')
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         table_code = self.table_code
@@ -342,42 +365,42 @@ class AcousticResultArray(AcousticArrayBase):
                     iidsi = iids[is_valid[ifreq, iids]]
                     if len(iidsi) == 0:
                         continue
-                    ident, identf = _new_ident()
+                    ident, identf = _new_ident(size)
                     ident[2] = int3
                     identf[4] = freq
                     ident[6] = self.random_id
                     values = _split_complex(self.data[ifreq, iidsi, :])
                     nid_words = 2 if is_name else 1
-                    record, recordf = _new_record(len(iidsi), nid_words + values.shape[1])
+                    record, recordf = _new_record(len(iidsi), nid_words + values.shape[1], size)
                     if is_name:
-                        record[:, :2] = _panel_words(self.ids[iidsi])
+                        record[:, :2] = _panel_words(self.ids[iidsi], size)
                     else:
                         record[:, 0] = self.ids[iidsi]
                     recordf[:, nid_words:] = values
                     itable = self._write_ident_data(op2_file, fascii, itable, new_result,
-                                                    ident, record, endian)
+                                                    ident, record, endian, size)
                     new_result = False
             else:
                 for iid in iids:
                     ifreqs = np.where(is_valid[:, iid])[0]
                     if len(ifreqs) == 0:
                         continue
-                    ident, identf = _new_ident()
+                    ident, identf = _new_ident(size)
                     ident[2] = int3
                     ident[6] = self.random_id
                     values = self.data[ifreqs, iid, :]
                     if table_code == 69:  # OERP: area goes in IDENT word 23
-                        ident[4:6] = _panel_words(self.ids[[iid]])[0]
+                        ident[4:6] = _panel_words(self.ids[[iid]], size)[0]
                         identf[22] = values[0, 2]
                         values = values[:, [0, 1, 3]]
                     else:
                         ident[4] = self.ids[iid]
                     values = _split_complex(values)
-                    record, recordf = _new_record(len(ifreqs), 1 + values.shape[1])
+                    record, recordf = _new_record(len(ifreqs), 1 + values.shape[1], size)
                     recordf[:, 0] = self.freqs[ifreqs]
                     recordf[:, 1:] = values
                     itable = self._write_ident_data(op2_file, fascii, itable, new_result,
-                                                    ident, record, endian)
+                                                    ident, record, endian, size)
                     new_result = False
         return itable
 
@@ -476,7 +499,7 @@ class ContributionArray(AcousticArrayBase):
 
     def write_op2(self, op2_file: BinaryIO, fascii: TextIO, itable: int,
                   new_result: bool, date, is_mag_phase: bool=False,
-                  endian: bytes=b'<') -> int:
+                  endian: bytes=b'<', size: int=4) -> int:
         """
         Writes the table in its original sort (see
         oac.OAC._read_contribution_4 for the layouts): one IDENT/DATA pair
@@ -490,7 +513,7 @@ class ContributionArray(AcousticArrayBase):
         """
         write_caller(fascii, self, 'write_op2')
         if itable == -1:
-            self._write_table_header(op2_file, fascii, date)
+            self._write_table_header(op2_file, fascii, date, size=size)
             itable = -3
 
         table_code = self.table_code
@@ -507,15 +530,15 @@ class ContributionArray(AcousticArrayBase):
                     iids = np.where(is_valid[ifreq])[0]
                     if len(iids) == 0:
                         continue
-                    ident, identf = _new_ident()
+                    ident, identf = _new_ident(size)
                     ident[2] = code
                     ident[4] = dof_code
                     identf[5] = freq
                     ident[10] = nmode
                     values = data[ifreq, iids]
-                    record, recordf = _new_record(len(iids), 4)
+                    record, recordf = _new_record(len(iids), 4, size)
                     if is_name:
-                        record[:, :2] = _panel_words(self.ids[iids])
+                        record[:, :2] = _panel_words(self.ids[iids], size)
                     else:
                         record[:, 0] = self.ids[iids]
                         if table_code == 44:
@@ -523,27 +546,27 @@ class ContributionArray(AcousticArrayBase):
                     recordf[:, 2] = values.real
                     recordf[:, 3] = values.imag
                     itable = self._write_ident_data(op2_file, fascii, itable, new_result,
-                                                    ident, record, endian)
+                                                    ident, record, endian, size)
                     new_result = False
             else:
                 for iid in range(len(self.ids)):
                     ifreqs = np.where(is_valid[:, iid])[0]
                     if len(ifreqs) == 0:
                         continue
-                    ident, identf = _new_ident()
+                    ident, identf = _new_ident(size)
                     ident[2] = code
                     ident[4] = dof_code
                     if is_name:
-                        ident[5:7] = _panel_words(self.ids[[iid]])[0]
+                        ident[5:7] = _panel_words(self.ids[[iid]], size)[0]
                     else:
                         ident[5] = self.ids[iid]
                     values = data[ifreqs, iid]
-                    record, recordf = _new_record(len(ifreqs), 4)
+                    record, recordf = _new_record(len(ifreqs), 4, size)
                     recordf[:, 0] = self.freqs[ifreqs]
                     recordf[:, 2] = values.real
                     recordf[:, 3] = values.imag
                     itable = self._write_ident_data(op2_file, fascii, itable, new_result,
-                                                    ident, record, endian)
+                                                    ident, record, endian, size)
                     new_result = False
         return itable
 

@@ -45,6 +45,12 @@ OBJ_NAME_LISTS = [
 ]
 
 COMMON_SINGLETON_CARDS = ['aero', 'aeros', 'dtable',]
+# acoustic cards that are pyNastran.bdf objects in both BDF and BDFv
+ACOUSTIC_OBJECTS = [
+    'acmodl', 'acmodpe',  # singletons
+    'acplnw', 'amlreg', 'micpnt', 'panels', 'aloads', 'iplanes',  # dicts
+    'acoustic_loads',  # dict of lists
+]
 COMMON_CARDS = [
     #'mkaeros',
     #-----------------------------------
@@ -105,16 +111,13 @@ SKIP_FINAL = [
     'include_filenames',
     # ?
     'app',
-    # TODO: not supported in bdf_vectorized3 (RVDOF/1, NOLIN1-4, RCROSS,
-    #       MFLUID, ELIST, DAMPING)
+    # TODO: not supported in bdf_vectorized3 (NOLIN1-4, MFLUID, ELIST);
+    #       RVDOF/1, RCROSS, DAMPING are read by bdfv, but not transferred here
     'rvdofs', 'nolins', 'rcrosses', 'mfluids', 'elists', 'dampings',
 ]
 SKIP = [
-    'MATDMG', 'acmodl', 'acplnw', 'amlreg', 'ao_element_flags',
-    # TODO: acoustic cards not supported in bdf_vectorized3 (ACMODPE, ALOAD,
-    #       ACPRESS/ACPNVEL/ACPOLE1/ACPOLE2, IPLANE, MATF10C, PANEL)
-    'acmodpe', 'aloads', 'acoustic_loads', 'iplanes', 'matf10c', 'panels',
-    'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bsurf', 'bsurfs', 'bcprop', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'micpnt', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'rotorgs', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
+    'MATDMG', 'ao_element_flags',
+    'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bcprop', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'rotorgs', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
 
 def bdf_to_bdf_vectorized(model: BDF,
                           clean_parent: bool=True) -> BDFv:
@@ -176,6 +179,13 @@ def bdf_to_bdf_vectorized(model: BDF,
         obj = getattr(model, obj_name)
         if isinstance(obj, list):
             log.warning(f'{obj_name} is a list')
+
+    # MATF10C: dict -> vectorized (shares the MAT10C id, so not in materials)
+    # BSURF/BSURFS: dict -> vectorized (contact; BSURFS is used by ACPNVEL)
+    for obj_name in ['matf10c', 'bsurf', 'bsurfs']:
+        objv = getattr(modelv, obj_name)
+        for card in getattr(model, obj_name).values():
+            objv.add_card(BDFCard(card.raw_fields()), ifile=0)
     #return
     for obj_name in OBJ_NAME_DICTS:
         obj_dict = getattr(model, obj_name)
@@ -224,6 +234,7 @@ def bdf_to_bdf_vectorized(model: BDF,
             delattr(model, obj_name)
         for obj_name in OBJ_NAME_LISTS:
             delattr(model, obj_name)
+        del model.matf10c, model.bsurf, model.bsurfs
         for obj_name in SKIP:
             obj = getattr(model, obj_name)
             if obj is None:
@@ -579,11 +590,23 @@ def bdf_vectorized_to_bdf(modelv: BDFv,
     return model
 
 
+def _count_acoustic_objects(card_count: dict[str, int], obj) -> None:
+    """counts a singleton, dict or dict of lists of acoustic objects"""
+    if isinstance(obj, dict):
+        cards = []
+        for value in obj.values():
+            cards.extend(value if isinstance(value, list) else [value])
+    else:
+        cards = [obj]
+    for card in cards:
+        card_count[card.type] = card_count.get(card.type, 0) + 1
+
+
 def _copy_common(model: BDF | BDFv,
                  model_out: BDF | BDFv,
                  clean_parent: bool=False) -> None:
     #model_out.case_control_deck = model.case_control_deck
-    COMMON = COMMON_KEYS+COMMON_SINGLETON_CARDS+COMMON_CARDS
+    COMMON = COMMON_KEYS+COMMON_SINGLETON_CARDS+COMMON_CARDS+ACOUSTIC_OBJECTS
     for key in COMMON:
         obj = getattr(model, key)
         objv = getattr(model_out, key)
@@ -607,6 +630,8 @@ def _copy_common(model: BDF | BDFv,
                     model_out.card_count[cls_type] += 1
                 else:
                     model_out.card_count[cls_type] = 1
+        elif key in ACOUSTIC_OBJECTS and obj:
+            _count_acoustic_objects(model_out.card_count, obj)
         #print(f'saving {key}')
         setattr(model_out, key, obj)
     if 'ENDDATA' in model.card_count:

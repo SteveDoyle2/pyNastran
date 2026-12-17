@@ -3,7 +3,7 @@ from itertools import zip_longest
 from typing import Optional, TYPE_CHECKING
 import numpy as np
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, double, # string,
+    integer, double, string,
     integer_or_blank, double_or_blank, string_or_blank,
     integer_double_or_blank, # blank,
     double_string_or_blank,
@@ -11,6 +11,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.cards.materials import mat1_E_G_nu, get_G_default, set_blank_if_default
 
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import Material, parse_check, save_ifile_comment
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_float,
@@ -2854,7 +2855,8 @@ class MAT10C(Material):
             rho_real: float=0.0, rho_imag: float=0.0,
             c_real: float=0.0, c_imag: float=0.0,
             ifile: int=0, comment: str=''):
-        assert form in {'REAL', 'IMAG'}, f'form={form!r}'
+        # NX: REAL (real, imaginary) or PHASE (magnitude, phase)
+        assert form in {'REAL', 'PHASE'}, f'form={form!r}'
         self.cards.append((mid, form, rho_real, rho_imag, c_real, c_imag,
                            ifile, comment))
         self.n += 1
@@ -2871,7 +2873,7 @@ class MAT10C(Material):
         #CI Imaginary part of speed of sound. (Real; Default=0.0)
         mid = integer(card, 1, 'mid')
         form = string_or_blank(card, 2, 'form', default='REAL')
-        assert form in {'REAL', 'IMAG'}, f'form={form!r}'
+        assert form in {'REAL', 'PHASE'}, f'form={form!r}'
         rho_real = double_or_blank(card, 3, 'rho_real', default=0.0)
         rho_imag = double_or_blank(card, 4, 'rho_imag', default=0.0)
         c_real = double_or_blank(card, 5, 'sos_real', default=0.0)
@@ -2888,7 +2890,7 @@ class MAT10C(Material):
         ncards = len(self.cards)
         ifile = np.zeros(ncards, dtype='int32')
         material_id = np.zeros(ncards, dtype='int32')
-        form = np.zeros(ncards, dtype='|U4')
+        form = np.zeros(ncards, dtype='|U5')
         c  = np.zeros(ncards, dtype='complex128')
         rho = np.zeros(ncards, dtype='complex128')
         comment = {}
@@ -2928,6 +2930,22 @@ class MAT10C(Material):
         self.c *= velocity_scale
         self.rho *= density_scale
 
+    def real_density(self) -> np.ndarray:
+        """
+        Real part of the complex density
+
+        Notes
+        -----
+        ``rho`` holds the raw (field 4, field 5) pair as ``f4 + 1j*f5``:
+         - FORM=REAL:  (real, imaginary) -> real
+         - FORM=PHASE: (magnitude, phase in degrees) -> magnitude * cos(phase)
+        """
+        rho = self.rho.real.copy()
+        iphase = (self.form == 'PHASE')
+        if np.any(iphase):
+            rho[iphase] = self.rho.real[iphase] * np.cos(np.radians(self.rho.imag[iphase]))
+        return rho
+
     def __apply_slice__(self, mat: MAT10C, i: np.ndarray) -> None:
         mat.n = len(i)
         self._slice_comment(mat, i)
@@ -2958,6 +2976,515 @@ class MAT10C(Material):
                 'MAT10C', mid, form, rhor, rhoi, cr, ci]
             bdf_file.write(print_card(list_fields))
         return
+
+
+class MATF10C(Material):
+    """
+    Frequency-dependent (TABLEDi) fluid or absorber material in complex format (NX)
+
+    +---------+----+---+---------+---------+-------+-------+
+    |    1    |  2 | 3 |    4    |    5    |   6   |   7   |
+    +=========+====+===+=========+=========+=======+=======+
+    | MATF10C | ID |   | TIDRHOR | TIDRHOI | TIDCR | TIDCI |
+    +---------+----+---+---------+---------+-------+-------+
+
+    Notes
+    -----
+    Only used with a MAT10C with the same ID; the MAT10C FORM applies.
+    A blank/0 table id means the MAT10C value is used.  Table values are
+    absolute (they replace the MAT10C value), not scale factors.
+
+    The NX 2412 QRG shows TIDRHOR-TIDCI in fields 3-6, but NX 2412 reads
+    them from fields 4-7 (field 3 lines up with MAT10C FORM and must be
+    blank; anything there is UFM 316 ILLEGAL DATA).
+
+    Because the id is shared with a MAT10C, MATF10C is not in
+    ``model.material_cards`` (that would be a duplicate material id).
+    """
+    _show_attributes = ['material_id', 'table_rho_real', 'table_rho_imag',
+                        'table_c_real', 'table_c_imag']
+
+    @Material.clear_check
+    def clear(self) -> None:
+        self.material_id = np.array([], dtype='int32')
+        self.table_rho_real = np.array([], dtype='int32')
+        self.table_rho_imag = np.array([], dtype='int32')
+        self.table_c_real = np.array([], dtype='int32')
+        self.table_c_imag = np.array([], dtype='int32')
+
+    def add(self, mid: int,
+            tid_rho_real: int=0, tid_rho_imag: int=0,
+            tid_c_real: int=0, tid_c_imag: int=0,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates a MATF10C card
+
+        Parameters
+        ----------
+        mid : int
+            material id; must match a MAT10C
+        tid_rho_real, tid_rho_imag : int; default=0
+            TABLEDi ids for the real/imaginary density
+        tid_c_real, tid_c_imag : int; default=0
+            TABLEDi ids for the real/imaginary speed of sound
+        ifile : int; default=0
+            the file index
+        comment : str; default=''
+            a comment for the card
+        """
+        self.cards.append((mid, tid_rho_real, tid_rho_imag, tid_c_real, tid_c_imag,
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        mid = integer(card, 1, 'mid')
+        # NX: field 3 is blank (QRG layout is off by one; see Notes)
+        assert card.field(2) is None, (
+            f'MATF10C field 3 must be blank (NX reads TIDRHOR-TIDCI from fields 4-7)\ncard={card}')
+        tid_rho_real = integer_or_blank(card, 3, 'tidrhor', default=0)
+        tid_rho_imag = integer_or_blank(card, 4, 'tidrhoi', default=0)
+        tid_c_real = integer_or_blank(card, 5, 'tidcr', default=0)
+        tid_c_imag = integer_or_blank(card, 6, 'tidci', default=0)
+        assert len(card) <= 7, f'len(MATF10C card) = {len(card):d}\ncard={card}'
+        self.cards.append((mid, tid_rho_real, tid_rho_imag, tid_c_real, tid_c_imag,
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Material.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        ifile = np.zeros(ncards, dtype='int32')
+        material_id = np.zeros(ncards, dtype='int32')
+        tables = np.zeros((ncards, 4), dtype='int32')
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (mid, tid1, tid2, tid3, tid4, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            if commenti:
+                comment[mid] = commenti
+            material_id[icard] = mid
+            tables[icard, :] = [tid1, tid2, tid3, tid4]
+        self._save(material_id, tables[:, 0], tables[:, 1], tables[:, 2], tables[:, 3],
+                   ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, material_id, table_rho_real, table_rho_imag,
+              table_c_real, table_c_imag,
+              ifile=None, comment: Optional[dict[int, str]]=None) -> None:
+        if ifile is None:
+            ifile = np.zeros(len(material_id), dtype='int32')
+        if len(self.material_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            table_rho_real = np.hstack([self.table_rho_real, table_rho_real])
+            table_rho_imag = np.hstack([self.table_rho_imag, table_rho_imag])
+            table_c_real = np.hstack([self.table_c_real, table_c_real])
+            table_c_imag = np.hstack([self.table_c_imag, table_c_imag])
+        save_ifile_comment(self, ifile, comment)
+        self.material_id = material_id
+        self.table_rho_real = table_rho_real
+        self.table_rho_imag = table_rho_imag
+        self.table_c_real = table_c_real
+        self.table_c_imag = table_c_imag
+        self.n = len(material_id)
+
+    @property
+    def table_ids(self) -> np.ndarray:
+        """(n, 4) array of [TIDRHOR, TIDRHOI, TIDCR, TIDCI]"""
+        return np.column_stack([self.table_rho_real, self.table_rho_imag,
+                                self.table_c_real, self.table_c_imag])
+
+    def __apply_slice__(self, mat: MATF10C, i: np.ndarray) -> None:
+        mat.n = len(i)
+        self._slice_comment(mat, i)
+        mat.ifile = self.ifile[i]
+        mat.material_id = self.material_id[i]
+        mat.table_rho_real = self.table_rho_real[i]
+        mat.table_rho_imag = self.table_rho_imag[i]
+        mat.table_c_real = self.table_c_real[i]
+        mat.table_c_imag = self.table_c_imag[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        tables = np.unique(self.table_ids)
+        used_dict['tabled_id'].append(tables[tables > 0])
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        mat10c_ids = self.model.mat10c.material_id
+        geom_check(self, missing, material_id=(mat10c_ids, self.material_id))
+
+    @property
+    def max_id(self) -> int:
+        return max(self.material_id.max(), self.table_ids.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        material_ids = array_str(self.material_id, size=size)
+        tid1s = array_default_int(self.table_rho_real, default=0, size=size)
+        tid2s = array_default_int(self.table_rho_imag, default=0, size=size)
+        tid3s = array_default_int(self.table_c_real, default=0, size=size)
+        tid4s = array_default_int(self.table_c_imag, default=0, size=size)
+        for mid, tid1, tid2, tid3, tid4 in zip(material_ids, tid1s, tid2s, tid3s, tid4s):
+            list_fields = ['MATF10C', mid, None, tid1, tid2, tid3, tid4]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class MATPOR(Material):
+    """
+    Porous material for acoustic absorbers (CRAGGS, DELMIKI or JCA)
+
+    model = CRAGGS
+
+    +--------+-----+-------+------+------+
+    |   1    |  2  |   3   |   4  |  5   |
+    +========+=====+=======+======+======+
+    | MATPOR | MID | MODEL |  RHO |   C  |
+    +--------+-----+-------+------+------+
+    |        | RES |  POR  | TORT |      |
+    +--------+-----+-------+------+------+
+
+    model = DELMIKI
+
+    +--------+-----+-------+------+------+-------+
+    |   1    |  2  |   3   |   4  |  5   |   6   |
+    +========+=====+=======+======+======+=======+
+    | MATPOR | MID | MODEL |  RHO |  C   | FRAME |
+    +--------+-----+-------+------+------+-------+
+    |        | RES |  POR  |      | DENS |       |
+    +--------+-----+-------+------+------+-------+
+
+    model = JCA
+
+    +--------+--------+---------+------+------+-------+-------+-------+--------+
+    |   1    |    2   |    3    |   4  |   5  |   6   |   7   |   8   |    9   |
+    +========+========+=========+======+======+=======+=======+=======+========+
+    | MATPOR |   MID  |  MODEL  |  RHO |   C  | FRAME | GAMMA |   PR  |   MU   |
+    +--------+--------+---------+------+------+-------+-------+-------+--------+
+    |        |   RES  |   POR   | TORT | DENS |   L1  |   L2  | E/TID | NU/TID |
+    +--------+--------+---------+------+------+-------+-------+-------+--------+
+    |        | GE/TID | FREQREF |      |      |       |       |       |        |
+    +--------+--------+---------+------+------+-------+-------+-------+--------+
+
+    Notes
+    -----
+    E/NU/GE (JCA, FRAME=ELASTIC) are a float or a TABLEDi id (int); each
+    is stored as a float value plus a table id (table id > 0 wins).  A
+    blank E/NU/GE/FREQREF is nan with a table id of 0.
+    """
+    _show_attributes = [
+        'material_id', 'model_type', 'rho', 'c', 'resistivity', 'porosity',
+        'tortuosity', 'frame', 'gamma', 'prandtl_number', 'mu', 'density',
+        'L1', 'L2', 'e', 'nu', 'ge', 'e_table', 'nu_table', 'ge_table', 'freqref']
+
+    @Material.clear_check
+    def clear(self) -> None:
+        self.material_id = np.array([], dtype='int32')
+        self.model_type = np.array([], dtype='|U7')
+        self.rho = np.array([], dtype='float64')
+        self.c = np.array([], dtype='float64')
+        self.resistivity = np.array([], dtype='float64')
+        self.porosity = np.array([], dtype='float64')
+        self.tortuosity = np.array([], dtype='float64')
+        self.frame = np.array([], dtype='|U8')
+        self.gamma = np.array([], dtype='float64')
+        self.prandtl_number = np.array([], dtype='float64')
+        self.mu = np.array([], dtype='float64')
+        self.density = np.array([], dtype='float64')
+        self.L1 = np.array([], dtype='float64')
+        self.L2 = np.array([], dtype='float64')
+        self.e = np.array([], dtype='float64')
+        self.nu = np.array([], dtype='float64')
+        self.ge = np.array([], dtype='float64')
+        self.e_table = np.array([], dtype='int32')
+        self.nu_table = np.array([], dtype='int32')
+        self.ge_table = np.array([], dtype='int32')
+        self.freqref = np.array([], dtype='float64')
+
+    def add(self, mid: int, model: str, rho: float, c: float,
+            resistivity: float, porosity: float, tortuosity: float=1.0,
+            frame: str='', gamma: float=0.0, prandtl_number: float=0.0,
+            mu: float=0.0, L1: float=0.0, L2: float=0.0, density: float=0.0,
+            e: int | float | None=None, nu: int | float | None=None,
+            ge: int | float | None=None, freqref: float | None=None,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates a MATPOR card
+
+        Parameters
+        ----------
+        mid : int
+            material id
+        model : str
+            CRAGGS, DELMIKI or JCA
+        rho, c : float
+            fluid density and speed of sound
+        resistivity, porosity, tortuosity : float
+            flow resistivity, porosity and tortuosity (CRAGGS/JCA)
+        frame : str; default=''
+            RIGID, LIMP or ELASTIC (DELMIKI/JCA)
+        gamma, prandtl_number, mu : float; default=0.0
+            ratio of specific heats, Prandtl number, dynamic viscosity (JCA)
+        L1, L2 : float; default=0.0
+            viscous/thermal characteristic lengths (JCA)
+        density : float; default=0.0
+            skeleton density (DELMIKI/JCA)
+        e, nu, ge : int | float | None; default=None
+            JCA with FRAME=ELASTIC: skeleton Young's modulus, Poisson's
+            ratio and damping; a float or a TABLEDi id (int)
+        freqref : float | None; default=None
+            JCA with FRAME=ELASTIC: reference frequency
+        ifile : int; default=0
+            the file index
+        comment : str; default=''
+            a comment for the card
+        """
+        assert model in {'CRAGGS', 'DELMIKI', 'JCA'}, f'model={model!r}'
+        self.cards.append((mid, model, rho, c, resistivity, porosity, tortuosity,
+                           frame, gamma, prandtl_number, mu, density, L1, L2,
+                           e, nu, ge, freqref, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        mid = integer(card, 1, 'material_id')
+        model = string(card, 2, 'model')
+        rho = double(card, 3, 'rho')
+        c = double(card, 4, 'c')
+        resistivity = double(card, 9, 'resistivity')
+        porosity = double(card, 10, 'porosity')
+
+        frame = ''
+        gamma = 0.0
+        prandtl_number = 0.0
+        mu = 0.0
+        density = 0.0
+        L1 = 0.0
+        L2 = 0.0
+        tortuosity = 0.0
+        e = nu = ge = freqref = None
+        if model == 'CRAGGS':
+            tortuosity = double_or_blank(card, 11, 'tortuosity', default=1.0)
+            assert len(card) <= 12, f'len(MATPOR card) = {len(card):d}\ncard={card}'
+        elif model == 'DELMIKI':
+            frame = string(card, 5, 'frame')
+            density = double_or_blank(card, 12, 'density', default=0.0)
+            assert len(card) <= 13, f'len(MATPOR card) = {len(card):d}\ncard={card}'
+        elif model == 'JCA':
+            frame = string(card, 5, 'frame')
+            gamma = double(card, 6, 'gamma')
+            prandtl_number = double(card, 7, 'prandtl_number')
+            mu = double(card, 8, 'mu_dynamic_visc')
+            tortuosity = double_or_blank(card, 11, 'tortuosity', default=1.0)
+            density = double_or_blank(card, 12, 'density', default=0.0)
+            L1 = double(card, 13, 'L1')
+            L2 = double(card, 14, 'L2')
+            # FRAME=ELASTIC: E/TIDE NU/TIDNU, then GE/TIDGE FREQREF (NX QRG)
+            e = integer_double_or_blank(card, 15, 'e/tide')
+            nu = integer_double_or_blank(card, 16, 'nu/tidnu')
+            ge = integer_double_or_blank(card, 17, 'ge/tidge')
+            freqref = double_or_blank(card, 18, 'freqref')
+            assert len(card) <= 19, f'len(MATPOR card) = {len(card):d}\ncard={card}'
+        else:  # pragma: no cover
+            raise RuntimeError(f'MATPOR model={model!r}\ncard={card}')
+        self.cards.append((mid, model, rho, c, resistivity, porosity, tortuosity,
+                           frame, gamma, prandtl_number, mu, density, L1, L2,
+                           e, nu, ge, freqref, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Material.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        ifile = np.zeros(ncards, dtype='int32')
+        material_id = np.zeros(ncards, dtype='int32')
+        model_type = np.zeros(ncards, dtype='|U7')
+        frame = np.zeros(ncards, dtype='|U8')
+        # rho, c, resistivity, porosity, tortuosity, gamma, prandtl_number,
+        # mu, density, L1, L2, e, nu, ge, freqref
+        values = np.full((ncards, 15), np.nan, dtype='float64')
+        # e, nu, ge
+        tables = np.zeros((ncards, 3), dtype='int32')
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (mid, modeli, rho, c, resistivity, porosity, tortuosity,
+             framei, gamma, prandtl_number, mu, density, L1, L2,
+             e, nu, ge, freqref, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            if commenti:
+                comment[mid] = commenti
+            material_id[icard] = mid
+            model_type[icard] = modeli
+            frame[icard] = framei
+            evalue, tables[icard, 0] = _split_optional_value_table(e)
+            nuvalue, tables[icard, 1] = _split_optional_value_table(nu)
+            gevalue, tables[icard, 2] = _split_optional_value_table(ge)
+            freqrefi = np.nan if freqref is None else freqref
+            values[icard, :] = [rho, c, resistivity, porosity, tortuosity,
+                                gamma, prandtl_number, mu, density, L1, L2,
+                                evalue, nuvalue, gevalue, freqrefi]
+        (rho, c, resistivity, porosity, tortuosity, gamma, prandtl_number,
+         mu, density, L1, L2, e, nu, ge, freqref) = values.T
+        self._save(material_id, model_type, rho, c, resistivity, porosity, tortuosity,
+                   frame, gamma, prandtl_number, mu, density, L1, L2,
+                   e, nu, ge, tables[:, 0], tables[:, 1], tables[:, 2], freqref,
+                   ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, material_id, model_type, rho, c, resistivity, porosity, tortuosity,
+              frame, gamma, prandtl_number, mu, density, L1, L2,
+              e, nu, ge, e_table, nu_table, ge_table, freqref,
+              ifile=None, comment: Optional[dict[int, str]]=None) -> None:
+        if ifile is None:
+            ifile = np.zeros(len(material_id), dtype='int32')
+        if len(self.material_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            material_id = np.hstack([self.material_id, material_id])
+            model_type = np.hstack([self.model_type, model_type])
+            rho = np.hstack([self.rho, rho])
+            c = np.hstack([self.c, c])
+            resistivity = np.hstack([self.resistivity, resistivity])
+            porosity = np.hstack([self.porosity, porosity])
+            tortuosity = np.hstack([self.tortuosity, tortuosity])
+            frame = np.hstack([self.frame, frame])
+            gamma = np.hstack([self.gamma, gamma])
+            prandtl_number = np.hstack([self.prandtl_number, prandtl_number])
+            mu = np.hstack([self.mu, mu])
+            density = np.hstack([self.density, density])
+            L1 = np.hstack([self.L1, L1])
+            L2 = np.hstack([self.L2, L2])
+            e = np.hstack([self.e, e])
+            nu = np.hstack([self.nu, nu])
+            ge = np.hstack([self.ge, ge])
+            e_table = np.hstack([self.e_table, e_table])
+            nu_table = np.hstack([self.nu_table, nu_table])
+            ge_table = np.hstack([self.ge_table, ge_table])
+            freqref = np.hstack([self.freqref, freqref])
+        save_ifile_comment(self, ifile, comment)
+        self.material_id = material_id
+        self.model_type = model_type
+        self.rho = rho
+        self.c = c
+        self.resistivity = resistivity
+        self.porosity = porosity
+        self.tortuosity = tortuosity
+        self.frame = frame
+        self.gamma = gamma
+        self.prandtl_number = prandtl_number
+        self.mu = mu
+        self.density = density
+        self.L1 = L1
+        self.L2 = L2
+        self.e = e
+        self.nu = nu
+        self.ge = ge
+        self.e_table = e_table
+        self.nu_table = nu_table
+        self.ge_table = ge_table
+        self.freqref = freqref
+        self.n = len(material_id)
+
+    def __apply_slice__(self, mat: MATPOR, i: np.ndarray) -> None:
+        mat.n = len(i)
+        self._slice_comment(mat, i)
+        mat.ifile = self.ifile[i]
+        mat.material_id = self.material_id[i]
+        mat.model_type = self.model_type[i]
+        mat.rho = self.rho[i]
+        mat.c = self.c[i]
+        mat.resistivity = self.resistivity[i]
+        mat.porosity = self.porosity[i]
+        mat.tortuosity = self.tortuosity[i]
+        mat.frame = self.frame[i]
+        mat.gamma = self.gamma[i]
+        mat.prandtl_number = self.prandtl_number[i]
+        mat.mu = self.mu[i]
+        mat.density = self.density[i]
+        mat.L1 = self.L1[i]
+        mat.L2 = self.L2[i]
+        mat.e = self.e[i]
+        mat.nu = self.nu[i]
+        mat.ge = self.ge[i]
+        mat.e_table = self.e_table[i]
+        mat.nu_table = self.nu_table[i]
+        mat.ge_table = self.ge_table[i]
+        mat.freqref = self.freqref[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        tables = np.unique(np.hstack([self.e_table, self.nu_table, self.ge_table]))
+        used_dict['tabled_id'].append(tables[tables > 0])
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(self.material_id.max(), self.e_table.max(),
+                   self.nu_table.max(), self.ge_table.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        material_ids = array_str(self.material_id, size=size)
+        for (mid, model, rho, c, resistivity, porosity, tortuosity, frame,
+             gamma, prandtl_number, mu, density, L1, L2,
+             e, nu, ge, e_table, nu_table, ge_table, freqref) in zip(
+                material_ids, self.model_type, self.rho, self.c,
+                self.resistivity, self.porosity, self.tortuosity, self.frame,
+                self.gamma, self.prandtl_number, self.mu, self.density,
+                self.L1, self.L2, self.e, self.nu, self.ge,
+                self.e_table, self.nu_table, self.ge_table, self.freqref):
+            if model == 'CRAGGS':
+                list_fields = [
+                    'MATPOR', mid, model, rho, c, None, None, None, None,
+                    resistivity, porosity, tortuosity]
+            elif model == 'DELMIKI':
+                list_fields = [
+                    'MATPOR', mid, model, rho, c, frame, None, None, None,
+                    resistivity, porosity, None, density]
+            else:
+                assert model == 'JCA', model
+                list_fields = [
+                    'MATPOR', mid, model, rho, c, frame, gamma, prandtl_number, mu,
+                    resistivity, porosity, tortuosity, density, L1, L2]
+                elastic = [_join_optional_value_table(e, e_table),
+                           _join_optional_value_table(nu, nu_table),
+                           _join_optional_value_table(ge, ge_table),
+                           None if np.isnan(freqref) else freqref]
+                if any(value is not None for value in elastic):
+                    list_fields += elastic
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+def _split_optional_value_table(value: int | float | None) -> tuple[float, int]:
+    """
+    Splits an int-or-float-or-blank field into (value, table_id)
+
+    None -> (nan, 0); int (TABLEDi id) -> (nan, table_id); float -> (value, 0)
+    """
+    if value is None:
+        return np.nan, 0
+    if isinstance(value, (int, np.integer)):
+        return np.nan, int(value)
+    return float(value), 0
+
+
+def _join_optional_value_table(value: float, table_id: int) -> int | float | None:
+    """inverse of ``_split_optional_value_table``"""
+    if table_id > 0:
+        return int(table_id)
+    if np.isnan(value):
+        return None
+    return float(value)
 
 
 class MATORT(Material):

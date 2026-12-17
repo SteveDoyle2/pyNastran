@@ -1627,6 +1627,190 @@ class RBE3(RigidElement):
                    missing,
                    node=(nid, all_nodes))
 
+
+class RSPLINE(RigidElement):
+    """
+    Defines multipoint constraints for the interpolation of displacements
+    at grid points.
+
+    +---------+-----+-----+----+----+--------+----+----+----+
+    |    1    |  2  |  3  |  4 |  5 |    6   |  7 |  8 |  9 |
+    +=========+=====+=====+====+====+========+====+====+====+
+    | RSPLINE | EID | D/L | G1 | G2 |   C2   | G3 | C3 | G4 |
+    +---------+-----+-----+----+----+--------+----+----+----+
+    |         |  C4 |  G5 | C5 | G6 |  etc.  |    |    |    |
+    +---------+-----+-----+----+----+--------+----+----+----+
+
+    Notes
+    -----
+    - G1 is always independent and has no component field.
+    - A blank Ci means Gi is independent; stored as component=0.
+    - The last grid must be independent (blank Ci); the card may end on
+      a G field, so an odd number of trailing fields is allowed.
+
+    """
+    def clear(self) -> None:
+        self.n = 0
+        self.element_id = np.array([], dtype='int32')
+        self.diameter_ratio = np.array([], dtype='float64')
+        self.nnode = np.array([], dtype='int32')
+        self.nodes = np.array([], dtype='int32')
+        self.components = np.array([], dtype='int32')
+
+    def add(self, eid: int, independent_nid: int,
+            dependent_nids: list[int], dependent_components: list[int | str],
+            diameter_ratio: float=0.1,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates a RSPLINE card
+
+        Parameters
+        ----------
+        eid : int
+            element id
+        independent_nid : int
+            G1; the first (independent) node id
+        dependent_nids : list[int]
+            G2, G3, ...
+        dependent_components : list[int | str]
+            C2, C3, ...; blank/0 means the node is independent
+        diameter_ratio : float; default=0.1
+            D/L; ratio of the diameter of the elastic tube to the sum of
+            the lengths of all segments
+        """
+        assert len(dependent_nids) == len(dependent_components)
+        nodes = [independent_nid] + list(dependent_nids)
+        components = [0] + [_rspline_component(comp) for comp in dependent_components]
+        self.cards.append((eid, diameter_ratio, nodes, components, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        eid = integer(card, 1, 'eid')
+        diameter_ratio = double_or_blank(card, 2, 'diameter_ratio', default=0.1)
+        nodes = [integer(card, 3, 'nid_1')]
+        components = [0]
+        nfields = len(card)
+        j = 2
+        for ifield in range(4, nfields, 2):
+            nid = integer(card, ifield, f'nid_{j}')
+            comp = components_or_blank(card, ifield+1, f'components_{j}', default=0)
+            nodes.append(nid)
+            components.append(int(comp))
+            j += 1
+        self.cards.append((eid, diameter_ratio, nodes, components, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @RigidElement.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        element_id = np.zeros(ncards, dtype=idtype)
+        diameter_ratio = np.zeros(ncards, dtype='float64')
+        nnode = np.zeros(ncards, dtype='int32')
+        all_nodes = []
+        all_components = []
+        for icard, card in enumerate(self.cards):
+            (eid, diameter_ratioi, nodes, components, ifilei, comment) = card
+            element_id[icard] = eid
+            diameter_ratio[icard] = diameter_ratioi
+            nnode[icard] = len(nodes)
+            all_nodes.extend(nodes)
+            all_components.extend(components)
+        nodes = np.array(all_nodes, dtype=idtype)
+        components = np.array(all_components, dtype='int32')
+        self._save(element_id, diameter_ratio, nnode, nodes, components)
+        self.sort()
+        self.cards = []
+
+    def _save(self, element_id, diameter_ratio, nnode, nodes, components) -> None:
+        if len(self.element_id) != 0:
+            element_id = np.hstack([self.element_id, element_id])
+            diameter_ratio = np.hstack([self.diameter_ratio, diameter_ratio])
+            nnode = np.hstack([self.nnode, nnode])
+            nodes = np.hstack([self.nodes, nodes])
+            components = np.hstack([self.components, components])
+        self.element_id = element_id
+        self.diameter_ratio = diameter_ratio
+        self.nnode = nnode
+        self.nodes = nodes
+        self.components = components
+        self.n = len(element_id)
+
+    def __apply_slice__(self, element: RSPLINE, i: np.ndarray) -> None:
+        inode = self.inode
+        element.element_id = self.element_id[i]
+        element.diameter_ratio = self.diameter_ratio[i]
+        element.nodes = hslice_by_idim(i, inode, self.nodes)
+        element.components = hslice_by_idim(i, inode, self.components)
+        element.nnode = self.nnode[i]
+        element.n = len(i)
+
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnode)
+
+    def convert(self, **kwargs) -> None:
+        """D/L is dimensionless and there is no ALPHA, so nothing to scale"""
+        pass
+
+    @property
+    def independent_nodes(self) -> np.ndarray:
+        """nodes with a blank component (includes G1)"""
+        return self.nodes[self.components == 0]
+
+    @property
+    def dependent_nodes(self) -> np.ndarray:
+        """nodes with a non-blank component"""
+        return self.nodes[self.components != 0]
+
+    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        used_dict['node_id'].append(self.nodes)
+
+    def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
+        """helper for bdf_equivalence_nodes"""
+        nodes = self.nodes
+        for i, nid1 in enumerate(nodes):
+            nodes[i] = nid_old_to_new.get(nid1, nid1)
+
+    @property
+    def max_id(self) -> int:
+        return max(self.element_id.max(), self.nodes.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+
+        eids = array_str(self.element_id, size=size)
+        nodes_ = array_str(self.nodes, size=size)
+        components_ = array_default_int(self.components, default=0, size=size)
+        ratios = array_default_float(self.diameter_ratio, default=0.1, size=size, is_double=is_double)
+        for eid, ratio, (inode0, inode1) in zip(eids, ratios, self.inode):
+            nodes = nodes_[inode0:inode1]
+            components = components_[inode0:inode1]
+            list_fields = ['RSPLINE', eid, ratio, nodes[0]]
+            for nid, comp in zip(nodes[1:], components[1:]):
+                list_fields.extend([nid, comp])
+            bdf_file.write(print_card(list_fields))
+        return
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        nid = self.model.grid.node_id
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes))
+
+
+def _rspline_component(comp: int | str | None) -> int:
+    """converts an RSPLINE component (blank -> 0) to an int"""
+    if comp is None or comp == '':
+        return 0
+    return int(comp)
+
+
 def dofs_to_dof_matrix(dofs: np.ndarray) -> np.ndarray:
     """
     >>> dofs = [123, 123, 123]

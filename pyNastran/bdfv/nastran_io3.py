@@ -2228,8 +2228,8 @@ def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[Contact
 
     Notes
     -----
-    The vectorized BSURFS doesn't keep the G1-G3 face grids, so BSURFS and
-    BCPROPS solids are drawn with every face.
+    BSURFS and BCPROPS solids are drawn with every face.
+    TODO: use BSURFS.face_nodes (G1-G3) to draw only the contact face
     """
     # element id -> (type, corner nodes, property id)
     element_corners: dict[int, tuple[str, np.ndarray, int]] = {}

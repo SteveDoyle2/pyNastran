@@ -1,4 +1,5 @@
 from collections import defaultdict
+from io import StringIO
 import os
 import pathlib
 import unittest
@@ -7,6 +8,7 @@ import pyNastran
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.bdfv.bdf import BDF as BDFv, read_bdf as read_bdf_vectorized, IS_TABLES
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'
@@ -196,6 +198,66 @@ class TestBdfVectorizedH5(unittest.TestCase):
 
 
 class TestBdfVectorized3(unittest.TestCase):
+    def test_unvectorized_object_cards(self):
+        """
+        BCPARA, BCTPARA, BGPARM, DAMPING, GROUP, SNORM, RCROSS, RCROSSC,
+        RVDOF, RVDOF1 are stored as pyNastran.bdf objects in bdfv.
+
+        Tests (exact; no float tolerance):
+         - add_* creates each card and it lands in its storage attribute
+         - card_count after reading back the small-field, large-field, and
+           double-precision decks matches the original
+         - the cards are not rejected
+         - a raw add_card path (BDFCard) parses every card
+         - save_load_deck runs
+        """
+        log = SimpleLogger(level='warning')
+        model = BDFv(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_bcpara(1, {'NBODIES': 2, 'MAXENT': 100})
+        model.add_bctpara(2, {'TYPE': 0, 'NSIDE': 2})
+        model.add_bgparm(3, {'GLUETYPE': 1})
+        model.add_damping(10, g=0.02, alpha1=0.1)
+        model.add_group(5, nodes=[1, 2], description='grp')
+        model.add_snorm(1, [0., 0., 1.])
+        model.add_rcross(7, 'DISP', 1, 3, 'DISP', 2, 3)
+        model.add_rcrossc(7, 'STRESS', 11, 3, 1, 'STRESS', 12, 3, 2)
+        model.add_rvdof([1, 2], ['123', '456'])
+        model.add_rvdof1([1, 2], '3')
+
+        assert list(model.bcpara) == [1]
+        assert list(model.bctpara) == [2]
+        assert list(model.bgparm) == [3]
+        assert list(model.dampings) == [10]
+        assert list(model.group) == [5]
+        assert list(model.normals) == [1]
+        assert [card.type for card in model.rcrosses[7]] == ['RCROSS', 'RCROSSC']
+        assert [card.type for card in model.rvdofs] == ['RVDOF', 'RVDOF1']
+
+        expected = {
+            'GRID': 2, 'BCPARA': 1, 'BCTPARA': 1, 'BGPARM': 1, 'DAMPING': 1,
+            'GROUP': 1, 'SNORM': 1, 'RCROSS': 1, 'RCROSSC': 1,
+            'RVDOF': 1, 'RVDOF1': 1,
+        }
+        for size, is_double in [(8, False), (16, False), (16, True)]:
+            bdf_file = StringIO()
+            model.write_bdf(bdf_file, size=size, is_double=is_double, close=False)
+            bdf_file.seek(0)
+            model2 = BDFv(log=log)
+            model2.read_bdf(bdf_file, punch=True)
+            card_count = {key: value for key, value in model2.card_count.items()
+                          if key != 'ENDDATA'}
+            assert card_count == expected, (size, is_double, card_count)
+            assert model2.reject_lines == [], model2.reject_lines
+
+        model3 = BDFv(log=log)
+        model3.add_card(['RVDOF1', '3', '1', '2'], 'RVDOF1')
+        model3.add_card(['BGPARM', '3', 'GLUETYPE', '1'], 'BGPARM')
+        assert len(model3.rvdofs) == 1 and list(model3.bgparm) == [3]
+        save_load_deck(model, run_save_load_hdf5=False, run_op2_writer=False,
+                       run_op2_reader=False, run_mirror=False)
+
     @unittest.skipIf(not IS_TABLES, 'No tables')
     def test_static_solid_shell_bar_h5(self):
         log = SimpleLogger(level='warning')

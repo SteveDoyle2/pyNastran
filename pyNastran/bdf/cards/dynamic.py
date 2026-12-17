@@ -2717,6 +2717,9 @@ class TSTEPNL(BaseCard):
             raise NotImplementedError('tstepnl=%s conv_int=%r data=%s' % (sid, conv_int, data))
 
         min_iter = None  # not listed in DMAP 2005
+        if kstep == 0:
+            # blank (0 is not a valid KSTEP)
+            kstep = None
         return TSTEPNL(
             sid, ndt, dt, no, method, kstep, max_iter, conv,
             eps_u, eps_p, eps_w, max_div, max_qn, max_ls, fstress,

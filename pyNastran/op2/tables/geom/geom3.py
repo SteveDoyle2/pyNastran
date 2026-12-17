@@ -837,18 +837,18 @@ class GEOM3:
         QBDY1(4509,45,239) - the marker for Record 24
         """
         op2: OP2Geom = self.op2
-        ntotal = 12  # 3*4
+        ntotal = 12 * self.factor  # 3*4
         nentries = (len(data) - n) // ntotal
-        struct_ifi = Struct(op2._endian + b'ifi')
+        struct_ifi = Struct(mapfmt(op2._endian + b'ifi', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 12]
+            edata = data[n:n + ntotal]
             out = struct_ifi.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  QBDY1=%s\n' % str(out))
             #(sid, q0, eid) = out
             load = QBDY1.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 12
+            n += ntotal
         op2.card_count['QBDY1'] = nentries
         return n
 
@@ -859,16 +859,16 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 40 * self.factor  # 10*4
         nentries = (len(data) - n) // ntotal
-        struct_2i8f = Struct(op2._endian + b'ii8f')
+        struct_2i8f = Struct(mapfmt(op2._endian + b'ii8f', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 40]
+            edata = data[n:n + ntotal]
             out = struct_2i8f.unpack(edata)
             if op2.is_debug_file:
                 op2.binary_debug.write('  QBDY2=%s\n' % str(out))
             #(sid, eid, q1, q2, q3, q4, q5, q6, q7, q8) = out
             load = QBDY2.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 40
+            n += ntotal
         op2.card_count['QBDY2'] = nentries
         return n
 
@@ -877,16 +877,16 @@ class GEOM3:
         QBDY3(2109,21,414) - the marker for Record 26
         """
         op2: OP2Geom = self.op2
-        ntotal = 16  # 4*4
+        ntotal = 16 * self.factor  # 4*4
         nentries = (len(data) - n) // ntotal
-        struct_if2i = Struct(op2._endian + b'ifii')
+        struct_if2i = Struct(mapfmt(op2._endian + b'ifii', self.size))
         for unused_i in range(nentries):
-            edata = data[n:n + 16]
+            edata = data[n:n + ntotal]
             out = struct_if2i.unpack(edata)
             #(sid, q0, control_node, eid) = out
             load = QBDY3.add_op2_data(out)
             op2._add_methods.add_thermal_load_object(load)
-            n += 16
+            n += ntotal
         op2.card_count['QBDY3'] = nentries
         return n
 
@@ -948,9 +948,9 @@ class GEOM3:
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 48  # 12*4
+        ntotal = 48 * self.factor  # 12*4
         nentries = (len(data) - n) // ntotal
-        struct_if = Struct(op2._endian + b'2i2f 8i')
+        struct_if = Struct(mapfmt(op2._endian + b'2i2f 8i', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = struct_if.unpack(edata)
@@ -990,7 +990,7 @@ class GEOM3:
         nentries = ndatai // ntotal
         assert nentries > 0, nentries
         assert ndatai % ntotal == 0, ndatai
-        struct_if = Struct(op2._endian + b'i 2f i if if if 2i')
+        struct_if = Struct(mapfmt(op2._endian + b'i 2f i if if if 2i', self.size))
 
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
@@ -1022,7 +1022,7 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 16 * self.factor  # 4*4
         nentries = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'if2i')
+        struc = Struct(mapfmt(op2._endian + b'if2i', self.size))
         for unused_i in range(nentries):
             edata = data[n:n + ntotal]
             out = struc.unpack(edata)
@@ -1083,7 +1083,7 @@ class GEOM3:
         op2: OP2Geom = self.op2
         ntotal = 24 * self.factor  # 6*4
         nloads = (len(data) - n) // ntotal
-        struc = Struct(op2._endian + b'2i 4f')
+        struc = Struct(mapfmt(op2._endian + b'2i 4f', self.size))
         for unused_i in range(nloads):
             edata = data[n:n + ntotal]
             out = struc.unpack(edata)

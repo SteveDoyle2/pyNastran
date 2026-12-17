@@ -444,16 +444,17 @@ class MPT:
         MAT5(2203,22,235) - record 6
         """
         op2: OP2Geom = self.op2
-        s = Struct(op2._endian + b'i9f')
-        nmaterials = (len(data) - n) // 40
+        ntotal = 40 * self.factor  # 10*4
+        s = Struct(mapfmt(op2._endian + b'i9f', self.size))
+        nmaterials = (len(data) - n) // ntotal
         for unused_i in range(nmaterials):
-            out = s.unpack(data[n:n+40])
+            out = s.unpack(data[n:n+ntotal])
             #(mid, k1, k2, k3, k4, k5, k6, cp, rho, hgen) = out
             if op2.is_debug_file:
                 op2.binary_debug.write('  MAT5=%s\n' % str(out))
             mat = MAT5.add_op2_data(out)
             op2._add_methods.add_thermal_material_object(mat, allow_overwrites=False)
-            n += 40
+            n += ntotal
         op2.card_count['MAT5'] = nmaterials
         return n
 
@@ -1068,8 +1069,8 @@ class MPT:
 
         """
         op2: OP2Geom = self.op2
-        s = Struct(op2._endian + b'10i')
-        ntotal = 40 # 10*4
+        s = Struct(mapfmt(op2._endian + b'10i', self.size))
+        ntotal = 40 * self.factor # 10*4
         ncards = (len(data) - n) // ntotal
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
@@ -1378,7 +1379,7 @@ class MPT:
 
         """
         op2: OP2Geom = self.op2
-        ntotal = 128 # 32*4
+        ntotal = 128 * self.factor # 32*4
         struct1 = Struct(mapfmt(op2._endian + b'i 15f 4f 12i', self.size))
         nmaterials = (len(data) - n) // ntotal
         for unused_i in range(nmaterials):
@@ -1671,6 +1672,8 @@ class MPT:
             raise NotImplementedError(f'ndatai={ndatai} ndata_76={ndata_76} ndata_80={ndata_80}')
 
         assert isinstance(n, int), n
+        for nlparm in nlparms:
+            op2._add_methods.add_nlparm_object(nlparm)
         nentries = len(nlparms)
         if nentries > 0:
             op2.card_count['NLPARM'] = nentries
@@ -1784,7 +1787,8 @@ class MPT:
 
     def read_tstepnl(self, data: bytes, n: int) -> int:
         """Common method to read MSC/NX TSTEPNLs"""
-        ndatai = (len(data) - n) * self.factor
+        op2: OP2Geom = self.op2
+        ndatai = (len(data) - n) // self.factor
         n108 = ndatai % 108 # nx
         n88 = ndatai % 88 # msc
         n92 = ndatai % 92 # msc-2
@@ -1801,6 +1805,10 @@ class MPT:
 
         #n = self._read_dual_card(data, n, self._read_tstepnl_nx, self._read_tstepnl_msc,
                                  #'TSTEPNL', self._add_methods.add_tstepnl_object)
+        for tstepnl in tstepnls:
+            op2._add_methods.add_tstepnl_object(tstepnl)
+        if tstepnls:
+            op2.card_count['TSTEPNL'] = len(tstepnls)
         return n
 
     def _read_tstepnl_nx(self, data: bytes, n: int) -> tuple[int, list[TSTEPNL]]:

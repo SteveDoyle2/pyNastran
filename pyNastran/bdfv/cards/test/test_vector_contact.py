@@ -171,26 +171,24 @@ class TestVectorContact(unittest.TestCase):
         model = BDF(debug=False)
         bsurfs = model.bsurfs
 
-        lines = ['BSURFS,    1100,    100,     101']
+        # BSURFS ID blank blank blank EID1 G1 G2 G3 / EID2 G1 G2 G3 ...
+        lines = ['BSURFS,    1100,,,,    100,     1,2,3']
         card = model._process_card(lines)
         card = BDFCard(card)
         card = bsurfs.add_card(card, ifile=0)
 
-        lines = ['BSURFS,    1100,    11,THRU,15']
+        lines = ['BSURFS,    1101,,,,    11,4,5,6,',
+                 ',12,7,8,9,13,10,11,12']
         card = model._process_card(lines)
         card = BDFCard(card)
         card = bsurfs.add_card(card, ifile=0)
 
-        lines = ['BSURFS,    1101,    11,THRU,15,',
-                 ',1,2']
-        card = model._process_card(lines)
-        card = BDFCard(card)
-        card = bsurfs.add_card(card, ifile=0)
-
-        model.setup()
+        model.setup(run_geom_check=False)
+        assert bsurfs.element_id.tolist() == [100, 11, 12, 13], bsurfs.element_id
+        assert bsurfs.face_nodes.tolist() == [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]
         size = 8
         bsurfs.write(size, 'dummy')
-        save_load_deck(model)
+        save_load_deck(model, run_geom_check=False)
 
     def test_bcprop(self):
         model = BDF(debug=False)
@@ -274,8 +272,8 @@ class TestVectorContact(unittest.TestCase):
         g1s = [10, 11, 12]
         g2s = [20, 21, 22]
         g3s = [30, 31, 32]
-        #bsurfsi = model.add_bsurfs(sid, eids, g1s, g2s, g3s, comment='bsurfs')
-        bsurfsi = model.add_bsurfs(sid, eids, comment='bsurfs')
+        face_nodes = list(zip(g1s, g2s, g3s))
+        bsurfsi = model.add_bsurfs(sid, eids, face_nodes, comment='bsurfs')
         #bsurfs.raw_fields()
 
         contact_set_id = 44

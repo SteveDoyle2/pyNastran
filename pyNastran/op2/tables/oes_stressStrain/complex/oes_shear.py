@@ -3,6 +3,7 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -335,7 +336,8 @@ class ComplexShearArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian: bytes=b'>'):
+                  is_mag_phase=False, endian: bytes=b'>',
+                  size: int=4):
         """
         writes an OP2
 
@@ -343,14 +345,13 @@ class ComplexShearArray(OES_Object):
         (interleaved; see oes_cshear_complex_5)
         """
         from struct import Struct
-        from pyNastran.op2.op2_interface.write_utils import view_idtype_as_fdtype
         from pyNastran.op2.writer.utils import fdtype_from_data
         write_caller(op2_ascii, self, 'write_op2')
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         nelements = self.data.shape[1]
@@ -361,13 +362,13 @@ class ComplexShearArray(OES_Object):
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         eids_device = self.element * 10 + self.device_code
-        fdtype = fdtype_from_data(self.data.real, self.size)
-        eid_device_floats = view_idtype_as_fdtype(eids_device, fdtype)
+        fdtype = fdtype_from_data(self.data.real, self.size) if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
         struct_13i = Struct(endian + b'13i')
         struct_i = Struct(endian + b'i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -376,7 +377,10 @@ class ComplexShearArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -391,8 +395,8 @@ class ComplexShearArray(OES_Object):
             op2_file.write(np.ascontiguousarray(datai).tobytes())
 
             itable -= 1
-            op2_file.write(struct_i.pack(4 * ntotal))
-            op2_ascii.write('footer = %s\n' % [4 * ntotal])
+            op2_file.write(struct_i.pack(size * ntotal))
+            op2_ascii.write('footer = %s\n' % [size * ntotal])
             new_result = False
         return itable
 

@@ -498,7 +498,8 @@ class GRID(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         #used_dict['node_id'].append(self.node_id)
         used_dict['coord_id'].append(self.cp)
-        used_dict['coord_id'].append(self.cd)
+        # CD=-1 is a fluid (acoustic) grid, not a coordinate system
+        used_dict['coord_id'].append(self.cd[self.cd != -1])
 
     def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
         node_id = used_dict['node_id']

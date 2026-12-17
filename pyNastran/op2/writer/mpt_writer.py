@@ -1,12 +1,11 @@
 """writes the MPT/MPTS table"""
 from __future__ import annotations
 from collections import defaultdict
-from struct import pack, Struct
+from struct import pack
 from typing import BinaryIO, TYPE_CHECKING
 
-from .geom1_writer import write_geom_header, close_geom_table
-from .geom2_writer import _write_end_block
-from .geom4_writer import write_header, write_header_nvalues
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
+from .geom1_writer import write_geom_header, close_geom_table, write_block
 
 from pyNastran.bdf.cards.dynamic import (
     TSTEPNL, NLPARM, NLPARM_CONV_MAP, NLPARM_KMETHOD_MAP, NLPARM_INT_OUT_MAP,
@@ -20,7 +19,7 @@ if TYPE_CHECKING:  # pragma: no cover
 def write_mpt(op2_file, op2_ascii, model,
               op2_flags: dict[str, dict[str, bool]],
               endian=b'<',
-              nastran_format: str='nx'):
+              nastran_format: str='nx', size: int=4) -> None:
     """writes the MPT/MPTS table"""
     if not hasattr(model, 'materials'):
         return
@@ -96,7 +95,7 @@ def write_mpt(op2_file, op2_ascii, model,
 
     if nmaterials == 0 and len(out) == 0:
         return
-    write_geom_header(b'MPT', op2_file, op2_ascii, endian=endian)
+    write_geom_header(b'MPT', op2_file, op2_ascii, endian=endian, size=size)
     itable = -3
 
     for mid, mat in model.materials.items():
@@ -117,7 +116,7 @@ def write_mpt(op2_file, op2_ascii, model,
         func = MATERIAL_MAP[name]
         flags = op2_flags.get(name, {})
         nbytes = func(model, name, mids, nmaterials,
-                      op2_file, op2_ascii, endian, **flags)
+                      op2_file, op2_ascii, endian, size=size, **flags)
 
         op2_file.write(pack('i', nbytes))
         itable -= 1
@@ -125,16 +124,16 @@ def write_mpt(op2_file, op2_ascii, model,
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
 
 def write_tstepnl(model: BDF, name: str, tstepnl_ids, nmaterials,
-                  op2_file, op2_ascii, endian):
+                  op2_file, op2_ascii, endian, size: int=4):
     """
     TSTEPNL(3103,31,337)
 
@@ -148,8 +147,8 @@ def write_tstepnl(model: BDF, name: str, tstepnl_ids, nmaterials,
     """
     key = (3103, 31, 337)
     nfields = 27
-    spack = Struct(endian + b'iif5i3f3if3i4f 4if')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iif5i3f3if3i4f 4if', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for tstepnl_id in sorted(tstepnl_ids):
         # print('tstepnl_id =', tstepnl_id)
         tstep = model.tstepnls[tstepnl_id]
@@ -215,7 +214,7 @@ def write_tstepnl(model: BDF, name: str, tstepnl_ids, nmaterials,
 
 def write_nlparm(model: OP2Geom, name: str,
                  mids: list[int], nmaterials: int,
-                 op2_file: BinaryIO, op2_ascii, endian: bytes):
+                 op2_file: BinaryIO, op2_ascii, endian: bytes, size: int=4):
     r"""
     NLPARM(3003,30,286) - record 27
 
@@ -254,8 +253,8 @@ def write_nlparm(model: OP2Geom, name: str,
     key = (3003, 30, 286)
     nfields = 19
     #s = Struct(mapfmt(op2._endian + b'iif5i3f3iffiff', self.size))
-    spack = Struct(endian + b'iif5i3f3iffiff')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'iif5i3f3iffiff', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for nlparm_id in sorted(mids):
         nlparm = model.nlparms[nlparm_id]
         ninc = 0 if nlparm.ninc is None else nlparm.ninc
@@ -283,12 +282,12 @@ def write_nlparm(model: OP2Geom, name: str,
 
 def write_mat1(model: OP2Geom, name: str,
                mids: list[int], nmaterials: int,
-               op2_file: BinaryIO, op2_ascii, endian: bytes):
+               op2_file: BinaryIO, op2_ascii, endian: bytes, size: int=4):
     """writes the MAT1"""
     key = (103, 1, 77)
     nfields = 12
-    spack = Struct(endian + b'i10fi')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i10fi', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #mid, E, G, nu, rho, A, tref, ge, St, Sc, Ss, mcsid
@@ -299,12 +298,12 @@ def write_mat1(model: OP2Geom, name: str,
     return nbytes
 
 def write_mat2(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT2"""
     key = (203, 2, 78)
     nfields = 17
-    spack = Struct(endian + b'i15fi')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i15fi', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, g1, g2, g3, g4, g5, g6, rho, aj1, aj2, aj3,
@@ -329,12 +328,12 @@ def write_mat2(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_mat3(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT3"""
     key = (1403, 14, 122)
     nfields = 16
-    spack = Struct(endian + b'i8fi5fi')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i8fi5fi', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, ex, eth, ez, nuxth, nuthz, nuzx, rho, gzx,
@@ -353,12 +352,12 @@ def write_mat3(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_mat4(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT4"""
     key = (2103, 21, 234)
     nfields = 11
-    spack = Struct(endian + b'i10f')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i10f', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.thermal_materials[mid]
         #(mid, k, cp, rho, h, mu, hgen, refenth, tch, tdelta, qlat) = out
@@ -382,12 +381,12 @@ def write_mat4(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_mat5(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT5"""
     key = (2203, 22, 235)
     nfields = 10
-    spack = Struct(endian + b'i9f')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i9f', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.thermal_materials[mid]
         #(mid, k1, k2, k3, k4, k5, k6, cp, rho, hgen) = out
@@ -403,12 +402,12 @@ def write_mat5(model: BDF, name, mids, nmaterials,
 
 
 def write_mat8(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT8"""
     key = (2503, 25, 288)
     nfields = 19
-    spack = Struct(endian + b'i18f')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i18f', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, E1, E2, nu12, G12, G1z, G2z, rho, a1, a2,
@@ -425,12 +424,12 @@ def write_mat8(model: BDF, name, mids, nmaterials,
 
 
 def write_mat9(model: BDF, name, mids, nmaterials,
-               op2_file, op2_ascii, endian):
+               op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT9"""
     key = (2603, 26, 300)
     nfields = 35
-    spack = Struct(endian + b'i 30f 4i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i 30f 4i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10,
@@ -455,16 +454,16 @@ def write_mat9(model: BDF, name, mids, nmaterials,
 
 def write_mat10(model: BDF, name, mids, nmaterials,
                 op2_file, op2_ascii, endian: bytes,
-                include_alpha: bool=False):
+                include_alpha: bool=False, size: int=4):
     """writes the MAT10"""
     key = (2801, 28, 365)
     if include_alpha:
         nfields = 6
-        spack = Struct(endian + b'i4ff')
+        spack = struct_size(endian + b'i4ff', size)
     else:
         nfields = 5
-        spack = Struct(endian + b'i4f')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+        spack = struct_size(endian + b'i4f', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, bulk, rho, c, ge) = out
@@ -481,12 +480,12 @@ def write_mat10(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_mat11(model: BDF, name: str, mids: list[int], nmaterials: int,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MAT11"""
     key = (2903,29,371)
     nfields = 32
-    spack = Struct(endian + b'i 15f 16i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'i 15f 16i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.materials[mid]
         #(mid, e1, e2, e3, nu12, nu13, nu23, g12, g13, g23,
@@ -503,7 +502,7 @@ def write_mat11(model: BDF, name: str, mids: list[int], nmaterials: int,
     return nbytes
 
 def write_mats1(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATS1"""
 
     # check if strmeas entry should be written
@@ -521,9 +520,9 @@ def write_mats1(model: BDF, name, mids, nmaterials,
 
     key = (503, 5, 90)
     nfields = 12 if write_strmeas else 11
-    spack = Struct(endian + b'3ifiiff4i') if write_strmeas else Struct(endian + b'3ifiiff3i')
+    spack = struct_size(endian + b'3ifiiff4i', size) if write_strmeas else struct_size(endian + b'3ifiiff3i', size)
 
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATS1[mid]
         #(mid, tid, Type, h, yf, hr, limit1, limit2, a, bmat, c) = out
@@ -574,12 +573,12 @@ def write_mats1(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_matt1(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT1"""
     key = (703, 7, 91)
     nfields = 12
-    spack = Struct(endian + b'12i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'12i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT1[mid]
         #(mid, E_table, G_table, nu_table, rho_table, A_table, dunno_a, ge_table,
@@ -616,7 +615,7 @@ def write_matt1(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_matt2(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT2"""
     #Record - MATT2(803,8,102)
     #Word Name Type Description
@@ -625,8 +624,8 @@ def write_matt2(model: BDF, name, mids, nmaterials,
     #17 UNDEF None
     key = (803, 8, 102)
     nfields = 17
-    spack = Struct(endian + b'17i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'17i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT2[mid]
         data = [
@@ -649,17 +648,17 @@ def write_matt2(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_matt4(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT4"""
     key = (2303, 23, 237)
     nfields = 7
-    spack = Struct(endian + b'7i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'7i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT4[mid]
         k_table = mat.k_table
         cp_table = mat.cp_table
-        h_table = mat.h_table
+        h_table = 0 if mat.h_table is None else mat.h_table
         mu_table = mat.mu_table
         hgen_table = mat.hgen_table
 
@@ -673,17 +672,17 @@ def write_matt4(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_matt5(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT5"""
     key = (2403, 24, 238)
     nfields = 10
-    spack = Struct(endian + b'10i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'10i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT5[mid]
         kxx_table = mat.kxx_table
         kxy_table = mat.kxy_table
-        kxz_table = mat.kxz_table
+        kxz_table = 0 if mat.kxz_table is None else mat.kxz_table
         kyy_table = mat.kyy_table
         kyz_table = mat.kyz_table
         kzz_table = mat.kzz_table
@@ -705,7 +704,7 @@ def write_matt5(model: BDF, name, mids, nmaterials,
     return nbytes
 
 def write_matt8(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT8"""
     key = (903, 9, 336)
     nfields = 19
@@ -717,8 +716,8 @@ def write_matt8(model: BDF, name, mids, nmaterials,
     # 11 UNDEF None
     # 12 TID(7) I TABLEMi entry identification numbers
     # 19 UNDEF None
-    spack = Struct(endian + b'19i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'19i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT8[mid]
         #mat.uncross_reference()
@@ -749,7 +748,7 @@ def write_matt8(model: BDF, name, mids, nmaterials,
 
 
 def write_matt9(model: BDF, name, mids, nmaterials,
-                op2_file, op2_ascii, endian):
+                op2_file, op2_ascii, endian, size: int=4):
     """writes the MATT9"""
     key = (2703, 27, 301)
     nfields = 35
@@ -764,8 +763,8 @@ def write_matt9(model: BDF, name, mids, nmaterials,
     # 31 TGE   I TABLEMi identification number for structural damping coefficient
     # 32 UNDEF(4) None
 
-    spack = Struct(endian + b'35i')
-    nbytes = write_header(name, nfields, nmaterials, key, op2_file, op2_ascii)
+    spack = struct_size(endian + b'35i', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * nmaterials + 3, key, size=size)
     for mid in sorted(mids):
         mat = model.MATT9[mid]
         #mat.uncross_reference()
@@ -794,7 +793,7 @@ def write_matt9(model: BDF, name, mids, nmaterials,
 
 
 def write_radm(model, name: str, elems, nelements: int,
-               op2_file: BinaryIO, op2_ascii, endian: bytes) -> int:
+               op2_file: BinaryIO, op2_ascii, endian: bytes, size: int=4) -> int:
     """
     RADM(8802, 88, 413)
 
@@ -803,25 +802,31 @@ def write_radm(model, name: str, elems, nelements: int,
     2 FAMB    RS Radiation view factor between the face and the ambient point
     3 CONTROL_NODE  I Control point for radiation boundary condition
     4 NODAMB   I
+
+    Notes
+    -----
+    The record is [NUMBER, (RADMID, ABSORB, EMIS1, ..., EMISn) * nradm],
+    where NUMBER=1+n is the number of floats per RADM (see MPT.read_radm),
+    so every RADM must have the same number of emissivities.
     """
-    nradm = len(elems)
-    nfields = 1
-    for elem in elems:
-        nemissivity = len(elem.emissivity)
-        nfieldsi = 2 + nemissivity
-        nfields += nfieldsi
+    nemissivities = {len(elem.emissivity) for elem in elems}
+    if len(nemissivities) != 1:
+        raise NotImplementedError(f'RADM: the number of emissivities must be the same '
+                                  f'for all RADMs; nemissivities={sorted(nemissivities)}')
+    nemissivity = nemissivities.pop()
+    nfields = 1 + (2 + nemissivity) * len(elems)
 
     key = (8802, 88, 413)
-    nbytes = write_header_nvalues(name, nfields, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, nfields + 3, key, size=size)
 
-    structi = Struct(endian + b'i')
-    op2_file.write(structi.pack(nradm))
+    structi = struct_size(endian + b'i', size)
+    op2_file.write(structi.pack(1 + nemissivity))
     for elem in elems:
         nemissivity = len(elem.emissivity)
         data = [elem.radmid, elem.absorb] + list(elem.emissivity)
         assert None not in data, data
         fmt = f'if {nemissivity:d}f'
-        structi = Struct(endian + fmt.encode('ascii'))
+        structi = struct_size(endian + fmt.encode('ascii'), size)
         op2_file.write(structi.pack(*data))
         # print(f'  RADM radmid={elem.radmid} absorb={elem.absorb} emissivity={elem.emissivity}')
         op2_ascii.write(f'  RADM radmid={elem.radmid} absorb={elem.absorb} emissivity={elem.emissivity}\n')

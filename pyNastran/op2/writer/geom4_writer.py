@@ -1,11 +1,13 @@
 from __future__ import annotations
-from struct import pack, Struct
+from struct import pack
 from collections import defaultdict
 from typing import Any, TYPE_CHECKING
 
 from pyNastran.bdf import MAX_INT, MAX_32_BIT_INT
 from pyNastran.bdf.cards.collpase_card import collapse_thru_packs
 from pyNastran.op2.errors import SixtyFourBitError
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
 from .geom1_writer import write_geom_header, close_geom_table
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF, USET, RBE1, RBE2, RBE3, RBAR
@@ -16,7 +18,8 @@ if TYPE_CHECKING:  # pragma: no cover
 def write_geom4(op2_file, op2_ascii, obj,
                 op2_flags: dict[str, dict[str, bool]],
                 endian: bytes=b'<',
-                nastran_format: str='nx') -> None:
+                nastran_format: str='nx',
+                size: int=4) -> None:
     if not hasattr(obj, 'rigid_elements'):
         return
     loads_by_type = _build_loads_by_type(obj)
@@ -44,7 +47,7 @@ def write_geom4(op2_file, op2_ascii, obj,
         'ASET', 'BSET', 'CSET', 'QSET', 'OMIT',
         'ASET1', 'BSET1', 'CSET1', 'QSET1', 'OMIT1',
         'SEBSET', 'SECSET', 'SEQSET',
-        'SECSET1', 'SECSET1', 'SEQSET1',
+        'SEBSET1', 'SECSET1', 'SEQSET1',
 
         # rigid
         'RBE1', 'RBE2', 'RBE3', 'RBAR', 'RROD',
@@ -70,7 +73,7 @@ def write_geom4(op2_file, op2_ascii, obj,
     if not is_constraints:
         return
     cards_written = {}
-    write_geom_header(b'GEOM4', op2_file, op2_ascii)
+    write_geom_header(b'GEOM4', op2_file, op2_ascii, size=size)
     itable = -3
     for card_type, cards in sorted(loads_by_type.items()):
         #if card_type in ['SPCD']: # not a GEOM3 load
@@ -82,7 +85,7 @@ def write_geom4(op2_file, op2_ascii, obj,
             nbytes = write_card(
                 op2_file, op2_ascii, card_type, cards,
                 op2_flags, endian,
-                log=log, nastran_format=nastran_format)
+                log=log, nastran_format=nastran_format, size=size)
             cards_written[card_type] = len(cards)
         except Exception:  # pragma: no cover
             obj.log.error('failed GEOM4-%s' % card_type)
@@ -94,12 +97,12 @@ def write_geom4(op2_file, op2_ascii, obj,
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     obj.log.debug(str(cards_written))
     #-------------------------------------
 
@@ -144,7 +147,7 @@ def _build_loads_by_type(model: BDF | OP2Geom) -> dict[str, Any]:
     #--------------------------------------------------------
     for suport in model.suport:
         loads_by_type[suport.type].append(suport)
-    for unused_idi, suport in model.suport1:
+    for unused_idi, suport in model.suport1.items():
         loads_by_type[suport.type].append(suport)
 
     for unused_id, spcs in model.spcs.items():
@@ -168,7 +171,7 @@ def write_card(op2_file, op2_ascii, card_type: str, cards,
                op2_flags: dict[str, dict[str, bool]],
                endian: bytes,
                log: SimpleLogger,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     ncards = len(cards)
     #log.debug(f'GEOM4: writing {card_type}')
 
@@ -177,7 +180,7 @@ def write_card(op2_file, op2_ascii, card_type: str, cards,
         flags = op2_flags.get(card_type, {})
         nbytes = func(card_type, cards, ncards,
                       op2_file, op2_ascii, endian, log,
-                      nastran_format=nastran_format, **flags)
+                      nastran_format=nastran_format, size=size, **flags)
 
     #elif card_type == 'TEMPD':
         #key = (5641, 65, 98)
@@ -195,35 +198,51 @@ def write_card(op2_file, op2_ascii, card_type: str, cards,
         raise NotImplementedError(card0)
     return nbytes
 
-def write_header_nvalues(name: str, nvalues: int, key: tuple[int, int, int], op2_file, op2_ascii):
-    """a more precise version of write_header for when card lengths can vary"""
+def write_header_nvalues(name: str, nvalues: int, key: tuple[int, int, int], op2_file, op2_ascii,
+                         size: int=4) -> int:
+    """
+    a more precise version of write_header for when card lengths can vary
+
+    Parameters
+    ----------
+    nvalues : int
+        the number of words in the card data (excluding the 3-word key)
+    size : int; default=4
+        the word size in bytes (4=32-bit, 8=64-bit)
+
+    Returns
+    -------
+    nbytes : int
+        the record length (written again at the end of the record)
+
+    """
     nvalues += 3 # +3 comes from the keys
-    nbytes = nvalues * 4
-    op2_file.write(pack('3i', *[4, nvalues, 4]))
+    nbytes = nvalues * size
+    op2_file.write(pack_markers([nvalues], size))
     op2_file.write(pack('i', nbytes)) #values, nbtyes))
 
-    op2_file.write(pack('3i', *key))
+    op2_file.write(struct_size(b'<3i', size).pack(*key))
     op2_ascii.write('%s %s\n' % (name, str(key)))
     return nbytes
 
 def write_header(name: str, nfields: int, ncards: int, key: tuple[int, int, int],
-                 op2_file, op2_ascii) -> int:
-    """writes the op2 card header given the number of cards and the fields per card"""
+                 op2_file, op2_ascii, size: int=4) -> int:
+    """writes the op2 card header given the number of cards and the fields (words) per card"""
     nvalues = nfields * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii, size=size)
     return nbytes
 
 def write_spc(card_type: str, cards, ncards: int, op2_file, op2_ascii,
               endian: bytes, log: SimpleLogger,
-              nastran_format: str='nx') -> int:
+              nastran_format: str='nx', size: int=4) -> int:
     """writes an SPC"""
     key = (5501, 55, 16)
     #nastran_format = 'msc'
     max_spc_id = max([spc.conid for spc in cards])
     max_nid = max([max(spc.node_ids) for spc in cards])
-    if max_spc_id > MAX_32_BIT_INT:
+    if size == 4 and max_spc_id > MAX_32_BIT_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max spc_id={max_spc_id}')
-    if max_nid > MAX_32_BIT_INT:
+    if size == 4 and max_nid > MAX_32_BIT_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max SPC nid={max_nid}')
 
     data: list[int | float] = []
@@ -243,9 +262,9 @@ def write_spc(card_type: str, cards, ncards: int, op2_file, op2_ascii,
                 op2_ascii.write('  SPC data=%s\n' % str(datai))
                 data += datai
         nfields = len(data)
-        nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+        nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
         fmt = endian + b'4if' * (nfields // 5)
-        op2_file.write(pack(fmt, *data))
+        op2_file.write(struct_size(fmt, size).pack(*data))
 
     elif nastran_format == 'nx':
         # NX
@@ -258,30 +277,28 @@ def write_spc(card_type: str, cards, ncards: int, op2_file, op2_ascii,
         for spc in cards:
             node_ids = spc.node_ids
             #assert len(node_ids) == 1, spc.get_stats()
-            datai = []
             for nid, comp, enforcedi in zip(node_ids, spc.components, spc.enforced):
                 datai = [spc.conid, nid, int(comp), enforcedi]
                 op2_ascii.write('  SPC data=%s\n' % str(datai))
-
-            data += datai
+                data += datai
         nfields = len(data)
-        nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+        nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
         fmt = endian + b'3if' * (nfields // 4)
-        op2_file.write(pack(fmt, *data))
+        op2_file.write(struct_size(fmt, size).pack(*data))
     else:  # pragma: no cover
         raise RuntimeError(f'nastran_format={nastran_format} not msc, nx')
     return nbytes
 
 def write_uset(card_type: str, cards: list[USET],
                ncards: int, op2_file, op2_ascii,
-               endian: bytes, log, nastran_format: str='nx') -> int:
+               endian: bytes, log, nastran_format: str='nx', size: int=4) -> int:
     """writes a USET"""
     key = (2010, 20, 193)
     max_uset_id = max([uset.sid for uset in cards])
     max_nid = max([max(uset.node_ids) for uset in cards])
-    if max_uset_id > MAX_32_BIT_INT:
+    if size == 4 and max_uset_id > MAX_32_BIT_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max max_uset_id={max_uset_id}')
-    if max_nid > MAX_32_BIT_INT:
+    if size == 4 and max_nid > MAX_32_BIT_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max USET nid={max_nid}')
 
     data: list[int | float] = []
@@ -299,14 +316,14 @@ def write_uset(card_type: str, cards: list[USET],
             op2_ascii.write('  USET data=%s\n' % str(datai))
             data += datai
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
     fmt = endian + b'3i' * (nfields // 3)
-    op2_file.write(pack(fmt, *data))
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_rbe1(card_type: str, cards: list[RBE1],
                unused_ncards: int, op2_file, op2_ascii,
-               endian: bytes, log: SimpleLogger, nastran_format: str='nx') -> int:
+               endian: bytes, log: SimpleLogger, nastran_format: str='nx', size: int=4) -> int:
     """
     RBE1(6801,68,294) - Record 23
 
@@ -329,19 +346,19 @@ def write_rbe1(card_type: str, cards: list[RBE1],
     key = (6801, 68, 294)
     fields = []  # type: list[int]
     max_eid = max([rbe1.eid for rbe1 in cards])
-    if max_eid > MAX_INT:
+    if size == 4 and max_eid > MAX_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max RBE1 eid={max_eid}')
     fmt = endian
     for rbe1 in cards:
         fieldsi = [rbe1.eid]
         max_nid = max(max(rbe1.Gni), max(rbe1.Gmi))
-        if max_nid > MAX_INT:
+        if size == 4 and max_nid > MAX_INT:
             raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max RBE1 nid={max_nid}')
 
         ngn = len(rbe1.Gni)
         ngm = len(rbe1.Gmi)
         #fmt += b'i %if 2i %if 2i fi' % (ngn * 2, ngm * 2)
-        fmt += b'i %if 2i %if 2i' % (ngn * 2, ngm * 2)
+        fmt += b'i %ii 2i %ii 2i' % (ngn * 2, ngm * 2)
         for gn, cn in zip(rbe1.Gni, rbe1.Cni):
             fieldsi += [gn, int(cn)]
         fieldsi += [-2, -2]
@@ -351,14 +368,14 @@ def write_rbe1(card_type: str, cards: list[RBE1],
         fieldsi += [-1, -1]
         fields += fieldsi
     nfields = len(fields)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*fields))
     del fields, fmt
     return nbytes
 
 def write_rbe2(card_type: str, cards: list[RBE2],
                unused_ncards: int, op2_file, op2_ascii,
-               endian: bytes, log: SimpleLogger, nastran_format: str='nx') -> int:
+               endian: bytes, log: SimpleLogger, nastran_format: str='nx', size: int=4) -> int:
     """
     RBE2(6901,69,295) - Record 24
 
@@ -386,13 +403,14 @@ def write_rbe2(card_type: str, cards: list[RBE2],
     if is_tref:
         for rbe2 in cards:
             ngm = len(rbe2.Gmi)
-            fmt += b'3i %ii ffi' % ngm
-            fields += [rbe2.eid, rbe2.gn, int(rbe2.cm)] + rbe2.Gmi + [rbe2.alpha, rbe2.tref, -1]
+            # [eid, gn, cm, gm..., -1, alpha, tref]; see read_rbe2s_from_idata_fdata
+            fmt += b'3i %ii iff' % ngm
+            fields += [rbe2.eid, rbe2.gn, int(rbe2.cm)] + rbe2.Gmi + [-1, rbe2.alpha, rbe2.tref]
     elif is_alpha:
         for rbe2 in cards:
             ngm = len(rbe2.Gmi)
-            fmt += b'3i %ii fi' % ngm
-            fields += [rbe2.eid, rbe2.gn, int(rbe2.cm)] + rbe2.Gmi + [rbe2.alpha, -1]
+            fmt += b'3i %ii if' % ngm
+            fields += [rbe2.eid, rbe2.gn, int(rbe2.cm)] + rbe2.Gmi + [-1, rbe2.alpha]
     else:
         for rbe2 in cards:
             ngm = len(rbe2.Gmi)
@@ -400,14 +418,14 @@ def write_rbe2(card_type: str, cards: list[RBE2],
             fields += [rbe2.eid, rbe2.gn, int(rbe2.cm)] + rbe2.Gmi + [-1]
 
     nfields = len(fields)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*fields))
     return nbytes
 
 def write_rbe3(card_type: str, cards: list[RBE3],
                unused_ncards: int, op2_file, op2_ascii,
                endian: bytes, log: SimpleLogger,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     1 EID   I Element identification number
     2 REFG  I Reference grid point identification number
@@ -444,16 +462,17 @@ def write_rbe3(card_type: str, cards: list[RBE3],
             ncmi = len(rbe3.Cmi)
             assert ncmi == ngmi, rbe3.get_stats()
             fmti += b'2i' * ncmi
+            # (GM, CM) pairs; see _get_rbe3_um
             for cmi, gmi in zip(rbe3.Cmi, rbe3.Gmi):
-                fieldsi += [cmi, gmi]
+                fieldsi += [gmi, int(cmi)]
             #op2.log.warning('UM is not implemented')
         fmti += b'i'
         fieldsi += [-3]
         fmt += fmti
         fields += fieldsi
     nfields = len(fields)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*fields))
     del fields, fmt
     return nbytes
 
@@ -462,7 +481,7 @@ def write_rrod(card_type: str, cards: list[RBAR],
                endian: bytes, log: SimpleLogger,
                nastran_format: str='nx',
                #include_tref: bool=False,
-               ) -> int:
+               size: int=4) -> int:
     """writes an RROD"""
     # MSC
     key = (6501, 65, 291)
@@ -500,8 +519,8 @@ def write_rrod(card_type: str, cards: list[RBAR],
     else:  # pragma: no cover
         raise NotImplementedError(nastran_format)
     nfields = len(fields)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*fields))
     del fields, fmt
     return nbytes
 
@@ -509,7 +528,7 @@ def write_rbar(card_type: str, cards: list[RBAR],
                ncards: int, op2_file, op2_ascii,
                endian: bytes, log: SimpleLogger,
                nastran_format: str='nx',
-               include_tref: bool=False) -> int:
+               include_tref: bool=False, size: int=4) -> int:
     """writes an RBAR"""
     # MSC
     key = (6601, 66, 292)
@@ -548,15 +567,15 @@ def write_rbar(card_type: str, cards: list[RBAR],
     else:  # pragma: no cover
         raise NotImplementedError(nastran_format)
     nfields = len(fields)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*fields))
     del fields, fmt
     return nbytes
 
 def write_spc1(card_type: str, cards, unused_ncards: int,
                op2_file, op2_ascii,
                endian: bytes,
-               log: SimpleLogger, nastran_format: str='nx') -> int:
+               log: SimpleLogger, nastran_format: str='nx', size: int=4) -> int:
     key = (5481, 58, 12)
     #sid, components = out[:2]
     #thru_flag = out[2]
@@ -584,42 +603,35 @@ def write_spc1(card_type: str, cards, unused_ncards: int,
                 raise
     max_nid = max(nids)
 
-    if max_spc_id > 99999999:
+    if size == 4 and max_spc_id > 99999999:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max spc_id={max_spc_id}')
-    if max_nid > 99999999:
+    if size == 4 and max_nid > 99999999:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max SPC nid={max_nid}')
 
-    nfields = 0
-    fields = []  # type: list[int]
-    data = defaultdict(list)  # type: dict[tuple[int, int], list[int]]
+    # one entry per card, so the card count round trips:
+    #   a single THRU range: [conid, components, 1, n1, n2, -1]
+    #   otherwise:           [conid, components, 0, nid1, nid2, ..., -1]
+    fields: list[int] = []
     for spc in cards:
-        data_key = (spc.conid, int(spc.components))
-        ids = spc.node_ids
-        data[data_key] += ids
-
-    for data_key, nodes in data.items():
-        conid, components = data_key
+        conid = spc.conid
+        components = int(spc.components)
+        nodes = list(spc.node_ids)
         singles, doubles = collapse_thru_packs(nodes)
-        nsingles = len(singles)
-        ndoubles = len(doubles)
-        if nsingles:
-            nfields += 4 + nsingles # conid, components, thru_flag, singles, -1
-            fields += [conid, components, 0, ] + singles
-            fields.append(-1)
-        if ndoubles:
-            for double in doubles:
-                fields += [conid, components, 1, double[0], double[2], -1] # + doubles
-            nfields += 6 * ndoubles
-        assert len(fields) == nfields
+        if len(singles) == 0 and len(doubles) == 1:
+            double = doubles[0]
+            fields += [conid, components, 1, double[0], double[2], -1]
+        else:
+            fields += [conid, components, 0] + nodes + [-1]
+    nfields = len(fields)
 
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(endian + b'%ii' % nfields, *fields))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(endian + b'%ii' % nfields, size).pack(*fields))
     return nbytes
 
 def write_xset(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                endian: bytes,
                log: SimpleLogger,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     Word Name Type Description
     1 ID I Grid or scalar point identification number
@@ -647,15 +659,15 @@ def write_xset(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
         for nid, comp in zip(set_obj.node_ids, set_obj.components):
             data += [nid, int(comp)]
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     del data, fmt
     return nbytes
 
 def write_xset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                 endian: bytes,
                 log: SimpleLogger,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     Word Name Type Description
     1 C        I Component numbers
@@ -685,7 +697,7 @@ def write_xset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
     data = []  # type: list[int]
     fmt = endian
     for set_obj in cards:
-        nodes = set_obj.node_ids
+        nodes = list(set_obj.node_ids)  # copy; -1 is appended below
         singles, doubles = collapse_thru_packs(nodes)
         nsingles = len(singles)
         ndoubles = len(doubles)
@@ -700,16 +712,16 @@ def write_xset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
             fmt += b'%ii' % (nnodes + 2)
 
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
 
-    op2_file.write(pack(fmt, *data))
+    op2_file.write(struct_size(fmt, size).pack(*data))
     del data, fmt
     return nbytes
 
 def write_sexset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                   endian: bytes,
                   log: SimpleLogger,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     Word Name Type Description
     SEID
@@ -737,7 +749,7 @@ def write_sexset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii
     fmt = endian
     for set_obj in cards:
         seid = set_obj.seid
-        nodes = set_obj.node_ids
+        nodes = list(set_obj.node_ids)  # copy; -1 is appended below
         singles, doubles = collapse_thru_packs(nodes)
         nsingles = len(singles)
         ndoubles = len(doubles)
@@ -752,16 +764,16 @@ def write_sexset1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii
             fmt += b'%ii' % (nnodes + 3)
 
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
 
-    op2_file.write(pack(fmt, *data))
+    op2_file.write(struct_size(fmt, size).pack(*data))
     del data, fmt
     return nbytes
 
 def write_sexset(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                  endian: bytes,
                  log: SimpleLogger,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     Word Name Type Description
     SEID
@@ -796,37 +808,38 @@ def write_sexset(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
             data += [seid, nid, int(comp)]
 
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
 
-    op2_file.write(pack(fmt, *data))
+    op2_file.write(struct_size(fmt, size).pack(*data))
     del data, fmt
     return nbytes
 
 def write_mpc(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
               endian: bytes,
               log: SimpleLogger,
-              nastran_format: str='nx') -> int:
+              nastran_format: str='nx', size: int=4) -> int:
     key = (4901, 49, 17)
     data = []
     fmt = endian
     for mpc in cards:
         datai = [mpc.conid, ]
-        fmt += b'i' + b'ifi' * len(mpc.coefficients) + b'3i'
+        # (G, C, A) per term; see read_mpc
+        fmt += b'i' + b'iif' * len(mpc.coefficients) + b'3i'
         for nid, coeff, comp in zip(mpc.node_ids, mpc.coefficients, mpc.components):
-            datai += [nid, coeff, int(comp)]
+            datai += [nid, int(comp), coeff]
         datai += [-1, -1, -1]
         op2_ascii.write('  MPC data=%s\n' % str(datai))
         data += datai
 
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_suport(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                  endian: bytes,
                  log: SimpleLogger,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     key = (5601, 56, 14)
     data = []
     fmt = endian
@@ -841,14 +854,14 @@ def write_suport(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
         data.extend(datai)
         op2_ascii.write('  SUPORT data=%s\n' % str(datai))
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_suport1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                   endian: bytes,
                   log: SimpleLogger,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     key = (10100, 101, 472)
     data = []
     fmt = endian
@@ -857,21 +870,23 @@ def write_suport1(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii
         nnodes = len(suport1.Cs)
         for nid, ci in zip(suport1.node_ids, suport1.Cs):
             assert isinstance(nid, int), suport1.get_stats()
-            assert isinstance(ci, int), suport1.get_stats()
-            suport1i.extend([nid, ci])
-        suport1i.append(-1)
+            # ints from the OP2 reader; strings from the BDF/add_suport1
+            assert isinstance(ci, (int, str)), suport1.get_stats()
+            suport1i.extend([nid, int(ci)])
+        # each card ends with (-1, -1); see read_suport1
+        suport1i.extend([-1, -1])
         op2_ascii.write('  SUPORT1 data=%s\n' % str(suport1i))
-        fmt += b'%ii' % (2 * nnodes + 2)
+        fmt += b'%ii' % (2 * nnodes + 3)
         data.extend(suport1i)
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    op2_file.write(pack(fmt, *data))
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*data))
     return nbytes
 
 def write_spcadd(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
                  endian: bytes,
                  log: SimpleLogger,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     if card_type == 'SPCADD':
         key = (5491, 59, 13)
     elif card_type == 'MPCADD':
@@ -885,7 +900,7 @@ def write_spcadd(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
     #[2  1 10 -1]
     #[3  1 -1]
     max_nid = max([max(spcadd.ids) for spcadd in cards])
-    if max_nid > MAX_INT:
+    if size == 4 and max_nid > MAX_INT:
         raise SixtyFourBitError(f'64-bit OP2 writing is not supported; max {card_type} node_id={max_nid}')
 
     data = []
@@ -895,8 +910,8 @@ def write_spcadd(card_type: str, cards, unused_ncards: int, op2_file, op2_ascii,
         data += datai
     #print(data)
     nfields = len(data)
-    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii)
-    spack = Struct(endian + b'%ii' % nfields)
+    nbytes = write_header_nvalues(card_type, nfields, key, op2_file, op2_ascii, size=size)
+    spack = struct_size(endian + b'%ii' % nfields, size)
     op2_file.write(spack.pack(*data))
     return nbytes
 

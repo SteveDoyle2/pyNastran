@@ -378,9 +378,10 @@ def update_cards(model: BDF,
         # loads
         'GRAV',
         # acoustic
-        'PAABSF',
-        # contact
-        'BSURF', 'BSURFS', 'BCPROP', 'BCPROPS', 'BCTSET',
+        'PAABSF', 'PAABSF1', 'PACABS', 'PACBAR', 'PMIC',
+        'MAT10C', 'MATF10C', 'MATPOR',
+        # contact (BSURFS has face nodes, so it's equivalenced)
+        'BSURF', 'BCPROP', 'BCPROPS', 'BCTSET',
         'BGADD', 'BCTADD', 'BFRIC', 'BCONP',
         # bolt
         'BOLTLD',

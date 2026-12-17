@@ -198,7 +198,9 @@ def consistent_mass(
     J: float,
     k1: float,
     k2: float,
-    nsm: float = 0.0,) -> np.ndarray:
+    nsm: float = 0.0,
+    E: float = 0.0,
+    G: float = 0.0,) -> np.ndarray:
     """12x12 consistent Timoshenko beam mass matrix in element local coords.
 
     Includes translational inertia, rotary inertia, and coupling.
@@ -229,13 +231,14 @@ def consistent_mass(
 
     L2 = L * L
 
-    # Shear parameters
+    # Shear parameters: Phi = 12 * E * I / (k * G * A * L^2)
+    e_over_g = (E / G) if (E > 0.0 and G > 0.0) else 1.0
     if k1 > 0.0:
-        phi_z = 12.0 * Iz / (k1 * A * L2)
+        phi_z = 12.0 * e_over_g * Iz / (k1 * A * L2)
     else:
         phi_z = 0.0
     if k2 > 0.0:
-        phi_y = 12.0 * Iy / (k2 * A * L2)
+        phi_y = 12.0 * e_over_g * Iy / (k2 * A * L2)
     else:
         phi_y = 0.0
 
@@ -259,11 +262,11 @@ def consistent_mass(
 
     a1 = (13.0 / 35.0 + 7.0 / 10.0 * phi_z + phi_z**2 / 3.0 + 6.0 / 5.0 * rz / L2) / dz
     b1 = (
-        11.0 / 210.0 + 11.0 / 120.0 * phi_z + phi_z**2 / 24.0 + (1.0 / 10.0 - phi_z / 2.0) * rz / L
+        11.0 / 210.0 + 11.0 / 120.0 * phi_z + phi_z**2 / 24.0 + (1.0 / 10.0 - phi_z / 2.0) * rz / L2
     ) / dz
     c1 = (9.0 / 70.0 + 3.0 / 10.0 * phi_z + phi_z**2 / 6.0 - 6.0 / 5.0 * rz / L2) / dz
     d1 = (
-        13.0 / 420.0 + 3.0 / 40.0 * phi_z + phi_z**2 / 24.0 - (1.0 / 10.0 - phi_z / 2.0) * rz / L
+        13.0 / 420.0 + 3.0 / 40.0 * phi_z + phi_z**2 / 24.0 - (1.0 / 10.0 - phi_z / 2.0) * rz / L2
     ) / dz
     e1 = (
         1.0 / 105.0
@@ -301,11 +304,11 @@ def consistent_mass(
 
     a2 = (13.0 / 35.0 + 7.0 / 10.0 * phi_y + phi_y**2 / 3.0 + 6.0 / 5.0 * ry / L2) / dy_sq
     b2 = (
-        11.0 / 210.0 + 11.0 / 120.0 * phi_y + phi_y**2 / 24.0 + (1.0 / 10.0 - phi_y / 2.0) * ry / L
+        11.0 / 210.0 + 11.0 / 120.0 * phi_y + phi_y**2 / 24.0 + (1.0 / 10.0 - phi_y / 2.0) * ry / L2
     ) / dy_sq
     c2 = (9.0 / 70.0 + 3.0 / 10.0 * phi_y + phi_y**2 / 6.0 - 6.0 / 5.0 * ry / L2) / dy_sq
     d2 = (
-        13.0 / 420.0 + 3.0 / 40.0 * phi_y + phi_y**2 / 24.0 - (1.0 / 10.0 - phi_y / 2.0) * ry / L
+        13.0 / 420.0 + 3.0 / 40.0 * phi_y + phi_y**2 / 24.0 - (1.0 / 10.0 - phi_y / 2.0) * ry / L2
     ) / dy_sq
     e2 = (
         1.0 / 105.0

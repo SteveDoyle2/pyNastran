@@ -28,6 +28,15 @@ from pyNastran.utils.numpy_utils import integer_types, integer_string_types
 from pyNastran.bdf.cards.params import MDLPRM, PARAM
 from pyNastran.bdfv.bdf import DTI_UNITS
 from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
+from pyNastran.bdf.cards.contact.contact_common import BCPARA
+from pyNastran.bdf.cards.contact.nx_glue import BGPARM
+from pyNastran.bdf.cards.elements.shell import SNORM
+from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
+from pyNastran.bdf.cards.optimization_nx import GROUP
+from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
+from pyNastran.bdf.cards.elements.acoustic import (
+    ACMODL, ACMODPE, ACPLNW, AMLREG, MICPNT, PANEL, ALOAD,
+    ACPRESS, ACPNVEL, ACPOLE1, ACPOLE2, IPLANE)
 from pyNastran.bdf.cards.bdf_tables import (
     TABLED1, TABLED2, TABLED3, TABLED4,
     TABLEM1, TABLEM2, TABLEM3, TABLEM4,
@@ -2003,8 +2012,10 @@ class Add2dElements(BDFAttributes):
             tflag=tflag, T1=T1, T2=T2, T3=T3, T4=T4, comment=comment)
         return elem
 
-    def add_snorm(self, nid: int, normal: list[float], cid: int=0, comment: str='') -> int:
-        snorm = self.snorm.add(nid, normal, cid=cid, comment=comment)
+    def add_snorm(self, nid: int, normal: list[float], cid: int=0, comment: str='') -> SNORM:
+        """Creates an SNORM card (shell normal at a grid point)"""
+        snorm = SNORM(nid, normal, cid=cid, comment=comment)
+        self._add_methods.add_snorm_object(snorm)
         return snorm
 
     def add_pshell(self, pid: int, mid1: int=None, t: float=None,
@@ -2887,25 +2898,25 @@ class AddAero(BDFAttributes):
         lcla : int
             ID number of the AEFACT entry that lists the lift curve slope
             on all strips for each Mach number on the MKAEROi entry. See
-            Remark 2 below. (Integer = 0 if CLA = 0, > 0 if CLA ≠ 0)
+            Remark 2 below. (Integer = 0 if CLA = 0, > 0 if CLA â‰  0)
         circ : int; default=0
-            Select Theodorsen’s function C(k) or the number of exponential
+            Select Theodorsenâ€™s function C(k) or the number of exponential
             coefficients used to approximate C(k).
-            (Integer = 0, 1, 2, 3; Must be zero if CLA ≠ 0.)
+            (Integer = 0, 1, 2, 3; Must be zero if CLA â‰  0.)
             0 Theodorsen function.
-            1, 2, 3 Approximate function with b0, b1, β1, ..., bn, βn n = 1, 2, 3.
+            1, 2, 3 Approximate function with b0, b1, Î²1, ..., bn, Î²n n = 1, 2, 3.
         lcirc : int
-            Identification number of the AEFACT entry that lists the b, β values
-            for each Mach number. See Remark 3, 4, and 5 below; variable b’s
-            and β’s for each mi on the MKAEROi entry.
-            (Integer = 0 if CIRC = 0, > 0 if CIRC ≠ 0)
+            Identification number of the AEFACT entry that lists the b, Î² values
+            for each Mach number. See Remark 3, 4, and 5 below; variable bâ€™s
+            and Î²â€™s for each mi on the MKAEROi entry.
+            (Integer = 0 if CIRC = 0, > 0 if CIRC â‰  0)
         docs : list[float]
             d/c = distance of the control surface hinge aft of the quarter-chord
-            divided by the strip chord (Real ≥ 0.0)
+            divided by the strip chord (Real â‰¥ 0.0)
         caocs : list[float]
-            ca/c = control surface chord divided by the strip chord. (Real ≥ 0.0)
+            ca/c = control surface chord divided by the strip chord. (Real â‰¥ 0.0)
         gapocs : list[float]
-            g/c = control surface gap divided by the strip chord. (Real ≥ 0.0)
+            g/c = control surface gap divided by the strip chord. (Real â‰¥ 0.0)
 
         """
         paero = self.paero4.add(
@@ -4650,9 +4661,23 @@ class AddContact(BDFAttributes):
         bsurf = self.bsurf.add(glue_id, eids, comment=comment)
         return bsurf
 
-    def add_bsurfs(self, glue_id: int, eids: list[int], comment: str='') -> int:
-        """Creates a BSURFS card, which defines a contact/glue source/target for solids"""
-        bsurfs = self.bsurfs.add(glue_id, eids, comment=comment)
+    def add_bsurfs(self, glue_id: int, eids: list[int],
+                   face_nodes: list[list[int]] | np.ndarray, comment: str='') -> int:
+        """
+        Creates a BSURFS card, which defines a contact/glue source/target for solids
+
+        Parameters
+        ----------
+        glue_id : int
+            contact region id
+        eids : list[int]
+            solid element ids
+        face_nodes : (neid, 3) int list/array
+            3 corner grids (G1, G2, G3) of the face on each element
+        comment : str; default=''
+            a comment for the card
+        """
+        bsurfs = self.bsurfs.add(glue_id, eids, face_nodes, comment=comment)
         return bsurfs
 
     def add_bctset(self, contact_id: int, source_ids: list[int],
@@ -4680,10 +4705,23 @@ class AddContact(BDFAttributes):
         return bctpara
 
     def add_bctparm(self, contact_id, params: dict[str, Any], comment: str='') -> BCTPARM:
-        """Creates a BCTPARA card"""
-        bctpara = BCTPARM(contact_id, params, comment=comment)
-        self._add_methods.add_bctparm_object(bctpara)
-        return bctpara
+        """Creates a BCTPARM card"""
+        bctparm = BCTPARM(contact_id, params, comment=comment)
+        self._add_methods.add_bctparm_object(bctparm)
+        return bctparm
+
+    def add_bcpara(self, csid: int, params: dict[str, int | float | None],
+                   comment: str='') -> BCPARA:
+        """Creates a BCPARA card (MSC contact parameters)"""
+        bcpara = BCPARA(csid, params, comment=comment)
+        self._add_methods.add_bcpara_object(bcpara)
+        return bcpara
+
+    def add_bgparm(self, csid: int, params: dict[str, Any], comment: str='') -> BGPARM:
+        """Creates a BGPARM card (NX glue parameters)"""
+        bgparm = BGPARM(csid, params, comment=comment)
+        self._add_methods.add_bgparm_object(bgparm)
+        return bgparm
 
     def add_blseg(self, line_id: int, nodes: list[int], comment: str='') -> int:
         """Creates a BLSEG card"""
@@ -5444,9 +5482,10 @@ class AddAcoustic(BDFAttributes):
         pacbar = self.pacbar.add(pid, mback, mseptm, freson, kreson, comment=comment)
         return pacbar
 
-    def add_pacabs(self, pid, cutfr, b, k, m,
-                   synth=True, tid_resistance=None, tid_reactance=None,
-                   tid_weight=None, comment: str='') -> PACABS:
+    def add_pacabs(self, pid: int, cutfr: float,
+                   b: float | None=None, k: float | None=None, m: float | None=None,
+                   synth: bool=True, tid_resistance: int=0, tid_reactance: int=0,
+                   tid_weight: int=0, comment: str='') -> int:
         """
         Creates a PACABS card
 
@@ -5454,27 +5493,201 @@ class AddAcoustic(BDFAttributes):
         ----------
         pid : int
             Property identification number.
-        synth : bool; default=True
-            Request the calculation of B, K, and M from the tables TIDi below
-        tid_resistance : int; default=None
-            Identification of the TABLEDi entry that defines the resistance.
-        tid_reactance : int; default=None
-            Identification of the TABLEDi entry that defines the reactance.
-        tid_weight : int; default=None
-            Identification of the TABLEDi entry that defines the weighting function.
         cutfr : float
             Cutoff frequency for tables referenced above. (Real > 0.0)
-        b, k, m : float
+        b, k, m : float; default=None (blank)
             Equivalent damping, stiffness and mass values per unit area. (Real > 0.0)
+        synth : bool; default=True
+            Request the calculation of B, K, and M from the tables TIDi below
+        tid_resistance : int; default=0
+            Identification of the TABLEDi entry that defines the resistance.
+        tid_reactance : int; default=0
+            Identification of the TABLEDi entry that defines the reactance.
+        tid_weight : int; default=0
+            Identification of the TABLEDi entry that defines the weighting function.
+        comment : str; default=''
+            a comment for the card
 
         ..note:: tables are defined as a function of frequency in cycles/time
         """
-        pacabs = PACABS(pid, cutfr, b, k, m,
-                        synth=synth, tid_resistance=tid_resistance,
-                        tid_reactance=tid_reactance, tid_weight=tid_weight,
-                        comment=comment)
-        self._add_methods.add_acoustic_property_object(pacabs)
+        pacabs = self.pacabs.add(
+            pid, cutfr, b=b, k=k, m=m, synth=synth,
+            tid_resistance=tid_resistance, tid_reactance=tid_reactance,
+            tid_weight=tid_weight, comment=comment)
         return pacabs
+
+    def add_pmic(self, pid: int, comment: str='') -> int:
+        """Creates a PMIC (massless microphone) property"""
+        pmic = self.pmic.add(pid, comment=comment)
+        return pmic
+
+    def add_paabsf1(self, pid: int, ptype: str='IMP', form: str='REAL',
+                    zr: int | float=0.0, zi: int | float=0.0,
+                    comment: str='') -> int:
+        """Creates a PAABSF1 card (NX); see ``PAABSF1``"""
+        prop = self.paabsf1.add(pid, ptype=ptype, form=form, zr=zr, zi=zi, comment=comment)
+        return prop
+
+    def add_matf10c(self, mid: int,
+                    tid_rho_real: int=0, tid_rho_imag: int=0,
+                    tid_c_real: int=0, tid_c_imag: int=0,
+                    comment: str='') -> int:
+        """Creates a MATF10C card (NX); see ``MATF10C``"""
+        mat = self.matf10c.add(mid, tid_rho_real=tid_rho_real, tid_rho_imag=tid_rho_imag,
+                               tid_c_real=tid_c_real, tid_c_imag=tid_c_imag, comment=comment)
+        return mat
+
+    def add_matpor_craggs(self, mid: int, rho: float, c: float, resistivity: float,
+                          porosity: float, tortuosity: float, comment: str='') -> int:
+        """
+        MATPOR MID MODEL RHO C
+               RES POR   TORT
+        """
+        mat = self.matpor.add(mid, 'CRAGGS', rho, c, resistivity, porosity,
+                              tortuosity=tortuosity, comment=comment)
+        return mat
+
+    def add_matpor_delmiki(self, mid: int,
+                           rho: float, c: float, resistivity: float,
+                           porosity: float, frame: str,
+                           density: float=0.0, comment: str='') -> int:
+        """
+        MATPOR MID MODEL RHO C   FRAME
+               RES POR       DENS
+        """
+        mat = self.matpor.add(mid, 'DELMIKI', rho, c, resistivity, porosity,
+                              tortuosity=0.0, frame=frame, density=density,
+                              comment=comment)
+        return mat
+
+    def add_matpor_jca(self, mid: int,
+                       rho: float, c: float, resistivity: float,
+                       porosity: float, tortuosity: float,
+                       frame: str,
+                       gamma: float, prandtl_number: float,
+                       mu: float, L1: float, L2: float,
+                       density: float=0.0,
+                       e: int | float | None=None, nu: int | float | None=None,
+                       ge: int | float | None=None, freqref: float | None=None,
+                       comment: str='') -> int:
+        """
+        MATPOR MID   MODEL  RHO    C       FRAME GAMMA PR MU
+               RES   POR    TORT   DENS    L1    L2
+               E/TID NU/TID GE/TID FREQREF
+        """
+        mat = self.matpor.add(mid, 'JCA', rho, c, resistivity, porosity,
+                              tortuosity=tortuosity, frame=frame, gamma=gamma,
+                              prandtl_number=prandtl_number, mu=mu, L1=L1, L2=L2,
+                              density=density, e=e, nu=nu, ge=ge, freqref=freqref,
+                              comment=comment)
+        return mat
+
+    def add_acplnw(self, sid: int, form: str, scale: float,
+                   real: int | float,
+                   imag: int | float,
+                   cid1: int, xyz: list[float],
+                   cid2: int, nxyz: list[float], comment: str='') -> ACPLNW:
+        """Creates an ACPLNW (plane wave) card"""
+        acplnw = ACPLNW(sid, form, scale,
+                        real, imag,
+                        cid1, xyz,
+                        cid2, nxyz, comment=comment)
+        self._add_methods.add_acplnw_object(acplnw)
+        return acplnw
+
+    def add_amlreg(self, rid: int, sid: int, name: str,
+                   infid: list[int],
+                   nlayers: int=5,
+                   radsurf: str='AML', comment: str='') -> AMLREG:
+        """Creates an AMLREG card; see ``pyNastran.bdf.cards.elements.acoustic.AMLREG``"""
+        amlreg = AMLREG(rid, sid, name, infid,
+                        nlayers=nlayers, radsurf=radsurf,
+                        comment=comment)
+        self._add_methods.add_amlreg_object(amlreg)
+        return amlreg
+
+    def add_micpnt(self, eid: int, node_id: int, name: str, comment: str='') -> MICPNT:
+        """Creates a MICPNT (microphone point) card"""
+        micpnt = MICPNT(eid, node_id, name, comment=comment)
+        self._add_methods.add_micpnt_object(micpnt)
+        return micpnt
+
+    def add_panel(self, names: list[str], set_ids: list[int],
+                  comment: str='') -> PANEL:
+        """Creates a PANEL card (NX); see ``PANEL``"""
+        panel = PANEL(names, set_ids, comment=comment)
+        self._add_methods.add_panel_object(panel)
+        return panel
+
+    def add_aload(self, sid: int, load_ids: list[int], comment: str='') -> ALOAD:
+        """Creates an ALOAD card (NX); see ``ALOAD``"""
+        aload = ALOAD(sid, load_ids, comment=comment)
+        self._add_methods.add_aload_object(aload)
+        return aload
+
+    def add_acpress(self, sid: int, nodes: list[int], form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    comment: str='') -> ACPRESS:
+        """Creates an ACPRESS card (NX); see ``ACPRESS``"""
+        load = ACPRESS(sid, nodes, form=form, scale=scale, real=real, imag=imag,
+                       comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpnvel(self, sid: int, bsurfs_id: int, form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    comment: str='') -> ACPNVEL:
+        """Creates an ACPNVEL card (NX); see ``ACPNVEL``"""
+        load = ACPNVEL(sid, bsurfs_id, form=form, scale=scale, real=real, imag=imag,
+                       comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpole1(self, sid: int, source_type: str='AMP', form: str='REAL',
+                    scale: float=1.0,
+                    real: int | float=0.0, imag: int | float=0.0,
+                    cid: int=0, xyz: list[float] | None=None,
+                    comment: str='') -> ACPOLE1:
+        """Creates an ACPOLE1 monopole card (NX); see ``ACPOLE1``"""
+        load = ACPOLE1(sid, source_type=source_type, form=form, scale=scale,
+                       real=real, imag=imag, cid=cid, xyz=xyz, comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acpole2(self, sid: int, form: str='REAL',
+                    cid1: int=0, xyz: list[float] | None=None,
+                    cid2: int=0, scale: list[float] | None=None,
+                    real: list[int | float] | None=None,
+                    imag: list[int | float] | None=None,
+                    comment: str='') -> ACPOLE2:
+        """Creates an ACPOLE2 dipole card (NX); see ``ACPOLE2``"""
+        load = ACPOLE2(sid, form=form, cid1=cid1, xyz=xyz, cid2=cid2,
+                       scale=scale, real=real, imag=imag, comment=comment)
+        self._add_methods.add_acoustic_load_object(load)
+        return load
+
+    def add_acmodpe(self, infor: str | None=None,
+                    fset: int | None=None, sset: int | None=None, peset: int | None=None,
+                    normal: float=0.5, olvpang: float=60.0,
+                    search_unit: str='REL', intol: float=0.2,
+                    area_op: int=0, ctype: str='STRONG',
+                    comment: str='') -> ACMODPE:
+        """Creates an ACMODPE card (NX); see ``ACMODPE``"""
+        acmodpe = ACMODPE(infor=infor, fset=fset, sset=sset, peset=peset,
+                          normal=normal, olvpang=olvpang, search_unit=search_unit,
+                          intol=intol, area_op=area_op, ctype=ctype, comment=comment)
+        self._add_methods.add_acmodpe_object(acmodpe)
+        return acmodpe
+
+    def add_iplane(self, iplane_id: int, plane_type: int=0, sid: int=0,
+                   cid: int=0, csp: int | None=None, comment: str='') -> IPLANE:
+        """Creates an IPLANE card (NX); see ``IPLANE``"""
+        iplane = IPLANE(iplane_id, plane_type=plane_type, sid=sid, cid=cid, csp=csp,
+                        comment=comment)
+        self._add_methods.add_iplane_object(iplane)
+        return iplane
 
 
 class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElements,
@@ -6643,7 +6856,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         b : float
             Bulk modulus of the fluid
         delay : int; default=0
-            Time delay, τ.
+            Time delay, Ï„.
         dphase : int / float; default=0
             the dphase; if it's 0/blank there is no phase lag
             float : delay in units of time
@@ -7947,11 +8160,13 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
                          nids, components, a, comment=comment)
         return tf
 
-    def add_group(self, group_id: int, nodes, elements, properties, comment: str='') -> GROUP:
-        self.log.warning('skipping GROUP')
-        # group = GROUP(group_id, nodes, elements, properties, comment=comment)
-        # self._add_methods.add_group_object(group)
-        # return group
+    def add_group(self, group_id: int, nodes=None, elements=None, properties=None,
+                  description: str='', meta='', comment: str='') -> GROUP:
+        """Creates a GROUP card (NX)"""
+        group = GROUP(group_id, nodes, elements, properties,
+                      description=description, meta=meta, comment=comment)
+        self._add_methods.add_group_object(group)
+        return group
 
     # ------------------------------------------
     def add_modtrak(self, modtrak_id: int, low_range: int, high_range: int,
@@ -8171,7 +8386,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         component : int
             the component corresponding to the node that see the delay
         phase_lead : float
-            Phase lead θ in degrees.
+            Phase lead Î¸ in degrees.
         comment : str; default=''
             a comment for the card
 
@@ -8210,12 +8425,6 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         lines = write_include(include_filename, is_windows=is_windows).rstrip().split('\n')
         self.reject_lines.append(lines)
         # self.reject_card_lines('INCLUDE', lines, show_log=True)
-
-    def add_panel(self, names: list[str], set_ids: list[int]) -> None:
-        fields = ['PANEL']
-        for name, set_id in zip(names, set_ids):
-            fields.extend([name, set_id])
-        self.reject_card_lines('PANEL', print_card_8(fields).split('\n'), show_log=False)
 
     def add_cmfree(self, eid, s, s2, y, n) -> None:
         fields = ['CMFREE', eid, s, s2, y, n]
@@ -8439,9 +8648,136 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         fields = ['DYNRED', sid, fmax, nirv, nit, idir, nqdes]
         self.reject_card_lines('DYNRED', print_card_8(fields).split('\n'), show_log=False)
 
-    def add_rcross(self, sid, rtype1, id1, comp1, rtype2, id2, comp2, curid) -> None:
-        fields = ['RCROSS', sid, rtype1, id1, comp1, rtype2, id2, comp2, curid]
-        self.reject_card_lines('RCROSS', print_card_8(fields).split('\n'), show_log=False)
+    def add_rcross(self, sid: int, rtype1: str | None, id1: int, comp1: int,
+                   rtype2: str | None, id2: int, comp2: int,
+                   curid: int | None=None, comment: str='') -> RCROSS:
+        """
+        Creates an RCROSS card (cross-PSD / cross-correlation output pair).
+
+        Parameters
+        ----------
+        sid : int
+            case control RCROSS id
+        rtype1 / rtype2 : str or None
+            DISP, VELO, ACCEL, OLOAD, SPCF, MPCF, STRESS, STRAIN, FORCE,
+            PRESS; None takes the other one
+        id1 / id2 : int
+            element, grid, or scalar point id
+        comp1 / comp2 : int
+            component/item code
+        curid : int; default=None
+            optional curve id
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rcross = RCROSS(sid, rtype1, id1, comp1, rtype2, id2, comp2,
+                        curid=curid, comment=comment)
+        self._add_methods.add_rcross_object(rcross)
+        return rcross
+
+    def add_rcrossc(self, sid: int, rtype1: str | None, id1: int, comp1: int,
+                    ply1: int | None, rtype2: str | None, id2: int, comp2: int,
+                    ply2: int | None, curid: int | None=None,
+                    comment: str='') -> RCROSSC:
+        """
+        Creates an RCROSSC card (composite ply cross-PSD / cross-correlation
+        output pair).
+
+        Parameters
+        ----------
+        sid : int
+            case control RCROSS id
+        rtype1 / rtype2 : str or None
+            DISP, VELO, ACCEL, OLOAD, SPCF, MPCF, STRESS, STRAIN, FORCE,
+            PRESS; None takes the other one
+        id1 / id2 : int
+            element, grid, or scalar point id
+        comp1 / comp2 : int
+            component/item code
+        ply1 / ply2 : int or None
+            ply number (None/0 = not a ply response; not both)
+        curid : int; default=None
+            optional curve id
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rcrossc = RCROSSC(sid, rtype1, id1, comp1, ply1, rtype2, id2, comp2, ply2,
+                          curid=curid, comment=comment)
+        self._add_methods.add_rcross_object(rcrossc)
+        return rcrossc
+
+    def add_damping(self, sid: int, g: float=0.0, alpha1: float=0.0, alpha2: float=0.0,
+                    gefact: float=1.0, matge: str | None=None, w3: float=0.0,
+                    w4: float=0.0, wmodal: str='NO', comment: str='') -> DAMPING:
+        """
+        Creates a DAMPING card (NX structural/fluid damping set)
+
+        Parameters
+        ----------
+        sid : int
+            set id (DAMPING(STRUCTURE)=SID / DAMPING(FLUID)=SID)
+        g : float; default=0.0
+            overall structural damping coefficient (GFL for the fluid)
+        alpha1, alpha2 : float; default=0.0
+            Rayleigh damping factors on the mass / stiffness matrix
+        gefact : float; default=1.0
+            scale factor on the element damping matrices
+        matge : str; default=None
+            None (blank) or 'USEG'
+        w3, w4 : float; default=0.0
+            structural-to-viscous conversion frequencies (rad / time)
+        wmodal : str; default='NO'
+            'YES' or 'NO'
+        comment : str; default=''
+            a comment for the card
+
+        """
+        damping = DAMPING(sid, g=g, alpha1=alpha1, alpha2=alpha2, gefact=gefact,
+                          matge=matge, w3=w3, w4=w4, wmodal=wmodal, comment=comment)
+        self._add_methods.add_damping_object(damping)
+        return damping
+
+    def add_rvdof(self, ids: list[int], components: list[str],
+                  comment: str='') -> RVDOF:
+        """
+        Creates an RVDOF card, which defines the degrees of freedom
+        where residual vectors are computed (RESVEC(RVDOF)).
+
+        Parameters
+        ----------
+        ids : list[int]
+            the GRID/SPOINT ids
+        components : list[str]
+            the degrees of freedom for each id (e.g., '1', '123')
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rvdof = RVDOF(ids, components, comment=comment)
+        self._add_methods.add_rvdof_object(rvdof)
+        return rvdof
+
+    def add_rvdof1(self, ids: list[int], components: str,
+                   comment: str='') -> RVDOF1:
+        """
+        Creates an RVDOF1 card, which defines the degrees of freedom
+        where residual vectors are computed (RESVEC(RVDOF)).
+
+        Parameters
+        ----------
+        ids : list[int]
+            the GRID/SPOINT ids
+        components : str
+            the degrees of freedom (e.g., '1', '123')
+        comment : str; default=''
+            a comment for the card
+
+        """
+        rvdof1 = RVDOF1(ids, components, comment=comment)
+        self._add_methods.add_rvdof_object(rvdof1)
+        return rvdof1
 
     def add_uxvec(self, idi: int, labels: list[str], uxs: list[float],
                   comment: str='') -> UXVEC:

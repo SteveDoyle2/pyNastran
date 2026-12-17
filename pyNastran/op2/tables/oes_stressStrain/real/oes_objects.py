@@ -185,9 +185,9 @@ class OES_Object(BaseElement):
         elif self.analysis_code == 7:  # pre-buckling
             field5 = self.lsdvmns[itime] # load set number
         elif self.analysis_code == 8:  # post-buckling
-            field5 = self.lsdvmns[itime] # load set number
-            if isinstance(field5, float_types):
-                ftable3 = set_table3_field(ftable3, 5, b'f')  # field 5
+            # mode number; an int for the reader (oes.py), but lsdvmns can be
+            # a float array (e.g., after a table with nan padding)
+            field5 = int(self.lsdvmns[itime])
 
             if hasattr(self, 'eigens'):
                 field6 = self.eigns[itime]

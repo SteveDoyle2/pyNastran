@@ -11,7 +11,7 @@ from cpylog import get_logger, SimpleLogger
 #import pyNastran
 from pyNastran.op2.op2_interface.op2_f06_common import OP2_F06_Common
 from pyNastran.op2.op2_interface.write_utils import (
-    TrashWriter, _write_markers, pack_markers, pack_record)
+    TrashWriter, _write_markers, pack_markers, pack_record, struct_size)
 #from pyNastran.op2.errors import FatalError
 from .case_writer import write_casecc
 from .geom1_writer import write_geom1
@@ -209,11 +209,6 @@ def _check_size8(model: OP2Writer, skips: set[str], endian: bytes) -> None:
     if not model.is_nx:
         # MSC 64-bit strings aren't interlaced (see reshape_bytes_block)
         raise NotImplementedError('64-bit OP2 writing only supports NX')
-    geom_tables = GEOM_TABLES - skips
-    if not str(type(model)).endswith("OP2'>") and geom_tables:
-        # TODO: 64-bit geometry tables
-        raise NotImplementedError(
-            f'64-bit OP2 geometry writing is not supported; skip {sorted(geom_tables)}')
 
     # results without a size argument in write_op2 are 32-bit only
     unsupported = set()
@@ -327,20 +322,21 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
     # <class 'pyNastran.op2.op2.OP2'>
     obj_type = str(type(obj))
 
-    if size == 4 and hasattr(obj, 'params'):
-        # TODO: PARAMs for 64-bit (size=8)
+    if hasattr(obj, 'params'):
         write_params(op2_file, fop2_ascii, obj, obj.params,
                      endian=endian, size=size)
 
     if not obj_type.endswith("OP2'>"):
         if hasattr(obj, 'grid'):
+            if size != 4:
+                raise NotImplementedError('64-bit OP2 writing of a vectorized BDF is not supported')
             from pyNastran.op2v.geom_writer.geom1_writer import write_geomv
             write_geomv(skips, op2_file, fop2_ascii, obj,
                         endian=endian, nastran_format=nastran_format)
         else:
             write_geom(skips, op2_file, fop2_ascii,
                        op2_flags, obj,
-                       endian=endian, nastran_format=nastran_format)
+                       endian=endian, nastran_format=nastran_format, size=size)
 
     if 'grid_point_weight' not in skips:
         for key, weight in obj.grid_point_weight.items():
@@ -367,30 +363,31 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
 def write_geom(skips: set[str],
                op2_file, fop2_ascii,
                op2_flags: dict[str, dict[str, bool]],
-               obj: OP2, endian: bytes=b'<', nastran_format: str='nx'):
+               obj: OP2, endian: bytes=b'<', nastran_format: str='nx',
+               size: int=4) -> None:
+    """writes the geometry tables; size=8 writes 64-bit tables"""
+    kwargs = {'endian': endian, 'nastran_format': nastran_format, 'size': size}
     if 'GEOM1' not in skips:  # nodes
-        write_geom1(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_geom1(op2_file, fop2_ascii, obj, **kwargs)
     if 'GEOM2' not in skips:  # elements
-        write_geom2(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_geom2(op2_file, fop2_ascii, obj, **kwargs)
     if 'GEOM3' not in skips:  # constraints
-        write_geom3(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_geom3(op2_file, fop2_ascii, obj, **kwargs)
     if 'GEOM4' not in skips:  # loads
-        write_geom4(op2_file, fop2_ascii, obj, op2_flags,
-        endian=endian, nastran_format=nastran_format)
+        write_geom4(op2_file, fop2_ascii, obj, op2_flags, **kwargs)
     if 'EPT' not in skips:    # properties
-        write_ept(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_ept(op2_file, fop2_ascii, obj, **kwargs)
     if 'MPT' not in skips:    # materials
-        write_mpt(op2_file, fop2_ascii, obj, op2_flags,
-        endian=endian, nastran_format=nastran_format)
+        write_mpt(op2_file, fop2_ascii, obj, op2_flags, **kwargs)
     if 'DYNAMIC' not in skips:    # dynamics
-        write_dynamic(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_dynamic(op2_file, fop2_ascii, obj, **kwargs)
 
     if 'EDT' not in skips:  # aero
-        write_edt(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_edt(op2_file, fop2_ascii, obj, **kwargs)
     if 'EDOM' not in skips:  # optimization
-        write_edom(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_edom(op2_file, fop2_ascii, obj, **kwargs)
     if 'DIT' not in skips:  # tables
-        write_dit(op2_file, fop2_ascii, obj, endian=endian, nastran_format=nastran_format)
+        write_dit(op2_file, fop2_ascii, obj, **kwargs)
 
 def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                          struct_3i,
@@ -837,9 +834,9 @@ def write_params(op2_file: BinaryIO,
                  op2: OP2,
                  params: dict[str, Any],
                  endian: bytes=b'<',
-                 size: int=4, ):
+                 size: int=4) -> None:
     """
-    Writes the PVT0 table (PARAM cards); doesn't handle size=8
+    Writes the PVT0 table (PARAM cards)
 
     Layout (matches what _read_pvto_4 expects; from an NX op2):
       [2] 'PVT0    ' [-1] [7] (101, nwords, 0, 0, 0, 0, 0)
@@ -852,8 +849,11 @@ def write_params(op2_file: BinaryIO,
       flag=2 float:   8s i f
       flag=3 string:  8s i 8s
       flag=5 2 float: 8s i ff
+
+    For size=8, ints/floats are 8 bytes and strings are interlaced
+    (see struct_size).
     """
-    assert size == 4, size
+    assert size in (4, 8), size
     if not params:
         return
 
@@ -891,11 +891,11 @@ def write_params(op2_file: BinaryIO,
                 raise NotImplementedError(f'invalid length=2 PARAM\n{str(param)}')
         else:
             raise NotImplementedError(f'invalid PARAM (must be of length = [1,2])\n{str(param)}')
-        data_bytes_list.append(pack(endian + fmt, *values_list))
+        data_bytes_list.append(struct_size(endian + fmt, size).pack(*values_list))
 
     data_bytes = b''.join(data_bytes_list)
     nbytes = len(data_bytes)
-    nwords = nbytes // 4
+    nwords = nbytes // size
 
     # table name + header record: (101, nwords, 0, 0, 0, 0, 0)
     header = [
@@ -905,9 +905,6 @@ def write_params(op2_file: BinaryIO,
         4, 7, 4,
         28, 101, nwords, 0, 0, 0, 0, 0, 28,
     ]
-    op2_file.write(pack(endian + b'4i 8s i 6i 9i', *header))
-    op2_ascii.write(f'PVT0 header = {header}\n')
-
     # subtable name (no date)
     subtable = [
         4, -2, 4,
@@ -916,26 +913,39 @@ def write_params(op2_file: BinaryIO,
         4, 2, 4,
         8, b'PVT     ', 8,
     ]
-    op2_file.write(pack(endian + b'13i 8s i', *subtable))
-    op2_ascii.write(f'PVT0 subtable = {subtable}\n')
-
-    # PARAM record
-    op2_file.write(pack(endian + b'13i', *[
-        4, -3, 4,
-        4, 1, 4,
-        4, 0, 4,
-        4, nwords, 4,
-        nbytes]))
-    op2_file.write(data_bytes)
-    op2_file.write(pack(endian + b'i', nbytes))
-    op2_ascii.write(f'PVT0 params (nwords={nwords}) = {list(params)}\n')
-
-    # close the table
     close = [
         4, -4, 4,
         4, 1, 4,
         4, 0, 4,
         4, 0, 4,
     ]
-    op2_file.write(pack(endian + b'12i', *close))
+    if size == 4:
+        op2_file.write(pack(endian + b'4i 8s i 6i 9i', *header))
+        op2_file.write(pack(endian + b'13i 8s i', *subtable))
+        # PARAM record
+        op2_file.write(pack(endian + b'13i', *[
+            4, -3, 4,
+            4, 1, 4,
+            4, 0, 4,
+            4, nwords, 4,
+            nbytes]))
+    else:
+        op2_file.write(b''.join([
+            pack_markers([2], size),
+            pack_record(b'8s', [b'PVT0    '], size),
+            pack_markers([-1, 7], size),
+            pack_record(b'7i', [101, nwords, 0, 0, 0, 0, 0], size),
+            pack_markers([-2, 1, 0, 2], size),
+            pack_record(b'8s', [b'PVT     '], size),
+            pack_markers([-3, 1, 0, nwords], size),
+            pack(b'<i', nbytes),
+        ]))
+    op2_ascii.write(f'PVT0 header = {header}\n')
+    op2_ascii.write(f'PVT0 subtable = {subtable}\n')
+    op2_file.write(data_bytes)
+    op2_file.write(pack(endian + b'i', nbytes))
+    op2_ascii.write(f'PVT0 params (nwords={nwords}) = {list(params)}\n')
+
+    # close the table
+    op2_file.write(pack_markers([-4, 1, 0, 0], size))
     op2_ascii.write(f'PVT0 close = {close}\n')

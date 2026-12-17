@@ -6,8 +6,8 @@ from typing import BinaryIO, TYPE_CHECKING
 
 from pyNastran.op2.tables.geom.edom import (
     DSCREEN_RTYPE_TO_INT, DRESP_FLAG_TO_RESP_MSC, DRESP_FLAG_TO_RESP_NX)
-from .geom1_writer import write_geom_header, close_geom_table
-from .geom4_writer import write_header_nvalues # write_header,
+from pyNastran.op2.op2_interface.write_utils import pack_markers, pack_size, struct_size
+from .geom1_writer import write_geom_header, close_geom_table, write_block
 from pyNastran.utils.numpy_utils import integer_types
 
 # dynamic loads a DLOAD can reference
@@ -26,7 +26,8 @@ if TYPE_CHECKING:  # pragma: no cover
 def write_dynamic(op2_file: BinaryIO,
                   op2_ascii, model: BDF | OP2Geom,
                   endian: bytes=b'<',
-                  nastran_format: str='nx') -> None:
+                  nastran_format: str='nx',
+                  size: int=4) -> None:
     """writes the DYNAMIC table"""
     if not hasattr(model, 'delays'):  # OP2
         return
@@ -153,7 +154,7 @@ def write_dynamic(op2_file: BinaryIO,
     if len(out) == 0:
         return
 
-    write_geom_header(b'DYNAMIC', op2_file, op2_ascii, endian=endian)
+    write_geom_header(b'DYNAMIC', op2_file, op2_ascii, endian=endian, size=size)
     itable = -3
 
     for name, ids in sorted(out.items()):
@@ -173,26 +174,26 @@ def write_dynamic(op2_file: BinaryIO,
             raise NotImplementedError(name)
 
         nbytes = func(model, name, ids, ncards, op2_file, op2_ascii, endian,
-                      nastran_format=nastran_format)
+                      nastran_format=nastran_format, size=size)
         op2_file.write(pack('i', nbytes))
         itable -= 1
         data = [
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
     #-------------------------------------
 
 
 def write_delay(model: BDF | OP2Geom, name: str,
                 delay_ids: list[int], ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     DELAY(37,18,183) - Record 3
 
@@ -203,14 +204,14 @@ def write_delay(model: BDF | OP2Geom, name: str,
 
     """
     key = (37, 18, 183)
-    structi = Struct(endian + b'3if')
+    structi = struct_size(endian + b'3if', size)
 
     ncards = 0
     for delay_id in delay_ids:
         delay = model.delays[delay_id]
         ncards += len(delay.nodes)
     nvalues = 4 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
 
     for delay_id in delay_ids:
         delay = model.delays[delay_id]
@@ -226,7 +227,7 @@ def write_delay(model: BDF | OP2Geom, name: str,
 def write_dphase(model: BDF | OP2Geom, name: str,
                 dphase_ids: list[int], ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     DPHASE(77,19,184) - Record 5
 
@@ -237,14 +238,14 @@ def write_dphase(model: BDF | OP2Geom, name: str,
 
     """
     key = (77, 19, 184)
-    structi = Struct(endian + b'3if')
+    structi = struct_size(endian + b'3if', size)
 
     ncards = 0
     for dphase_id in dphase_ids:
         dphase = model.dphases[dphase_id]
         ncards += len(dphase.nodes)
     nvalues = 4 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
 
     for dphase_id in dphase_ids:
         dphase = model.dphases[dphase_id]
@@ -259,7 +260,7 @@ def write_dphase(model: BDF | OP2Geom, name: str,
 def write_eigrl(model: BDF | OP2Geom, name: str,
                 eigrl_ids: list[int], ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     EIGRL(308,8,348) - Record 11
 
@@ -281,9 +282,9 @@ def write_eigrl(model: BDF | OP2Geom, name: str,
     The ALPH/NUMS/Fi options aren't written (a warning is logged).
     """
     key = (308, 8, 348)
-    structi = Struct(endian + b'i 2f 3i f 2i 8s f 60s')
+    structi = struct_size(endian + b'i 2f 3i f 2i 8s f 60s', size)
     nvalues = 27 * ncards
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
     for eigrl_id in eigrl_ids:
         eigrl = model.methods[eigrl_id]
         if eigrl.options:
@@ -303,7 +304,7 @@ def write_eigrl(model: BDF | OP2Geom, name: str,
 def write_freq1(model: BDF | OP2Geom, name: str,
                 freqs: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ1(1007,10,125) - Record 14
 
@@ -313,8 +314,8 @@ def write_freq1(model: BDF | OP2Geom, name: str,
     4 NDF I  Number of frequency increments
     """
     key = (1007, 10, 125)
-    structi = Struct(endian + b'iffi')
-    nbytes = write_header_nvalues(name, 4 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'iffi', size)
+    nbytes = write_block(op2_file, op2_ascii, 4 * ncards + 3, key, size=size)
     for freq in freqs:
         data = [freq.sid, freq.f1, freq.df, freq.ndf]
         op2_ascii.write(f'  FREQ1 data={data}\n')
@@ -333,7 +334,7 @@ def _int_or_float(value: int | float | None) -> tuple[int, float]:
 def write_rload1(model: BDF | OP2Geom, name: str,
                  rload1s: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RLOAD1(5107,51,131) - Record 26
 
@@ -351,8 +352,8 @@ def write_rload1(model: BDF | OP2Geom, name: str,
     11 TDR    RS If TDI = 0, constant value for D(f)
     """
     key = (5107, 51, 131)
-    structi = Struct(endian + b'7i 4f')
-    nbytes = write_header_nvalues(name, 11 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'7i 4f', size)
+    nbytes = write_block(op2_file, op2_ascii, 11 * ncards + 3, key, size=size)
     for rload1 in rload1s:
         delayi, delayr = _int_or_float(rload1.delay)
         dphasei, dphaser = _int_or_float(rload1.dphase)
@@ -368,7 +369,7 @@ def write_rload1(model: BDF | OP2Geom, name: str,
 def write_randps(model: BDF | OP2Geom, name: str,
                  randpss: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RANDPS(2107,21,195)
 
@@ -382,8 +383,8 @@ def write_randps(model: BDF | OP2Geom, name: str,
     7 TIDR RS If TIDI = 0, constant value for G(f)
     """
     key = (2107, 21, 195)
-    structi = Struct(endian + b'3i 2f if')
-    nbytes = write_header_nvalues(name, 7 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'3i 2f if', size)
+    nbytes = write_block(op2_file, op2_ascii, 7 * ncards + 3, key, size=size)
     for randps in randpss:
         tidi, tidr = _int_or_float(randps.tid)
         data = [randps.sid, randps.j, randps.k, randps.x, randps.y, tidi, tidr]
@@ -402,17 +403,17 @@ def _dload_type_to_int(card_type: str, load_type: int | str) -> int:
 
 def _write_int_float_block(name: str, key: tuple[int, int, int],
                            values: list[int | float | bytes], fmt: bytes,
-                           op2_file: BinaryIO, op2_ascii, endian: bytes) -> int:
+                           op2_file: BinaryIO, op2_ascii, endian: bytes, size: int=4) -> int:
     """writes a variable length record whose packing format is already built"""
-    nvalues = Struct(endian + fmt).size // 4
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    op2_file.write(Struct(endian + fmt).pack(*values))
+    nvalues = Struct(endian + fmt).size // 4  # 32-bit words
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    op2_file.write(struct_size(endian + fmt, size).pack(*values))
     return nbytes
 
 def write_acplnw(model: BDF | OP2Geom, name: str,
                  acplnws: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     ACPLNW(5807,59,653)
 
@@ -430,8 +431,8 @@ def write_acplnw(model: BDF | OP2Geom, name: str,
     16 UNDEF(3) None
     """
     key = (5807, 59, 653)
-    structi = Struct(endian + b'2i 2f if 2i 3f i 3f 3i')
-    nbytes = write_header_nvalues(name, 18 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'2i 2f if 2i 3f i 3f 3i', size)
+    nbytes = write_block(op2_file, op2_ascii, 18 * ncards + 3, key, size=size)
     for acplnw in acplnws:
         form = 0 if acplnw.form == 'REAL' else 1
         tid_real, real = _int_or_float(acplnw.real)
@@ -445,7 +446,7 @@ def write_acplnw(model: BDF | OP2Geom, name: str,
 def write_acsrce(model: BDF | OP2Geom, name: str,
                  acsrces: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     ACSRCE(5307,53,379)
 
@@ -462,8 +463,8 @@ def write_acsrce(model: BDF | OP2Geom, name: str,
     10 TCR    RS If TCI     = 0, constant value for the power
     """
     key = (5307, 53, 379)
-    structi = Struct(endian + b'5i 5f')
-    nbytes = write_header_nvalues(name, 10 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'5i 5f', size)
+    nbytes = write_block(op2_file, op2_ascii, 10 * ncards + 3, key, size=size)
     for acsrce in acsrces:
         delayi, delayr = _int_or_float(acsrce.delay)
         dphasei, dphaser = _int_or_float(acsrce.dphase)
@@ -477,7 +478,7 @@ def write_acsrce(model: BDF | OP2Geom, name: str,
 def write_darea(model: BDF | OP2Geom, name: str,
                 dareas: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     DAREA(27,17,182) - Record 2
 
@@ -487,9 +488,9 @@ def write_darea(model: BDF | OP2Geom, name: str,
     4 A   RS Scale factor
     """
     key = (27, 17, 182)
-    structi = Struct(endian + b'3if')
+    structi = struct_size(endian + b'3if', size)
     nentries = sum(len(darea.nodes) for darea in dareas)
-    nbytes = write_header_nvalues(name, 4 * nentries, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, 4 * nentries + 3, key, size=size)
     for darea in dareas:
         for nid, comp, scale in zip(darea.nodes, darea.components, darea.scales):
             data = [darea.sid, nid, int(comp), scale]
@@ -500,7 +501,7 @@ def write_darea(model: BDF | OP2Geom, name: str,
 def write_dload(model: BDF | OP2Geom, name: str,
                 dloads: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     DLOAD(57,5,123) - Record 4
 
@@ -522,12 +523,13 @@ def write_dload(model: BDF | OP2Geom, name: str,
         values.extend([-1, -1])
         op2_ascii.write(f'  DLOAD sid={dload.sid} scale={dload.scale} '
                         f'scale_factors={dload.scale_factors} load_ids={dload.load_ids}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 def write_eigb(model: BDF | OP2Geom, name: str,
                eigb_ids: list[int], ncards: int,
                op2_file: BinaryIO, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     EIGB(107,1,86) - Record 7
 
@@ -545,8 +547,8 @@ def write_eigb(model: BDF | OP2Geom, name: str,
     14 UNDEF(5) None
     """
     key = (107, 1, 86)
-    structi = Struct(endian + b'i 8s 2f 4i 8s 7i')
-    nbytes = write_header_nvalues(name, 18 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 8s 2f 4i 8s 7i', size)
+    nbytes = write_block(op2_file, op2_ascii, 18 * ncards + 3, key, size=size)
     for eigb_id in eigb_ids:
         eigb = model.methods[eigb_id]
         data = [eigb.sid, b'%-8s' % eigb.method.encode('latin1'),
@@ -560,7 +562,7 @@ def write_eigb(model: BDF | OP2Geom, name: str,
 def write_eigc(model: BDF | OP2Geom, name: str,
                eigc_ids: list[int], ncards: int,
                op2_file: BinaryIO, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     EIGC(207,2,87) - Record 8
 
@@ -616,12 +618,13 @@ def write_eigc(model: BDF | OP2Geom, name: str,
             fmt += b'7i'
             values.extend([-1] * 7)
         op2_ascii.write(f'  EIGC sid={eigc.sid} method={eigc.method} nrows={len(rows)}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 def write_eigp(model: BDF | OP2Geom, name: str,
                eigp_ids: list[int], ncards: int,
                op2_file: BinaryIO, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     EIGP(257,4,158) - Record 9
 
@@ -635,14 +638,14 @@ def write_eigp(model: BDF | OP2Geom, name: str,
     Each pole is one entry, so an EIGP with 2 poles is written as 2 entries.
     """
     key = (257, 4, 158)
-    structi = Struct(endian + b'i2fi')
+    structi = struct_size(endian + b'i2fi', size)
     poles = []
     for eigp_id in eigp_ids:
         eigp = model.cMethods[eigp_id]
         poles.append([eigp.sid, eigp.alpha1, eigp.omega1, eigp.m1])
         if eigp.alpha2 is not None:
             poles.append([eigp.sid, eigp.alpha2, eigp.omega2, eigp.m2])
-    nbytes = write_header_nvalues(name, 4 * len(poles), key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, 4 * len(poles) + 3, key, size=size)
     for data in poles:
         op2_ascii.write(f'  EIGP data={data}\n')
         op2_file.write(structi.pack(*data))
@@ -651,7 +654,7 @@ def write_eigp(model: BDF | OP2Geom, name: str,
 def write_eigr(model: BDF | OP2Geom, name: str,
                eigr_ids: list[int], ncards: int,
                op2_file: BinaryIO, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     EIGR(307,3,85) - Record 10
 
@@ -672,8 +675,8 @@ def write_eigr(model: BDF | OP2Geom, name: str,
     CRIT has no slot in the record, so it isn't written.
     """
     key = (307, 3, 85)
-    structi = Struct(endian + b'i 8s 2f 4i 8s 7i')
-    nbytes = write_header_nvalues(name, 18 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 8s 2f 4i 8s 7i', size)
+    nbytes = write_block(op2_file, op2_ascii, 18 * ncards + 3, key, size=size)
     for eigr_id in eigr_ids:
         eigr = model.methods[eigr_id]
         data = [eigr.sid, b'%-8s' % eigr.method.encode('latin1'),
@@ -687,18 +690,18 @@ def write_eigr(model: BDF | OP2Geom, name: str,
 def write_epoint(model: BDF | OP2Geom, name: str,
                  epoint_ids: list[int], ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """EPOINT(707,7,124) - Record 12; one extra point id per word"""
     key = (707, 7, 124)
-    nbytes = write_header_nvalues(name, ncards, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, ncards + 3, key, size=size)
     op2_ascii.write(f'  EPOINT ids={epoint_ids}\n')
-    op2_file.write(pack(endian + b'%ii' % ncards, *epoint_ids))
+    op2_file.write(pack_size(endian + b'%ii' % ncards, size, *epoint_ids))
     return nbytes
 
 def write_freq(model: BDF | OP2Geom, name: str,
                freqs: list, ncards: int,
                op2_file: BinaryIO, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ(1307,13,126) - Record 13
 
@@ -714,12 +717,13 @@ def write_freq(model: BDF | OP2Geom, name: str,
         fmt += b'i %if i' % nfreqs
         values.extend([freq.sid, *freq.freqs.tolist(), -1])
         op2_ascii.write(f'  FREQ sid={freq.sid} freqs={freq.freqs.tolist()}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 def write_freq2(model: BDF | OP2Geom, name: str,
                 freqs: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ2(1107,11,166) - Record 15
 
@@ -729,8 +733,8 @@ def write_freq2(model: BDF | OP2Geom, name: str,
     4 NF   I Number of logarithmic intervals
     """
     key = (1107, 11, 166)
-    structi = Struct(endian + b'iffi')
-    nbytes = write_header_nvalues(name, 4 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'iffi', size)
+    nbytes = write_block(op2_file, op2_ascii, 4 * ncards + 3, key, size=size)
     for freq in freqs:
         data = [freq.sid, freq.f1, freq.f2, freq.nf]
         op2_ascii.write(f'  FREQ2 data={data}\n')
@@ -742,7 +746,7 @@ FREQ3_TYPE_MAP = {'LINEAR': b'LINE', 'LOG': b'LOG '}
 def write_freq3(model: BDF | OP2Geom, name: str,
                 freqs: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ3(1407,14,39) - Record 16
 
@@ -754,8 +758,8 @@ def write_freq3(model: BDF | OP2Geom, name: str,
     6 BIAS    RS Clustering bias parameter
     """
     key = (1407, 14, 39)
-    structi = Struct(endian + b'i 2f 4s if')
-    nbytes = write_header_nvalues(name, 6 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 2f 4s if', size)
+    nbytes = write_block(op2_file, op2_ascii, 6 * ncards + 3, key, size=size)
     for freq in freqs:
         data = [freq.sid, freq.f1, freq.f2, FREQ3_TYPE_MAP[freq.freq_type],
                 freq.nef, freq.cluster]
@@ -766,7 +770,7 @@ def write_freq3(model: BDF | OP2Geom, name: str,
 def write_freq4(model: BDF | OP2Geom, name: str,
                 freqs: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ4(1507,15,40) - Record 17
 
@@ -777,8 +781,8 @@ def write_freq4(model: BDF | OP2Geom, name: str,
     5 NFM   I Number of evenly spaced frequencies per spread
     """
     key = (1507, 15, 40)
-    structi = Struct(endian + b'i 3f i')
-    nbytes = write_header_nvalues(name, 5 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 3f i', size)
+    nbytes = write_block(op2_file, op2_ascii, 5 * ncards + 3, key, size=size)
     for freq in freqs:
         data = [freq.sid, freq.f1, freq.f2, freq.fspread, freq.nfm]
         op2_ascii.write(f'  FREQ4 data={data}\n')
@@ -788,7 +792,7 @@ def write_freq4(model: BDF | OP2Geom, name: str,
 def write_freq5(model: BDF | OP2Geom, name: str,
                 freqs: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     FREQ5(1607,16,41) - Record 18
 
@@ -807,12 +811,13 @@ def write_freq5(model: BDF | OP2Geom, name: str,
         values.extend([freq.sid, freq.f1, freq.f2, *freq.fractions, -1])
         op2_ascii.write(f'  FREQ5 sid={freq.sid} f1={freq.f1} f2={freq.f2} '
                         f'fractions={list(freq.fractions)}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 def write_randt1(model: BDF | OP2Geom, name: str,
                  randt1s: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RANDT1(2207,22,196)
 
@@ -822,8 +827,8 @@ def write_randt1(model: BDF | OP2Geom, name: str,
     4 TMAX RS Maximum time lag
     """
     key = (2207, 22, 196)
-    structi = Struct(endian + b'2i 2f')
-    nbytes = write_header_nvalues(name, 4 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'2i 2f', size)
+    nbytes = write_block(op2_file, op2_ascii, 4 * ncards + 3, key, size=size)
     for randt1 in randt1s:
         data = [randt1.sid, randt1.n, randt1.t0, randt1.tmax]
         op2_ascii.write(f'  RANDT1 data={data}\n')
@@ -833,7 +838,7 @@ def write_randt1(model: BDF | OP2Geom, name: str,
 def write_rcross(model: BDF | OP2Geom, name: str,
                  rcrosses: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RCROSS(3201,24,54)
 
@@ -853,8 +858,8 @@ def write_rcross(model: BDF | OP2Geom, name: str,
     (the reader doesn't accept a blank type).
     """
     key = (3201, 24, 54)
-    structi = Struct(endian + b'i 4s 2i 4s 2i i')
-    nbytes = write_header_nvalues(name, 8 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'i 4s 2i 4s 2i i', size)
+    nbytes = write_block(op2_file, op2_ascii, 8 * ncards + 3, key, size=size)
     for rcross in rcrosses:
         rtype1 = rcross.rtype1 or rcross.rtype2
         rtype2 = rcross.rtype2 or rcross.rtype1
@@ -868,7 +873,7 @@ def write_rcross(model: BDF | OP2Geom, name: str,
 def write_rload2(model: BDF | OP2Geom, name: str,
                  rload2s: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     RLOAD2(5207,52,132) - Record 27
 
@@ -886,8 +891,8 @@ def write_rload2(model: BDF | OP2Geom, name: str,
     11 TPR    RS If TPI = 0, constant value for PHI(f)
     """
     key = (5207, 52, 132)
-    structi = Struct(endian + b'7i 4f')
-    nbytes = write_header_nvalues(name, 11 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'7i 4f', size)
+    nbytes = write_block(op2_file, op2_ascii, 11 * ncards + 3, key, size=size)
     for rload2 in rload2s:
         delayi, delayr = _int_or_float(rload2.delay)
         dphasei, dphaser = _int_or_float(rload2.dphase)
@@ -903,7 +908,7 @@ def write_rload2(model: BDF | OP2Geom, name: str,
 def write_tf(model: BDF | OP2Geom, name: str,
              tfs: list, ncards: int,
              op2_file: BinaryIO, op2_ascii, endian: bytes,
-             nastran_format: str='nx') -> int:
+             nastran_format: str='nx', size: int=4) -> int:
     """
     TF(6207,62,136) - Record 32
 
@@ -932,12 +937,13 @@ def write_tf(model: BDF | OP2Geom, name: str,
         fmt += b'5i'
         values.extend([-1] * 5)
         op2_ascii.write(f'  TF sid={tf.sid} nid0={tf.nid0} nrows={len(tf.nids)}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 def write_tic(model: BDF | OP2Geom, name: str,
               tics: list, ncards: int,
               op2_file: BinaryIO, op2_ascii, endian: bytes,
-              nastran_format: str='nx') -> int:
+              nastran_format: str='nx', size: int=4) -> int:
     """
     TIC(6607,66,137) - Record 33
 
@@ -948,9 +954,9 @@ def write_tic(model: BDF | OP2Geom, name: str,
     5 V0 RS Initial velocity
     """
     key = (6607, 66, 137)
-    structi = Struct(endian + b'3i 2f')
+    structi = struct_size(endian + b'3i 2f', size)
     nentries = sum(len(tic.nodes) for tic in tics)
-    nbytes = write_header_nvalues(name, 5 * nentries, key, op2_file, op2_ascii)
+    nbytes = write_block(op2_file, op2_ascii, 5 * nentries + 3, key, size=size)
     for tic in tics:
         for nid, comp, u0, v0 in zip(tic.nodes, tic.components, tic.u0, tic.v0):
             data = [tic.sid, nid, int(comp), u0, v0]
@@ -961,7 +967,7 @@ def write_tic(model: BDF | OP2Geom, name: str,
 def write_tload1(model: BDF | OP2Geom, name: str,
                  tload1s: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     TLOAD1(7107,71,138) - Record 37
 
@@ -972,23 +978,26 @@ def write_tload1(model: BDF | OP2Geom, name: str,
     4 TYPE    I Nature of the dynamic excitation
     5 TID     I Identification number of TABLEDi entry that gives F(t)
     6 DELAYR RS If DELAYI = 0, constant value for delay
+    7 US0    RS Initial displacement factor for enforced motion
+    8 VS0    RS Initial velocity factor for enforced motion
 
     Notes
     -----
-    The NX record has no slots for US0/VS0 or a constant F, so a TLOAD1 with
-    a real TID (constant F) is skipped in write_dynamic and nonzero US0/VS0
-    are dropped (warnings are logged).
+    The NX 2412 QRG lists 6 words, but NX 2412 writes 8 (32/64-bit
+    OP2s in models/op2fmt64); a blank US0/VS0 is written as -1.0e10.
+    The record has no slot for a constant F, so a TLOAD1 with a real TID
+    (constant F) is skipped in write_dynamic (a warning is logged).
     """
     key = (7107, 71, 138)
-    structi = Struct(endian + b'5i f')
-    nbytes = write_header_nvalues(name, 6 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'5i 3f', size)
+    nbytes = write_block(op2_file, op2_ascii, 8 * ncards + 3, key, size=size)
     for tload1 in tload1s:
-        if tload1.us0 or tload1.vs0:
-            model.log.warning(f'TLOAD1 sid={tload1.sid}: us0={tload1.us0} vs0={tload1.vs0} '
-                              'are not written to the OP2')
         delayi, delayr = _int_or_float(tload1.delay)
         load_type = _dload_type_to_int('TLOAD1', tload1.Type)
-        data = [tload1.sid, tload1.excite_id, delayi, load_type, tload1.tid, delayr]
+        us0 = -1.0e10 if tload1.us0 is None else tload1.us0
+        vs0 = -1.0e10 if tload1.vs0 is None else tload1.vs0
+        data = [tload1.sid, tload1.excite_id, delayi, load_type, tload1.tid, delayr,
+                us0, vs0]
         op2_ascii.write(f'  TLOAD1 data={data}\n')
         op2_file.write(structi.pack(*data))
     return nbytes
@@ -996,7 +1005,7 @@ def write_tload1(model: BDF | OP2Geom, name: str,
 def write_tload2(model: BDF | OP2Geom, name: str,
                  tload2s: list, ncards: int,
                  op2_file: BinaryIO, op2_ascii, endian: bytes,
-                 nastran_format: str='nx') -> int:
+                 nastran_format: str='nx', size: int=4) -> int:
     """
     TLOAD2(7207,72,139) - Record 38
 
@@ -1019,8 +1028,8 @@ def write_tload2(model: BDF | OP2Geom, name: str,
     (a warning is logged).
     """
     key = (7207, 72, 139)
-    structi = Struct(endian + b'4i 7f')
-    nbytes = write_header_nvalues(name, 11 * ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'4i 7f', size)
+    nbytes = write_block(op2_file, op2_ascii, 11 * ncards + 3, key, size=size)
     for tload2 in tload2s:
         if tload2.us0 or tload2.vs0:
             model.log.warning(f'TLOAD2 sid={tload2.sid}: us0={tload2.us0} vs0={tload2.vs0} '
@@ -1038,7 +1047,7 @@ def write_tload2(model: BDF | OP2Geom, name: str,
 def write_tstep(model: BDF | OP2Geom, name: str,
                 tsteps: list, ncards: int,
                 op2_file: BinaryIO, op2_ascii, endian: bytes,
-                nastran_format: str='nx') -> int:
+                nastran_format: str='nx', size: int=4) -> int:
     """
     TSTEP(8307,83,142) - Record 39
 
@@ -1060,7 +1069,8 @@ def write_tstep(model: BDF | OP2Geom, name: str,
         fmt += b'3i'
         values.extend([-1, -1, -1])
         op2_ascii.write(f'  TSTEP sid={tstep.sid} N={tstep.N} DT={tstep.DT} NO={tstep.NO}\n')
-    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian)
+    return _write_int_float_block(name, key, values, fmt, op2_file, op2_ascii, endian,
+                                  size=size)
 
 DYNAMIC_MAP = {
     'ACPLNW': write_acplnw,
