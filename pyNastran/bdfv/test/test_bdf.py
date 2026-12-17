@@ -43,12 +43,12 @@ from pyNastran.bdf.errors import (
 from pyNastran.bdf.subcase import Subcase
 from pyNastran.bdf.test.compare import compare_card_count
 from pyNastran.bdf.bdf import BDF as BDF_old #, read_bdf as read_bdf_old
-from pyNastran.dev.bdfv.bdf import BDF as BDFv, read_bdf as read_bdfv, map_version
-from pyNastran.dev.bdfv.cards.elements.shell_coords import (
+from pyNastran.bdfv.bdf import BDF as BDFv, read_bdf as read_bdfv, map_version
+from pyNastran.bdfv.cards.elements.shell_coords import (
     get_shell_element_coordinate_system, get_shell_material_coordinate_system)
 
-from pyNastran.dev.bdfv.mesh_utils.convert import convert
-from pyNastran.dev.bdfv.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
+from pyNastran.bdfv.mesh_utils.convert import convert
+from pyNastran.bdfv.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
 
 try:
     import tables
@@ -62,7 +62,7 @@ BDFs = BDF_old | BDFv
 #from pyNastran.bdf.mesh_utils.extract_bodies import extract_bodies
 #from pyNastran.bdf.mesh_utils.mass_properties import (
     #mass_properties, mass_properties_nsm)  #, mass_properties_breakdown
-from pyNastran.dev.bdfv.mesh_utils.forces_moments import get_temperatures_array
+from pyNastran.bdfv.mesh_utils.forces_moments import get_temperatures_array
 #from pyNastran.bdf.mesh_utils.mpc_dependency import (
     #get_mpc_node_ids, get_mpc_node_ids_c1,
     #get_dependent_nid_to_components, get_mpcs)

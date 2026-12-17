@@ -14,8 +14,8 @@ import numpy as np
 
 from pyNastran.f06.errors import FatalError
 
-#from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter
-from pyNastran.dev.bdf_vectorized3.solver.elements.shells import (
+#from pyNastran.bdfv.cards.base_card import searchsorted_filter
+from pyNastran.bdfv.solver.elements.shells import (
     _dshape_quad4,
     _jacobian,
     _jacobian_inv,
@@ -28,10 +28,10 @@ from pyNastran.dev.bdf_vectorized3.solver.elements.shells import (
     _apply_shell_offset,
     get_shell_ABDs,
 )
-from pyNastran.dev.bdf_vectorized3.solver.loads.pload1 import coord_transforms
+from pyNastran.bdfv.solver.loads.pload1 import coord_transforms
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
     DOF_MAP = dict[tuple[int, int], int]
 
 

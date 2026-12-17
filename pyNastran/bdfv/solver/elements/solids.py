@@ -48,8 +48,8 @@ from .hexa import (
 )
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF, CTETRA, CHEXA, CPENTA
-    from pyNastran.dev.bdf_vectorized3.solver.matrices.build_stiffness import _COOAccumulator
+    from pyNastran.bdfv.bdf import BDF, CTETRA, CHEXA, CPENTA
+    from pyNastran.bdfv.solver.matrices.build_stiffness import _COOAccumulator
     DOF_MAP = dict[tuple[int, int], int]
 
 

@@ -4,9 +4,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:  # pragma: no cover
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    #from pyNastran.bdfv.bdf import BDF
     #from pyNastran.bdf.cards.materials import MAT1, MAT8
-    from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    from pyNastran.bdfv.cards.grid import GRID
 
 
 Quality = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,

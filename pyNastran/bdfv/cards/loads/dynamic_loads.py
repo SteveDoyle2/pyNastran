@@ -16,28 +16,28 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     modal_components_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdf.cards.loads.dloads import (
     fix_loadtype_tload1, fix_loadtype_tload2,
     fix_loadtype_rload1,  # fix_loadtype_rload2,
 )
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, make_idim,
     hslice_by_idim, vslice_by_idim,
     remove_unused_primary, remove_unused_duplicate,
     parse_check,
 )
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
     get_print_card_size)
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_loads import LoadCombination
+from pyNastran.bdfv.cards.loads.static_loads import LoadCombination
 # from .static_loads import get_loads_by_load_id, get_reduced_loads
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 

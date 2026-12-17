@@ -1,6 +1,6 @@
 from typing import Any
 import numpy as np
-from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter
+from pyNastran.bdfv.cards.base_card import searchsorted_filter
 
 def get_density_from_property(property_id: np.ndarray,
                               allowed_properties: list[Any]) -> np.ndarray:

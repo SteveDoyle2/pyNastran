@@ -32,7 +32,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
 
     RealSolidStressArray, RealSolidStrainArray,
 )
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 #from pyNastran2.op2.op2_interface.h5_pytables.utils import get_analysis_code_times
 from .utils import break_domain_by_case, get_analysis_code_times # get_name
 if TYPE_CHECKING:  # pragma: no cover

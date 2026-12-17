@@ -12,19 +12,19 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 )
 from pyNastran.utils.numpy_utils import integer_types
 
-from pyNastran.dev.bdfv.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdfv.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check,
 )
-from pyNastran.dev.bdfv.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_default_int, get_print_card_size,
 )
 
 if TYPE_CHECKING:
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdfv.bdf import BDF
-    from pyNastran.dev.bdfv.bdf.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf.types import TextIOLike
 
 
 class SETREE(VectorizedBaseCard):

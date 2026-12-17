@@ -21,23 +21,23 @@ from pyNastran.utils.numpy_utils import (
     integer_types, float_types,   # integer_float_types,
 )
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.coord import transform_spherical_to_rectangular
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.coord import transform_spherical_to_rectangular
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check, remove_unused_duplicate,
     remove_unused_primary, save_ifile_comment,
     ) # , searchsorted_filter
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int,
     array_float_nan, get_print_card_size)
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     from .dynamic_loads import LOADSET
-    from pyNastran.dev.bdf_vectorized3.cards.loads.types import Loads as StaticLoad
+    from pyNastran.bdfv.cards.loads.types import Loads as StaticLoad
 
 
 class Load(VectorizedBaseCard):

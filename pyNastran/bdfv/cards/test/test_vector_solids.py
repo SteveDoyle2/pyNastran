@@ -6,14 +6,14 @@ import unittest
 import numpy as np
 
 from pyNastran.bdf.bdf import BDFCard # BDF,
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 from pyNastran.bdf.cards.elements.solid import (
     #CTETRA4, CHEXA8, CPENTA6,
     #CTETRA10, CHEXA20,
     CPENTA15
 )
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.mesh_utils.mass_properties import (
     #mass_properties, mass_properties_nsm)  #mass_properties_breakdown
 #from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
@@ -944,7 +944,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_ctetra10_straight(self):
         """CTETRA10 with midside nodes at edge midpoints matches CTETRA4 volume."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import (
+        from pyNastran.bdfv.cards.elements.solid_volume import (
             volume_ctetra10, volume_ctetra,
         )
         corners = np.array([[0,0,0], [1,0,0], [0,1,0], [0,0,1]], dtype=float)
@@ -963,7 +963,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_ctetra10_curved(self):
         """CTETRA10 with midside nodes pushed outward gives larger volume."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import (
+        from pyNastran.bdfv.cards.elements.solid_volume import (
             volume_ctetra10, volume_ctetra,
         )
         corners = np.array([[0,0,0], [1,0,0], [0,1,0], [0,0,1]], dtype=float)
@@ -986,7 +986,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_cpenta15_straight(self):
         """CPENTA15 with midside nodes at edge midpoints matches CPENTA6 volume."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import (
+        from pyNastran.bdfv.cards.elements.solid_volume import (
             volume_cpenta15, volume_cpenta,
         )
         corners = np.array([
@@ -1010,7 +1010,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_chexa20_straight(self):
         """CHEXA20 with midside nodes at edge midpoints matches CHEXA8 volume."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import (
+        from pyNastran.bdfv.cards.elements.solid_volume import (
             volume_chexa20, volume_chexa,
         )
         corners = np.array([
@@ -1033,7 +1033,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_chexa20_barrel(self):
         """CHEXA20 barrel shape (midside nodes pushed out) gives volume > 1.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import volume_chexa20
+        from pyNastran.bdfv.cards.elements.solid_volume import volume_chexa20
         corners = np.array([
             [0,0,0], [1,0,0], [1,1,0], [0,1,0],
             [0,0,1], [1,0,1], [1,1,1], [0,1,1],
@@ -1050,7 +1050,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_cpyram13_straight(self):
         """CPYRAM13 with midside nodes at edge midpoints matches CPYRAM5 volume."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import (
+        from pyNastran.bdfv.cards.elements.solid_volume import (
             volume_cpyram13, volume_cpyram,
         )
         corners = np.array([
@@ -1073,7 +1073,7 @@ class TestSolidVolumeHigherOrder(unittest.TestCase):
 
     def test_volume_batch(self):
         """Vectorized volume works on multiple elements simultaneously."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_volume import volume_chexa20
+        from pyNastran.bdfv.cards.elements.solid_volume import volume_chexa20
         corners = np.array([
             [0,0,0], [1,0,0], [1,1,0], [0,1,0],
             [0,0,1], [1,0,1], [1,1,1], [0,1,1],
@@ -1168,7 +1168,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
 
     def test_ctetra4_mass_matrix(self):
         """CTETRA4 consistent mass matrix: total mass = rho * V = 2.0 * 1/6."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_mass import consistent_mass_ctetra4
+        from pyNastran.bdfv.cards.elements.solid_mass import consistent_mass_ctetra4
         corners = np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1]], dtype=float)
         all_nodes = corners[np.newaxis, :, :]
         rho = np.array([2.0])
@@ -1177,7 +1177,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
 
     def test_chexa8_mass_matrix(self):
         """CHEXA8 consistent mass matrix: total mass = rho * V = 3.0 * 1.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_mass import consistent_mass_chexa8
+        from pyNastran.bdfv.cards.elements.solid_mass import consistent_mass_chexa8
         corners = np.array([
             [0,0,0],[1,0,0],[1,1,0],[0,1,0],
             [0,0,1],[1,0,1],[1,1,1],[0,1,1],
@@ -1189,7 +1189,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
 
     def test_cpenta6_mass_matrix(self):
         """CPENTA6 consistent mass matrix: total mass = rho * V = 1.5 * 1.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_mass import consistent_mass_cpenta6
+        from pyNastran.bdfv.cards.elements.solid_mass import consistent_mass_cpenta6
         corners = np.array([
             [0,0,-1],[1,0,-1],[0,1,-1],
             [0,0,+1],[1,0,+1],[0,1,+1],
@@ -1202,7 +1202,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
 
     def test_ctetra10_mass_matches_linear(self):
         """CTETRA10 straight-sided mass matches CTETRA4 total mass."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_mass import (
+        from pyNastran.bdfv.cards.elements.solid_mass import (
             consistent_mass_ctetra4, consistent_mass_ctetra10,
         )
         corners = np.array([[0,0,0],[1,0,0],[0,1,0],[0,0,1]], dtype=float)
@@ -1221,7 +1221,7 @@ class TestConsistentMassMatrix(unittest.TestCase):
 
     def test_chexa20_mass_matches_linear(self):
         """CHEXA20 straight-sided mass matches CHEXA8 total mass."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.solid_mass import (
+        from pyNastran.bdfv.cards.elements.solid_mass import (
             consistent_mass_chexa8, consistent_mass_chexa20,
         )
         corners = np.array([

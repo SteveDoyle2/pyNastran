@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 class TestBolt(unittest.TestCase):
 

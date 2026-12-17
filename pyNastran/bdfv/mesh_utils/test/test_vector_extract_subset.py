@@ -5,8 +5,8 @@ import unittest
 import numpy as np
 
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
-from pyNastran.dev.bdf_vectorized3.mesh_utils.extract_subset import extract_subset
+from pyNastran.bdfv.bdf import BDF, read_bdf
+from pyNastran.bdfv.mesh_utils.extract_subset import extract_subset
 from cpylog import SimpleLogger
 
 PKG_PATH = pyNastran.__path__[0]

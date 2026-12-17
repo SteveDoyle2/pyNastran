@@ -17,14 +17,14 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 from pyNastran.bdf.cards.properties.shell import map_failure_theory_int
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     Property,
     hslice_by_idim, make_idim, searchsorted_filter,
     parse_check, save_ifile_comment,
     #vslice_by_idim,
 )
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
     get_print_card_size,
@@ -40,17 +40,17 @@ from .utils import get_density_from_material # , expanded_mass_material_id
     #shell_thickness, shell_total_thickness,
 #)
 #from .shell_quality import tri_quality_nodes, quad_quality_nodes
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.utils import hstack_msg
 
 NUMPY_INTS = {'int32', 'int64'}
 NUMPY_FLOATS = {'float32', 'float64'}
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.cards.materials import MAT1, MAT8
-    #from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    from pyNastran.bdfv.cards.materials import MAT1, MAT8
+    #from pyNastran.bdfv.cards.grid import GRID
 
 
 def shell_materials(model: BDF) -> list[MAT1 | MAT8]:

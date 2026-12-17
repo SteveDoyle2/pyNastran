@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.cards.materials import (
+from pyNastran.bdfv.cards.materials import (
     MAT1, MAT2, MAT3, MAT4, MAT5,
     MAT8, MAT9, MAT10, MAT11, ) # CREEP, MATHP
 #from pyNastran.bdf.cards.material_deps import (

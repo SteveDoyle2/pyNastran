@@ -3,12 +3,12 @@
 import io
 from typing import TYPE_CHECKING
 import numpy as np
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.mesh_utils.convert import convert
-from pyNastran.dev.bdf_vectorized3.mesh_utils.remove_unused import remove_unused
-from pyNastran.dev.bdf_vectorized3.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.mesh_utils.convert import convert
+from pyNastran.bdfv.mesh_utils.remove_unused import remove_unused
+from pyNastran.bdfv.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
 
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.convert import convert
+#from pyNastran.bdfv.mesh_utils.convert import convert
 #if TYPE_CHECKING:  # pragma: no cover
 
 def save_load_deck(model: BDF,

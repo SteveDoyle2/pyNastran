@@ -1,7 +1,7 @@
 import numpy as np
 
-from pyNastran.dev.bdfv.bdf import BDF
-from pyNastran.dev.bdfv.cards.elements.solid import CTETRA
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.elements.solid import CTETRA
 
 def fill_volume(model: BDF,
                 mass=100.,  # lb

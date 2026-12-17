@@ -8,8 +8,8 @@ from __future__ import annotations
 from typing import TextIO, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter
-from pyNastran.dev.bdf_vectorized3.solver.utils import (
+from pyNastran.bdfv.cards.base_card import searchsorted_filter
+from pyNastran.bdfv.solver.utils import (
     get_ieids_eids, get_element, lambda1d)
 from .rod import _recover_stress_rod
 from pyNastran.op2.op2_interface.op2_classes import (
@@ -24,7 +24,7 @@ from .static_shell import recover_shell_stress_cquad4, recover_shell_stress_ctri
 from .bar import _recover_stress_cbar
 from .beam import _recover_stress_cbeam
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+    from pyNastran.bdfv.bdf import BDF, Subcase
     DOF_MAP = dict[tuple[int, int], int]
 
 

@@ -1,5 +1,5 @@
 import inspect
-from pyNastran.dev.bdfv.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 
 def convert(model: BDF, units_to: list[str], units: list[str]) -> None:

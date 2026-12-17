@@ -17,7 +17,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
 from .utils import break_domain_by_case, get_name, get_analysis_code_times
 from .stress_strain import get_idomain
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.op2_geom import OP2 # , OP2Geom
     import pandas as pd

@@ -10,14 +10,14 @@ from pyNastran.bdf.mesh_utils.inertia_relief import (
     inertia_relief_from_model as inertia_relief_from_model_old)
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.mesh_utils.inertia_relief_vectorized import (
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.mesh_utils.inertia_relief_vectorized import (
     add_inertia_relief_cards,
     get_grid_loads,
     inertia_relief_from_model,
     inertia_relief_vectorized,
 )
-from pyNastran.dev.bdf_vectorized3.solver.matrices.mass_matrix import build_mgg_lumped
+from pyNastran.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
 from pyNastran.femutils.inertia_relief import (
     get_mass_blocks,
     inertia_relief,

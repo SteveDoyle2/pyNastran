@@ -15,13 +15,13 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     Element, slice_element_by_property_id,
     parse_check, save_ifile_comment,
     #hslice_by_idim, make_idim,
     searchsorted_filter)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int,
     array_default_float, array_float_nan,
     array_default_float_nan,
@@ -43,20 +43,20 @@ from .shell_mass import (
     consistent_mass_ctria3, consistent_mass_ctria6,
     consistent_mass_cquad4, consistent_mass_cquad8,
 )
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.utils import hstack_msg
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 NUMPY_INTS = {'int32', 'int64'}
 NUMPY_FLOATS = {'float32', 'float64'}
 
 
 if TYPE_CHECKING:  # pragma: no cover
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     #from pyNastran.bdf.cards.materials import MAT1, MAT8
-    #from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    #from pyNastran.bdfv.cards.grid import GRID
 
 
 class ShellElement(Element):

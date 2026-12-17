@@ -319,7 +319,7 @@ def _model_format(model: Any) -> str:
     """
     if isinstance(model, BDF):
         return 'nastran'
-    if type(model).__module__.startswith('pyNastran.dev.bdfv') and hasattr(model, 'grid'):
+    if type(model).__module__.startswith('pyNastran.bdfv') and hasattr(model, 'grid'):
         return 'nastran3'
     raise ValueError(f'input_format is required for a {type(model).__name__} object')
 

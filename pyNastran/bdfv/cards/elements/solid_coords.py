@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def chexa_element_coordinate_system(

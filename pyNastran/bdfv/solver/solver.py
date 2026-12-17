@@ -45,8 +45,8 @@ from pyNastran.nptyping_interface import (
     NDArrayNNfloat,
 )
 #from pyNastran.utils.numpy_utils import integer_types  # , float_types
-from pyNastran.dev.bdfv.bdf import BDF, Subcase
-from pyNastran.dev.bdfv.cards.constraints import MPC
+from pyNastran.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.cards.constraints import MPC
 
 from pyNastran.f06.f06_writer import make_end
 from pyNastran.f06.f06_tables.oload_resultant import Resultant
@@ -107,9 +107,9 @@ from .utils import recast_data, get_param, DOF_MAP
 from .craig_bampton import (
     run_craig_bampton, write_cb_to_op4, write_cb_to_h5)
 
-from pyNastran.dev.bdfv.mesh_utils.inertia_relief import (
+from pyNastran.bdfv.mesh_utils.inertia_relief import (
     build_rigid_body_modes, compute_inertia_relief)
-from pyNastran.dev.bdfv.solver.matrices.gmn_matrix import assemble_gmn
+from pyNastran.bdfv.solver.matrices.gmn_matrix import assemble_gmn
 from .dynamic_file_writer import DynamicFileWriter
 
 Array = np.ndarray | scipy.sparse.csc_matrix

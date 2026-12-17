@@ -12,14 +12,14 @@ from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 
 from pyNastran.bdfv.cards.base_card import (
     Material, parse_check, save_ifile_comment)
-from pyNastran.dev.bdfv.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_default_int, array_float_nan)
-from pyNastran.dev.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    #from pyNastran.dev.bdfv.bdf import BDF
-    from pyNastran.dev.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class MATT1(Material):

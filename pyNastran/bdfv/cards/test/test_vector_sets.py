@@ -3,8 +3,8 @@ import numpy as np
 import unittest
 
 from cpylog import SimpleLogger
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 from pyNastran.bdf.field_writer_8 import print_int_card_blocks
 #from pyNastran.bdf.cards.bdf_sets import (

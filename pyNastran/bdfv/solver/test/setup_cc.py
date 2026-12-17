@@ -1,4 +1,4 @@
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
+from pyNastran.bdfv.bdf import BDF, read_bdf
 from pyNastran.bdf.case_control_deck import CaseControlDeck, Subcase
 
 

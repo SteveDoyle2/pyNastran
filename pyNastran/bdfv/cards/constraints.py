@@ -9,26 +9,26 @@ from pyNastran.utils.numpy_utils import integer_types, float_types
 #from pyNastran.bdf import MAX_INT
 from pyNastran.bdf.cards.base_card import expand_thru
 from pyNastran.bdf.cards.collpase_card import collapse_thru
-from .bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim)
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, integer_or_blank, double, double_or_blank,
     components_or_blank, parse_components,)
 
-from .bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     remove_unused_primary, remove_unused_duplicate, parse_check,
     save_ifile_comment,
 )
-from .bdfv.bdf_interface.geom_check import geom_check
-from .bdfv.cards.write_utils import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.write_utils import (
     #array_default_str,
     array_str, array_default_int, array_float,
     get_print_card_size)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from .bdfv.types import TextIOLike
-    #from .bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
     from .elements.nsm import NSM, NSM1, NSML, NSML1
     DUPLICATED_CARDS = NSM | NSM1 | NSML | NSML1
 

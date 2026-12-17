@@ -4,8 +4,8 @@ from io import StringIO
 import numpy as np
 
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF, read_bdf
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 #ROOT_PATH = pyNastran.__path__[0]
 TEST_DYNAMIC = False

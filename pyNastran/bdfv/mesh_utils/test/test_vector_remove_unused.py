@@ -5,11 +5,11 @@ import unittest
 import numpy as np
 
 
-from pyNastran.dev.bdf_vectorized3.mesh_utils.remove_unused import remove_unused
+from pyNastran.bdfv.mesh_utils.remove_unused import remove_unused
 
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf # , CaseControlDeck, PARAM
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.convert import convert, get_scale_factors
+from pyNastran.bdfv.bdf import BDF, read_bdf # , CaseControlDeck, PARAM
+#from pyNastran.bdfv.mesh_utils.convert import convert, get_scale_factors
 from cpylog import SimpleLogger
 
 pkg_path = pyNastran.__path__[0]

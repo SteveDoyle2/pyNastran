@@ -20,59 +20,59 @@ from pyNastran.bdfv.cards.elements.bush import (
 from pyNastran.bdfv.cards.elements.fast import CFAST, PFAST
 from pyNastran.bdfv.cards.elements.genel import GENEL
 from pyNastran.bdfv.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4, PELAS, PELAST
-from pyNastran.dev.bdf_vectorized3.cards.elements.damper import (
+from pyNastran.bdfv.cards.elements.damper import (
     CDAMP1, CDAMP2, CDAMP3, CDAMP4, CDAMP5,
     PDAMP, PDAMP5, PDAMPT, CVISC, PVISC, CGAP, PGAP)
-from pyNastran.dev.bdf_vectorized3.cards.elements.beam import (
+from pyNastran.bdfv.cards.elements.beam import (
     CBEAM, PBEAM, PBEAML, PBCOMP,  #, PBMSECT
     CBEAM3, PBEAM3,
     CBEND, PBEND)
-from pyNastran.dev.bdf_vectorized3.cards.elements.shear import CSHEAR, PSHEAR
-from pyNastran.dev.bdf_vectorized3.cards.elements.shell import (
+from pyNastran.bdfv.cards.elements.shear import CSHEAR, PSHEAR
+from pyNastran.bdfv.cards.elements.shell import (
     CQUAD4, CTRIA3, CQUAD8, CTRIA6, CTRIAR, CQUADR, CQUAD,
     # SNORM,
     CAABSF, # acoustic shells
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.shell_properties import (
+from pyNastran.bdfv.cards.elements.shell_properties import (
     PSHELL, PCOMP, PCOMPG,
     PLPLANE, PSHLN1, PSHLN2,
     PAABSF,
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.shell_axi import (
+from pyNastran.bdfv.cards.elements.shell_axi import (
     CTRIAX, CTRIAX6,
     CQUADX, CQUADX4, CQUADX8,
     CTRAX3, CTRAX6)
 
-from pyNastran.dev.bdf_vectorized3.cards.elements.plate_stress_strain import (
+from pyNastran.bdfv.cards.elements.plate_stress_strain import (
     PPLANE,
     CPLSTS3, CPLSTS4, CPLSTS6, CPLSTS8,
     CPLSTN3, CPLSTN4, CPLSTN6, CPLSTN8,
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.solid import (
+from pyNastran.bdfv.cards.elements.solid import (
     CTETRA, CHEXA, CPENTA, CPYRAM,
     PSOLID, PLSOLID, PSOLCZ, PCOMPS, PCOMPLS,
     CPENTCZ, CHEXCZ,  # nx cohesive zone
     CIFPENT, CIFHEX,  # msc cohesive zone
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.acoustic import (
+from pyNastran.bdfv.cards.elements.acoustic import (
     CHACAB, CHACBR, PACBAR,
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.mass import CONM1, CONM2, MASSSET
-from pyNastran.dev.bdf_vectorized3.cards.elements.cmass import PMASS, CMASS1, CMASS2, CMASS3, CMASS4
-from pyNastran.dev.bdf_vectorized3.cards.elements.nsm import NSMADD, NSM, NSM1, NSML, NSML1
-from pyNastran.dev.bdf_vectorized3.cards.elements.thermal import (
+from pyNastran.bdfv.cards.elements.mass import CONM1, CONM2, MASSSET
+from pyNastran.bdfv.cards.elements.cmass import PMASS, CMASS1, CMASS2, CMASS3, CMASS4
+from pyNastran.bdfv.cards.elements.nsm import NSMADD, NSM, NSM1, NSML, NSML1
+from pyNastran.bdfv.cards.elements.thermal import (
     CHBDYE, CHBDYP, CHBDYG,
     CONV, PCONV, CONVM, PCONVM, PHBDY)
-from pyNastran.dev.bdf_vectorized3.cards.elements.radiation import (
+from pyNastran.bdfv.cards.elements.radiation import (
     RADCAV, RADLST, # RADMTX,
     VIEW, VIEW3D)
-from pyNastran.dev.bdf_vectorized3.cards.elements.bolt import (
+from pyNastran.bdfv.cards.elements.bolt import (
     BOLT, BOLTLD, BOLTFOR, BOLTFRC, BOLTSEQ)
-from pyNastran.dev.bdf_vectorized3.cards.elements.plot import (
+from pyNastran.bdfv.cards.elements.plot import (
     PLOTEL, PLOTEL3, PLOTEL4, PLOTEL6, PLOTEL8,
     PLOTTET, PLOTHEX, PLOTPEN, PLOTPYR)
 
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_loads import (
+from pyNastran.bdfv.cards.loads.static_loads import (
     CLOAD,
     LOAD, SLOAD,
     FORCE, FORCE1, FORCE2,
@@ -82,82 +82,82 @@ from pyNastran.dev.bdf_vectorized3.cards.loads.static_loads import (
     RFORCE, RFORCE1,
     GRAV, ACCEL, ACCEL1,
 )
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_pressure_loads import (
+from pyNastran.bdfv.cards.loads.static_pressure_loads import (
     PLOAD, PLOAD1, PLOAD2, PLOAD4, PLOADX1,
 )
-from pyNastran.dev.bdf_vectorized3.cards.loads.types import Loads as StaticLoad
+from pyNastran.bdfv.cards.loads.types import Loads as StaticLoad
 
-from pyNastran.dev.bdf_vectorized3.cards.loads.dynamic_loads import (
+from pyNastran.bdfv.cards.loads.dynamic_loads import (
     LSEQ, DLOAD,
     DAREA, TLOAD1, TLOAD2, RLOAD1, RLOAD2, TIC, QVECT,
     RANDPS, DELAY, DPHASE, TF, ACSRCE,
     RANDT1, LOADCYN, LOADCYH,
 )
 
-from pyNastran.dev.bdf_vectorized3.cards.loads.thermal_loads import (
+from pyNastran.bdfv.cards.loads.thermal_loads import (
     QHBDY, QBDY1, QBDY2, QBDY3, QVOL, TEMPBC, RADBC, RADM)
 
 from pyNastran.bdf.cards.materials import NXSTRAT
 
-from pyNastran.dev.bdf_vectorized3.cards.materials import (
+from pyNastran.bdfv.cards.materials import (
     MAT1,
     MAT2, MAT3, MAT4, MAT5,
     MAT8, MAT9, MAT10, MAT11,
     MAT10C, MATORT, MATHP, MATHE,
 )
-from pyNastran.dev.bdf_vectorized3.cards.materials_dep import (
+from pyNastran.bdfv.cards.materials_dep import (
     MATS1, # MATS3,
     #MATS8, # MSC
     MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9)
 
-from pyNastran.dev.bdf_vectorized3.cards.contact import (
+from pyNastran.bdfv.cards.contact import (
     BSURF, BSURFS, BCPROP, BCPROPS,
     BGSET, BCTSET, BGADD, BCTADD,
     BCONP, BFRIC, BLSEG, BCRPARA, BEDGE,
     BCBODY, BCBODY1,
     BOUTPUT,
 )
-from pyNastran.dev.bdf_vectorized3.cards.superelements import (
+from pyNastran.bdfv.cards.superelements import (
     SETREE, SENQSET, SEBULK, SEBNDRY, SECONCT, SEELT, SEEXCLD,
     SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT,
 )
-from pyNastran.dev.bdf_vectorized3.cards.coord import COORD
-from pyNastran.dev.bdf_vectorized3.cards.rotor import (
+from pyNastran.bdfv.cards.coord import COORD
+from pyNastran.bdfv.cards.rotor import (
     ROTORG
 )
-from pyNastran.dev.bdf_vectorized3.cards.constraints import (
+from pyNastran.bdfv.cards.constraints import (
     SPC, SPC1, SPCADD,
     SPCOFF,  # SPCOFF1,
     BNDFIX,  # BNDFIX1,
     BNDFREE, # BNDFREE1
     BNDGRID,
     MPC, MPCADD)
-from pyNastran.dev.bdf_vectorized3.cards.elements.rigid import (
+from pyNastran.bdfv.cards.elements.rigid import (
     RBAR, RBAR1,
     RROD,
     RBE1, RBE2, RBE3,
     #RSSCON,
 )
-from pyNastran.dev.bdf_vectorized3.cards.monitor import (
+from pyNastran.bdfv.cards.monitor import (
     MONPNT1, MONPNT2, MONPNT3, MONDSP1)
-from pyNastran.dev.bdf_vectorized3.cards.aero import (
+from pyNastran.bdfv.cards.aero import (
     CAERO1, CAERO2, CAERO3, CAERO4, CAERO5,
     PAERO1, PAERO2, PAERO3, PAERO4, PAERO5,
     AECOMP, AECOMPL, AELIST, AEFACT,
     AEPARM, AELINK, AESTAT,
     AESURF, AESURFS,
     )
-from pyNastran.dev.bdf_vectorized3.cards.aero.static_loads import (
+from pyNastran.bdfv.cards.aero.static_loads import (
     CSSCHD, DIVERG, TRIM, TRIM2, UXVEC, AEFORCE,
     # AEPRESS, AEDW,
 )
-from pyNastran.dev.bdf_vectorized3.cards.aero.dynamic_loads import (
+from pyNastran.bdfv.cards.aero.dynamic_loads import (
     GUST, FLFACT, FLUTTER,)
-from pyNastran.dev.bdf_vectorized3.cards.aero.zaero import CAERO7
-from pyNastran.dev.bdf_vectorized3.cards.aero.spline import (
+from pyNastran.bdfv.cards.aero.zaero import CAERO7
+from pyNastran.bdfv.cards.aero.spline import (
     SPLINE1, SPLINE2, SPLINE3, SPLINE4, SPLINE5)
 
-from pyNastran.dev.bdf_vectorized3.cards.optimization import (
+from pyNastran.bdfv.cards.optimization import (
     DESVAR, DLINK, DVGRID,
     DRESP1, DRESP2, DCONSTR,
     DVPREL1, DVPREL2,
@@ -175,13 +175,13 @@ from .breakdowns import (
     get_area_breakdown, get_volume_breakdown,
     NO_LENGTH, NO_AREA, NO_VOLUME, NO_MASS,
 )
-from pyNastran.dev.bdf_vectorized3.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties
 
 if TYPE_CHECKING:  # pragma: no cover
-    #from pyNastran.dev.bdf_vectorized3.bdf import PARAM, MDLPRM, FLUTTER
-    from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+    #from pyNastran.bdfv.bdf import PARAM, MDLPRM, FLUTTER
+    from pyNastran.bdfv.cards.base_card import (
         VectorizedBaseCard)
-    from pyNastran.dev.bdf_vectorized3.cards.deqatn import DEQATN
+    from pyNastran.bdfv.cards.deqatn import DEQATN
     from pyNastran.bdf.case_control_deck import CaseControlDeck
     from pyNastran.bdf.cards.bdf_tables import (
         DTABLE,

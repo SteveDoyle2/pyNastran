@@ -3,10 +3,10 @@ from typing import Optional, TYPE_CHECKING
 import numpy as np
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.mesh_utils.mass_properties import _get_sym_axis
-from pyNastran.dev.bdfv.bdf_interface.breakdowns import NO_MASS
+from pyNastran.bdfv.bdf_interface.breakdowns import NO_MASS
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def mass_properties(

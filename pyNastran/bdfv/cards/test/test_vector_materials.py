@@ -3,8 +3,8 @@ import unittest
 import numpy as np
 
 from cpylog import get_logger
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, BDFCard #, MAT1, MAT8, MAT11
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF, BDFCard #, MAT1, MAT8, MAT11
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.field_writer_8 import print_card_8
 
 

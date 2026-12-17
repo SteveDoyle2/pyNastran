@@ -1,8 +1,8 @@
 from itertools import count
 import unittest
 import numpy as np
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, BDFCard # , SUPORT, SUPORT1, MPC
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck # , read_write_op2_geom
+from pyNastran.bdfv.bdf import BDF, BDFCard # , SUPORT, SUPORT1, MPC
+from pyNastran.bdfv.cards.test.utils import save_load_deck # , read_write_op2_geom
 
 RUN_OP2 = False
 

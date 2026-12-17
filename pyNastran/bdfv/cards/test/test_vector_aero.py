@@ -13,11 +13,11 @@ from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.bdf.cards.test.test_zaero import get_zaero_model
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, BDFCard, read_bdf # CORD2R, SET1,
-from pyNastran.dev.bdf_vectorized3.bdf_interface.set_methods import SetMethods
-from pyNastran.dev.bdf_vectorized3.test.test_bdf import run_bdf
+from pyNastran.bdfv.bdf import BDF, BDFCard, read_bdf # CORD2R, SET1,
+from pyNastran.bdfv.bdf_interface.set_methods import SetMethods
+pyNastran.op2v.test.test_op2_bdf import run_bdf
 
-from pyNastran.dev.bdf_vectorized3.cards.aero import (
+from pyNastran.bdfv.cards.aero import (
     #AESURF,
     AEFACT, # AELIST, AEPARM,
     #CAERO1, CAERO2, CAERO3, CAERO4, #CAERO5,
@@ -26,10 +26,10 @@ from pyNastran.dev.bdf_vectorized3.cards.aero import (
     #AELINK,
     #AECOMP,
 )
-from pyNastran.dev.bdf_vectorized3.cards.aero.static_loads import (
+from pyNastran.bdfv.cards.aero.static_loads import (
     TRIM, # CSSCHD,
 )
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 
 from pyNastran.bdf.cards.aero.dynamic_loads import AERO, FLFACT, FLUTTER, MKAERO1, MKAERO2

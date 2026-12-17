@@ -8,14 +8,14 @@ import numpy as np
 from numpy import array
 
 from cpylog import get_logger
-from pyNastran.dev.bdf_vectorized3.bdf import BDF # PCOMP, MAT1, BDF, CTRIA3, CQUAD4
-#from pyNastran.dev.bdf_vectorized3.cards.materials import MAT1
+from pyNastran.bdfv.bdf import BDF # PCOMP, MAT1, BDF, CTRIA3, CQUAD4
+#from pyNastran.bdfv.cards.materials import MAT1
 #from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 #from pyNastran.bdf.cards.materials import get_mat_props_S
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.mesh_utils.mass_properties import (
     #mass_properties, mass_properties_no_xref, mass_properties_nsm)
-from pyNastran.dev.bdf_vectorized3.cards.elements.shell_utils import tri_volume, quad_volume
+from pyNastran.bdfv.cards.elements.shell_utils import tri_volume, quad_volume
 
 #try:
     #import matplotlib
@@ -24,8 +24,8 @@ from pyNastran.dev.bdf_vectorized3.cards.elements.shell_utils import tri_volume,
 #except ImportError:
 IS_MATPLOTLIB = False
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.cards.elements.shells import CQUAD4
-    from pyNastran.dev.bdf_vectorized3.cards.elements.shell_utils import PCOMP
+    from pyNastran.bdfv.cards.elements.shells import CQUAD4
+    from pyNastran.bdfv.cards.elements.shell_utils import PCOMP
 
 class TestAcousticV3(unittest.TestCase):
     def test_chacbr_pacbar(self):
@@ -2386,7 +2386,7 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
 
     def test_ctria3_mass_matrix(self):
         """CTRIA3: total mass = mpa * area = 2.0 * 0.5 = 1.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_mass import consistent_mass_ctria3
+        from pyNastran.bdfv.cards.elements.shell_mass import consistent_mass_ctria3
         nodes = np.array([[0,0,0],[1,0,0],[0,1,0]], dtype=float)[np.newaxis]
         mpa = np.array([2.0])
         M = consistent_mass_ctria3(nodes, mpa)
@@ -2394,7 +2394,7 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
 
     def test_cquad4_mass_matrix(self):
         """CQUAD4: total mass = mpa * area = 3.0 * 1.0 = 3.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_mass import consistent_mass_cquad4
+        from pyNastran.bdfv.cards.elements.shell_mass import consistent_mass_cquad4
         nodes = np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0]], dtype=float)[np.newaxis]
         mpa = np.array([3.0])
         M = consistent_mass_cquad4(nodes, mpa)
@@ -2402,7 +2402,7 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
 
     def test_ctria6_mass_matrix(self):
         """CTRIA6: straight-sided, total mass = mpa * area = 4.0 * 0.5 = 2.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_mass import consistent_mass_ctria6
+        from pyNastran.bdfv.cards.elements.shell_mass import consistent_mass_ctria6
         corners = np.array([[0,0,0],[1,0,0],[0,1,0]], dtype=float)
         edges = [(0,1),(1,2),(2,0)]
         mids = np.array([(corners[i]+corners[j])/2 for i,j in edges])
@@ -2413,7 +2413,7 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
 
     def test_cquad8_mass_matrix(self):
         """CQUAD8: straight-sided, total mass = mpa * area = 5.0 * 1.0 = 5.0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_mass import consistent_mass_cquad8
+        from pyNastran.bdfv.cards.elements.shell_mass import consistent_mass_cquad8
         corners = np.array([[0,0,0],[1,0,0],[1,1,0],[0,1,0]], dtype=float)
         edges = [(0,1),(1,2),(2,3),(3,0)]
         mids = np.array([(corners[i]+corners[j])/2 for i,j in edges])
@@ -2424,7 +2424,7 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
 
     def test_ctria6_mass_matches_ctria3(self):
         """CTRIA6 straight-sided total mass matches CTRIA3."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_mass import (
+        from pyNastran.bdfv.cards.elements.shell_mass import (
             consistent_mass_ctria3, consistent_mass_ctria6,
         )
         corners = np.array([[0,0,0],[1,0,0],[0,1,0]], dtype=float)

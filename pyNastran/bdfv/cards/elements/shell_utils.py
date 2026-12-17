@@ -4,13 +4,13 @@ import numpy as np
 
 from .solid_volume import volume_chexa, volume_cpenta
 from .shell_quality import _cross3, _norm3, _cross_norm, _fast_searchsorted
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     searchsorted_filter)
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
     #from pyNastran.bdf.cards.materials import MAT1, MAT8
-    from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    from pyNastran.bdfv.cards.grid import GRID
     from .shell_properties import PCOMP, PSHELL, PLPLANE
 
 

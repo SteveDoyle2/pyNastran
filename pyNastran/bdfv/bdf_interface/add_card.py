@@ -63,15 +63,15 @@ if TYPE_CHECKING:  # pragma: no cover
     #     AECOMP, AECOMPL, AEFACT, AELIST, AEPARM, AELINK,
     #     AESURF, AESURFS,
     #     CSSCHD, FLFACT, GUST)
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.mass import CONM1, CONM2
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4, PELAS, PELAST
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.damper import (
+    # from pyNastran.bdfv.cards.elements.mass import CONM1, CONM2
+    # from pyNastran.bdfv.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4, PELAS, PELAST
+    # from pyNastran.bdfv.cards.elements.damper import (
     #     CDAMP1, CDAMP2, CDAMP3, CDAMP4, CDAMP5, PDAMP, PDAMPT, CGAP, CVISC, PGAP, PVISC)
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.nsm import NSM, NSM1, NSML, NSML1, NSMADD
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.rod import CROD, CTUBE, CONROD, PROD, PTUBE
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.solid import (
+    # from pyNastran.bdfv.cards.elements.nsm import NSM, NSM1, NSML, NSML1, NSMADD
+    # from pyNastran.bdfv.cards.elements.rod import CROD, CTUBE, CONROD, PROD, PTUBE
+    # from pyNastran.bdfv.cards.elements.solid import (
     #     CTETRA, CPYRAM, CPENTA, CHEXA, PSOLID, PLSOLID # , PCOMPS, PCOMPLS)
-    # from pyNastran.dev.bdf_vectorized3.cards.materials import (
+    # from pyNastran.bdfv.cards.materials import (
     #     MAT1, MAT2, MAT8, MAT9 # MAT3, MAT4, MAT5, , MAT10, MAT10C, MAT11)
 
 

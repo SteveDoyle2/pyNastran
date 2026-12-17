@@ -11,16 +11,16 @@ set_printoptions(suppress=True, precision=3)
 
 import pyNastran
 from pyNastran.bdf.bdf import read_bdf as read_bdf_old
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
-from pyNastran.dev.bdf_vectorized3.bdf import CaseControlDeck, BDFCard # , DAREA, PLOAD4,
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF, read_bdf
+from pyNastran.bdfv.bdf import CaseControlDeck, BDFCard # , DAREA, PLOAD4,
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 from pyNastran.bdf.cards.base_card import expand_thru_by
 from pyNastran.bdf.cards.collpase_card import collapse_thru_by
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.loads import sum_forces_moments # , sum_forces_moments_elements
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_loads import get_reduced_static_load_from_load_id
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_pressure_loads import PLOAD4
-from pyNastran.dev.bdf_vectorized3.bdf_interface.loads_summation import (
+#from pyNastran.bdfv.mesh_utils.loads import sum_forces_moments # , sum_forces_moments_elements
+from pyNastran.bdfv.cards.loads.static_loads import get_reduced_static_load_from_load_id
+from pyNastran.bdfv.cards.loads.static_pressure_loads import PLOAD4
+from pyNastran.bdfv.bdf_interface.loads_summation import (
     sum_forces_moments, sum_forces_moments_elements)
 from pyNastran.bdf.mesh_utils.skin_solid_elements import write_skin_solid_faces
 #from pyNastran.bdf.errors import DuplicateIDsError

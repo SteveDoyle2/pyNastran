@@ -4,13 +4,13 @@ import unittest
 import numpy as np
 from cpylog import SimpleLogger
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.solver.solver import Solver, partition_vector2
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
+from pyNastran.bdfv.solver.solver import Solver, partition_vector2
+from pyNastran.bdfv.bdf import BDF, read_bdf
 
 #from pyNastran.bdf.cards.params import PARAM
 from pyNastran.f06.errors import FatalError
 from pyNastran.bdf.case_control_deck import CaseControlDeck, Subcase
-from pyNastran.dev.bdf_vectorized3.solver.test.test_vector_solver_springs import setup_static_case_control, MODEL_PATH
+from pyNastran.bdfv.solver.test.test_vector_solver_springs import setup_static_case_control, MODEL_PATH
 
 PKG_PATH = Path(pyNastran.__path__[0])
 TEST_DIR = Path(__file__).parent / 'examples'

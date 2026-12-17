@@ -6,7 +6,7 @@ from typing import Any, TYPE_CHECKING
 import numpy as np
 #from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, searchsorted_filter,
     parse_check, save_ifile_comment)
 #from pyNastran.bdf.field_writer_double import print_scientific_double
@@ -14,19 +14,19 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double,
     integer_or_blank, double_or_blank)
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, # array_default_int,
     array_default_float,
     get_print_card_size)
 from .utils import get_density_from_material, basic_mass_material_id
 from .shell import quad_area, quad_centroid
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.utils import hstack_msg
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
 
 
 class CSHEAR(Element):

@@ -44,7 +44,7 @@ import numpy as np
 from .shell_mass import _dshape_quad4, _dshape_quad8, _dshape_tri6
 from .solid_volume import _dshape_chexa20, _dshape_cpenta15, _dshape_ctetra10
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    from pyNastran.bdfv.cards.grid import GRID
 
 
 # parametric corner coordinates

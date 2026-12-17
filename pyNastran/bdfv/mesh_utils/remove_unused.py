@@ -1,6 +1,6 @@
 from copy import deepcopy
 import numpy as np
-from pyNastran.dev.bdfv.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 
 def remove_unused(model: BDF, inplace: bool=False) -> BDF:

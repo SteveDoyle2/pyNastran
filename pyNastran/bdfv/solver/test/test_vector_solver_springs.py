@@ -6,14 +6,14 @@ import numpy as np
 from scipy.sparse import dok_matrix
 from cpylog import SimpleLogger
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.solver.solver import Solver, partition_vector2
-from pyNastran.dev.bdf_vectorized3.solver.matrices.springs import _add_spring, _spring_dof
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
+from pyNastran.bdfv.solver.solver import Solver, partition_vector2
+from pyNastran.bdfv.solver.matrices.springs import _add_spring, _spring_dof
+from pyNastran.bdfv.bdf import BDF, read_bdf
 
 from pyNastran.bdf.cards.params import PARAM
 from pyNastran.f06.errors import FatalError
 from pyNastran.bdf.case_control_deck import CaseControlDeck, Subcase
-from pyNastran.dev.bdf_vectorized3.solver.test.setup_cc import (
+from pyNastran.bdfv.solver.test.setup_cc import (
     setup_static_case_control,
     setup_modes_case_control,
     setup_buckling_case_control)

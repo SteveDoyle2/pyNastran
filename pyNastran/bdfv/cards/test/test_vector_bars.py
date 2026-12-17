@@ -6,9 +6,9 @@ import numpy as np
 
 from pyNastran.bdf.cards.test.test_bars import (
     BAR_CD_FRAME_CASES, BAR_CD_FRAME_EXPECTED, bar_cd_frame_deck)
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.cards.elements.bar import get_bar_vector
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.elements.bar import get_bar_vector
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 from pyNastran.bdf.bdf import BDFCard # , CBAR, PBAR, PBARL, GRID, MAT1 # BDF,
 from pyNastran.bdf.field_writer_8 import print_card_8

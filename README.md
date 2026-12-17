@@ -83,7 +83,7 @@ takes a lot of time and it's not quite there.  It does simplify MSC HDF5
 integration, so once I've added methods for updating more complicated objects
 (e.g., PBARL, PCOMP, RBE3), HDF5 will be next. If you want to test it out, 
 it's not included with the official release, but is found in 
-``pyNastran.dev.bdfv``, so not my first attempt :)
+``pyNastran.bdfv``, so not my first attempt :)
 
 This should be hidden...
 

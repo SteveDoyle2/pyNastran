@@ -40,10 +40,10 @@ from qtpy.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QHeaderView)
 
 from pyNastran.gui.plugins.module import Module
-from pyNastran.dev.bdfv.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 ALL_ELEMENTS = 'All Elements'
 SHOWN_ELEMENTS = 'Shown Elements'

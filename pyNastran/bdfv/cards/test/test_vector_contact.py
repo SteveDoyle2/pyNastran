@@ -1,8 +1,8 @@
 import copy
 import unittest
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, BDFCard
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF, BDFCard
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 RUN_CONTACT = False
 

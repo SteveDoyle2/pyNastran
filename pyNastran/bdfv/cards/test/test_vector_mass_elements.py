@@ -4,9 +4,9 @@ import unittest
 import numpy as np
 
 from cpylog import get_logger
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.test.utils import save_load_deck
+#from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties
 #from pyNastran.op2.op2 import OP2, read_op2
 
 

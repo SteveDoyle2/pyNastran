@@ -17,26 +17,26 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     # integer_or_blank, double_or_blank,
     integer_or_string,
 )
-from pyNastran.dev.bdf_vectorized3.bdf_interface.breakdowns import NO_MASS
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.breakdowns import NO_MASS
+from pyNastran.bdfv.cards.base_card import (
     hslice_by_idim,
     make_idim,
     VectorizedBaseCard,
     parse_check,
 )
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str,
     array_float,
     get_print_card_size,
 )  # , array_default_int
-from pyNastran.dev.bdf_vectorized3.cards.constraints import (
+from pyNastran.bdfv.cards.constraints import (
     ADD, slice_duplicate_card_by_id)
 from pyNastran.op2.result_objects.scalar6_table_object import float_types
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    # from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    # from pyNastran.bdfv.bdf import BDF
 
 AREA_ETYPES = {"CTRIA3", "CQUAD4", "CTRIA6", "CQUAD8", "CQUAD"}
 LENGTH_ETYPES = {"CONROD", "CROD", "PROD", "CBAR", "CBEAM"}

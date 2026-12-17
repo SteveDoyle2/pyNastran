@@ -6,7 +6,7 @@ from pathlib import Path
 import pyNastran
 from pyNastran.bdf.bdf import BDF as BDF_, read_bdf
 from pyNastran.bdf.bdf_interface.test.test_model_group import check_groups_after_begin_bulk
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 MODEL_PATH = Path(pyNastran.__path__[0]) / '..' / 'models'
 

@@ -29,7 +29,7 @@ from .utils import get_minus1_start_end, get_ints, get_ints_floats, get_ints_str
 from .geom2 import PID_CAP, MID_CAP, DoubleCardError
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.op2_geom import OP2Geom
-    from pyNastran.dev.bdf_vectorized3.cards.elements.solid import PSOLID
+    from pyNastran.bdfv.cards.elements.solid import PSOLID
 
 
 class EPT:

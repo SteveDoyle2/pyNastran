@@ -16,13 +16,13 @@ import numpy as np
 #from pyNastran.bdf.cards.elements.axisymmetric_shells import (
     #CQUADX, CTRIAX6, CTRAX3, CTRAX6, CQUADX8, CTRIAX)
 from pyNastran.bdf.errors import UnsupportedCard
-from pyNastran.dev.bdf_vectorized3.cards.elements.shell import (
+from pyNastran.bdfv.cards.elements.shell import (
     CTRIA3, CQUAD4, CTRIA6,
     CQUADR, CTRIAR,
     CQUAD8, CQUAD,
     #CSHEAR
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.rod import CROD, CTUBE, CONROD
+from pyNastran.bdfv.cards.elements.rod import CROD, CTUBE, CONROD
 #from pyNastran.bdf.cards.elements.bars import CBAR, CBEND, CBEAM3
 #from pyNastran.bdf.cards.elements.beam import CBEAM
 #from pyNastran.bdf.cards.elements.mass import (CONM1, CONM2, CMASS1, CMASS2,

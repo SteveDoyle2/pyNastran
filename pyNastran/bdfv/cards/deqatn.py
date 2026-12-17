@@ -6,7 +6,7 @@ from copy import deepcopy
 from pyNastran.bdf.cards.deqatn import lines_to_eqs, write_deqatn, _setup_deqatn
 from pyNastran.bdf.cards.base_card import BaseCard
 if TYPE_CHECKING:  # pragma: no cover
-    from .bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 class DEQATN(BaseCard):  # needs work...

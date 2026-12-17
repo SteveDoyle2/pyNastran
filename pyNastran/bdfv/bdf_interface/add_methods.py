@@ -2,9 +2,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 #import numpy as np
-from pyNastran.dev.bdf_vectorized3.bdf_interface.bdf_attributes import BDFAttributes
+from pyNastran.bdfv.bdf_interface.bdf_attributes import BDFAttributes
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF, PARAM
+    from pyNastran.bdfv.bdf import BDF, PARAM
     from pyNastran.bdf.bdf import (
         MDLPRM,
         EIGRL, EIGR, EIGB, EIGP, EIGC,
@@ -26,8 +26,8 @@ if TYPE_CHECKING:  # pragma: no cover
         #PACABS,
         DTABLE,
         )
-    from pyNastran.dev.bdf_vectorized3.cards.deqatn import DEQATN
-    #from pyNastran.dev.bdf_vectorized3.cards.import DEQATN
+    from pyNastran.bdfv.cards.deqatn import DEQATN
+    #from pyNastran.bdfv.cards.import DEQATN
 
 class AddMethods:
     def __init__(self, model: BDF):

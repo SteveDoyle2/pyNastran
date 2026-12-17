@@ -2,8 +2,8 @@
 import unittest
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.mesh_utils.quality import (
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.mesh_utils.quality import (
     get_bad_shells, delete_bad_shells, convert_bad_quads_to_tris)
 
 from cpylog import SimpleLogger
@@ -241,7 +241,7 @@ class TestNastranQualityMetrics(unittest.TestCase):
 
     def test_nastran_metrics_perfect_square(self):
         """Perfect square: skew=90, taper=0, warp=0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_quality import quad_quality_xyz
+        from pyNastran.bdfv.cards.elements.shell_quality import quad_quality_xyz
         p1 = np.array([[0., 0., 0.]])
         p2 = np.array([[1., 0., 0.]])
         p3 = np.array([[1., 1., 0.]])
@@ -256,7 +256,7 @@ class TestNastranQualityMetrics(unittest.TestCase):
 
     def test_nastran_metrics_warped(self):
         """Warped quad should have warp > 0."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_quality import quad_quality_xyz
+        from pyNastran.bdfv.cards.elements.shell_quality import quad_quality_xyz
         p1 = np.array([[0., 0., 0.]])
         p2 = np.array([[1., 0., 0.]])
         p3 = np.array([[1., 1., 0.]])
@@ -267,7 +267,7 @@ class TestNastranQualityMetrics(unittest.TestCase):
 
     def test_nastran_metrics_matches_scalar(self):
         """Vectorized NX metrics should match the scalar implementation."""
-        from pyNastran.dev.bdf_vectorized3.cards.elements.shell_quality import quad_quality_xyz
+        from pyNastran.bdfv.cards.elements.shell_quality import quad_quality_xyz
         from pyNastran.bdf.mesh_utils.delete_bad_elements import quad_quality_nastran
 
         p1s = np.array([0., 0., 0.])

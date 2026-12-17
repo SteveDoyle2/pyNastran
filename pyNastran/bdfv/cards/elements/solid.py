@@ -12,12 +12,12 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, integer_or_blank, double_or_blank,
     integer_string_or_blank, string_or_blank)
 
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check, find_missing
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.utils import hstack_msg
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, find_missing
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, make_idim, hslice_by_idim,
     parse_check, save_ifile_comment) # searchsorted_filter,
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_str, array_default_int, array_float_nan,
     get_print_card_size, )
 from .utils import get_density_from_material, get_density_from_property, basic_mass_material_id
@@ -46,8 +46,8 @@ from .solid_mass import (
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class SolidElement(Element):

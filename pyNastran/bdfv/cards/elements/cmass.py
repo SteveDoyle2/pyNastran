@@ -8,15 +8,15 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, integer_or_blank, double_or_blank)
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, parse_check, save_ifile_comment)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int, get_print_card_size)
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.utils import hstack_msg
 from .utils import get_mass_from_property
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 

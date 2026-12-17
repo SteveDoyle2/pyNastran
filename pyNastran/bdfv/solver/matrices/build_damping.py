@@ -1,5 +1,5 @@
 import numpy as np
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 import numpy as np
 from scipy.sparse import dok_matrix
 

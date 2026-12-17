@@ -16,7 +16,7 @@ import numpy as np
 
 from pyNastran.utils.scipy_utils import dok_matrix
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
     DOF_MAP = dict[tuple[int, int], int]
 
 # ---------------------------------------------------------------------------

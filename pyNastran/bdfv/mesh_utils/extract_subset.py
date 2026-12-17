@@ -15,8 +15,8 @@ from typing import Iterable, Optional, TYPE_CHECKING
 
 import numpy as np
 
-from pyNastran.dev.bdfv.bdf import BDF
-from pyNastran.dev.bdfv.cards.base_card import VectorizedBaseCard
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
 

@@ -14,11 +14,11 @@ from cpylog import SimpleLogger
 from pyNastran.utils.solver_utils import get_solver
 import pyNastran
 from pyNastran.utils.numpy_utils import integer_types  # , float_types
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf import BDF, Subcase
 
 from pyNastran.f06.errors import FatalError
 
-from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
+from pyNastran.bdfv.solver.elements.beam import (
     beam_pg_distributed, beam_pg_point,
     consistent_mass, lumped_mass,
     beam_transforms,)

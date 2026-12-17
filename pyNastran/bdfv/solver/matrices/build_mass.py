@@ -3,10 +3,10 @@ import numpy as np
 from pyNastran.nptyping_interface import (
     NDArrayNNfloat)
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
-from pyNastran.dev.bdf_vectorized3.bdf_interface.breakdowns import NO_MASS
+from pyNastran.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf_interface.breakdowns import NO_MASS
 
-from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
+from pyNastran.bdfv.solver.elements.beam import (
     consistent_mass, lumped_mass, beam_transforms,)
 from ..elements.solids import build_mbb_solids
 

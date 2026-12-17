@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def partition_matrix(Maa: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

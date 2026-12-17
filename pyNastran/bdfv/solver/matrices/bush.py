@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import dok_matrix #, csc_matrix, lil_matrix, issparse
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 def _skew(v):
     """Skew-symmetric matrix: _skew(v) @ u = v × u."""

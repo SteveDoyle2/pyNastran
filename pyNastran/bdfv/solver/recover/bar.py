@@ -2,8 +2,8 @@ from __future__ import annotations
 from typing import TextIO, Optional, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter
-from pyNastran.dev.bdf_vectorized3.solver.utils import (
+from pyNastran.bdfv.cards.base_card import searchsorted_filter
+from pyNastran.bdfv.solver.utils import (
     get_ieids_eids, get_element)
 from pyNastran.op2.op2_interface.op2_classes import (
     RealCBarForceArray,
@@ -14,7 +14,7 @@ from .utils import fix_xb_shape
 from .beam import beam_stress_at_points, _set_min_max_stress
 
 #from .static_stress import _get_bar_recovery_points
-from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
+from pyNastran.bdfv.solver.elements.beam import (
     timoshenko_stiffness,
     beam_transforms,
 )

@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 from cpylog import SimpleLogger
 
-from pyNastran.dev.bdfv.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 
 class TestCAERO1PanelGeometry(unittest.TestCase):

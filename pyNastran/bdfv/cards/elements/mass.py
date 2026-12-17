@@ -10,18 +10,18 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_or_blank, double_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.loads.static_loads import Combination
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.loads.static_loads import Combination
+from pyNastran.bdfv.cards.base_card import (
     Element, parse_check, save_ifile_comment)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int,
     get_print_card_size)
-#from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
+#from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class MASSSET(Combination):

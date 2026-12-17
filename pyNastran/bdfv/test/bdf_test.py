@@ -6,7 +6,7 @@ import argparse
 from typing import Optional
 
 import pyNastran
-from pyNastran.bdfv.test.test_bdf import run_lots_of_files
+pyNastran.op2v.test.test_op2_bdf import run_lots_of_files
 from pyNastran.bdf.test.bdf_test import remove_marc_files
 from pyNastran.op2.test.op2_test import get_failed_files, get_all_files
 from pyNastran.utils.dev import get_files_of_type

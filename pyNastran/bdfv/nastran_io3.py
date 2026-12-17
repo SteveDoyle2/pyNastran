@@ -32,8 +32,8 @@ from pyNastran.gui.utils.vtk.vectorized_geometry import (
     create_offset_arrays)
 from pyNastran.gui.gui_objects.gui_result import GuiResult# , NormalResult
 #from pyNastran.gui.gui_objects.displacements import ForceTableResults, ElementalTableResults
-from pyNastran.dev.bdfv.bdf import BDF, Subcase
-from pyNastran.dev.bdfv.cards.base_card import make_idim
+from pyNastran.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.cards.base_card import make_idim
 from pyNastran.gui.menus.contact_display.contact_display import (
     ContactRegion, ContactPair, NCORNERS, get_element_faces, merge_regions)
 from .alt_actor_builder import (
@@ -56,7 +56,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings
     from pyNastran.gui.main_window import MainWindow
-    from pyNastran.dev.bdfv.bdf_interface.bdf_attributes import (
+    from pyNastran.bdfv.bdf_interface.bdf_attributes import (
         CTETRA, CPENTA, CHEXA, CPYRAM,
     )
     SolidElement = CTETRA | CPENTA | CHEXA | CPYRAM

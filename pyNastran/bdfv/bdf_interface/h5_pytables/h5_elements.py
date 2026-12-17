@@ -4,19 +4,19 @@ import numpy as np
 
 from .utils import get_group_name, get_attributes
 if TYPE_CHECKING:  # pragma: no cover
-    #from pyNastran.dev.bdf_vectorized3.cards.aero.aero import CAERO1
-    from pyNastran.dev.bdf_vectorized3.cards.elements.mass import CONM2
-    from pyNastran.dev.bdf_vectorized3.cards.elements.rod import CONROD, CROD, CTUBE
-    from pyNastran.dev.bdf_vectorized3.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4
-    from pyNastran.dev.bdf_vectorized3.cards.elements.damper import CDAMP1, CDAMP2, CDAMP3, CDAMP4, CDAMP5, CGAP, CVISC
-    from pyNastran.dev.bdf_vectorized3.cards.elements.shear import CSHEAR
-    from pyNastran.dev.bdf_vectorized3.cards.elements.bar import CBAR
-    from pyNastran.dev.bdf_vectorized3.cards.elements.beam import CBEAM
-    from pyNastran.dev.bdf_vectorized3.cards.elements.shell import (
+    #from pyNastran.bdfv.cards.aero.aero import CAERO1
+    from pyNastran.bdfv.cards.elements.mass import CONM2
+    from pyNastran.bdfv.cards.elements.rod import CONROD, CROD, CTUBE
+    from pyNastran.bdfv.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4
+    from pyNastran.bdfv.cards.elements.damper import CDAMP1, CDAMP2, CDAMP3, CDAMP4, CDAMP5, CGAP, CVISC
+    from pyNastran.bdfv.cards.elements.shear import CSHEAR
+    from pyNastran.bdfv.cards.elements.bar import CBAR
+    from pyNastran.bdfv.cards.elements.beam import CBEAM
+    from pyNastran.bdfv.cards.elements.shell import (
         CQUAD4, CQUAD8, CQUADR, CQUAD,
         CTRIA3, CTRIA6, CTRIAR)
-    from pyNastran.dev.bdf_vectorized3.cards.elements.plot import PLOTEL, PLOTEL3, PLOTEL4, PLOTEL6, PLOTEL8
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.cards.elements.plot import PLOTEL, PLOTEL3, PLOTEL4, PLOTEL6, PLOTEL8
+    from pyNastran.bdfv.bdf import BDF
     from tables import Group
 
 

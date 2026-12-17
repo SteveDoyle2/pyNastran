@@ -4,9 +4,9 @@ import numpy as np
 
 #from .utils import get_group_name
 from tables import Group, Node, File, Table
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def _load_h5_eigrl(model: BDF, group: Group) -> None:

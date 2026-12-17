@@ -1,8 +1,8 @@
 from itertools import count
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter  #, searchsorted_filter_
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+from pyNastran.bdfv.cards.base_card import searchsorted_filter  #, searchsorted_filter_
+from pyNastran.bdfv.bdf import BDF, Subcase
 from .pload1 import apply_pload1
 from .grav_rforce import apply_rforce, apply_grav
 

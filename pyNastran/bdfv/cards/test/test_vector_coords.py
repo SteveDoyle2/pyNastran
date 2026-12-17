@@ -4,7 +4,7 @@ import numpy as np
 #from numpy import array, allclose
 
 from pyNastran.bdf.bdf import BDF as BDF_Old
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 
 
 class TestCoords(unittest.TestCase):

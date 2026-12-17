@@ -10,8 +10,8 @@ from pyNastran.op2.op2_geom import read_op2_geom
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
 
-#from .bdfv.test.test_bdf import main as test_bdf
-#from pyNastran.bdfv.test.test_op2 import main as test_op2
+#pyNastran.op2v.test.test_op2_bdf import main as test_bdf
+#pyNastran.op2v.test.test_op2_op2 import main as test_op2
 
 PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'
@@ -26,7 +26,7 @@ import vtkmodules
 #from cpylog import SimpleLogger
 from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.testing_methods import FakeGUIMethods
-from .bdfv.nastran_io3 import Nastran3
+from pyNastran.bdfv.nastran_io3 import Nastran3
 from pyNastran.converters.nastran.test_nastran_gui import (
     WINGBOX_BDF_FILENAME, check_wingbox_groups)
 
@@ -441,7 +441,7 @@ class TestGuiModels(unittest.TestCase):
         """
         # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
         # before the QApplication exists
-        from .bdfv.bdf import BDF
+        from pyNastran.bdfv.bdf import BDF
         from pyNastran.gui.headless import create_headless_gui, load_model
 
         model = BDF(debug=None)

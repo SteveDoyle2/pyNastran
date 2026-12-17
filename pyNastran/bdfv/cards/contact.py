@@ -8,7 +8,7 @@ import numpy as np
 #from pyNastran.bdf import MAX_INT
 from pyNastran.bdf.cards.base_card import expand_thru_by # expand_thru,
 from pyNastran.bdf.cards.collpase_card import collapse_thru_packs # collapse_thru,
-from .bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, vslice_by_idim, make_idim, parse_check, save_ifile_comment)
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string, #blank,

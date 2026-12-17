@@ -11,8 +11,8 @@ from ..utils import DOF_MAP
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArrayNNfloat
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.bdf_interface.bdf_attributes import (
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf_interface.bdf_attributes import (
         CELAS1, CELAS2, CELAS3, CELAS4,)
 
 

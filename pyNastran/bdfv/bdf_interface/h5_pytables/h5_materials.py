@@ -4,7 +4,7 @@ import numpy as np
 
 #from .utils import get_group_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF, MAT1, MAT2, MAT4, MAT5, MAT8
+    from pyNastran.bdfv.bdf import BDF, MAT1, MAT2, MAT4, MAT5, MAT8
     from tables import Group
 
 

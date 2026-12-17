@@ -11,23 +11,23 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     blank,
     integer_or_blank, double_or_blank, string_or_blank,
 )
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 #from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check,
     make_idim, hslice_by_idim, save_ifile_comment,
     remove_unused_primary, remove_unused_duplicate)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_int, array_default_float,
     array_float, get_print_card_size)
 
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    # from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    # from pyNastran.bdfv.bdf import BDF
 
 
 class BDYOR:

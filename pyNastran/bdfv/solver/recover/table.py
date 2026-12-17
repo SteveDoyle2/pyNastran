@@ -20,7 +20,7 @@ from pyNastran.nptyping_interface import (
     NDArrayNfloat,
     NDArrayNNfloat,
 )
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf import BDF, Subcase
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.op2_interface.op2_classes import (
     RealDisplacementArray,

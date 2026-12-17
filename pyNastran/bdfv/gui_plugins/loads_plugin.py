@@ -35,11 +35,11 @@ from qtpy.QtWidgets import (
 from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.headless_draw import draw_load_arrows
 from pyNastran.gui.headless_cases import add_fringe_case
-from pyNastran.dev.bdfv.bdf_interface.loads_summation import (
+from pyNastran.bdfv.bdf_interface.loads_summation import (
     get_reduced_static_load, sum_forces_moments)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 #: the highlight set name of the load arrows
 LOADS_HIGHLIGHT_NAME = 'loads_plugin'

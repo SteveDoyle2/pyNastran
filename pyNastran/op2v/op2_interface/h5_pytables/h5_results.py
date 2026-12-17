@@ -21,7 +21,7 @@ except ImportError:
 #from pyNastran.op2.op2_interface.op2_classes import (
     #ComplexDisplacementArray, ComplexLoadVectorArray, ComplexSPCForcesArray, ComplexMPCForcesArray
 #)
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 from .nodal import read_nodal_result
 from .stress_strain import read_elemental_stress, read_elemental_strain, read_elemental_force
 from pyNastran.utils import print_bad_path
@@ -67,7 +67,7 @@ class MyDataFrame:
 
 def read_h5_geometry_result(model: OP2Geom, h5_filename: str, root_path: str='/'):
     assert os.path.exists(h5_filename), print_bad_path(h5_filename)
-    from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_geometry import read_geometry_from_h5
+    from pyNastran.bdfv.bdf_interface.h5_pytables.h5_geometry import read_geometry_from_h5
     with open_file(h5_filename, mode="r", title="", root_uep="/", filters=None) as h5_file:
         read_geometry_from_h5(model, h5_file, '/NASTRAN/INPUT/')
         read_result_from_h5(model, h5_file, '/NASTRAN/', '/INDEX/NASTRAN/')

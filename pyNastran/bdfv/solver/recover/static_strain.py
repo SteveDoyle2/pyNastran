@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TextIO, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.solver.utils import (
+from pyNastran.bdfv.solver.utils import (
     get_ieids_eids, get_element)
 from .utils import get_plot_request
 from .rod import _recover_strain_rod
@@ -10,7 +10,7 @@ from .bar import _recover_strain_cbar
 from .beam import _recover_strain_cbeam
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF, Subcase
+    from pyNastran.bdfv.bdf import BDF, Subcase
     DOF_MAP = dict[tuple[int, int], int]
 
 

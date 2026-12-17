@@ -4,15 +4,15 @@ import numpy as np
 
 from .utils import cast_encoding_strip, get_group_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf_interface.bdf_attributes import (
+    from pyNastran.bdfv.bdf_interface.bdf_attributes import (
         PELAS, PELAST, PDAMP, PVISC,
         PROD, PTUBE,
         PBUSH1D,
         PSHEAR, PSHELL, PCOMP)
-    from pyNastran.dev.bdf_vectorized3.cards.elements.beam import PBEAM
-    from pyNastran.dev.bdf_vectorized3.cards.elements.solid import PSOLID
-    from pyNastran.dev.bdf_vectorized3.cards.elements.bar import PBAR, PBARL
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.cards.elements.beam import PBEAM
+    from pyNastran.bdfv.cards.elements.solid import PSOLID
+    from pyNastran.bdfv.cards.elements.bar import PBAR, PBARL
+    from pyNastran.bdfv.bdf import BDF
     from tables import Group
 
 

@@ -9,8 +9,8 @@ import numpy as np
 
 from pyNastran.bdf.bdf import read_bdf as read_bdf_std
 from pyNastran.bdf.mesh_utils.mass_properties import mass_properties as mass_properties_std
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties
 
 # rho*A = 0.1*2.0 = 0.2 mass/length
 #  CBAR 1: offsets normal to the axis   -> L=10, cg=(5, 0, -9), m=2.0

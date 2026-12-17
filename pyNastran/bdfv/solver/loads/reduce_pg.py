@@ -21,7 +21,7 @@ import numpy as np
 from scipy.sparse import issparse, csc_matrix
 from scipy.sparse.linalg import spsolve
 if TYPE_CHECKING:
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def reduce_Pg_to_Pa(

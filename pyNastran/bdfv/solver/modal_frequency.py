@@ -1,5 +1,5 @@
 import numpy as np
-from pyNastran.dev.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf import BDF, Subcase
 
 
 def get_freq_damping(model: BDF,

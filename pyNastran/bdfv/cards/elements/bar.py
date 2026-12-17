@@ -20,28 +20,28 @@ from pyNastran.bdf.cards.properties.bars import (
     _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
 
 from pyNastran.bdf.cards.base_card import BaseCard
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, Material, make_idim, hslice_by_idim,
     slice_element_by_property_id,
     searchsorted_filter, parse_check, save_ifile_comment)
-from pyNastran.dev.bdf_vectorized3.cards.elements.rod import (
+from pyNastran.bdfv.cards.elements.rod import (
     line_mid_mass_per_length, line_length, line_vector_length, line_centroid,
     e_g_nu_from_property_id,
 )
-from pyNastran.dev.bdf_vectorized3.cards.elements.utils import (
+from pyNastran.bdfv.cards.elements.utils import (
     get_density_from_material, basic_mass_material_id)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int, array_default_str, array_default_float,
     array_default_float_nan, get_print_card_size)
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.utils import hstack_msg
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.cards.elements.beam import CBEAM, BEAMOR
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.cards.elements.beam import CBEAM, BEAMOR
+    from pyNastran.bdfv.types import TextIOLike
     from ..coord import COORD
-    # from pyNastran.dev.bdf_vectorized3.cards.elements.beam import BEAMOR, CBEAM
+    # from pyNastran.bdfv.cards.elements.beam import BEAMOR, CBEAM
 
 
 class BAROR(BaseCard):

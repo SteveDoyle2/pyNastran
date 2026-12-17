@@ -8,8 +8,8 @@ from cpylog import SimpleLogger
 
 import pyNastran
 from pyNastran.bdf.mesh_utils.find_closest_nodes import find_closest_nodes
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
-from pyNastran.dev.bdf_vectorized3.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
+from pyNastran.bdfv.bdf import BDF, read_bdf
+from pyNastran.bdfv.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
 
 PKG_PATH = Path(pyNastran.__path__[0])
 MODEL_PATH = (PKG_PATH / '..' / 'models').resolve()

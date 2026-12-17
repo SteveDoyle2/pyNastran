@@ -16,13 +16,13 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import (
     lax_double_or_blank) # force_double_or_blank,
 
-#from .bdfv.bdf_interface.geom_check import geom_check
-from .bdfv.cards.write_utils import (
+#from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int)
-from .bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check, sort_duplicates, save_ifile_comment)
-from .bdfv.cards.write_utils import get_print_card_size, update_field_size
-from .bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.write_utils import get_print_card_size, update_field_size
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 
 from pyNastran.femutils.coord_transforms import (
     xyz_to_rtz_array,
@@ -33,8 +33,8 @@ from pyNastran.femutils.coord_transforms import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
-    from .bdfv.bdf import BDF
-    from .bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 

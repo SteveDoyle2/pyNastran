@@ -26,12 +26,12 @@ from pyNastran.utils import print_bad_path
 from pyNastran.op2.op2 import OP2, read_op2, FatalError, FortranMarkerError
 from pyNastran.op2.op2_interface.op2_common import get_scode_word
 from pyNastran.bdfv.op2_geom import OP2Geom, read_op2_geom
-from pyNastran.bdfv.test.test_op2 import run_op2, main as test_op2
+pyNastran.op2v.test.test_op2_op2 import run_op2, main as test_op2
 from pyNastran.bdfv.geom.geom4 import _read_spcadd_mpcadd
 
 #from pyNastran.bdf.test.bdf_unit_tests import Tester
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.bdf import BDF, read_bdf
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran2.bdf.bdf_interface.compare_card_content import compare_elements
 
 #from pyNastran.op2.tables.oef_forces.oef_force_objects import (

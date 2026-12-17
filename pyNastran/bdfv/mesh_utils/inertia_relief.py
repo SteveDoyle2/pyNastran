@@ -51,8 +51,8 @@ is expressed (but F_net is invariant to this choice).
 
 Example
 -------
->>> from pyNastran.dev.bdfv.bdf import BDF
->>> from pyNastran.dev.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
+>>> from pyNastran.bdfv.bdf import BDF
+>>> from pyNastran.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
 >>> from pyNastran.bdfv.mesh_utils.inertia_relief import (
 ...     build_rigid_body_modes, compute_inertia_relief)
 >>> import numpy as np

@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def get_bad_shells(model: BDF,

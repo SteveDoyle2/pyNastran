@@ -3,7 +3,7 @@ from typing import TextIO, Any
 import numpy as np
 from pyNastran.nptyping_interface import (
     NDArrayN2int, NDArrayNfloat)
-from pyNastran.dev.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf import BDF, Subcase
 from pyNastran.op2.op2_interface.op2_classes import (
     RealDisplacementArray, RealSPCForcesArray,
     RealLoadVectorArray,)

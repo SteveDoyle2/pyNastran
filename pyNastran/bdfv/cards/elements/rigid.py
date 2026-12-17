@@ -5,7 +5,7 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import cast_ints # integer_types
 #from pyNastran.bdf import MAX_INT
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check, remove_unused_primary)
 from pyNastran.bdf.bdf_interface.assign_type import (
@@ -18,16 +18,16 @@ from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 #from pyNastran.bdf.field_writer_8 import print_card_8, set_blank_if_default
 #from pyNastran.bdf.field_writer_16 import print_card_16 # print_float_16,
 #from pyNastran.bdf.field_writer_double import print_scientific_double
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float,
     get_print_card_size)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class RigidElement(VectorizedBaseCard):

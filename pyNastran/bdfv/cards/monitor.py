@@ -18,17 +18,17 @@ from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 #from pyNastran.bdf.cards.base_card import expand_thru
 
-from pyNastran.dev.bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check) # , make_idim, hslice_by_idim
-from pyNastran.dev.bdfv.cards.write_utils import array_str, array_default_int, array_float, get_print_card_size
-from pyNastran.dev.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.write_utils import array_str, array_default_int, array_float, get_print_card_size
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     #from pyNastran.nptyping_interface import NDArray3float
-    #from pyNastran.dev.bdfv.bdf import BDF
-    from pyNastran.dev.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 ELEMENT_TABLES = {'FORCE', 'STRESS', 'STRAIN'}
 ELEMENT_TYPES = {

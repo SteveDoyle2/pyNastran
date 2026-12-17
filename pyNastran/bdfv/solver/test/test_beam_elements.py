@@ -20,10 +20,10 @@ from scipy.linalg import eig
 
 
 from pyNastran.bdf.case_control_deck import CaseControlDeck
-from pyNastran.dev.bdf_vectorized3.bdf import BDF as BDF3
+from pyNastran.bdfv.bdf import BDF as BDF3
 
-from pyNastran.dev.bdf_vectorized3.solver.solver import Solver
-from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
+from pyNastran.bdfv.solver.solver import Solver
+from pyNastran.bdfv.solver.elements.beam import (
     timoshenko_stiffness,
     consistent_mass,
     lumped_mass,
@@ -33,8 +33,8 @@ from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
     beam_pg_point,
 )
 
-from pyNastran.dev.bdf_vectorized3.solver.matrices.build_stiffness import build_Kgg
-from pyNastran.dev.bdf_vectorized3.solver.recover.beam import (
+from pyNastran.bdfv.solver.matrices.build_stiffness import build_Kgg
+from pyNastran.bdfv.solver.recover.beam import (
     beam_stress_at_points, recover_beam_force)
 
 #DIRNAME = Path(__file__).parent / '_nastran'

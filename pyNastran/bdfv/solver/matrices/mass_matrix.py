@@ -64,7 +64,7 @@ n_dof = 6 * n_grids.
 
 See Also
 --------
-pyNastran.dev.bdf_vectorized3.mesh_utils.inertia_relief :
+pyNastran.bdfv.mesh_utils.inertia_relief :
     Inertia relief using the mass matrix from this module.
 """
 from __future__ import annotations
@@ -77,10 +77,10 @@ from scipy import sparse
 from cpylog import SimpleLogger
 
 
-from pyNastran.dev.bdf_vectorized3.bdf import read_bdf
+from pyNastran.bdfv.bdf import read_bdf
 if TYPE_CHECKING:
     from pyNastran.utils import PathLike
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 log = SimpleLogger(level='warning')

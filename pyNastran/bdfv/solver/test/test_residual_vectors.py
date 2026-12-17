@@ -13,9 +13,9 @@ from scipy.sparse.linalg import spsolve
 from scipy.linalg import eigh
 
 
-from pyNastran.dev.bdf_vectorized3.solver.utils_modes import ( 
+from pyNastran.bdfv.solver.utils_modes import ( 
     compute_mass_participation)
-from pyNastran.dev.bdf_vectorized3.solver.residual_vectors import (
+from pyNastran.bdfv.solver.residual_vectors import (
     compute_residual_vectors,
     build_inertia_load_vectors,)
 

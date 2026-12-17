@@ -7,7 +7,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
     RealStrainEnergyArray,)
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import Subcase
+    from pyNastran.bdfv.bdf import Subcase
     from pyNastran.op2.op2 import OP2
 
 

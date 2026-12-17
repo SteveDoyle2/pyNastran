@@ -9,12 +9,12 @@ from scipy.sparse import coo_matrix
 from cpylog import SimpleLogger
 from pyNastran.utils.scipy_utils import dok_matrix, csc_matrix
 
-from pyNastran.dev.bdf_vectorized3.solver.elements.solids import (
+from pyNastran.bdfv.solver.elements.solids import (
     build_kbb_chexa, build_kbb_ctetra, build_kbb_cpenta)
-from pyNastran.dev.bdf_vectorized3.cards.base_card import searchsorted_filter
+from pyNastran.bdfv.cards.base_card import searchsorted_filter
 
-from pyNastran.dev.bdf_vectorized3.solver.elements.shells import build_kbb_cquad4, build_kbb_ctria3
-from pyNastran.dev.bdf_vectorized3.solver.elements.beam import (
+from pyNastran.bdfv.solver.elements.shells import build_kbb_cquad4, build_kbb_ctria3
+from pyNastran.bdfv.solver.elements.beam import (
     timoshenko_stiffness,
     beam_transforms,
     thermal_load_beam,
@@ -31,13 +31,13 @@ from ..utils import lambda1d, DOF_MAP
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArrayNNfloat
-    from pyNastran.dev.bdf_vectorized3.bdf import (
+    from pyNastran.bdfv.bdf import (
         BDF,
         # CELAS1, CELAS2, CELAS3, CELAS4,
         # CBAR, PBAR, PBARL, PBEAM, PBEAML, # , CBEAM
         # MAT1,
     )
-    from pyNastran.dev.bdf_vectorized3.bdf_interface.bdf_attributes import (
+    from pyNastran.bdfv.bdf_interface.bdf_attributes import (
         CELAS1, CELAS2,
         CBAR, CTUBE, PTUBE,
     )

@@ -30,7 +30,7 @@ from pyNastran.bdfv.geom.edom import EDOM
 #from pyNastran.bdfv.tables.geom.dynamics import DYNAMICS
 #from pyNastran.bdfv.tables.geom.axic import AXIC
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 from pyNastran.bdf.errors import DuplicateIDsError
 from pyNastran.op2.op2 import OP2, FatalError, SortCodeError, DeviceCodeError, FortranMarkerError
 from pyNastran.utils import PathLike

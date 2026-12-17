@@ -18,18 +18,18 @@ except ImportError:
     print(f'tables.__path__ = {tables.__path__}')
     raise
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_nodes import load_h5_node
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_coords import load_h5_coord
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_parameter import load_h5_parameter
-#from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_partition import load_h5_partition
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_properties import load_h5_property
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_materials import load_h5_material
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_constraint import load_h5_constraint
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_elements import load_h5_element, load_h5_table
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.h5_dynamic import load_h5_dynamic
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_nodes import load_h5_node
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_coords import load_h5_coord
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_parameter import load_h5_parameter
+#from pyNastran.bdfv.bdf_interface.h5_pytables.h5_partition import load_h5_partition
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_properties import load_h5_property
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_materials import load_h5_material
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_constraint import load_h5_constraint
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_elements import load_h5_element, load_h5_table
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_dynamic import load_h5_dynamic
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def read_h5_geometry(model: BDF, h5_filename: str,

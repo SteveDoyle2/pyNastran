@@ -2,9 +2,9 @@ import unittest
 from io import StringIO
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.bdf import read_bdf, BDF, CaseControlDeck, Subcase # CHBDYG,
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.mirror_mesh import write_bdf_symmetric
+from pyNastran.bdfv.bdf import read_bdf, BDF, CaseControlDeck, Subcase # CHBDYG,
+from pyNastran.bdfv.cards.test.utils import save_load_deck
+#from pyNastran.bdfv.mesh_utils.mirror_mesh import write_bdf_symmetric
 from cpylog import SimpleLogger
 
 

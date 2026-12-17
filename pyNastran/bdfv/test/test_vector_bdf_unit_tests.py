@@ -6,7 +6,7 @@ import numpy as np
 import pyNastran
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import read_bdf
-from pyNastran.dev.bdfv.bdf import BDF as BDFv, read_bdf as read_bdf_vectorized
+from pyNastran.bdfv.bdf import BDF as BDFv, read_bdf as read_bdf_vectorized
 try:
     import tables
     IS_PYTABLES = True

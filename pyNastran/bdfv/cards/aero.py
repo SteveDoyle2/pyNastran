@@ -23,14 +23,14 @@ from pyNastran.bdf.cards.aero.utils import (
     create_axisymmetric_body,
 )
 
-from .bdfv.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, make_idim, hslice_by_idim,
     parse_check, save_ifile_comment)
-from .bdfv.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float, array_default_str,
     array_float_nan, get_print_card_size)
-from .bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.femutils.utils import hstack_lists
 from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
 
@@ -38,8 +38,8 @@ from pyNastran.bdf.cards.aero.dynamic_loads import von_karman_psd, dryden_psd
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    #from pyNastran.dev.bdfv.bdf import BDF
-    from pyNastran.dev.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class AECOMP(VectorizedBaseCard):

@@ -7,7 +7,7 @@ from pyNastran.utils.numpy_utils import zip_strict, integer_types, float_types
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 #from pyNastran.bdf.field_writer_double import print_scientific_double
-from pyNastran.dev.bdf_vectorized3.cards.elements.utils import basic_mass_material_id
+from pyNastran.bdfv.cards.elements.utils import basic_mass_material_id
 
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdf.bdf_interface.assign_type import (
@@ -19,7 +19,7 @@ from pyNastran.bdf.cards.elements.bars import init_x_g0_cbeam3, set_blank_if_def
 from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
 from pyNastran.utils.mathematics import integrate_positive_unit_line # integrate_unit_line,
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, make_idim, hslice_by_idim, searchsorted_filter, # vslice_by_idim,
     parse_check, save_ifile_comment, slice_element_by_property_id,
 )
@@ -28,17 +28,17 @@ from .bar import (apply_bar_default, init_x_g0, get_bar_vector, split_offt_vecto
                   inertia_from_property_id, k_from_property_id,
                   e_g_nu_from_isotropic_material, check_offt, get_offset_end_points)
 from .utils import get_density_from_material
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float, array_default_int, array_default_float, array_default_str,
     array_default_float_nan, get_print_card_size,)
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.utils import hstack_msg
 from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
     from ..coord import COORD
     from ..materials import MAT1
 

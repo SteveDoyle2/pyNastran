@@ -14,27 +14,27 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.utils.numpy_utils import integer_types
 
-from pyNastran.dev.bdf_vectorized3.cards.elements.solid import (
+from pyNastran.bdfv.cards.elements.solid import (
     CTETRA, CTETRA_FACE_MAPPER,
     CPENTA, CPENTA_FACE_MAPPER,
     CHEXA, CHEXA_FACE_MAPPER,
     CPYRAM
 )
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.elements.bar import get_offset_end_points
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.elements.bar import get_offset_end_points
+from pyNastran.bdfv.cards.base_card import (
     hslice_by_idim, make_idim, searchsorted_filter,
     parse_check, remove_unused_duplicate,)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_float, array_str, array_default_int, array_default_float,
     get_print_card_size)
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.utils import hstack_msg
 from .static_loads import Load
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.dev.bdf_vectorized3.bdf.types import TextIOLike
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
     from .dynamic_loads import LOADSET
 
 

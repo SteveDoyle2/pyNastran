@@ -3,9 +3,9 @@ from typing import TYPE_CHECKING
 
 #from .utils import get_group_name
 from tables import Group, Table
-from pyNastran.dev.bdf_vectorized3.bdf_interface.h5_pytables.utils import get_group_name
+from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def load_h5_constraint(model: BDF, input_group: Group):

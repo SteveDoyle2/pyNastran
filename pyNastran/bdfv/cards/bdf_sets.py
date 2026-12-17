@@ -15,17 +15,17 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_string_or_blank, parse_components_or_blank,
     components_or_blank as fcomponents_or_blank)
 
-#from .bdfv.bdf_interface.geom_check import geom_check
-from .bdfv.cards.base_card import (
+#from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check,
     hslice_by_idim, make_idim, remove_unused_duplicate)
-from .bdfv.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str, array_default_int)
-from .bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 
 if TYPE_CHECKING:  # pragma: no cover
-    from .bdfv.bdf import BDF
-    from .bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 

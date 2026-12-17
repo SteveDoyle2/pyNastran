@@ -4,19 +4,19 @@ from functools import wraps
 from io import StringIO
 from typing import Callable, Optional, Any, TYPE_CHECKING
 import numpy as np
-from .bdfv.utils import print_card_8
+from pyNastran.bdfv.utils import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.cards.base_card import _format_comment
 #from pyNastran.bdf.bdf_interface.assign_type import (
     #integer, integer_or_blank, double_or_blank, components_or_blank)
-#from .bdfv.cards.line_elements import CBAR, CBEAM, PBAR, PBARL, PBEAM, PBEAML
-#from .bdfv.cards.shell_elements import CQUAD4, CTRIA3, PSHELL, PCOMP, PCOMPG
-#from .bdfv.cards.solid_elements import CTETRA, CHEXA, CPENTA, CPYRAM
-#from .bdfv.cards.static_loads import PLOAD4, FORCE
+#from pyNastran.bdfv.cards.line_elements import CBAR, CBEAM, PBAR, PBARL, PBEAM, PBEAML
+#from pyNastran.bdfv.cards.shell_elements import CQUAD4, CTRIA3, PSHELL, PCOMP, PCOMPG
+#from pyNastran.bdfv.cards.solid_elements import CTETRA, CHEXA, CPENTA, CPYRAM
+#from pyNastran.bdfv.cards.static_loads import PLOAD4, FORCE
 from pyNastran.utils import object_stats, object_attributes # , object_methods,
 if TYPE_CHECKING:  # pragma: no cover
-    from .bdfv.types import TextIOLike
-    from .bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
 
 

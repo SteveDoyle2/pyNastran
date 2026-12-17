@@ -13,12 +13,12 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 )
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.cards.base_card import (
     Element, Property, save_ifile_comment,
     #hslice_by_idim, make_idim, searchsorted_filter,
     parse_check)
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, array_float,
     array_default_int, array_default_float, array_float_nan,
     get_print_card_size)
@@ -32,14 +32,14 @@ from .shell import (
 from .shell_properties import nonlinear_thickness
 from .shell_quality import tri_quality_nodes, quad_quality_nodes
 
-from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.utils import hstack_msg
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     #from pyNastran.bdf.cards.materials import MAT1, MAT8
-    #from pyNastran.dev.bdf_vectorized3.cards.grid import GRID
+    #from pyNastran.bdfv.cards.grid import GRID
 
 
 class PlateStressElement(Element):

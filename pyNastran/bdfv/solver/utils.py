@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 import numpy as np
 if TYPE_CHECKING:
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 DOF_MAP = dict[tuple[int, int], int]
 

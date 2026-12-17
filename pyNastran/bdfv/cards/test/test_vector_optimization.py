@@ -7,9 +7,9 @@ import numpy as np
 from cpylog import get_logger
 
 import pyNastran
-from pyNastran.dev.bdf_vectorized3.bdf import BDF, read_bdf
+from pyNastran.bdfv.bdf import BDF, read_bdf
 from pyNastran.bdfv.op2_geom import OP2 # , read_op2
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.optimization import break_word_by_trailing_integer
 
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')

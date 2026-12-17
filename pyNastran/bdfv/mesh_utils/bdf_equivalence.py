@@ -23,7 +23,7 @@ from pyNastran.bdf.mesh_utils.bdf_equivalence import (
     _nodes_xyz_nids_to_nid_pairs,
 )
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
+from pyNastran.bdfv.bdf import BDF
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
 

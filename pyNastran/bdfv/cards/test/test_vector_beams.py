@@ -22,13 +22,13 @@ if IS_MATPLOTLIB:
     import matplotlib.pyplot as plt
 
 from pyNastran.bdf.bdf import BDFCard, BDF as BDF_old
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.cards.elements.beam import PBEAM
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.cards.elements.beam import PBEAM
 #from pyNastran.bdf.bdf import BDF, BDFCard, PBEAM, PBEND, PBMSECT, PBRSECT
 from pyNastran.bdf.field_writer_8 import print_card_8
-from pyNastran.dev.bdf_vectorized3.cards.test.utils import save_load_deck
+from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.properties.bars import get_beam_sections
-#from pyNastran.dev.bdf_vectorized3.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
+#from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
 
 
 class TestBeams(unittest.TestCase):

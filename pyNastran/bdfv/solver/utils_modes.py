@@ -1,6 +1,6 @@
 from typing import TextIO, Any
 import numpy as np
-from pyNastran.dev.bdfv.bdf import BDF, Subcase
+from pyNastran.bdfv.bdf import BDF, Subcase
 from pyNastran.op2.op2 import OP2
 from pyNastran.op2.op2_interface.op2_classes import (
     # RealDisplacementArray,

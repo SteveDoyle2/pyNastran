@@ -11,19 +11,19 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 #from pyNastran.bdf.cards.properties.bars import _bar_areaL # PBARL as pbarl, A_I1_I2_I12
 
-from pyNastran.dev.bdf_vectorized3.cards.base_card import (
+from pyNastran.bdfv.cards.base_card import (
     Element, parse_check, save_ifile_comment, # searchsorted_filter,
     )
 from .rod import line_length, line_centroid
-from pyNastran.dev.bdf_vectorized3.cards.write_utils import (
+from pyNastran.bdfv.cards.write_utils import (
     array_str, get_print_card_size) #, array_default_int
-from pyNastran.dev.bdf_vectorized3.bdf_interface.geom_check import geom_check
-#from pyNastran.dev.bdf_vectorized3.utils import hstack_msg
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+#from pyNastran.bdfv.utils import hstack_msg
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    #from pyNastran.dev.bdf_vectorized3.bdf import BDF
-    from pyNastran.dev.bdf_vectorized3.types import TextIOLike
+    #from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class PlotElement(Element):

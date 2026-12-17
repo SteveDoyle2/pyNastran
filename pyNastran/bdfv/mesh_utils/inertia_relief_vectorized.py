@@ -1,5 +1,5 @@
 """
-Inertia relief on a ``pyNastran.dev.bdf_vectorized3`` model.
+Inertia relief on a ``pyNastran.bdfv`` model.
 
 This is a thin adapter: it pulls the per-grid lumped 6x6 mass blocks out of
 the basic-frame lumped mass matrix (``build_mgg_lumped``) and hands them to the
@@ -31,16 +31,16 @@ from typing import TYPE_CHECKING
 import numpy as np
 from scipy import sparse
 
-from pyNastran.dev.bdfv.solver.loads.build_fb import build_Fb_from_loadid
-from pyNastran.dev.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
-from pyNastran.dev.bdfv.solver.utils import get_param
+from pyNastran.bdfv.solver.loads.build_fb import build_Fb_from_loadid
+from pyNastran.bdfv.solver.matrices.mass_matrix import build_mgg_lumped
+from pyNastran.bdfv.solver.utils import get_param
 from pyNastran.femutils.inertia_relief import (
     get_mass_blocks,
     inertia_relief_6x6,
     inertia_relief_grav_rforce,)
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def inertia_relief_vectorized(
@@ -56,7 +56,7 @@ def inertia_relief_vectorized(
 
     Parameters
     ----------
-    model : pyNastran.dev.bdfv.bdf.BDF
+    model : pyNastran.bdfv.bdf.BDF
         the cross-referenced model
     force : (ngrid,3) float ndarray
         applied forces in the basic frame, ordered by ``model.grid.node_id``
@@ -113,7 +113,7 @@ def get_grid_loads(
 
     Parameters
     ----------
-    model : pyNastran.dev.bdfv.bdf.BDF
+    model : pyNastran.bdfv.bdf.BDF
         the cross-referenced model
     load_id : int
         the LOAD/FORCE/MOMENT/PLOAD4/GRAV/... set id (Case Control LOAD=...)
@@ -166,7 +166,7 @@ def inertia_relief_from_model(
 
     Parameters
     ----------
-    model : pyNastran.dev.bdfv.bdf.BDF
+    model : pyNastran.bdfv.bdf.BDF
         the cross-referenced model
     load_id : int
         the static load set id (e.g., Case Control LOAD=load_id)
@@ -227,7 +227,7 @@ def add_inertia_relief_cards(
 
     Parameters
     ----------
-    model : pyNastran.dev.bdfv.bdf.BDF
+    model : pyNastran.bdfv.bdf.BDF
         the cross-referenced model
     load_id : int
         the applied static load set id

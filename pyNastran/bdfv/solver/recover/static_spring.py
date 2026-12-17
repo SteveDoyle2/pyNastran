@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
 
-from pyNastran.dev.bdf_vectorized3.solver.utils import get_ieids_eids, get_element
+from pyNastran.bdfv.solver.utils import get_ieids_eids, get_element
 from pyNastran.op2.op2_interface.op2_classes import (
     RealStrainEnergyArray,
     RealSpringStrainArray, RealSpringStressArray, RealSpringForceArray,
@@ -10,7 +10,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
 from .utils import save_strain_energy, fix_xb_shape # get_plot_request, 
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdfvectorized3.bdf import BDF
+    from pyNastran.bdfvectorized3.bdf import BDF
 
 def recover_celas(f06_file, op2,
                   model: BDF, dof_map, isubcase, xg, eids_str,

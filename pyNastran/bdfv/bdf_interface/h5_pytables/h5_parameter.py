@@ -6,7 +6,7 @@ from .utils import cast_encoding_strip, cast_encoding_strip0, get_group_name
 from pyNastran.utils.numpy_utils import integer_types, float_types
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 if TYPE_CHECKING: # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
     from tables import Group
 
 

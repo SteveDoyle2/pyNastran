@@ -18,7 +18,7 @@ from pyNastran.op2.op2_interface.write_utils import TrashWriter
 from pyNastran.op2.writer.op2_writer import write_op2_header, _set_skips
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
     from pyNastran2.bdfv.op2_geom import OP2
 
 

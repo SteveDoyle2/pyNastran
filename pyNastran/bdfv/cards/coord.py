@@ -29,13 +29,13 @@ from pyNastran.bdf.cards.coordinate_systems import (
     transform_spherical_to_rectangular,
 )
 # ------------------------------------------------------------------------------
-from .bdfv.cards.base_card import parse_check
-from .bdfv.cards.base_card import VectorizedBaseCard
-from .bdfv.cards.write_utils import (
+from pyNastran.bdfv.cards.base_card import parse_check
+from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
+from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_float, array_str, array_default_int)
 if TYPE_CHECKING:  # pragma: no cover
-    from .bdfv.bdf import BDF
-    from .bdfv.types import TextIOLike
+    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.types import TextIOLike
     from .grid import GRID
 
 class COORD(VectorizedBaseCard):
