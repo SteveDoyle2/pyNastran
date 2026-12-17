@@ -226,7 +226,6 @@ def get_packages() -> dict[str, str]:
         'cpylog': cpylog.__version__,
         'matplotlib': 'N/A',
         'pandas': 'N/A',
-        'h5py': 'N/A',
         'tables': 'N/A',
         'imageio': 'N/A',
         'Pillow': 'N/A',
@@ -243,7 +242,7 @@ def get_packages() -> dict[str, str]:
     # than imported, so opening the menu doesn't import matplotlib, pandas,
     # etc. (slow, and matplotlib may not be installed).
     pkgs = [
-        'setuptools', 'matplotlib', 'pandas', 'h5py', 'tables',
+        'setuptools', 'matplotlib', 'pandas', 'tables',
         'imageio', 'Pillow', 'pygments']
     for name in pkgs:
         try:

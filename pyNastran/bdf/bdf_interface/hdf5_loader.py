@@ -1688,7 +1688,10 @@ def _load_class(key: str, value, card_type: str, encoding: str):
 
 def _cast_encoding(value_h5, encoding: str):
     valuei = _cast(value_h5)
-    if isinstance(valuei, (int, float, np.ndarray)):
+    if isinstance(valuei, np.ndarray) and valuei.dtype.kind == 'S':
+        # lists of strings are stored as fixed-length byte strings
+        valuei = [val.decode(encoding) for val in valuei.tolist()]
+    elif isinstance(valuei, (int, float, np.ndarray)):
         pass
     elif isinstance(valuei, bytes):
         valuei = valuei.decode(encoding)

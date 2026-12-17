@@ -6,6 +6,7 @@ import numpy as np
 from pyNastran.bdfv.bdf import BDF
 from pyNastran.bdfv.mesh_utils.convert import convert
 from pyNastran.bdfv.mesh_utils.remove_unused import remove_unused
+from pyNastran.bdf.mesh_utils.bdf_equivalence import IS_SCIPY
 from pyNastran.bdfv.mesh_utils.bdf_equivalence import bdf_equivalence_nodes
 
 #from pyNastran.bdfv.mesh_utils.convert import convert
@@ -91,7 +92,8 @@ def save_load_deck(model: BDF,
         model4 = BDF(debug=False, mode=nastran_format, log=model.log)
         model4.read_bdf(stringio_double, punch=model.punch)
 
-    if run_read_write and run_equivalence and len(model.grid):
+    # equivalencing uses scipy's KDTree; skip it when scipy isn't installed
+    if run_read_write and run_equivalence and IS_SCIPY and len(model.grid):
         model2 = BDF(debug=False, mode=model._nastran_format, log=model.log)
         model2.read_bdf(stringio8, punch=model.punch)
         bdf_filename_out = None

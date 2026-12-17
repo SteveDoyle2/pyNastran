@@ -131,7 +131,7 @@ dependencies = [
 
 nogui = [
     'pandas>=1.5,<4.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
-    'h5py; python_version < "3.15"',     # no Python 3.15 wheels yet
+    'tables; python_version < "3.15"',   # hdf5 (PyTables); no Python 3.15 wheels yet
 ]
 gui_pyqt5 = [
     'pyNastran[gui]',
@@ -161,7 +161,6 @@ ci = [
 
 # pip install -e .[gui_pyside6,dev]
 dev = [
-    'tables; python_version < "3.15"',   # hdf5
     #"tox",
     #"pre-commit",
     #"bump2version",
