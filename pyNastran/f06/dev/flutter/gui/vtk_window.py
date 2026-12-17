@@ -78,7 +78,7 @@ import os
 import traceback
 from functools import partial, wraps
 from typing import Callable, Optional, Any, cast, TYPE_CHECKING
-#from pyNastran.dev.op2_vectorized3.op2_hdf5 import OP2, OP2Geom
+#from pyNastran.bdfv.op2_hdf5 import OP2, OP2Geom
 import numpy as np
 
 from qtpy.QtWidgets import (
@@ -91,8 +91,8 @@ from qtpy.QtCore import QTimer, Qt
 
 from pyNastran.utils import PathLike
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.nastran_io3 import (
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.nastran_io3 import (
     Nastran3, DisplacementResults)
 from pyNastran.f06.dev.flutter.gui.actions_builder import (
     Actions, Action, build_menus)

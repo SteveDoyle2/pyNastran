@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.bdf.cards.properties.bars import _bar_areaL
 from pyNastran.utils import PathLike
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.dev.bdf_vectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 
 def get_element_table(model: BDF) -> tuple[list[str],

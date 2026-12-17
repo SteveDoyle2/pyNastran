@@ -26,13 +26,13 @@ import numpy as np
 import numpy.testing as npt
 from scipy import sparse
 
-from pyNastran.dev.bdf_vectorized3.bdf import BDF
-from pyNastran.dev.bdf_vectorized3.mesh_utils.inertia_relief import (
+from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.mesh_utils.inertia_relief import (
     build_rigid_body_modes,
     compute_inertia_relief,
     compute_inertia_relief_from_model,
 )
-from pyNastran.dev.bdf_vectorized3.solver.matrices.mass_matrix import (
+from pyNastran.bdfv.solver.matrices.mass_matrix import (
     build_mgg_lumped,
 )
 

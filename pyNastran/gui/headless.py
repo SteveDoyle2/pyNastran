@@ -217,7 +217,7 @@ def load_model(gui: MainWindow, input_filename: str | Any,
         str : the geometry file (e.g., a bdf)
         model : an in-memory model, so nothing is written to disk; e.g., a
             ``pyNastran.bdf.bdf.BDF`` (format 'nastran') or a vectorized
-            ``pyNastran.dev.bdf_vectorized3.bdf.BDF`` (format 'nastran3',
+            ``pyNastran.bdfv.bdf.BDF`` (format 'nastran3',
             call ``model.setup()`` first); other formats need input_format
     output_filename : str; default=None
         the results file (e.g., an op2)
@@ -319,7 +319,7 @@ def _model_format(model: Any) -> str:
     """
     if isinstance(model, BDF):
         return 'nastran'
-    if type(model).__module__.startswith('pyNastran.dev.bdf_vectorized3') and hasattr(model, 'grid'):
+    if type(model).__module__.startswith('pyNastran.dev.bdfv') and hasattr(model, 'grid'):
         return 'nastran3'
     raise ValueError(f'input_format is required for a {type(model).__name__} object')
 

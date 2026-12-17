@@ -164,7 +164,7 @@ Array-only: nothing here imports ``pyNastran.bdf``.  Model adapters build the
 Notes
 -----
 This module depends only on numpy/scipy (no BDF model), so both
-``pyNastran.bdf`` and ``pyNastran.dev.bdf_vectorized3`` can import it without
+``pyNastran.bdf`` and ``pyNastran.dev.bdfv`` can import it without
 importing each other.  It was moved from ``pyNastran.bdf.mesh_utils``.
 
 """
