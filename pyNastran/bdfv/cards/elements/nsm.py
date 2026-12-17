@@ -62,6 +62,9 @@ class NSMi(VectorizedBaseCard):
         self.pid_eid = np.array([], dtype="int32")
         self.value = np.array([], dtype="int32")
 
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        return None
+
     def add_card(self, card: BDFCard, ifile: int, comment: str = "") -> int:
         """
         Adds an NSM card from ``BDF.add_card(...)``
@@ -299,6 +302,9 @@ class NSM1i(VectorizedBaseCard):
         self.npid_eid = np.array([], dtype="int32")
         self.value = np.array([], dtype="int32")
 
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        return None
+
     def add(self, sid: int, nsm_type: str, value: float, ids: list[int], comment: str = "") -> int:
         """
         Creates an NSM1/NSML1 card, which defines non-structural mass
@@ -327,6 +333,9 @@ class NSM1i(VectorizedBaseCard):
         self.cards.append((sid, nsm_type, ids, value, comment))
         self.n += 1
         return self.n - 1
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        return None
 
     def add_card(self, card: BDFCard, ifile: int, comment: str = "") -> int:
         """
@@ -861,6 +870,9 @@ class NSMADD(ADD):
     """
 
     _id_name = "nsm_id"
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        return None
 
     @property
     def nsm_id(self) -> np.ndarray:

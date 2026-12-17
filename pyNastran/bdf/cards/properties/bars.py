@@ -1007,8 +1007,27 @@ def hat_section(class_name: str, beam_type: str, dim, prop):
     hb = dim1 - 2. * t
     wc = dim4 + t
     assert hb > 0., f'HAT; required hb=dim1-2*dim2={hb} dim1={dim1} dim2={dim2}'
-    A = wa * t + (2. * wc * t) + (2. * hb * t)
-    I1 = I2 = I12 = None
+    a_top = wa * t
+    y_top = dim1 - 0.5 * t
+    a_web = 2.0 * hb * t
+    y_web = 0.5 * dim1
+    a_brim = 2.0 * wc * t
+    y_brim = 0.5 * t
+    A = a_top + a_web + a_brim
+    yc = (a_top * y_top + a_web * y_web + a_brim * y_brim) / A
+    I1 = (
+        wa * t**3 / 12.0 + a_top * (y_top - yc) ** 2
+        + 2.0 * t * hb**3 / 12.0 + a_web * (y_web - yc) ** 2
+        + 2.0 * wc * t**3 / 12.0 + a_brim * (y_brim - yc) ** 2
+    )
+    x_web = 0.5 * (wa - t)
+    x_brim = 0.5 * (wa - t + dim4)
+    I2 = (
+        t * wa**3 / 12.0
+        + 2.0 * (hb * t**3 / 12.0 + hb * t * x_web**2)
+        + 2.0 * (t * wc**3 / 12.0 + wc * t * x_brim**2)
+    )
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1260,7 +1279,17 @@ def chan_section(class_name: str, beam_type: str, dim, prop):
     hweb = dim2 - 2 * tf
     A1 = 2 * tf * dim1 + hweb * tweb
     A = A1
-    I1 = I2 = I12 = None
+    I1 = (dim1 * dim2**3 - (dim1 - tweb) * hweb**3) / 12.0
+    a_w = dim2 * tweb
+    x_w = 0.5 * tweb
+    a_f = 2.0 * (dim1 - tweb) * tf
+    x_f = 0.5 * (dim1 + tweb)
+    xc = (a_w * x_w + a_f * x_f) / A
+    I2 = (
+        dim2 * tweb**3 / 12.0 + a_w * (x_w - xc) ** 2
+        + 2.0 * tf * (dim1 - tweb) ** 3 / 12.0 + a_f * (x_f - xc) ** 2
+    )
+    I12 = 0.0
     return A, I1, I2, I12
 
 

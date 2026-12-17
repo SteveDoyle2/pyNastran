@@ -198,7 +198,7 @@ def rotate_by_thetad(thetad: np.ndarray,
         #[0., 0., 1.],
     #], dtype='float64')
 
-    element_axes = np.dstack([imat, jmat, normal])
+    element_axes = np.stack([imat, jmat, normal], axis=1)
     assert element_axes.shape == theta_rotation.shape
 
     rotated_axes = theta_rotation @ element_axes
