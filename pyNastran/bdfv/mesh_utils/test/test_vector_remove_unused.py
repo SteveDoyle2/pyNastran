@@ -19,7 +19,7 @@ np.set_printoptions(edgeitems=3, infstr='inf',
                     suppress=True, threshold=1000, formatter=None)
 
 log = SimpleLogger(level='error')
-class TestRemoveUnused(unittest.TestCase):
+class TestVectorRemoveUnused(unittest.TestCase):
     """various BDF cleanup tests"""
 
     def test_remove_bar(self):

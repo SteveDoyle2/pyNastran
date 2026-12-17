@@ -47,7 +47,7 @@ MODEL_PATH = (PKG_PATH / '..'/ 'models').resolve()
 OP2_TEST_PATH = (PKG_PATH / 'op2' / 'test' / 'examples').resolve()
 
 
-class TestOP2Unit(unittest.TestCase):
+class TestVectorOP2Unit(unittest.TestCase):
     """various OP2 tests"""
     def test_grid_point_weight(self):
         """tests GridPointWeight"""

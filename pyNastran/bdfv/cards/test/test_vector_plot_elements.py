@@ -12,7 +12,7 @@ from pyNastran.bdfv.cards.test.test_vector_shells import (
 )
 
 
-class TestPlotElements(unittest.TestCase):
+class TestVectorPlotElements(unittest.TestCase):
     def test_plotel_1(self):
         """tests PLOTEL"""
         model = BDF(debug=False)

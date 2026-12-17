@@ -6,7 +6,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.cards.test.utils import save_load_deck, _run_mass_properties, _run_loads, _run_hdf5
 
 
-class TestSuperelements(unittest.TestCase):
+class TestVectorSuperelements(unittest.TestCase):
     def _test_superelements_1(self):
         """SEMPLN/SELOC/SEBULK test"""
         model = BDF(debug=False)

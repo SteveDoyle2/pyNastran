@@ -7,7 +7,7 @@ import numpy as np
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.bdfv.test.test_bdf import (
     read_bdfv, main as test_bdf, IS_PYTABLES)
-from pyNastran.bdfv.bdf import BDF
+from pyNastran.bdfv.bdf import BDF, IS_TABLES
 from pyNastran.op2v.test.test_op2 import main as test_op2
 from pyNastran.bdfv.to_bdf import (
     bdf_to_bdf_vectorized, bdf_vectorized_to_bdf)
@@ -28,8 +28,8 @@ class TestModelsLax(unittest.TestCase):
         test_bdf(args2, show_args=False)
 
 
-class TestModels(unittest.TestCase):
-#class TestModelsH5(unittest.TestCase):
+@unittest.skipIf(not IS_TABLES, 'No tables')
+class TestModelsH5(unittest.TestCase):
     def test_h5_freq(self):
         h5_filename = MODEL_PATH / 'elements' / 'freq_elements.h5'
         args = ['test_bdf', str(h5_filename), '--skip_nominal', '--quiet']
@@ -120,7 +120,7 @@ class TestModels(unittest.TestCase):
 
 #------------------------------------------------------------------
 
-#class TestModels(unittest.TestCase):
+class TestModels(unittest.TestCase):
 
     def test_to_bdf_bwb(self):
         """tests ``model conversion``"""

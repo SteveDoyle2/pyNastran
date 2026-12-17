@@ -21,7 +21,7 @@ np.set_printoptions(edgeitems=3, infstr='inf',
 DIRNAME = PKG_PATH / 'bdf' / 'mesh_utils' / 'test'
 assert DIRNAME.exists(), DIRNAME
 
-class TestEquiv(unittest.TestCase):
+class TestVectorEquiv(unittest.TestCase):
 
     def test_closest(self):
         """Finds the closest nodes to specified points"""

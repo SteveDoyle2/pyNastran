@@ -19,7 +19,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
 
 
-class TestSolids(unittest.TestCase):
+class TestVectorSolids(unittest.TestCase):
     """various solid element tests"""
     def test_acoustic_capsule_model(self):
         """

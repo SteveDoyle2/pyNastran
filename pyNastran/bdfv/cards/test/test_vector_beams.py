@@ -31,7 +31,7 @@ from pyNastran.bdf.cards.properties.bars import get_beam_sections
 #from pyNastran.bdfv.mesh_utils.mass_properties import mass_properties, mass_properties_nsm
 
 
-class TestBeams(unittest.TestCase):
+class TestVectorBeams(unittest.TestCase):
     """
     tests:
       - CBEAM, PBEAM, PBEAML, PBCOMP, PBMSECT

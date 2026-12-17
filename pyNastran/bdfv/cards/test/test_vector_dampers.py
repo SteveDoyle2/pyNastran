@@ -12,7 +12,7 @@ from pyNastran.bdfv.cards.test.test_vector_shells import (
 )
 
 
-class TestDampers(unittest.TestCase):
+class TestVectorDampers(unittest.TestCase):
     def test_damper_01(self):
         """tests PDAMP"""
         lines = ['pdamp, 201, 1.e+5']

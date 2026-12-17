@@ -8,7 +8,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 from cpylog import SimpleLogger
 
 
-class TestThermal(unittest.TestCase):
+class TestVectorThermal(unittest.TestCase):
     def test_bdyor(self):
         log = SimpleLogger(level='warning')
         model = BDF(log=log, debug=False)

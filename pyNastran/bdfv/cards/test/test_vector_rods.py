@@ -10,7 +10,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 #from pyNastran.bdf.field_writer_8 import print_card_8
 
-class TestRods(unittest.TestCase):
+class TestVectorRods(unittest.TestCase):
     def test_crod_01(self):
         model = BDF(debug=False)
         lines = ['CROD          10     100      10       2']

@@ -4,7 +4,7 @@ from pyNastran.bdfv.bdf import BDF, BDFCard # , RBE1, RBE2, RBE3, RROD
 from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.field_writer_8 import print_card_8
 
-class TestRigid(unittest.TestCase):
+class TestVectorRigid(unittest.TestCase):
 
     def test_rbe3_01(self):
         model = BDF(debug=False)

@@ -7,7 +7,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck # , read_write_op2_ge
 RUN_OP2 = False
 
 
-class TestConstraints(unittest.TestCase):
+class TestVectorConstraints(unittest.TestCase):
     def test_suport_01(self):
         model = BDF(debug=False)
         suport = model.suport

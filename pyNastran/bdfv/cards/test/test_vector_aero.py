@@ -64,7 +64,7 @@ def build_caero_paneling(model: BDF) -> tuple[None, None, None]:
     return all_control_surface_name, caero_control_surfaces, out, out_dict
 
 
-class TestAero(unittest.TestCase):
+class TestVectorAero(unittest.TestCase):
     """
     The Aero cards are:
      * AEFACT

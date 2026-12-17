@@ -6,12 +6,7 @@ import numpy as np
 import pyNastran
 from cpylog import SimpleLogger
 from pyNastran.bdf.bdf import read_bdf
-from pyNastran.bdfv.bdf import BDF as BDFv, read_bdf as read_bdf_vectorized
-try:
-    import tables
-    IS_PYTABLES = True
-except ImportError:
-    IS_PYTABLES = False
+from pyNastran.bdfv.bdf import BDF as BDFv, read_bdf as read_bdf_vectorized, IS_TABLES
 
 PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'
@@ -127,6 +122,7 @@ def _compare_case_control(
                 f'options bdf={sorted(bdf_opts)} h5={sorted(h5_opts)}')
 
 
+@unittest.skipIf(not IS_TABLES, 'No tables')
 class TestBdfVectorizedH5(unittest.TestCase):
     def test_h5(self):
         dirname = MODEL_PATH / 'elements'
@@ -200,7 +196,7 @@ class TestBdfVectorizedH5(unittest.TestCase):
 
 
 class TestBdfVectorized3(unittest.TestCase):
-    @unittest.skipIf(not IS_PYTABLES, 'no hdf5')
+    @unittest.skipIf(not IS_TABLES, 'No tables')
     def test_static_solid_shell_bar_h5(self):
         log = SimpleLogger(level='warning')
         bdf_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.bdf'
@@ -221,11 +217,12 @@ class TestBdfVectorized3(unittest.TestCase):
             bdf_filename, validate=True, xref=True, punch=False,
             save_file_structure=False, skip_cards=None, read_cards=None,
             encoding=None, log=None, debug=None, mode='msc')
-        h5_filename = MODEL_PATH / 'bwb' / 'bwb_saero.h5'
-        modelv.write_h5(h5_filename)
-        model.write_h5(h5_filename)
-        modelv2 = read_bdf_vectorized(h5_filename)
-        os.remove(h5_filename)
+        if IS_TABLES:
+            h5_filename = MODEL_PATH / 'bwb' / 'bwb_saero.h5'
+            modelv.write_h5(h5_filename)
+            model.write_h5(h5_filename)
+            modelv2 = read_bdf_vectorized(h5_filename)
+            os.remove(h5_filename)
 
         area, mass = get_compare_model_vectorized(model, modelv)
         modelv.cquad4.mass_breakdown()

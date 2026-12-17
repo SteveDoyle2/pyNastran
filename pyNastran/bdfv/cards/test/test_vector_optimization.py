@@ -15,7 +15,7 @@ from pyNastran.bdf.cards.optimization import break_word_by_trailing_integer
 MODEL_PATH = os.path.join(pyNastran.__path__[0], '..', 'models')
 
 
-class TestOpt(unittest.TestCase):
+class TestVectorOpt(unittest.TestCase):
     """
     The cards tested are:
      * DEQATN

@@ -13,7 +13,7 @@ from pyNastran.bdf.field_writer_8 import print_int_card_blocks
 #)
 
 
-class TestSets(unittest.TestCase):
+class TestVectorSets(unittest.TestCase):
 
     def test_mondsp1(self):
         log = SimpleLogger(level='warning')

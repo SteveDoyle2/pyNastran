@@ -6,7 +6,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 RUN_CONTACT = False
 
-class TestContact(unittest.TestCase):
+class TestVectorContact(unittest.TestCase):
     # def test_bgset_bgadd(self):
     #     model = BDF(debug=False)
     #     add_id = 42

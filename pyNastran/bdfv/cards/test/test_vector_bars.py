@@ -17,7 +17,7 @@ from pyNastran.bdf.field_writer_8 import print_card_8
 #from pyNastran.bdf.mesh_utils.loads import sum_forces_moments, sum_forces_moments_elements
 
 
-class TestBars(unittest.TestCase):
+class TestVectorBars(unittest.TestCase):
     """test CBAR/PBAR/PBARL classes"""
     def test_bar_cd_frame_vectors(self):
         """

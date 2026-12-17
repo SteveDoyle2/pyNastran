@@ -10,7 +10,7 @@ from pyNastran.bdfv.bdf import BDF, BDFCard
 from pyNastran.bdfv.cards.test.utils import save_load_deck
 
 
-class TestSprings(unittest.TestCase):
+class TestVectorSprings(unittest.TestCase):
     """
     tests:
      - CELAS1, CELAS2, CELAS3, CELAS4

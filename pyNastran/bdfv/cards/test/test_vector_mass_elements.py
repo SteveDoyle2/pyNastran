@@ -10,7 +10,7 @@ from pyNastran.bdfv.cards.test.utils import save_load_deck
 #from pyNastran.op2.op2 import OP2, read_op2
 
 
-class TestMassElements(unittest.TestCase):
+class TestVectorMassElements(unittest.TestCase):
     """
     The cards tested are:
      * PMASS, CMASS1, CMASS3, CMASS4

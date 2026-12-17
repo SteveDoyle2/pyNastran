@@ -12,7 +12,7 @@ from pyNastran.bdf.cards.test.utils import get_matrices
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'cards', 'test')
 
-class TestDTI(unittest.TestCase):
+class TestVectorDTI(unittest.TestCase):
 
     def test_vector_dti_units(self):
         """tests DTI,UNITS"""
@@ -46,7 +46,7 @@ class TestDTI(unittest.TestCase):
         #print(dti.write_card())
         save_load_deck(model, run_mass_properties=False)
 
-class TestDMI(unittest.TestCase):
+class TestVectorDMI(unittest.TestCase):
 
     def test_vector_dmi_01(self):
         """tests a DMI card"""
@@ -250,7 +250,7 @@ DMI         W2GJ       1       1 1.54685.1353939.1312423.0986108.0621382
         save_load_deck(model, run_mass_properties=False)
 
 
-class TestDMIGReal(unittest.TestCase):
+class TestVectorDMIGReal(unittest.TestCase):
     def test_vector_dmig_1(self):
         """Tests DMIG reading"""
         model = BDF(debug=False)
@@ -740,7 +740,7 @@ class TestDMIGReal(unittest.TestCase):
 
 
 
-class TestDMIGImag(unittest.TestCase):
+class TestVectorDMIGImag(unittest.TestCase):
     def test_vector_dmig_1(self):
         model = BDF(debug=False)
         bdf_name = os.path.join(TEST_PATH, 'dmig.bdf')
@@ -869,7 +869,7 @@ class TestDMIGImag(unittest.TestCase):
         save_load_deck(model, run_mass_properties=False)
 
 
-class TestDMIAX(unittest.TestCase):
+class TestVectorDMIAX(unittest.TestCase):
     def test_vector_dmiax(self):
         """tests DMIAX"""
         model = BDF(debug=None)

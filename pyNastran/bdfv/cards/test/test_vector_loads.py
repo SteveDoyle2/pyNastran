@@ -33,7 +33,7 @@ MODEL_PATH = os.path.join(TEST_PATH, '..', 'models')
 log = get_logger(level='warning')
 
 
-class TestLoads(unittest.TestCase):
+class TestVectorLoads(unittest.TestCase):
     def test_force(self):
         """tests CONROD, FORCE"""
         model = BDF(log=log)

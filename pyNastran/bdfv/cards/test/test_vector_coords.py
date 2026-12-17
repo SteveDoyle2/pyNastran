@@ -7,7 +7,7 @@ from pyNastran.bdf.bdf import BDF as BDF_Old
 from pyNastran.bdfv.bdf import BDF
 
 
-class TestCoords(unittest.TestCase):
+class TestVectorCoords(unittest.TestCase):
     def test_grid_repeated(self):
         model = BDF(debug=False, log=None, mode='msc')
         model.allow_overwrites_set = {'GRID'}
