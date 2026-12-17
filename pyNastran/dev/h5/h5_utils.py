@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Callable, Optional, Any, TYPE_CHECKING
-import h5py
+from pyNastran.utils import h5_tables
 import pandas as pd
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -8,14 +8,14 @@ if TYPE_CHECKING:  # pragma: no cover
 def passer(*args):
     pass
 
-def h5py_to_dataframe(group: h5py._hl.dataset.Dataset) -> pd.DataFrame:
+def h5py_to_dataframe(group: h5_tables.Dataset) -> pd.DataFrame:
     data = {}
     for key in group.dtype.names:
         data[key] = group[key]
     return pd.DataFrame(data)
 
-def get_tree(h5_group: h5py._hl.group.Group |
-                       h5py._hl.dataset.Dataset,
+def get_tree(h5_group: h5_tables.Group |
+                       h5_tables.Dataset,
              mydict: Optional[dict[str, str]]=None) -> dict[str, str]:
     """
     Dataset:
@@ -46,23 +46,23 @@ def get_tree(h5_group: h5py._hl.group.Group |
     if mydict is None:
         mydict = {}
     allowed = (
-        h5py._hl.group.Group,
-        #h5py._hl.dataset.Dataset,
+        h5_tables.Group,
+        #h5_tables.Dataset,
     )
     assert isinstance(h5_group, allowed), h5_group
     headers = list(h5_group)
     for header in headers:
         mydict2 = {}
         header_group = h5_group.get(header)
-        if isinstance(header_group, h5py._hl.dataset.Dataset):
+        if isinstance(header_group, h5_tables.Dataset):
             #print(f'found header={header}')
             mydict[header] = None
             continue
         get_tree(header_group, mydict2)
         mydict[header] = mydict2
     return mydict
-#def show_tree(h5_group: h5py.File) -> dict[str, str]:
-    #assert isinstance(h5_group, h5py.File), h5_group
+#def show_tree(h5_group: h5_tables.File) -> dict[str, str]:
+    #assert isinstance(h5_group, h5_tables.File), h5_group
     #out = {}
     #headers = list(h5_group)
     #for header in headers:
@@ -76,7 +76,7 @@ BasicCallable = Callable[
     [int, int, list[int], str],
     Any]
 
-def read_basic_element(group: h5py._hl.dataset.Dataset, geom_model: BDF,
+def read_basic_element(group: h5_tables.Dataset, geom_model: BDF,
                         add_card: BasicCallable):
     assert len(group.dtype.names) == 4, group.dtype.names
     EID = group['EID']

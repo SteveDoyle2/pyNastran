@@ -1024,7 +1024,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         #"""
         #import h5py
         #try:
-            #with h5py.File(hdf5_filename, 'w') as hdf5_file:
+            #with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
                 ##self.log.info('starting export_hdf5_file of %r' % hdf5_filename)
                 #self.export_hdf5_file(hdf5_file)
         #except OSError:
@@ -1057,7 +1057,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
         #"""
         #import h5py
-        #with h5py.File(hdf5_filename, 'r') as hdf5_file:
+        #with h5_tables.File(hdf5_filename, 'r') as hdf5_file:
             ##self.log.info('starting load_hdf5_file of %r' % hdf5_filename)
             #self.load_hdf5_file(hdf5_file)
 

@@ -20,7 +20,7 @@ from pyNastran.op2.op2_interface.op2_reader import mapfmt # , reshape_bytes_bloc
 from .geom2 import DoubleCardError, MID_CAP
 from .utils import get_ints_floats, get_ints_floats_strings
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2Geom
+    from pyNastran.op2v.op2_geom import OP2Geom
 
 
 class MPT:

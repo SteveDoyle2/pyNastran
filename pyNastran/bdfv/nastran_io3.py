@@ -50,8 +50,8 @@ from pyNastran.bdf.utils import get_femap_title
 
 IS_TABLES = True
 if IS_TABLES:
-    from pyNastran.bdfv.op2_hdf5 import OP2, OP2Geom
-    from pyNastran.bdfv.op2_hdf5 import Results
+    from pyNastran.op2v.op2_hdf5 import OP2, OP2Geom
+    from pyNastran.op2v.op2_hdf5 import Results
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
     from pyNastran.gui.gui_objects.settings import Settings, NastranSettings

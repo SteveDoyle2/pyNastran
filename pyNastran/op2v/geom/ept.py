@@ -28,7 +28,7 @@ from pyNastran.op2.op2_interface.op2_reader import (
 from .utils import get_minus1_start_end, get_ints, get_ints_floats, get_ints_strings, get_ints_floats_strings
 from .geom2 import PID_CAP, MID_CAP, DoubleCardError
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2Geom
+    from pyNastran.op2v.op2_geom import OP2Geom
     from pyNastran.bdfv.cards.elements.solid import PSOLID
 
 

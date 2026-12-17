@@ -5,10 +5,10 @@ from cpylog import SimpleLogger
 import pyNastran
 import numpy as np
 from pyNastran.bdf.bdf import read_bdf
-pyNastran.op2v.test.test_op2_bdf import (
+from pyNastran.bdfv.test.test_bdf import (
     read_bdfv, main as test_bdf, IS_PYTABLES)
 from pyNastran.bdfv.bdf import BDF
-pyNastran.op2v.test.test_op2_op2 import main as test_op2
+from pyNastran.op2v.test.test_op2 import main as test_op2
 from pyNastran.bdfv.to_bdf import (
     bdf_to_bdf_vectorized, bdf_vectorized_to_bdf)
 from pyNastran.bdf.test.compare import compare

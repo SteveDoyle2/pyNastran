@@ -24,8 +24,8 @@ from pyNastran.bdfv.cards.elements.shell_utils import tri_volume, quad_volume
 #except ImportError:
 IS_MATPLOTLIB = False
 if TYPE_CHECKING:
-    from pyNastran.bdfv.cards.elements.shells import CQUAD4
-    from pyNastran.bdfv.cards.elements.shell_utils import PCOMP
+    from pyNastran.bdfv.cards.elements.shell import CQUAD4
+    from pyNastran.bdfv.cards.elements.shell_properties import PCOMP
 
 class TestAcousticV3(unittest.TestCase):
     def test_chacbr_pacbar(self):

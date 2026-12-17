@@ -12,7 +12,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
 from .utils import get_plot_request, save_strain_energy, fix_xb_shape
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdf_vectorized3.bdf import BDF, Subcase
+    from pyNastran.bdfv.bdf import BDF, Subcase
 DOF_MAP = dict[tuple[int, int], int]
 
 

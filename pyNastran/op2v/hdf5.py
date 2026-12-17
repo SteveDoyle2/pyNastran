@@ -1,8 +1,8 @@
 from pathlib import PurePath
 from pyNastran.utils import PathLike
 from .op2_geom import OP2, OP2Geom
-from pyNastran.bdfv.op2_interface.h5_pytables.h5_results import read_h5_result
-from pyNastran.bdfv.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
+from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_result
+from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
 
 class Results(OP2):
     def read_h5(self, h5_filename: PathLike, combine=None):

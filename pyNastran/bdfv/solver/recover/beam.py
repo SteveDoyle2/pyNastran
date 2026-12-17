@@ -17,8 +17,8 @@ from pyNastran.bdfv.solver.elements.beam import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdf_vectorized3.bdf import BDF, Subcase
-    from pyNastran.bdf_vectorized3.cards import CBAR, PBAR, PBARL
+    from pyNastran.bdfv.bdf import BDF, Subcase
+    from pyNastran.bdfv.cards.elements.bar import CBAR, PBAR, PBARL
 DOF_MAP = dict[tuple[int, int], int]
 
 

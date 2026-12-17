@@ -15,7 +15,7 @@ import pyNastran
 from pyNastran.bdf.cards.test.test_zaero import get_zaero_model
 from pyNastran.bdfv.bdf import BDF, BDFCard, read_bdf # CORD2R, SET1,
 from pyNastran.bdfv.bdf_interface.set_methods import SetMethods
-pyNastran.op2v.test.test_op2_bdf import run_bdf
+from pyNastran.bdfv.test.test_bdf import run_bdf
 
 from pyNastran.bdfv.cards.aero import (
     #AESURF,

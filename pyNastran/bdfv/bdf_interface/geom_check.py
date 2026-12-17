@@ -2,7 +2,7 @@ from __future__ import annotations
 import numpy as np
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdf.cards.base_card import VectorizedBaseCard
+    from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
 
 
 def _is_sorted_unique(arr: np.ndarray) -> bool:

@@ -18,16 +18,16 @@ from cpylog import get_logger
     #IS_PANDAS = False
 
 IS_PANDAS = False
-IS_H5PY = False
+IS_TABLES = False
 
 
 import pyNastran
 from pyNastran.utils import print_bad_path
 from pyNastran.op2.op2 import OP2, read_op2, FatalError, FortranMarkerError
 from pyNastran.op2.op2_interface.op2_common import get_scode_word
-from pyNastran.bdfv.op2_geom import OP2Geom, read_op2_geom
-pyNastran.op2v.test.test_op2_op2 import run_op2, main as test_op2
-from pyNastran.bdfv.geom.geom4 import _read_spcadd_mpcadd
+from pyNastran.op2v.op2_geom import OP2Geom, read_op2_geom
+from pyNastran.op2v.test.test_op2 import run_op2, main as test_op2
+from pyNastran.op2v.geom.geom4 import _read_spcadd_mpcadd
 
 #from pyNastran.bdf.test.bdf_unit_tests import Tester
 from pyNastran.bdfv.bdf import BDF, read_bdf
@@ -1812,7 +1812,7 @@ class TestOP2(unittest.TestCase):
         op2.write_f06(f06_filename)
         os.remove(f06_filename)
 
-    @unittest.skipIf(not IS_H5PY, "No h5py")
+    @unittest.skipIf(not IS_TABLES, "No tables")
     def test_op2_solid_bending_02(self):
         log = get_logger(level='warning')
         folder = MODEL_PATH / 'solid_bending'
@@ -1845,7 +1845,7 @@ class TestOP2(unittest.TestCase):
 
         op2.print_subcase_key()
 
-        if IS_H5PY:  # TODO: broken on old packages test only...
+        if IS_TABLES:  # TODO: broken on old packages test only...
             op2.export_hdf5_filename(hdf5_filename)  # fails...
             op2b = OP2(debug=False, log=log)
             op2b.load_hdf5_filename(hdf5_filename, combine=True)
@@ -3307,7 +3307,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3315,7 +3315,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename2, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3330,7 +3330,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3348,7 +3348,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=False,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3366,7 +3366,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3384,7 +3384,7 @@ class TestOP2(unittest.TestCase):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -3400,7 +3400,7 @@ class TestOP2(unittest.TestCase):
         WRITE_OP2 = False
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=WRITE_OP2, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=WRITE_OP2, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,

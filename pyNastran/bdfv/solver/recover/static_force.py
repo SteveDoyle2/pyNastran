@@ -16,7 +16,7 @@ from .bar import _recover_force_cbar
 from .beam import _recover_force_cbeam
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdf_vectorized3.bdf import BDF, Subcase
+    from pyNastran.bdfv.bdf import BDF, Subcase
 DOF_MAP = dict[tuple[int, int], int]
 
 

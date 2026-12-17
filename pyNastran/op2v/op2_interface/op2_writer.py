@@ -19,7 +19,7 @@ from pyNastran.op2.writer.op2_writer import write_op2_header, _set_skips
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
-    from pyNastran2.bdfv.op2_geom import OP2
+    from pyNastran.op2v.op2_geom import OP2
 
 
 def op2_write_op2(self, op2_out_filename: str,

@@ -24,8 +24,8 @@ Limitations:
 
 from typing import Optional, Any
 
-import h5py
-from h5py._hl.dataset import Dataset
+from pyNastran.utils import h5_tables
+from pyNastran.utils.h5_tables import Dataset
 import numpy as np
 
 from pyNastran.utils import object_attributes, check_path, PathLike
@@ -46,7 +46,7 @@ def export_obj_to_hdf5(hdf5_filename: PathLike, obj,
                        user_custom_types=None, log=None, debug: bool=False):
     """exports an object to an HDF5 file"""
     log = get_logger(log, debug, encoding='utf-8')
-    with h5py.File(hdf5_filename, 'w') as hdf5_file:
+    with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
         log.info('starting export_op2_to_hdf5_file of %r' % hdf5_filename)
         export_obj_to_hdf5_file(
             hdf5_file, obj, user_custom_types=user_custom_types, log=log)
@@ -240,7 +240,7 @@ def load_obj_from_hdf5(hdf5_filename: str, custom_types_dict=None, log=None, deb
     log.info('hdf5_filename = %r' % hdf5_filename)
 
     model = {}
-    with h5py.File(hdf5_filename, 'r') as h5_file:
+    with h5_tables.File(hdf5_filename, 'r') as h5_file:
         load_obj_from_hdf5_file(model, h5_file, custom_types_dict=custom_types_dict, log=log, debug=debug)
     return model
 

@@ -33,7 +33,7 @@ from .static_loads import Load
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
-    from pyNastran.bdfv.bdf.types import TextIOLike
+    from pyNastran.bdfv.types import TextIOLike
     #from pyNastran.bdfv.bdf import BDF
     from .dynamic_loads import LOADSET
 

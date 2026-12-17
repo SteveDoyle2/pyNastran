@@ -10,8 +10,8 @@ from pyNastran.op2.op2_geom import read_op2_geom
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.converters.nastran.gui.result_objects.solid_stress_results import SolidStrainStressResults2
 
-#pyNastran.op2v.test.test_op2_bdf import main as test_bdf
-#pyNastran.op2v.test.test_op2_op2 import main as test_op2
+#from pyNastran.bdfv.test.test_bdf import main as test_bdf
+#from pyNastran.op2v.test.test_op2 import main as test_op2
 
 PKG_PATH = pathlib.Path(pyNastran.__path__[0])
 TEST_PATH = PKG_PATH / 'bdf' / 'test'

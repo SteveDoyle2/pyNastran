@@ -43,7 +43,7 @@ from .utils import get_ints_floats, get_ints
 
 from pyNastran.op2.errors import DoubleCardError, EmptyCardError
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2Geom
+    from pyNastran.op2v.op2_geom import OP2Geom
 
 NID_CAP = 100_000_000 # 100_000_000
 PID_CAP = 100_000_000 # 100_000_000

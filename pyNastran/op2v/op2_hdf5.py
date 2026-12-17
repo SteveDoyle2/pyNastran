@@ -21,8 +21,8 @@ from .op2_geom import OP2, OP2Geom
 from pyNastran.op2.writer.h5_writer import get_h5_elemental_nodal, write_h5_results
 
 if IS_PANDAS and IS_TABLES:
-    from pyNastran.bdfv.op2_interface.h5_pytables.h5_results import read_h5_result
-    from pyNastran.bdfv.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
+    from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_result
+    from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
 else:  # pragma: no cover
     warnings.warn('cannot find pandas.  Disabling h5 support')
 

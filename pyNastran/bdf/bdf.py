@@ -1078,10 +1078,10 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             the path to the hdf5 file
 
         """
-        import h5py
+        from pyNastran.utils import h5_tables
         self.log.debug('starting export_hdf5_file of %r' % hdf5_filename)
         try:
-            with h5py.File(hdf5_filename, 'w') as hdf5_file:
+            with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
                 self.export_hdf5_file(hdf5_file)
         except OSError:
             self.log.error(f'failed to export {hdf5_filename!r}')
@@ -1094,7 +1094,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 
@@ -1112,9 +1112,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             the path to the hdf5 file
 
         """
-        import h5py
+        from pyNastran.utils import h5_tables
         self.log.debug('starting load_hdf5_file of %r' % hdf5_filename)
-        with h5py.File(hdf5_filename, 'r') as hdf5_file:
+        with h5_tables.File(hdf5_filename, 'r') as hdf5_file:
             self.load_hdf5_file(hdf5_file)
 
     def load_hdf5_file(self, h5_file) -> None:
@@ -1124,7 +1124,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 

@@ -3076,7 +3076,7 @@ def get_caero_control_surface_grid(grid: vtkUnstructuredGrid,
 
 def get_model_unvectorized(log: SimpleLogger,
                            bdf_filename: str | BDF,
-                           xref_loads: bool=True, is_h5py: bool=True):
+                           xref_loads: bool=True, is_tables: bool=True):
     """Loads the BDF/OP2 geometry"""
     ext = '.bdf'
     if isinstance(bdf_filename, str):
@@ -3105,7 +3105,7 @@ def get_model_unvectorized(log: SimpleLogger,
         model.clear_results()
         model.IS_TESTING = False
         model.read_op2(op2_filename=bdf_filename)
-    elif ext == '.h5' and is_h5py:
+    elif ext == '.h5' and is_tables:
         model = BDF(log=log, debug=True)
         model.load_hdf5_filename(bdf_filename)
         model.validate()

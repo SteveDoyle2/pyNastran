@@ -78,7 +78,7 @@ import os
 import traceback
 from functools import partial, wraps
 from typing import Callable, Optional, Any, cast, TYPE_CHECKING
-#from pyNastran.bdfv.op2_hdf5 import OP2, OP2Geom
+#from pyNastran.op2v.op2_hdf5 import OP2, OP2Geom
 import numpy as np
 
 from qtpy.QtWidgets import (

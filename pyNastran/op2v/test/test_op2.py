@@ -13,8 +13,8 @@ from pyNastran.op2.errors import (
     FatalError, SixtyFourBitError, OverwriteTableError)
 #SortCodeError, DeviceCodeError, FortranMarkerError
 
-from pyNastran.bdfv.op2_geom import OP2, OP2Geom, DuplicateIDsError
-#from pyNastran.bdfv.op2_interface.op2_writer import op2_write_op2
+from pyNastran.op2v.op2_geom import OP2, OP2Geom, DuplicateIDsError
+#from pyNastran.op2v.op2_interface.op2_writer import op2_write_op2
 from pyNastran.utils import is_binary_file, PathLike
 from pyNastran.utils.arg_handling import update_message
 

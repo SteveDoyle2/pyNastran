@@ -4,7 +4,7 @@ a transcription of:
  - https://blog.kitware.com/vtkpythonalgorithm-is-great/
 """
 import os
-import h5py
+from pyNastran.utils import h5_tables
 import vtk
 from vtk.numpy_interface import dataset_adapter as dsa
 from vtk.util.vtkAlgorithm import VTKPythonAlgorithmBase
@@ -25,7 +25,7 @@ def write_file(data, xfreq, dirname: str):
     # C order.
     array = array.reshape(wdata.GetDimensions()[::-1])
     hdf5_filename = os.path.join(dirname, 'data%d.h5' % xfreq)
-    f = h5py.File(hdf5_filename, 'w')
+    f = h5_tables.File(hdf5_filename, 'w')
     f.create_dataset("RTData", data=array)
 
 
@@ -139,7 +139,7 @@ class HDF5Source(VTKPythonAlgorithmBase):
         self.__FileName = ""
 
     def RequestData(self, request, inInfo, outInfo):
-        f = h5py.File(self.__FileName, 'r')
+        f = h5_tables.File(self.__FileName, 'r')
         data = f['RTData'][:]
         output = dsa.WrapDataObject(vtk.vtkImageData.GetData(outInfo))
         # Note that we flip the dimensions here because
@@ -166,7 +166,7 @@ class HDF5Source(VTKPythonAlgorithmBase):
         read any heavyweight data. Later on, we will see other examples of meta-data
         that is provided during RequestInformation.
         """
-        f = h5py.File(self.__FileName, 'r')
+        f = h5_tables.File(self.__FileName, 'r')
         # Note that we flip the shape because VTK is Fortran order
         # whereas h5py reads in C order. When writing we pretend that the
         # data was C order so we have to flip the extents/dimensions.

@@ -10,7 +10,7 @@ from pyNastran.op2.op2_interface.op2_classes import (
 from .utils import save_strain_energy, fix_xb_shape # get_plot_request, 
 
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfvectorized3.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF
 
 def recover_celas(f06_file, op2,
                   model: BDF, dof_map, isubcase, xg, eids_str,

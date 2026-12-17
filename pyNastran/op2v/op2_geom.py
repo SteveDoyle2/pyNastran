@@ -15,20 +15,20 @@ from typing import Optional, Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.tables.geom.geom_common import GeomCommon
-from pyNastran.bdfv.geom.geom1 import GEOM1
-from pyNastran.bdfv.geom.geom2 import GEOM2
-from pyNastran.bdfv.geom.geom3 import GEOM3
-from pyNastran.bdfv.geom.geom4 import GEOM4
+from pyNastran.op2v.geom.geom1 import GEOM1
+from pyNastran.op2v.geom.geom2 import GEOM2
+from pyNastran.op2v.geom.geom3 import GEOM3
+from pyNastran.op2v.geom.geom4 import GEOM4
 
-from pyNastran.bdfv.geom.ept import EPT
-from pyNastran.bdfv.geom.mpt import MPT
-from pyNastran.bdfv.geom.edt import EDT
-from pyNastran.bdfv.geom.edom import EDOM
-#from pyNastran.bdfv.geom.contact import CONTACT
+from pyNastran.op2v.geom.ept import EPT
+from pyNastran.op2v.geom.mpt import MPT
+from pyNastran.op2v.geom.edt import EDT
+from pyNastran.op2v.geom.edom import EDOM
+#from pyNastran.op2v.geom.contact import CONTACT
 
-#from pyNastran.bdfv.tables.geom.dit import DIT
-#from pyNastran.bdfv.tables.geom.dynamics import DYNAMICS
-#from pyNastran.bdfv.tables.geom.axic import AXIC
+#from pyNastran.op2v.tables.geom.dit import DIT
+#from pyNastran.op2v.tables.geom.dynamics import DYNAMICS
+#from pyNastran.op2v.tables.geom.axic import AXIC
 
 from pyNastran.bdfv.bdf import BDF
 from pyNastran.bdf.errors import DuplicateIDsError
@@ -319,7 +319,7 @@ class OP2Geom(BDF, OP2GeomCommon):
 
     def read_h5(self, h5_filename: PathLike, combine=None):
         """TODO: should support geometry"""
-        from pyNastran.bdfv.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
+        from pyNastran.op2v.op2_interface.h5_pytables.h5_results import read_h5_geometry_result
         read_h5_geometry_result(self, h5_filename, root_path='/')
 
     def read_op2(self, op2_filename: Optional[PathLike]=None, combine: bool=True,
@@ -399,7 +399,7 @@ class OP2Geom(BDF, OP2GeomCommon):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 

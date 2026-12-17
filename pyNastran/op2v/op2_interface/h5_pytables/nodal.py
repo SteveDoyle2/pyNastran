@@ -19,7 +19,8 @@ from .stress_strain import get_idomain
 
 from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2 # , OP2Geom
+    from pyNastran.op2v.op2_geom import OP2 # , OP2Geom
+    from tables import Table
     import pandas as pd
 
 
@@ -124,8 +125,8 @@ def load_displacement(result_name: str,
                       iresult: int,
                       results: dict[int, Function],
                       domains_df: pd.DataFrame,
-                      group: h5py._hl.dataset.Dataset,
-                      index: h5py._hl.dataset.Dataset,
+                      group: Table,
+                      index: Table,
                       version: int,
                       ids: np.ndarray,
                       model: OP2,
@@ -240,8 +241,8 @@ def load_eigenvector_complex(result_name: str,
                              iresult: int,
                              results: dict[int, Function],
                              domains_df: pd.DataFrame,
-                             group: h5py._hl.dataset.Dataset,
-                             index: h5py._hl.dataset.Dataset,
+                             group: Table,
+                             index: Table,
                              version: int,
                              ids: np.ndarray,
                              model: OP2,

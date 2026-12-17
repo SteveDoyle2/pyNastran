@@ -3,7 +3,7 @@ from __future__ import annotations
 from itertools import count
 from typing import Any, TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 
 from pyNastran.bdf.bdf import DMIAX, MDLPRM
 from pyNastran.utils.dict_to_h5py import _cast, _cast_array, cast_string, cast_strings
@@ -36,7 +36,7 @@ def load_bdf_from_hdf5_file(h5_file, model: BDF):
     Parameters
     ----------
     h5_file : H5File()
-        an h5py file object
+        an h5_tables.File object
     model : BDF()
         the BDF file to put the data into
 
@@ -1191,7 +1191,7 @@ def hdf5_load_dti(model: BDF, group, encoding: str):
                 lst = _load_indexed_list(irecord, sub_groupi, encoding)
                 lst2 = [val.decode(encoding) if isinstance(val, bytes) else val for val in lst]
             else:
-                if isinstance(sub_groupi, h5py._hl.dataset.Dataset):
+                if isinstance(sub_groupi, h5_tables.Dataset):
                     #print(sub_group, sub_groupi)
                     lst = _cast(sub_groupi).tolist()
                     lst2 = [val.decode(encoding) if isinstance(val, bytes) else val for val in lst]
@@ -1701,7 +1701,7 @@ def _cast_encoding(value_h5, encoding: str):
 
 def _get_casted_value(value, key_to_cast: str, encoding: str) -> Any:
     value_h5 = value[key_to_cast]
-    if isinstance(value_h5, h5py._hl.dataset.Dataset):
+    if isinstance(value_h5, h5_tables.Dataset):
         valuei = _cast_encoding(value_h5, encoding)
     else:
         h5_keys = list(value_h5.keys())
@@ -1713,9 +1713,9 @@ def _get_casted_value(value, key_to_cast: str, encoding: str) -> Any:
             for h5_key in h5_keys:
                 slot_h5 = value_h5[h5_key]
 
-                if isinstance(slot_h5, h5py._hl.dataset.Dataset):
+                if isinstance(slot_h5, h5_tables.Dataset):
                     valueii = _cast(slot_h5)
-                elif isinstance(slot_h5, h5py._hl.group.Group):
+                elif isinstance(slot_h5, h5_tables.Group):
                     valueii = _load_indexed_list(h5_key, slot_h5, encoding)
                 else:  # pragma: no cover
                     print(key_to_cast, h5_key)

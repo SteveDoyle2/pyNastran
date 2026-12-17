@@ -1,12 +1,12 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import read_basic_element
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_ctube(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_ctube(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G', 'DOMAIN_ID')
     read_basic_element(group, geom_model, geom_model.add_ctube)
     #EID = group['EID']
@@ -17,10 +17,10 @@ def read_ctube(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> N
         #obj = geom_model.add_ctube(eid, pid, nids, comment='')
         #obj.validate()
 
-def read_cbend(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbend(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     pass
 
-def read_crod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_crod(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     read_basic_element(group, geom_model, geom_model.add_crod)
     #EID = group['EID']
     #PID = group['PID']
@@ -30,7 +30,7 @@ def read_crod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
         #obj = geom_model.add_crod(eid, pid, nids, comment='')
         #obj.validate()
 
-def read_conrod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_conrod(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'G1', 'G2', 'MID', 'A', 'J', 'C', 'NSM', 'DOMAIN_ID')
     assert len(group.dtype.names) == 9, group.dtype.names
     EID = group['EID']
@@ -49,7 +49,7 @@ def read_conrod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj.validate()
     geom_model.card_count[name] = len(EID)
 
-def read_cbar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbar(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #setattr(geom_model, name, group)
     #return
     assert len(group.dtype.names) == 18, group.dtype.names
@@ -92,7 +92,7 @@ def read_cbar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
         str(obj)
     geom_model.card_count[name] = len(EID)
 
-def read_cbeam(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbeam(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'GA', 'GB', 'SA', 'SB', 'X', 'G0', 'F', 'PA', 'PB', 'WA', 'WB', 'DOMAIN_ID')
     assert len(group.dtype.names) == 14, group.dtype.names
     EID = group['EID']

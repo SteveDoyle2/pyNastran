@@ -23,7 +23,7 @@ def export_to_hdf5(self, group, log):
         elif isinstance(value, dict):
             log.warning(f'HDF5: skipping name={name!r} value={value:d}')
             continue
-        #elif isinstance(value, (integer_float_types, str, bytes, np.ndarray, list, h5py._hl.dataset.Dataset)):
+        #elif isinstance(value, (integer_float_types, str, bytes, np.ndarray, list, h5_tables.Dataset)):
             #pass
         elif ((IS_NEW_SCIPY and isinstance(value, sp._coo.coo_matrix)) or
               (IS_OLD_SCIPY and isinstance(value, sp.coo.coo_matrix))):

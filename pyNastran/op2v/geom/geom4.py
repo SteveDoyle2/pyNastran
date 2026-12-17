@@ -26,7 +26,7 @@ from pyNastran.op2.tables.geom.geom_common import GeomCommon
 from .utils import get_ints_floats, get_ints
 from pyNastran.bdf.field_writer_16 import print_card_16
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2Geom
+    from pyNastran.op2v.op2_geom import OP2Geom
 
 class GEOM4(GeomCommon):
     """defines methods for reading op2 constraints"""

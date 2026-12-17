@@ -24,7 +24,7 @@ from pyNastran.bdfv.cards.write_utils import (
 if TYPE_CHECKING:
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     from pyNastran.bdfv.bdf import BDF
-    from pyNastran.bdfv.bdf.types import TextIOLike
+    from pyNastran.bdfv.types import TextIOLike
 
 
 class SETREE(VectorizedBaseCard):

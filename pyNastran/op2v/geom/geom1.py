@@ -22,7 +22,7 @@ from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block
 from .utils import get_minus1_start_end, get_ints, get_ints_floats
 from .geom2 import NID_CAP
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2Geom
+    from pyNastran.op2v.op2_geom import OP2Geom
 
 class GEOM1:
     """defines methods for reading op2 nodes/coords"""

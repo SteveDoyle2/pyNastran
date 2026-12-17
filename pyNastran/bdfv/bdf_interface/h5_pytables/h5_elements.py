@@ -17,7 +17,7 @@ if TYPE_CHECKING:  # pragma: no cover
         CTRIA3, CTRIA6, CTRIAR)
     from pyNastran.bdfv.cards.elements.plot import PLOTEL, PLOTEL3, PLOTEL4, PLOTEL6, PLOTEL8
     from pyNastran.bdfv.bdf import BDF
-    from tables import Group
+    from tables import Group, Table
 
 
 def load_h5_table(model: BDF, input_group: Group):
@@ -373,7 +373,7 @@ def _load_h5_shell(elem: CQUAD4, element_id, data):
                zoffset=zoffset, theta=theta, mcid=mcid, tflag=tflag, T=T)
 
 
-def _read_celas1_cdamp1(name: str, group: h5py._hl.dataset.Dataset,
+def _read_celas1_cdamp1(name: str, group: Table,
                         elem: CELAS1 | CDAMP1) -> None:
     """
     ('EID', 'PID', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
@@ -394,7 +394,7 @@ def _read_celas1_cdamp1(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, property_id, nodes, components)
 
-def _read_celas2(name: str, group: h5py._hl.dataset.Dataset,
+def _read_celas2(name: str, group: Table,
                  elem: CELAS2) -> None:
     """
     ('EID', 'K', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
@@ -419,7 +419,7 @@ def _read_celas2(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, nodes, components, k, ge, s)
 
-def _read_celas3_cdamp3(name: str, group: h5py._hl.dataset.Dataset,
+def _read_celas3_cdamp3(name: str, group: Table,
                         elem: CELAS3 | CDAMP3) -> None:
     assert len(group.dtype) == 5, (group.dtype, len(group.dtype))
     element_id = group['EID']
@@ -434,7 +434,7 @@ def _read_celas3_cdamp3(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, property_id, spoints)
 
-def _read_celas4(name: str, group: h5py._hl.dataset.Dataset,
+def _read_celas4(name: str, group: Table,
                  elem: CELAS4) -> None:
     assert len(group.dtype) == 5, (group.dtype, len(group.dtype))
     element_id = group['EID']
@@ -449,7 +449,7 @@ def _read_celas4(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, k, spoints)
 
-#def read_cdamp1(name: str, group: h5py._hl.dataset.Dataset, elem: CDAMP1) -> None:
+#def read_cdamp1(name: str, group: Table, elem: CDAMP1) -> None:
     #('EID', 'PID', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     #element_id = group['EID']
     #property_id = group['PID']
@@ -466,7 +466,7 @@ def _read_celas4(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     #elem._save(element_id, property_id, nodes, components)
 
-def _read_cdamp2(name: str, group: h5py._hl.dataset.Dataset,
+def _read_cdamp2(name: str, group: Table,
                  elem: CDAMP2) -> None:
     """
     ('EID', 'B', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
@@ -487,7 +487,7 @@ def _read_cdamp2(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, nodes, components, b)
 
-#def read_cdamp3(name: str, group: h5py._hl.dataset.Dataset, elem: CDAMP3) -> None:
+#def read_cdamp3(name: str, group: Table, elem: CDAMP3) -> None:
     #assert len(group.dtype) == 5, (group.dtype, len(group.dtype))
     #element_id = group['EID']
     #property_id = group['PID']
@@ -501,7 +501,7 @@ def _read_cdamp2(name: str, group: h5py._hl.dataset.Dataset,
         #obj = geom_model.add_cdamp3(eid, pid, nids, comment='')
         #obj.validate()
 
-def _read_cdamp4(name: str, group: h5py._hl.dataset.Dataset,
+def _read_cdamp4(name: str, group: Table,
                  elem: CDAMP4) -> None:
     assert len(group.dtype) == 5, (group.dtype, len(group.dtype))
     element_id = group['EID']
@@ -516,7 +516,7 @@ def _read_cdamp4(name: str, group: h5py._hl.dataset.Dataset,
         #obj.validate()
     elem._save(element_id, b, spoints)
 
-def _read_cvisc(name: str, group: h5py._hl.dataset.Dataset, elem: CVISC) -> None:
+def _read_cvisc(name: str, group: Table, elem: CVISC) -> None:
     """
     ('EID', 'PID', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     ('EID', 'PID', 'G', 'DOMAIN_ID')
@@ -543,7 +543,7 @@ def _read_cvisc(name: str, group: h5py._hl.dataset.Dataset, elem: CVISC) -> None
         #obj.validate()
     elem._save(element_id, property_id, nodes, components)
 
-def _read_chbdye(name: str, group: h5py._hl.dataset.Dataset, elem: CHBDYE) -> None:
+def _read_chbdye(name: str, group: Table, elem: CHBDYE) -> None:
     """
     [('EID', '<i8'), ('EID2', '<i8'), ('SIDE', '<i8'), ('IVIEWF', '<i8'),
     ('IVIEWB', '<i8'), ('RADMIDF', '<i8'), ('RADMIDB', '<i8'), ('DOMAIN_ID', '<i8')]

@@ -27,7 +27,8 @@ from .stress_strain import read_elemental_stress, read_elemental_strain, read_el
 from pyNastran.utils import print_bad_path
 #from .utils import get_name
 if TYPE_CHECKING:  # pragma: no cover
-    from pyNastran.bdfv.op2_geom import OP2, OP2Geom
+    from pyNastran.op2v.op2_geom import OP2, OP2Geom
+    from tables import Table
 
 
 USE_PANDAS = True
@@ -78,7 +79,7 @@ def read_h5_result(model: OP2, h5_filename: str, root_path: str='/'):
         read_result_from_h5(model, h5_file,
                             '/NASTRAN/', '/INDEX/NASTRAN/')
 
-def h5py_to_dataframe(group: h5py._hl.dataset.Dataset) -> pd.DataFrame:
+def h5py_to_dataframe(group: Table) -> pd.DataFrame:
     data = {}
     for key in group.dtype.names:
         data[key] = group[key]

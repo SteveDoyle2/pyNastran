@@ -12,7 +12,7 @@ defines:
 """
 from typing import Optional, Any
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 
 from cpylog import SimpleLogger
 import pyNastran
@@ -1614,7 +1614,7 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file"""
     #no_sort2_classes = ['RealEigenvalues', 'ComplexEigenvalues', 'BucklingEigenvalues']
     try:
-        with h5py.File(hdf5_filename, 'w') as hdf5_file:
+        with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
             op2_model.log.info(f'starting export_op2_to_hdf5_file of {hdf5_filename!r}')
             export_op2_to_hdf5_file(hdf5_file, op2_model)
     except OSError:
@@ -1712,7 +1712,7 @@ def load_op2_from_hdf5_filename(hdf5_filename: str, combine: bool=True,
 
     log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
     debug = False
-    with h5py.File(hdf5_filename, 'r') as h5_file:
+    with h5_tables.File(hdf5_filename, 'r') as h5_file:
         load_op2_from_hdf5_file(model, h5_file, log, debug=debug)
     model.combine_results(combine=combine)
     return model

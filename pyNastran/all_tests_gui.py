@@ -8,10 +8,10 @@ except ModuleNotFoundError:
 
 try:
     # missing-imports
-    import h5py  # type: ignore
-    IS_H5PY = True
+    from pyNastran.utils import h5_tables  # type: ignore
+    IS_TABLES = True
 except ModuleNotFoundError:
-    IS_H5PY = False
+    IS_TABLES = False
 
 
 if IS_MATPLOTLIB:
@@ -36,7 +36,7 @@ import pyNastran.gui.gui_common
 from pyNastran.converters.test_gui_formats import *
 from pyNastran.gui.test.all_tests_gui import *
 
-if IS_H5PY:
+if IS_TABLES:
     from pyNastran.dev.h5.test.test_h5 import *
 
 

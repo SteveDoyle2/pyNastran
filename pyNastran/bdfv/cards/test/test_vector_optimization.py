@@ -8,7 +8,7 @@ from cpylog import get_logger
 
 import pyNastran
 from pyNastran.bdfv.bdf import BDF, read_bdf
-from pyNastran.bdfv.op2_geom import OP2 # , read_op2
+from pyNastran.op2v.op2_geom import OP2 # , read_op2
 from pyNastran.bdfv.cards.test.utils import save_load_deck
 from pyNastran.bdf.cards.optimization import break_word_by_trailing_integer
 

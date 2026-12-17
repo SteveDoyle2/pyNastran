@@ -29,7 +29,7 @@ except ModuleNotFoundError:
     IS_PANDAS = False
 
 try:
-    import h5py
+    from pyNastran.utils import h5_tables
     IS_HDF5 = True
 except ModuleNotFoundError:
     IS_HDF5 = False

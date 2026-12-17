@@ -1,15 +1,15 @@
 from __future__ import annotations
 from typing import Callable, TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import get_tree, passer
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
-    GeomCallable = Callable[[h5py._hl.dataset.Dataset, BDF],  # inputs
+    GeomCallable = Callable[[h5_tables.Dataset, BDF],  # inputs
                             None]  # output
 
-def read_grid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_grid(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     """
     Dataset:
     attrs  : <Attributes of HDF5 object at 2221931292520>
@@ -58,7 +58,7 @@ def read_grid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
             ps = ''
         geom_model.add_grid(nid, xyz, cp=cp, cd=cd, ps=ps, seid=seid, comment='')
 
-def read_spoint(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_spoint(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     ID = group['ID']
     DOMAIN_ID = group['DOMAIN_ID']
 
@@ -67,7 +67,7 @@ def read_spoint(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
     assert u_domain[0] == 1, u_domain
     geom_model.add_spoint(ID)
 
-def read_epoint(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_epoint(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     ID = group['ID']
     DOMAIN_ID = group['DOMAIN_ID']
 
@@ -76,7 +76,7 @@ def read_epoint(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
     assert u_domain[0] == 1, u_domain
     geom_model.add_spoint(ID)
 
-def read_desvar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_desvar(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('ID', 'LABEL', 'XINIT', 'XLB', 'XUB', 'DELX', 'DVID', 'DOMAIN_ID')
     ID = group['ID']
     LABEL = group['LABEL']
@@ -93,7 +93,7 @@ def read_desvar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj.validate()
         str(obj)
 
-def read_dconstr(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_dconstr(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('DCID', 'RID', 'LALLOW', 'UALLOW', 'LOWFQ', 'HIGHFQ', 'DTYPE', 'DOMAIN_ID')
     DCID = group['DCID']
     RID = group['RID']
@@ -110,16 +110,16 @@ def read_dconstr(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) ->
         obj.validate()
         str(obj)
 
-def read_cord2c(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cord2c(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_cord2(name, group, geom_model.add_cord2c)
 
-def read_cord2r(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cord2r(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_cord2(name, group, geom_model.add_cord2r)
 
-def read_cord2s(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cord2s(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     _read_cord2(name, group, geom_model.add_cord2s)
 
-def _read_cord2(name: str, group: h5py._hl.dataset.Dataset,
+def _read_cord2(name: str, group: h5_tables.Dataset,
                 add_func: Callable) -> None:
     assert len(group.dtype.names) == 12, group.dtype.names
     CID = group['CID']
@@ -142,7 +142,7 @@ def _read_cord2(name: str, group: h5py._hl.dataset.Dataset,
         obj.validate()
         str(obj)
 
-def read_mat1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_mat1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     """
     Dataset:
     attrs  : <Attributes of HDF5 object at 2553977821512>
@@ -198,7 +198,7 @@ def read_mat1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
         obj.validate()
         str(obj)
 
-def read_mat2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_mat2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     assert len(group.dtype.names) == 18, group.dtype.names
     MID = group['MID']
     G11 = group['G11']
@@ -230,7 +230,7 @@ def read_mat2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
         obj.validate()
         str(obj)
 
-def read_mat8(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_mat8(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #assert len(group.dtype.names) == 18, group.dtype.names
     #('MID', 'E1', 'E2', 'NU12', 'G12', 'G1Z', 'G2Z', 'RHO', 'A1', 'A2', 'TREF', 'XT', 'XC', 'YT', 'YC',
     # 'S', 'GE', 'F12', 'STRN', 'DOMAIN_ID')
@@ -263,7 +263,7 @@ def read_mat8(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> No
         obj.validate()
         str(obj)
 
-def read_dvprel1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_dvprel1(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     # TODO: group, not dataset
     # {'ATTI': None, 'IDENTITY': None}
 
@@ -304,7 +304,7 @@ def read_dvprel1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> Non
         obj.validate()
         str(obj)
 
-def read_dresp1(name: str, group: h5py._hl.group.Group, geom_model: BDF) -> None:
+def read_dresp1(name: str, group: h5_tables.Group, geom_model: BDF) -> None:
     # TODO: group, not dataset
     # {'ATTI': None, 'IDENTITY': None}
     #('ID', 'LABEL', 'RTYPE', 'PTYPE', 'RPSID', 'NTUSED', 'AFPMID', 'REGION', 'ATTA', 'ATTBI', 'ATTBR', 'ATTI_LEN', 'ATTI_POS', 'DOMAIN_ID')
@@ -374,7 +374,7 @@ def get_attb_from_atti(response_type: str,
         raise RuntimeError(f'response_type={response_type} attb_integer={attb_integer} attb_real={attb_real}; what type?')
     return atta, attb
 
-def read_conm1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_conm1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'G', 'CID', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'DOMAIN_ID')
     EID = group['EID']
     G = group['G']
@@ -406,11 +406,11 @@ def read_conm1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> N
         obj.validate()
         str(obj)
 
-def load_geometry_block(node: h5py._hl.group.Group,
+def load_geometry_block(node: h5_tables.Group,
                         name_map: dict[str, GeomCallable],
                         geom_model: BDF) -> None:
     assert node is not None, node
-    assert isinstance(node, h5py._hl.group.Group)
+    assert isinstance(node, h5_tables.Group)
     for name in list(node):
         group = node.get(name)
         assert group is not None, name

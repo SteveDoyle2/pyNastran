@@ -1,16 +1,16 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from pyNastran.bdf.cards.properties.shell import map_failure_theory_int
 from .h5_geometry import passer
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_pbush(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pbush(name: str, group: h5_tables.Dataset, geom_model: BDF):
     afsd
 
-def read_pelas(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pelas(name: str, group: h5_tables.Dataset, geom_model: BDF):
     assert len(group.dtype.names) == 5, group.dtype.names
     PID = group['PID']
     K = group['K']
@@ -22,7 +22,7 @@ def read_pelas(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pvisc(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pvisc(name: str, group: h5_tables.Dataset, geom_model: BDF):
     assert len(group.dtype.names) == 4, group.dtype.names
     PID = group['PID']
     CE = group['CE']
@@ -33,7 +33,7 @@ def read_pvisc(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pdamp(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pdamp(name: str, group: h5_tables.Dataset, geom_model: BDF):
     #('PID', 'B', 'DOMAIN_ID')
     assert len(group.dtype.names) == 3, group.dtype.names
     PID = group['PID']
@@ -43,7 +43,7 @@ def read_pdamp(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj = geom_model.add_pdamp(pid, b, comment='')
         obj.validate()
 
-def read_prod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_prod(name: str, group: h5_tables.Dataset, geom_model: BDF):
     assert len(group.dtype.names) == 7, group.dtype.names
     PID = group['PID']
     MID = group['MID']
@@ -56,7 +56,7 @@ def read_prod(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj = geom_model.add_prod(pid, mid, a, j=j, c=c, nsm=nsm, comment='')
         obj.validate()
 
-def read_ptube(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_ptube(name: str, group: h5_tables.Dataset, geom_model: BDF):
     #('PID', 'MID', 'OD', 'T', 'NSM', 'DOMAIN_ID')
     assert len(group.dtype.names) == 6, group.dtype.names
     PID = group['PID']
@@ -70,7 +70,7 @@ def read_ptube(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pshear(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pshear(name: str, group: h5_tables.Dataset, geom_model: BDF):
     #('PID', 'MID', 'T', 'NSM', 'F1', 'F2', 'DOMAIN_ID')
     assert len(group.dtype.names) == 7, group.dtype.names
     PID = group['PID']
@@ -85,7 +85,7 @@ def read_pshear(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pshell(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pshell(name: str, group: h5_tables.Dataset, geom_model: BDF):
     """
     Dataset:
     attrs  : <Attributes of HDF5 object at 3135747352808>
@@ -135,7 +135,7 @@ def read_pshell(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pcomp(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pcomp(name: str, group: h5_tables.Dataset, geom_model: BDF):
     identity = group.get('IDENTITY')
     ply = group.get('PLY')
 
@@ -169,10 +169,10 @@ def read_pcomp(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pcompg(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pcompg(name: str, group: h5_tables.Dataset, geom_model: BDF):
     asdf
 
-def read_psolid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_psolid(name: str, group: h5_tables.Dataset, geom_model: BDF):
     """
     Dataset:
     attrs  : <Attributes of HDF5 object at 3135747352808>
@@ -222,7 +222,7 @@ def read_psolid(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pbar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pbar(name: str, group: h5_tables.Dataset, geom_model: BDF):
     assert len(group.dtype.names) == 20, group.dtype.names
     PID = group['PID']
     MID = group['MID']
@@ -256,7 +256,7 @@ def read_pbar(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pbeam(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_pbeam(name: str, group: h5_tables.Dataset, geom_model: BDF):
     assert len(group.dtype.names) == 38, group.dtype.names
     PID = group['PID']
     MID = group['MID']
@@ -339,7 +339,7 @@ def read_pbeam(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pbarl(name: str, group: h5py._hl.group.Group, geom_model: BDF):
+def read_pbarl(name: str, group: h5_tables.Group, geom_model: BDF):
     IDENTITY = group['IDENTITY'] # ('PID', 'MID', 'GROUP', 'TYPE', 'INFO_POS', 'INFO_LEN', 'DOMAIN_ID')
     INFO = group['INFO'] # ('VALUE',)
     VALUE = INFO['VALUE']
@@ -364,7 +364,7 @@ def read_pbarl(name: str, group: h5py._hl.group.Group, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_pbeaml(name: str, group: h5py._hl.group.Group, geom_model: BDF):
+def read_pbeaml(name: str, group: h5_tables.Group, geom_model: BDF):
     IDENTITY = group['IDENTITY'] # ('PID', 'MID', 'GROUP', 'TYPE', 'SECTION_POS', 'SECTION_LEN', 'DOMAIN_ID')
     DIMS = group['DIMS'] # ('DIM',)
     SECTION = group['SECTION'] # ('SO', 'RDIST', 'DIMS_POS', 'DIMS_LEN', 'NSM')
@@ -420,7 +420,7 @@ def read_pbeaml(name: str, group: h5py._hl.group.Group, geom_model: BDF):
         obj.validate()
         str(obj)
 
-def read_paero1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF):
+def read_paero1(name: str, group: h5_tables.Dataset, geom_model: BDF):
     PID = group['PID']
     B1 = group['B1']
     B2 = group['B2']
