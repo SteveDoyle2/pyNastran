@@ -990,7 +990,7 @@ class BDFAttributes:
         ]
         zero_d_properties = [
             self.pelas, self.pelast,
-            self.pdamp, self.pdampt,
+            self.pdamp, self.pdamp5, self.pdampt,
             self.pbush, self.pbusht,
             self.pbush1d, # self.pbush2d,
             self.pfast,

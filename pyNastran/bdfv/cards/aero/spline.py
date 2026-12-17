@@ -229,6 +229,10 @@ class SPLINE1(VectorizedBaseCard):
             caero=(model.caero1.element_id, ucaero_ids),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """CAERO/SET1 references are not tracked; SET1 keeps its ids"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.spline_id.max(), self.caero_id.max(), self.set_id.max(),
@@ -526,6 +530,10 @@ class SPLINE2(VectorizedBaseCard):
             #aelist=(model.aelist.aelist_id, aelist_ids),
             caero=(all_caero_ids, ucaero_ids),
         )
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """CAERO/SET1 references are not tracked; SET1 keeps its ids"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -878,6 +886,10 @@ class SPLINE3(VectorizedBaseCard):
         inode = make_idim(self.n, self.nnode)
         return inode
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """CAERO references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.spline_id.max(), self.caero_id.max(), self.box_id.max())
@@ -1114,6 +1126,10 @@ class SPLINE4(VectorizedBaseCard):
             caero=(model.caero1.element_id, ucaero_ids),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """CAERO/SET1 references are not tracked; SET1 keeps its ids"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.spline_id.max(), self.caero_id.max(), self.set_id.max(),
@@ -1335,6 +1351,10 @@ class SPLINE5(VectorizedBaseCard):
             #aelist=(model.aelist.aelist_id, aelist_ids),
             caero=(model.caero1.element_id, ucaero_ids),
         )
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """CAERO/SET1 references are not tracked; SET1 keeps its ids"""
+        pass
 
     @property
     def max_id(self) -> int:

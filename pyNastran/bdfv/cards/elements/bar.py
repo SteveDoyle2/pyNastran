@@ -20,7 +20,7 @@ from pyNastran.bdf.cards.properties.bars import (
     _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
 
 from pyNastran.bdf.cards.base_card import BaseCard
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     Element, Property, Material, make_idim, hslice_by_idim,
     slice_element_by_property_id,
@@ -2060,6 +2060,18 @@ class PBRSECT(Property):
                    write_card_header: bool=False) -> None:
         #raise RuntimeError('PBRSECT')
         return
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: limit to the allowed material types
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        material_id = self.material_id.ravel()
+        material_id = material_id[material_id > 0]
+        geom_check(self,
+                   missing,
+                   material_id=(mids, material_id))
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['material_id'].append(self.material_id)
 
 
 class CBARAO(Element):

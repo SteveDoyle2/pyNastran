@@ -248,8 +248,16 @@ def _write_sebulk(op2_file, op2_ascii, sebulks: dict, size: int) -> int:
     Notes
     -----
     MEDIA isn't stored on the SEBULK (written as 0).
+    The NX DMAP guide (GEOM1 remarks) lists 1=PRIMARY, 2=COLLECTOR,
+    3=IDENTICAL, 4=REPEATED, 5=EXTERNAL, 6=MIRROR.  There is no separate
+    code for EXTOP2/EXTOP4, so all external types are written as 5
+    (which the reader returns as EXTOP2).
     """
-    type_map = {'PRIMARY': 1, 'EXTOP2': 5, 'MIRROR': 6, 'FRFOP2': 7}
+    type_map = {
+        'PRIMARY': 1, 'COLLCTR': 2, 'REPEAT': 4,
+        'EXTERNAL': 5, 'EXTOP2': 5, 'EXTOP4': 5, 'EXTSAM': 5,
+        'MIRROR': 6, 'FRFOP2': 7,
+    }
     loc_map = {'YES': 1, 'NO': 2}
     method_map = {'AUTO': 1, 'MANUAL': 2}
     nvalues = 8 * len(sebulks) + 3

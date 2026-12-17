@@ -665,6 +665,7 @@ class Writer:
         model.pelas.write_file(bdf_file, size=size, is_double=is_double)
         model.pelast.write_file(bdf_file, size=size, is_double=is_double)
         model.pdamp.write_file(bdf_file, size=size, is_double=is_double)
+        model.pdamp5.write_file(bdf_file, size=size, is_double=is_double)
         model.pdampt.write_file(bdf_file, size=size, is_double=is_double)
         model.pvisc.write_file(bdf_file, size=size, is_double=is_double)
         model.pgap.write_file(bdf_file, size=size, is_double=is_double)

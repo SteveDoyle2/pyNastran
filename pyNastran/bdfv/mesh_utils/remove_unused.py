@@ -4,10 +4,52 @@ from pyNastran.bdfv.bdf import BDF
 
 
 def remove_unused(model: BDF, inplace: bool=False) -> BDF:
+    """
+    Removes the unused nodes, coords, properties, materials, etc.
+
+    Parameters
+    ----------
+    model : BDF
+        the model to clean up
+    inplace : bool; default=False
+        True: edit the model
+        False: edit a deepcopy of the model
+
+    Returns
+    -------
+    model : BDF
+        the cleaned model
+
+    Notes
+    -----
+    Removing a card can free up the cards it references (e.g., an unused
+    PROD frees its MAT1), so passes repeat until nothing more is removed.
+    Most cards keep everything (see ``VectorizedBaseCard.remove_unused``).
+    """
     if not inplace:
         model = deepcopy(model)
-    log = model.log
-    cards = [card for card in model._cards_to_setup if card.n > 0]
+    max_passes = 10
+    for unused_ipass in range(max_passes):
+        cards = [card for card in model._cards_to_setup if card.n > 0]
+        if len(cards) == 0:
+            break
+        no_set_used = [card.type for card in cards if not hasattr(card, 'set_used')]
+        if no_set_used:
+            # the references of these cards are unknown, so removing anything is unsafe
+            model.log.warning(f'{no_set_used} do not support set_used; skipping remove_unused')
+            break
+        used_arrays = _get_used_arrays(model, cards)
+        ncards_removed = 0
+        for card in cards:
+            # the VectorizedBaseCard default keeps every card
+            ncards_removed += card.remove_unused(used_arrays) or 0
+        if ncards_removed == 0:
+            break
+    return model
+
+
+def _get_used_arrays(model: BDF, cards: list) -> dict[str, np.ndarray]:
+    """gets the ids referenced by the case control and the cards"""
     used_dict = {
         'coord_id': [0],
         'spoint_id': [],
@@ -46,9 +88,6 @@ def remove_unused(model: BDF, inplace: bool=False) -> BDF:
         'bfric_id': [],        # BCONP -> BFRIC
         'bolt_id': [],
     }
-    #for card in model._cards_to_setup:
-        #print(card)
-
 
     for subcase_id, subcase in model.subcases.items():
         if 'SPC' in subcase:
@@ -63,51 +102,35 @@ def remove_unused(model: BDF, inplace: bool=False) -> BDF:
             suport_id, _options = subcase['SUPORT']
             used_dict['suport_id'].append(suport_id)
             del suport_id, _options
+        for load_key in ('LOAD', 'DLOAD', 'CLOAD'):
+            if load_key in subcase:
+                load_id, _options = subcase[load_key]
+                used_dict['load_id'].append(load_id)
+                del load_id, _options
+        # contact/glue sets: BCTSET/BCTADD and BGSET/BGADD
+        if 'BCSET' in subcase:
+            contact_id, _options = subcase['BCSET']
+            used_dict['contact_id'].append(contact_id)
+            del contact_id, _options
+        if 'BGSET' in subcase:
+            glue_id, _options = subcase['BGSET']
+            used_dict['glue_id'].append(glue_id)
+            del glue_id, _options
         if 'TFL' in subcase:
             tf_id, _options = subcase['TFL']
             used_dict['tf_id'].append(tf_id)
             del tf_id, _options
 
     set_cards_to_skip = {'NSM1', 'NSML1'}
-    card_types = [card.type for card in cards]
-    #log.warning(f'card_types = {card_types}')
     for card in cards:
         if card.type in set_cards_to_skip:
             continue
+        card.set_used(used_dict)
+    used_arrays = to_dict_array(cards[-1], used_dict)
+    assert -1 not in used_arrays['coord_id']
+    assert len(used_arrays['coord_id']) > 0, used_arrays['coord_id']
+    return used_arrays
 
-        #log.warning(card.type)
-        #log.warning('nids' + str(used_dict['node_id']))
-        if hasattr(card, 'set_used'):
-            card.set_used(used_dict)
-        else:
-            #card.set_used(used_dict)
-            log.warning(f'{card.type} does not support set_used for remove_unused')
-            #raise RuntimeError(card.type)
-        used_arrays = to_dict_array(card, used_dict)
-        assert -1 not in used_arrays['coord_id'], card.type
-        #for key, datai in used_arrays.items():
-            #if len(datai):
-                #print(card.type, key, datai)
-        #print('')
-    del used_dict
-
-    if len(cards) == 0:
-        return model
-
-    coord_id = used_arrays['coord_id']
-    #property_id = used_arrays['property_id']
-    assert len(coord_id) > 0, coord_id
-    not_supported_cards = {'DLINK', 'POINT', 'BEDGE', 'BCONP', 'BFRIC', 'BGSET', 'BGADD'}
-    for card in cards:
-        if hasattr(card, 'remove_unused'):
-            #log.warning(f'running {card.type} remove_unused')
-            card.remove_unused(used_arrays)
-        elif card.type in not_supported_cards:
-            log.error(f'{card.type} does not support remove_unused')
-        else:
-            log.error(f'{card.type} does not support remove_unused')
-            #raise RuntimeError(card.type)
-    return model
 
 def to_dict_array(card, used_dict: dict[str, list[np.ndarray]]) -> dict[str, np.ndarray]:
     assert isinstance(used_dict['coord_id'], list), card.type

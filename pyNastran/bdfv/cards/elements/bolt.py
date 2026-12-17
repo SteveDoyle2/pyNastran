@@ -23,7 +23,6 @@ from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, make_idim,
     hslice_by_idim, vslice_by_idim,
-    remove_unused_primary, remove_unused_duplicate,
     parse_check, save_ifile_comment,
 )
 from pyNastran.bdfv.cards.write_utils import (
@@ -102,11 +101,9 @@ class BOLTLD(Combination):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['bolt_id'].append(self.bolt_ids)
 
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['bolt_id']
-        ncards_removed = remove_unused_primary(
-            self, load_id, self.bolt_id, 'bolt_id')
-        return ncards_removed
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check BOLT ids
+        pass
 
 
 class BOLT(VectorizedBaseCard):

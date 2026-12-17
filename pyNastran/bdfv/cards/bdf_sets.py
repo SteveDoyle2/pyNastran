@@ -1799,8 +1799,9 @@ class RADSET(VectorizedBaseCard):
         set_card.n = len(i)
         set_card.cavity_id = self.cavity_id[i]
 
-    #def geom_check(self, missing: dict[str, np.ndarray]):
-        #pass
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check RADCAV ids
+        pass
 
     @property
     def max_id(self) -> int:
@@ -1966,11 +1967,10 @@ class SET1(VectorizedBaseCard):
         self.__apply_slice__(self, i)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
-        #used_dict['node_id'].append(self.nodes.ravel())
-        pass
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> None:
-        #used_dict['node_id'].append(self.nodes.ravel())
-        pass
+        # SET1 may hold node or element ids (e.g., SPLINE SETG), so its
+        # ids are kept as nodes; keeping extra nodes is safe
+        used_dict['node_id'].append(self.ids)
+
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         pass
@@ -2586,6 +2586,12 @@ class SESET(VectorizedBaseCard):
     @property
     def inid(self) -> np.ndarray:
         return make_idim(self.n, self.nnode)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        nid = self.model.grid.node_id
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id))
 
     @property
     def max_id(self) -> int:

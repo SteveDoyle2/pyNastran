@@ -220,6 +220,10 @@ class AECOMP(VectorizedBaseCard):
             caero=(all_caero_ids, caero_ids),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """SET1/AELIST/CAERO references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return self.lists.max()
@@ -335,6 +339,10 @@ class AECOMPL(VectorizedBaseCard):
             #missing,
             ##aecomp=(model.aecomp.aelist_id, aelist_ids),
         #)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """references AECOMP/AECOMPL labels only"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -920,6 +928,9 @@ class CAERO1(VectorizedBaseCard):
             ipoint += len(pointsi)
         return points, elements
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
+
     @property
     def max_id(self) -> int:
         if self.n == 0:
@@ -1301,6 +1312,9 @@ class CAERO2(VectorizedBaseCard):
             assert xyz is not None, str(self)
         return xyz, elems
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(), self.cp.max(),
@@ -1663,6 +1677,9 @@ class CAERO3(VectorizedBaseCard):
             elements.append(elementsi + ipoint)
             ipoint += len(pointsi)
         return points, elements
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
 
     @property
     def max_id(self) -> int:
@@ -2107,6 +2124,9 @@ class CAERO4(VectorizedBaseCard):
             ipoint += len(pointsi)
         return points, elements
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(), self.cp.max(),
@@ -2431,6 +2451,9 @@ class CAERO5(VectorizedBaseCard):
             ipoint += len(pointsi)
         return points, elements
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.cp[self.cp >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(), self.cp.max(),
@@ -2626,6 +2649,10 @@ class PAERO1(PAERO):
     @property
     def icaero_body_id(self) -> np.ndarray:
         return make_idim(self.n, self.ncaero_body_id)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """references aero body ids only"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -2871,6 +2898,10 @@ class PAERO2(PAERO):
             #aelist=(model.aelist.aelist_id, aelist_ids),
             #caero=(model.caero1.element_id, ucaero_ids),
         #)
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """AEFACT references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.lrsb.max(),
@@ -3073,6 +3104,10 @@ class PAERO3(PAERO):
             #aelist=(model.aelist.aelist_id, aelist_ids),
             #caero=(model.caero1.element_id, ucaero_ids),
         #)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -3305,6 +3340,10 @@ class PAERO4(PAERO):
             #caero=(model.caero1.element_id, ucaero_ids),
         #)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """AEFACT references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.lcla.max(), self.lcirc.max())
@@ -3507,6 +3546,10 @@ class PAERO5(PAERO):
             #caero=(model.caero1.element_id, ucaero_ids),
         #)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """AEFACT references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.lalpha.max(),
@@ -3687,6 +3730,10 @@ class AELIST(VectorizedBaseCard):
     @property
     def ielement(self) -> np.ndarray:
         return make_idim(self.n, self.nelements)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """references aero box ids only"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -3879,6 +3926,10 @@ class AELINK(VectorizedBaseCard):
     def geom_check(self, missing: dict[str, np.ndarray]):
         pass
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """references AESTAT/AESURF labels only"""
+        pass
+
     @property
     def max_id(self) -> int:
         return self.aelink_id.max()
@@ -4030,6 +4081,10 @@ class AEFACT(VectorizedBaseCard):
         prop.nfractions = self.nfractions[i]
         prop.n = len(i)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
+
     @property
     def max_id(self) -> int:
         return self.aefact_id.max()
@@ -4146,6 +4201,10 @@ class AESTAT(VectorizedBaseCard):
         aestat.n = len(i)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
+        pass
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
         pass
 
     @property
@@ -4285,6 +4344,10 @@ class AEPARM(VectorizedBaseCard):
                    #missing,
                    #coord=(coords, ucoords),
                    #aecomp=(all_aecomp_names, aecomp_names))
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -4557,6 +4620,10 @@ class AESURF(VectorizedBaseCard):
             #caero=(model.caero1.caero_id, caero_ids),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        coord_id = self.coord_id.ravel()
+        used_dict['coord_id'].append(coord_id[coord_id >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.aesurf_id.max(), self.coord_id.max(),
@@ -4747,6 +4814,10 @@ class AESURFS(VectorizedBaseCard):
         elem.list2_id = self.list2_id[i]
 
     def geom_check(self, missing: dict[str, np.ndarray]):
+        pass
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """SET1 references are not tracked"""
         pass
 
     @property

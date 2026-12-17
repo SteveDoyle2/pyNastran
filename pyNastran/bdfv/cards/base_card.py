@@ -358,6 +358,25 @@ class VectorizedBaseCard:
             #ids = np.atleast_1d(np.asarray(ids, dtype=self._ids.dtype))
         return cls_obj
 
+    def slice_card_by_id_inplace(self, ids: np.ndarray) -> None:
+        """
+        Keeps only the cards with the given ids (used by remove_unused)
+
+        Parameters
+        ----------
+        ids : (n,) int array
+            the sorted ids to keep (a subset of self._ids)
+
+        Notes
+        -----
+        ``slice_card_by_id`` returns a new object, so its result has to be
+        copied back into ``self``. Slicing ``self`` onto itself is unsafe
+        because ``__apply_slice__`` may read an array (e.g., nnodes) after
+        it was already overwritten.
+        """
+        card = self.slice_card_by_id(ids, assume_sorted=True, sort_ids=False)
+        card.__apply_slice__(self, np.arange(card.n))
+
     def remove_duplicates(self, inplace: bool=True) -> Any:
         """
         Removes duplicates
@@ -566,6 +585,32 @@ class VectorizedBaseCard:
         assert len(i) > 0, self_ids
         self.__apply_slice__(self, i)
 
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        """
+        Removes the unused cards; the default keeps every card
+
+        Parameters
+        ----------
+        used_dict : dict[str, np.ndarray]
+            the sorted, unique ids referenced by the model (e.g., used_dict['load_id'])
+
+        Returns
+        -------
+        ncards_removed : int
+            the number of removed cards
+
+        Notes
+        -----
+        Override this only when every reference to the card is collected by
+        ``set_used`` or the case control scan in ``remove_unused.py``.
+        Otherwise, a card that is still referenced would be deleted.
+        Elements, aero, optimization, superelement, monitor, thermal, set,
+        and most contact/bolt cards use this keep-all default.
+        TODO: elements (unused element_ids are not tracked) and cards referenced
+        by the case control (TRIM, FLUTTER, GUST, DESOBJ, DESSUB, BCSET, ...).
+        """
+        return 0
+
     @abstractmethod
     def __apply_slice__(self, prop: VectorizedBaseCard, i: np.ndarray) -> None:
         #...
@@ -730,24 +775,6 @@ class Element(VectorizedBaseCard):
         cls_obj = self.slice_card_by_index(i, sort_index=sort_ids)
         assert cls_obj.n > 0, cls_obj
         return cls_obj
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        return 0
-        # element_id_all = used_dict['element_id']
-        # element_id = np.intersect1d(element_id_all, self.element_id)
-        #
-        # ncards_removed = len(self.element_id) - len(element_id)
-        # if ncards_removed:
-        #     if len(element_id) == 0:
-        #         self.clear()
-        #     else:
-        #         try:
-        #             self.slice_card_by_id(element_id, assume_sorted=True, sort_ids=False)
-        #         except IndexError:
-        #             raise RuntimeError(self.get_stats())
-        #         except ValueError:
-        #             raise RuntimeError(f'{self.type} element_id is empty...n={self.n}')
-        # return ncards_removed
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
@@ -996,7 +1023,7 @@ class Property(VectorizedBaseCard):
                 self.clear()
             else:
                 try:
-                    self.slice_card_by_id(property_id, assume_sorted=True, sort_ids=False)
+                    self.slice_card_by_id_inplace(property_id)
                 except IndexError:
                     print(self.get_stats())
                     raise
@@ -1029,7 +1056,7 @@ class Material(VectorizedBaseCard):
                 self.clear()
             else:
                 try:
-                    self.slice_card_by_id(material_id, assume_sorted=True, sort_ids=False)
+                    self.slice_card_by_id_inplace(material_id)
                 except IndexError:
                     raise RuntimeError(self.get_stats())
                 except ValueError:
@@ -1088,7 +1115,7 @@ def remove_unused_primary(card, used_ids: np.ndarray, ids: np.ndarray,
             card.clear()
         else:
             try:
-                card.slice_card_by_id(spc_id, assume_sorted=True, sort_ids=False)
+                card.slice_card_by_id_inplace(spc_id)
             except IndexError:
                 raise RuntimeError(card.get_stats())
             except ValueError:
@@ -1097,15 +1124,15 @@ def remove_unused_primary(card, used_ids: np.ndarray, ids: np.ndarray,
 
 def remove_unused_duplicate(card, used_ids: np.ndarray, ids: np.ndarray,
                             ids_str: str) -> int:
-    """FORCE, FORCE1, LOAD, ..."""
-    index = np.array([i for i, load_id in enumerate(ids)])
-    if len(index):
-        card.__apply_slice__(card, index)
-        ncards_removed = len(index)
-    else:
-        card.clear()
-        ncards_removed = 0
-    return ncards_removed
+    """
+    FORCE, FORCE1, SPC, ...; ids may be shared by multiple cards
+
+    Notes
+    -----
+    TODO: nothing is removed yet because not every reference
+    (e.g., LOAD -> FORCE) is collected, so every card is kept.
+    """
+    return 0
 
 # -----------------------------------------------------------
 

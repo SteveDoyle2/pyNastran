@@ -15,7 +15,7 @@ from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size,
     array_str, array_float, array_float_nan,
     array_default_int, array_default_float, array_default_floats)
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.utils import hstack_msg
 from .bar import get_bar_vector, safe_normalize, line_length
 
@@ -697,6 +697,22 @@ class CDAMP5(Element):
         elem.nodes = self.nodes[i, :]
         elem.n = len(i)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['property_id'].append(self.property_id)
+        used_dict['node_id'].append(self.nodes.ravel())
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        nid = self.model.grid.node_id
+        pids = stack_ids([self.model.pdamp5], 'property_id')
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes), filter_node0=True,
+                   property_id=(pids, self.property_id))
+
+    @property
+    def allowed_properties(self) -> list[Any]:
+        return [prop for prop in [self.model.pdamp5] if prop.n > 0]
+
     @property
     def max_id(self) -> int:
         return max(self.element_id.max(), self.property_id.max(),
@@ -929,6 +945,15 @@ class PDAMP5(Property):
         self.b = b
         self.n = len(ifile)
 
+    def __apply_slice__(self, prop: PDAMP5, i: np.ndarray) -> None:
+        prop.property_id = self.property_id[i]
+        prop.material_id = self.material_id[i]
+        prop.b = self.b[i]
+        prop.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['material_id'].append(self.material_id)
+
     def validate(self) -> None:
         return
 
@@ -938,13 +963,10 @@ class PDAMP5(Property):
                 if mat.n > 0]
 
     def geom_check(self, missing: dict[str, np.ndarray]) -> None:
-        mids = hstack_msg([mat.material_id for prop in self.allowed_materials],
-                          msg=f'no thermal materials for {self.type}')
-        mids.sort()
+        mids = stack_ids([self.model.mat4, self.model.mat5], 'material_id')
         geom_check(self,
                    missing,
-                   node=(nid, self.nodes),
-                   property_id=(mids, self.material_id))
+                   material_id=(mids, self.material_id))
 
     @property
     def max_id(self) -> int:
@@ -1035,6 +1057,10 @@ class PDAMPT(Property):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['tabled_id'].append(self.table_b)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check TABLEDx ids (table_b)
+        pass
 
     @property
     def max_id(self) -> int:

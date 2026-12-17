@@ -13,7 +13,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer_string_or_blank, string_or_blank)
 
 from pyNastran.bdfv.utils import hstack_msg
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check, find_missing
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, find_missing, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     Element, Property, make_idim, hslice_by_idim,
     parse_check, save_ifile_comment) # searchsorted_filter,
@@ -1264,6 +1264,7 @@ class PSOLID(Property):
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['material_id'].append(self.material_id)
+        used_dict['coord_id'].append(self.coord_id[self.coord_id >= 0])
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         model = self.model
@@ -1916,6 +1917,17 @@ class PCOMPS(Property):
     def ilayer(self) -> np.ndarray:
         return make_idim(self.n, self.nlayer)
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        cid = self.model.coord.coord_id
+        # TODO: limit to the allowed material types
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        coord_id = np.unique(self.coord_id)
+        coord_id = coord_id[coord_id >= 0]
+        geom_check(self,
+                   missing,
+                   coord=(cid, coord_id),
+                   material_id=(mids, self.material_id))
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.coord_id.max(),
@@ -2279,6 +2291,17 @@ class PCOMPLS(Property):
     @property
     def iply(self) -> np.ndarray:
         return make_idim(self.n, self.nply)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        cid = self.model.coord.coord_id
+        # TODO: limit to the allowed material types
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        coord_id = np.unique(self.coord_id)
+        coord_id = coord_id[coord_id >= 0]
+        geom_check(self,
+                   missing,
+                   coord=(cid, coord_id),
+                   material_id=(mids, self.material_id))
 
     @property
     def max_id(self) -> int:

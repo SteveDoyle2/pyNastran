@@ -52,8 +52,9 @@ def get_forces_moments_array(model: BDF,
     normals : (nelements, 3) float ndarray
         the normal vectors for the shells
         what about solids???
-    dependents_nodes : ???
-        ???
+    dependents_nodes : set[int]
+        MPC/rigid element dependent node ids; loads applied to these
+        nodes are warned about.  SPC'd nodes are not dependent nodes.
     include_grav : bool; default=False
         is the mass of the elements considered; unused
 
@@ -844,6 +845,7 @@ def get_load_arrays(model: BDF, subcase_id: int,
                     eid_map, node_ids,
                     normals,
                     nid_map=None,
+                    dependents_nodes: Optional[set[int]]=None,
                     stop_on_failure: bool=True,
                     fdtype: str='float32') -> tuple[
                         #centroidal_pressures, forces, moments, spcd
@@ -871,6 +873,9 @@ def get_load_arrays(model: BDF, subcase_id: int,
     normals : (nelements, 3) ndarray?
         the normal vectors for the shells
         what about solids???
+    dependents_nodes : set[int]; default=None -> set()
+        MPC/rigid element dependent node ids; loads applied to these
+        nodes are warned about.  SPC'd nodes are not dependent nodes.
 
     Returns
     -------
@@ -899,6 +904,8 @@ def get_load_arrays(model: BDF, subcase_id: int,
     subcase = model.subcases[subcase_id]
     if nid_map is None:
         nid_map = model.nid_map
+    if dependents_nodes is None:
+        dependents_nodes = set()
     nnodes = len(node_ids)
     assert len(nid_map) == nnodes, 'len(nid_map)=%s nnodes=%s' % (len(nid_map), nnodes)
     is_loads = False
@@ -946,7 +953,7 @@ def get_load_arrays(model: BDF, subcase_id: int,
                 eid_map=eid_map,
                 nnodes=nnodes,
                 normals=normals,
-                dependents_nodes=model.node_ids,
+                dependents_nodes=dependents_nodes,
                 nid_map=nid_map,
                 include_grav=False)
             centroidal_pressures, forces, moments, spcd = load_results

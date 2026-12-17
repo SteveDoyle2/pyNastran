@@ -169,6 +169,10 @@ class EPOINT(XPOINT):
         #epoint.ids = self.ids[i]
         #return epoint
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
+
 
 class GRDSET(BaseCard):
     """
@@ -502,16 +506,17 @@ class GRID(VectorizedBaseCard):
         used_dict['coord_id'].append(self.cd[self.cd != -1])
 
     def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        node_id = used_dict['node_id']
-        assert isinstance(node_id, np.ndarray), node_id
+        assert isinstance(used_dict['node_id'], np.ndarray), used_dict['node_id']
         assert isinstance(self.node_id, np.ndarray), self.node_id
+        # used ids may include SPOINTs/EPOINTs and missing nodes
+        node_id = np.intersect1d(used_dict['node_id'], self.node_id)
         ncards_removed = len(self.node_id) - len(node_id)
         nnew = self.n - ncards_removed
         if nnew == 0:
             self.clear()
             assert self.n == 0, self.n
         elif ncards_removed:
-            self.slice_card_by_id(node_id, assume_sorted=True, sort_ids=False)
+            self.slice_card_by_id_inplace(node_id)
         return ncards_removed
 
     def convert(self, xyz_scale: float=1., **kwargs):

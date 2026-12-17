@@ -73,6 +73,17 @@ def read_header_lines(lines: list[str], iline: int, line: str,
 
         uline = line.upper()
         uline2 = uline.replace(' ', '')
+        if uline2 == 'TEXT':
+            # TEXT annotation record; skip it until the next record
+            # TODO: support GEOMETRY records (they have numeric data lines)
+            active_key = 'TEXT'
+            line = lines[iline].strip()
+            iline += 1
+            continue
+        elif active_key == 'TEXT' and not uline2.startswith(('ZONE', 'VARIABLES', 'TITLE=')):
+            line = lines[iline].strip()
+            iline += 1
+            continue
         if 'TITLE=' in uline2:
             title_line += line
             vars_found.append('TITLE')
@@ -97,7 +108,9 @@ def read_header_lines(lines: list[str], iline: int, line: str,
                 active_key = 'ZONE'
 
         #print(active_key, line)
-        if active_key in ['ZONE', 'VARIABLES']:
+        if active_key == 'ZONE':
+            header_lines.append(_add_missing_zone_separators(line.strip()))
+        elif active_key == 'VARIABLES':
             header_lines.append(line.strip())
         #if len(vars_found) == 5:
             #break
@@ -114,6 +127,19 @@ def read_header_lines(lines: list[str], iline: int, line: str,
     #print("variables_line = %r" % variables_line)
 
     return iline, title_line, header_lines, line
+
+def _add_missing_zone_separators(line: str) -> str:
+    """
+    Adds a comma between a value and the next keyword when the separator
+    is missing (outside of quotes).
+
+    'Zone I=    17, J=    17K=     1, F=POINT'
+    -> 'Zone I=    17, J=    17, K=     1, F=POINT'
+    """
+    words = line.split('"')
+    for i in range(0, len(words), 2):
+        words[i] = re.sub(r'(\d)([A-Za-z]+\s*=)', r'\1, \2', words[i])
+    return '"'.join(words)
 
 def header_lines_to_header_dict_alt(title_line: str, header_lines: list[str],
                                     variables: list[str], log: SimpleLogger):
@@ -304,7 +330,8 @@ def header_lines_to_header_dict(title_line: str, header_lines: list[str],
                 # the key is not "ZONE T" or "ZONE E"
                 # ZONE is a flag, T is title, E is number of elements
                 ukey = ukey[5:].strip()
-                headers_dict['NAME'] = ''.join(sline[1:]).strip('\"\\')
+                if ukey == 'T':
+                    headers_dict['NAME'] = ''.join(sline[1:]).strip('\"\\')
 
             value = [val.strip() for val in sline[1:]]
             if len(value) == 1:
@@ -663,8 +690,13 @@ def read_zonetype(log: SimpleLogger,
         else:
             raise NotImplementedError(data_packing)
     elif zone_type in ('FEPOINT', 'FEQUADRILATERAL', 'FETRIANGLE'):
-        iline, line, sline = _read_zonetype_fe(
-            iline, line, lines, nnodesi, xyz_results)
+        if data_packing == 'BLOCK':
+            iline, line, sline = read_zone_block(
+                lines, iline, xyz_results, nresults, zone_type,
+                sline, nnodesi, log)
+        else:
+            iline, line, sline = _read_zonetype_fe(
+                iline, line, lines, nnodesi, xyz_results)
 
     elif zone_type == 'POINT':
         nvars = len(zone.variables)

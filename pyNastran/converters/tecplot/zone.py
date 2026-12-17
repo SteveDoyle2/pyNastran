@@ -124,7 +124,7 @@ class Zone:
         assert isinstance(name, str), name
         assert isinstance(zone_type, str), zone_type
         assert isinstance(data_packing, str), data_packing
-        assert zone_type in {'FETRIANGLE', 'FEQUADRILATERAL', 'FETETRAHEDRON', 'FEBRICK'}, zone_type
+        assert zone_type in {'ORDERED', 'FETRIANGLE', 'FEQUADRILATERAL', 'FETETRAHEDRON', 'FEBRICK'}, zone_type
         assert data_packing in {'POINT', 'BLOCK'}, data_packing
         for variable in variables:
             assert isinstance(variable, str), variable
@@ -237,6 +237,16 @@ class Zone:
     @title.setter
     def title(self, title: str) -> None:
         self.headers_dict['TITLE'] = title
+
+    @property
+    def zone_title(self) -> str:
+        """
+        Gets the zone title (ZONE T=...) without quotes.
+
+        Uses the zone name and falls back to the file title.
+        """
+        title = self.title if self.name == '???' else self.name
+        return title.strip().strip('"').strip()
 
     @property
     def is_point(self) -> bool:
@@ -553,7 +563,7 @@ class Zone:
             raise RuntimeError((nvar_node, nvar_element))
 
         msg += (
-                f' T=\"{self.title}\", n={nnodes:d}, e={nelements:d}, '
+                f' T=\"{self.zone_title}\", n={nnodes:d}, e={nelements:d}, '
             f'ZONETYPE={zone_type}, DATAPACKING={datapacking}{var_location}\n'
         )
         tecplot_file.write(msg)
@@ -704,12 +714,12 @@ class Zone:
             nj = headers_dict['J']
             if 'K' in headers_dict:
                 nk = headers_dict['K']
-                msg = f'ZONE T=\"{self.title}\", I={ni:d}, J={nj:d}, K={nk:d} F=POINT\n'
+                msg = f'ZONE T=\"{self.zone_title}\", I={ni:d}, J={nj:d}, K={nk:d}, F=POINT\n'
             else:
-                msg = f'ZONE T=\"{self.title}\", I={ni:d}, J={nj:d}, F=POINT\n'
+                msg = f'ZONE T=\"{self.zone_title}\", I={ni:d}, J={nj:d}, F=POINT\n'
         else:
             assert 'K' not in headers_dict, list(headers_dict.keys())
-            msg = f'ZONE T=\"{self.title}\", I={ni:d}, F=POINT\n'
+            msg = f'ZONE T=\"{self.zone_title}\", I={ni:d}, F=POINT\n'
         tecplot_file.write(msg)
         is_points = True
 

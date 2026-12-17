@@ -12,6 +12,21 @@ def _is_sorted_unique(arr: np.ndarray) -> bool:
     return bool(np.all(np.diff(arr) > 0))
 
 
+def stack_ids(cards: list[VectorizedBaseCard], id_name: str) -> np.ndarray:
+    """
+    Gets the sorted, unique ids of a list of cards
+
+    Notes
+    -----
+    Unlike ``hstack_msg``, an empty list is allowed, so the ids referenced
+    by the calling card are flagged as missing instead of raising.
+    """
+    ids_list = [getattr(card, id_name) for card in cards if card.n > 0]
+    if len(ids_list) == 0:
+        return np.array([], dtype='int32')
+    return np.unique(np.hstack(ids_list))
+
+
 def geom_check(self: VectorizedBaseCard,
                missing: dict[str, np.ndarray],
                node=None, filter_node0: bool=False,

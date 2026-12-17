@@ -419,6 +419,19 @@ class GENEL(Element):
     def idim_ud(self) -> np.ndarray:
         return make_idim(self.n, self.nud)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.ul[:, 0])
+        used_dict['node_id'].append(self.ud[:, 0])
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # component 0 is a SPOINT; only GRIDs are checked
+        nid = self.model.grid.node_id
+        ul_ud = np.vstack([self.ul, self.ud])
+        nodes = ul_ud[ul_ud[:, 1] > 0, 0]
+        geom_check(self,
+                   missing,
+                   node=(nid, nodes))
+
     @property
     def max_id(self) -> int:
         ul_max = 0 if len(self.ud) == 0 else self.ud.max()

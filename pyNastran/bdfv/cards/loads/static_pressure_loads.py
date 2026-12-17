@@ -24,7 +24,7 @@ from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.elements.bar import get_offset_end_points
 from pyNastran.bdfv.cards.base_card import (
     hslice_by_idim, make_idim, searchsorted_filter,
-    parse_check, remove_unused_duplicate,)
+    parse_check,)
 from pyNastran.bdfv.cards.write_utils import (
     array_float, array_str, array_default_int, array_default_float,
     get_print_card_size)
@@ -362,10 +362,6 @@ class PLOAD1(Load):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['element_id'].append(self.element_id)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        return remove_unused_duplicate(self, load_id, self.load_id, 'load_id')
 
     def convert(self, force_scale: float=1.0,
                 pressure_scale: float=1.0, **kwargs) -> None:

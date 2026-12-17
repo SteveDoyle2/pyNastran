@@ -17,7 +17,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 from pyNastran.bdf.cards.properties.shell import map_failure_theory_int
 
-from pyNastran.bdfv.bdf_interface.geom_check import geom_check
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
 from pyNastran.bdfv.cards.base_card import (
     Property,
     hslice_by_idim, make_idim, searchsorted_filter,
@@ -2371,6 +2371,18 @@ class PLPLANE(Property):
 #        self.write_file(bdf_file, size=16, is_double=is_double,
 #                        write_card_header=write_card_header)
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        model = self.model
+        cid = model.coord.coord_id
+        # hyperelastic materials
+        mids = stack_ids([model.mathp, model.mathe], 'material_id')
+        coord_id = np.unique(self.coord_id)
+        coord_id = coord_id[coord_id >= 0]
+        geom_check(self,
+                   missing,
+                   coord=(cid, coord_id),
+                   material_id=(mids, self.material_id))
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.material_id.max(), self.coord_id.max())
@@ -2728,6 +2740,15 @@ class PSHLN1(Property):
         prop.integration = self.integration[i, :]
         prop.integration_h = self.integration_h[i, :]
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: limit to the allowed material types
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        material_id = self.material_id.ravel()
+        material_id = material_id[material_id > 0]
+        geom_check(self,
+                   missing,
+                   material_id=(mids, material_id))
+
     @property
     def max_id(self) -> int:
         return max(self.property_id.max(), self.material_id.max())
@@ -3073,6 +3094,15 @@ class PSHLN2(Property):
         prop.integration = self.integration[i, :]
         prop.beh_h = self.beh_h[i, :]
         prop.integration_h = self.integration_h[i, :]
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: limit to the allowed material types
+        mids = stack_ids(self.model.material_cards, 'material_id')
+        material_id = self.material_id.ravel()
+        material_id = material_id[material_id > 0]
+        geom_check(self,
+                   missing,
+                   material_id=(mids, material_id))
 
     @property
     def max_id(self) -> int:

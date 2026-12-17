@@ -49,10 +49,17 @@ class Load(VectorizedBaseCard):
     def _geom_check(self) -> None:
         pass
 
-    #def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        #element_id = used_dict['load_id']
-        #ncards_removed = remove_unused_primary(self, element_id, self.element_id, 'element_id')
-        #return ncards_removed
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        """
+        Load ids may be shared by multiple cards, so nothing is removed.
+
+        Notes
+        -----
+        TODO: remove loads whose load_id is not referenced by the case
+        control or a LOAD/DLOAD/LSEQ card.
+        """
+        load_id = used_dict['load_id']
+        return remove_unused_duplicate(self, load_id, self.load_id, 'load_id')
 
     def slice_card_by_load_id(self, load_id: np.ndarray) -> Load0:
         assert len(self.load_id) > 0, self
@@ -172,12 +179,6 @@ class DEFORM(Load):
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['element_id'].append(self.elements.ravel())
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        ncards_removed = remove_unused_duplicate(
-            self, load_id, self.load_id, 'load_id')
-        return ncards_removed
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         """CTUBE/CROD/CONROD/CBAR/CBEAM"""
@@ -339,6 +340,15 @@ class SPCD(Load):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.nodes.ravel())
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # SPCD may also reference SPOINTs; only GRIDs are checked
+        nid = self.model.grid.node_id
+        spoint_id = self.model.spoint.spoint_id
+        nodes = np.setdiff1d(self.nodes.ravel(), spoint_id)
+        geom_check(self,
+                   missing,
+                   node=(nid, nodes))
+
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
         nodes = self.nodes
@@ -457,10 +467,6 @@ class Load0(Load):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
         used_dict['coord_id'].append(self.coord_id)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        return remove_unused_duplicate(self, load_id, self.load_id, 'load_id')
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
@@ -1466,11 +1472,11 @@ class ACCEL(Load):
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['coord_id'].append(self.coord_id)
 
-    # def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-    #     node_id = used_dict['node_id']
-    #     ncards_removed = remove_unused_primary(
-    #         self, node_id, self.grid, 'node_id')
-    #     return ncards_removed
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        cid = self.model.coord.coord_id
+        geom_check(self,
+                   missing,
+                   coord=(cid, self.coord_id))
 
     @property
     def iloc(self) -> np.ndarray:
@@ -1522,6 +1528,14 @@ class ACCEL1(Load):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.nodes.ravel())
         used_dict['coord_id'].append(self.coord_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        nid = self.model.grid.node_id
+        cid = self.model.coord.coord_id
+        geom_check(self,
+                   missing,
+                   node=(nid, self.nodes),
+                   coord=(cid, self.coord_id))
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
@@ -1868,6 +1882,10 @@ class LoadCombination(Combination): # todo used to be load
             self, load_id, self.load_id, 'load_id')
         return ncards_removed
 
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check that the referenced load ids exist
+        pass
+
 
 class CLOAD(LoadCombination):
     """
@@ -2026,9 +2044,6 @@ class LOAD(LoadCombination):
         load = self.slice_card_by_id(load_id)
         reduced_loads = get_reduced_loads(load)
         return reduced_loads
-
-    def geom_check(self, missing: dict[str, np.ndarray]):
-        pass
 
 
 def get_reduced_static_load_from_load_id(model: BDF,
@@ -3109,12 +3124,6 @@ class RFORCE(Load):
         used_dict['node_id'].append(self.node_id)
         used_dict['coord_id'].append(self.coord_id)
 
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        ncards_removed = remove_unused_duplicate(
-            self, load_id, self.load_id, 'load_id')
-        return ncards_removed
-
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""
         nodes = self.node_id
@@ -3368,12 +3377,6 @@ class RFORCE1(Load):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
         used_dict['coord_id'].append(self.coord_id)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        ncards_removed = remove_unused_duplicate(
-            self, load_id, self.load_id, 'load_id')
-        return ncards_removed
 
     def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
         """helper for bdf_equivalence_nodes"""

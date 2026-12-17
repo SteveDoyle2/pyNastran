@@ -204,6 +204,8 @@ class CBUSH(Element):
         self.n = len(self.property_id)
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        nodes = np.hstack([self.nodes.ravel(), self.g0])
+        used_dict['node_id'].append(nodes[nodes > 0])
         used_dict['property_id'].append(self.property_id)
         coords = np.unique(np.hstack([self.coord_id, self.ocid]))
         coords = coords[coords >= 0]

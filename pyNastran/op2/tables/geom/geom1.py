@@ -1198,7 +1198,9 @@ class GEOM1:
 
         superelement_type_int_to_superelement_type = {
             1: 'PRIMARY',
-            5: 'EXTOP2',
+            2: 'COLLCTR',
+            4: 'REPEAT',
+            5: 'EXTOP2',  # NX DMAP guide: 5=EXTERNAL
             6: 'MIRROR',
             7: 'FRFOP2',
         }

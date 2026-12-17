@@ -1,9 +1,6 @@
 #import warnings
 #warnings.filterwarnings('ignore', 'missing __init__.py*')
 
-import os
-import sys
-
 try:
     import matplotlib
     matplotlib.use('Agg')
@@ -15,18 +12,6 @@ try:
     IS_TABLES = True
 except ModuleNotFoundError:
     IS_TABLES = False
-
-import pyNastran
-
-pkg_path = pyNastran.__path__[0]
-
-# , 'py_to_rst.py'
-manual_path = os.path.abspath(os.path.join(pkg_path, '..', 'docs', 'html_docs', 'manual'))
-sys.path.append(manual_path)
-
-#print(sys.path)
-from notebook_to_markdown import create_rst_from_ipython_notebooks
-#create_rst_from_ipython_notebooks()
 
 #bdf
 from pyNastran.bdf.test.all_tests import *

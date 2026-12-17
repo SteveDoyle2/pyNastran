@@ -200,6 +200,10 @@ class FLFACT(VectorizedBaseCard):
     def ifactor(self) -> np.ndarray:
         return make_idim(self.n, self.nfactors)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
+
     @property
     def max_id(self) -> int:
         return self.flfact_id.max()
@@ -363,6 +367,10 @@ class GUST(VectorizedBaseCard):
                    #missing,
                    #coord=(coords, ucoords),
                    #aecomp=(all_aecomp_names, aecomp_names))
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -698,6 +706,10 @@ class FLUTTER(VectorizedBaseCard):
             return self.imethod, self.omax
         # PK, PKNL
         return self.imethod, self.nvalue
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """FLFACT references are not tracked"""
+        pass
 
     @property
     def max_id(self) -> int:

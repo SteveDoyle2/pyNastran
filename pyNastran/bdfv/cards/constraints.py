@@ -626,6 +626,10 @@ class MPC(VectorizedBaseCard):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['node_id'].append(self.node_id)
 
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        mpc_ids = used_dict['mpc_id']
+        return remove_unused_duplicate(self, mpc_ids, self.mpc_id, 'mpc_id')
+
     @property
     def idim(self) -> np.ndarray:
         return make_idim(self.n, self.nnode)
@@ -814,6 +818,10 @@ class SPCADD(ADD):
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['spc_id'].append(self.spc_id)
 
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        spc_ids = used_dict['spc_id']
+        return remove_unused_duplicate(self, spc_ids, self.spc_id, 'spc_id')
+
     def geom_check(self, missing: dict[str, np.ndarray]):
         pass
 
@@ -935,6 +943,10 @@ class MPCADD(ADD):
 
     def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
         used_dict['mpc_id'].append(self.mpc_id)
+
+    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
+        mpc_ids = used_dict['mpc_id']
+        return remove_unused_duplicate(self, mpc_ids, self.mpc_id, 'mpc_id')
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike,

@@ -726,7 +726,9 @@ def _mass_properties(
                 mass_list.append(0.0)
                 cg_list.append(centroid - reference_xyz)
                 inertia_list.append(di_list)
-                inertia = [i1 + di for i1, di in zip(inertia, di_list)]
+                # add in place: a list here makes a later `inertia += dinertia`
+                # (CBEAM) extend the list instead of summing
+                inertia += np.array(di_list)
                 continue
 
             if hasattr(element, "centroid_mass"):

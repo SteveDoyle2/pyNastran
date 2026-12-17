@@ -93,12 +93,6 @@ class MASSSET(Combination):
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
         used_dict['element_id'].append(self.element_ids)
 
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        element_id = used_dict['element_id']
-        ncards_removed = remove_unused_primary(
-            self, element_id, self.element_ids, 'element_id')
-        return ncards_removed
-
     #def get_loads_by_load_id(self) -> dict[int, Loads]:
         #model = self.model
         #""""""
@@ -161,6 +155,10 @@ class MASSSET(Combination):
                 #reduced_loadsi.append((scale_factor, loads_found))
             #reduced_loads[sid] = reduced_loadsi
         #return reduced_loads
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        # TODO: check referenced mass set ids
+        pass
 
 
 class CONM1(Element):

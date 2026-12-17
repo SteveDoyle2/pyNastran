@@ -85,15 +85,6 @@ class DLOAD(LoadCombination):
         return super().add(
             sid, scale, scale_factors, load_ids, comment=comment)
 
-    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
-        used_dict['load_id'].append(self.load_ids)
-
-    def remove_unused(self, used_dict: dict[str, np.ndarray]) -> int:
-        load_id = used_dict['load_id']
-        ncards_removed = remove_unused_primary(
-            self, load_id, self.load_id, 'load_id')
-        return ncards_removed
-
     def get_loads_by_load_id(self) -> dict[int, Loads]:
         model = self.model
         """"""
@@ -1493,6 +1484,10 @@ class LSEQ(VectorizedBaseCard):  # Requires LOADSET in case control deck
         self.temp_id = temperature_id
         self.n = nloads
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """DAREA/load references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.load_id.max(),
@@ -2515,6 +2510,10 @@ class QVECT(VectorizedBaseCard):
             #thermal_element=(all_thermal_elements, uthermal_element),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.control_node[self.control_node > 0])
+        used_dict['coord_id'].append(self.ce[self.ce >= 0])
+
     @property
     def max_id(self) -> int:
         return max(self.load_id.max(),
@@ -2925,6 +2924,10 @@ class RANDPS(VectorizedBaseCard):
     @y.setter
     def y(self, y: np.ndarray) -> None:
         self.xy[:, 1] = y
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """TABRND1 references are not tracked"""
+        pass
 
     @property
     def max_id(self) -> int:

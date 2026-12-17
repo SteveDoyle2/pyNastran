@@ -196,6 +196,10 @@ class CSSCHD(VectorizedBaseCard):
             #caero=(model.caero1.caero_id, caero_ids),
         )
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """AESURF/AEFACT references are not tracked"""
+        pass
+
     @property
     def max_id(self) -> int:
         return max(self.csschd_id.max(), self.aesurf_id.max(),
@@ -377,6 +381,10 @@ class DIVERG(VectorizedBaseCard):
             #aelist=(model.aelist.aelist_id, aelist_ids),
             #caero=(model.caero1.caero_id, caero_ids),
         )
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no references"""
+        pass
 
     @property
     def max_id(self) -> int:
@@ -874,6 +882,10 @@ class TRIM(VectorizedBaseCard):
             )
             msg += str(self)
             raise RuntimeError(msg)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """AESTAT/AESURF labels only"""
+        pass
 
     @property
     def max_id(self) -> int:
