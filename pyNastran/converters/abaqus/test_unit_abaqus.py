@@ -380,6 +380,8 @@ def _make_part(part_name):
         '*element, type=b31r',
         '16,3,4',
         '17,4,5',
+        '*element, type=t3d2',
+        '18,1,2',
 
         '*ELEMENT, TYPE=C3D8R, ELSET=Part-1-1-C3D8R-ALL',
         '    1,      1,      2,      3,      4,       5,       6,       7,       8,',
