@@ -38,6 +38,7 @@ GUI
 ---
 .. toctree::
    gui
+   gui_headless
 
 Other
 -----

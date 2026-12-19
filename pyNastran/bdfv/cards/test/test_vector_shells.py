@@ -143,6 +143,82 @@ class TestShellsV3(unittest.TestCase):
         center_of_mass = model.cquadr.center_of_mass().squeeze()
         assert np.allclose(center_of_mass, center_of_mass_expected)
 
+    def test_snorm(self):
+        """
+        Tests the vectorized SNORM card.
+
+        Tests (exact; no float tolerance; normals are exactly representable):
+         - add_snorm and add_card (BDFCard path, blank CID/N defaults)
+         - cards are sorted by node_id and the comment follows its card
+         - small-field, large-field, and double-precision write/read
+           round trip keeps node_id, coord_id, and normal
+         - slice_card_by_id, equivalence_nodes, and geom_check (missing
+           node/coord detection)
+         - save_load_deck (convert, renumber, remove_unused, mirror, hdf5)
+        """
+        log = get_logger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_cord2r(2, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cquad4(5, 10, [1, 2, 3, 4])
+        model.add_pshell(10, mid1=11, t=0.1, mid2=11)
+        model.add_mat1(11, 3.0e7, None, 0.3)
+        model.add_snorm(3, [0., -1., 0.], cid=2, comment='snorm3')
+        model.add_snorm(1, [0., 0., 1.])
+        model.add_card(['SNORM', '2', None, '0.5', None, '-0.25'], 'SNORM')
+        model.add_snorm(4, [0., 0., 1.])
+        model.setup()
+
+        snorm = model.snorm
+        assert snorm.node_id.tolist() == [1, 2, 3, 4]
+        assert snorm.coord_id.tolist() == [0, 0, 2, 0]
+        normal_expected = np.array([
+            [0., 0., 1.],
+            [0.5, 0., -0.25],
+            [0., -1., 0.],
+            [0., 0., 1.],
+        ])
+        assert np.array_equal(snorm.normal, normal_expected), snorm.normal
+        assert snorm.comment == {3: 'snorm3'}, snorm.comment
+        assert 'snorm3' in snorm.write(size=8)
+
+        for size, is_double in [(8, False), (16, False), (16, True)]:
+            bdf_file = StringIO()
+            model.write_bdf(bdf_file, size=size, is_double=is_double, close=False)
+            bdf_file.seek(0)
+            model2 = BDF(log=log)
+            model2.read_bdf(bdf_file, punch=True)
+            assert model2.card_count['SNORM'] == 4, model2.card_count
+            snorm2 = model2.snorm
+            assert np.array_equal(snorm2.node_id, snorm.node_id)
+            assert np.array_equal(snorm2.coord_id, snorm.coord_id)
+            assert np.array_equal(snorm2.normal, snorm.normal), (size, is_double, snorm2.normal)
+
+        snorm_slice = snorm.slice_card_by_id([2, 3])
+        assert snorm_slice.node_id.tolist() == [2, 3]
+        assert snorm_slice.coord_id.tolist() == [0, 2]
+
+        missing = {}
+        snorm.geom_check(missing)
+        assert missing == {}, missing
+
+        model3 = BDF(log=log)
+        model3.add_grid(1, [0., 0., 0.])
+        model3.add_snorm(1, [0., 0., 1.])
+        model3.add_snorm(7, [0., 0., 1.], cid=9)
+        model3.setup()
+        missing = {}
+        model3.snorm.geom_check(missing)
+        assert missing['node_id'].tolist() == [7], missing
+        assert missing['coord_id'].tolist() == [9], missing
+        model3.snorm.equivalence_nodes({7: 1})
+        assert model3.snorm.node_id.tolist() == [1, 1]
+
+        save_load_deck(model, run_mirror=False)
+
     def test_pshell(self):
         log = get_logger(level='warning')
         model = BDF(log=log)
@@ -1857,6 +1933,75 @@ class TestShellsV3(unittest.TestCase):
         assert np.allclose(imat, imat_expected), imat
         assert np.allclose(jmat, jmat_expected), jmat
         assert np.allclose(normal, normal_expected), normal
+
+    def test_shell_mcid_cylindrical_spherical(self):
+        """tests CORD1C/CORD2C and CORD1S/CORD2S material_coordinate_system projection"""
+        model = BDF(debug=False, log=None, mode='nx')
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+
+        model.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+
+        model.add_grid(1, [-0.5, 1.0, 0.0])
+        model.add_grid(2, [0.5, 1.0, 0.0])
+        model.add_grid(3, [0.5, 2.0, 0.0])
+        model.add_grid(4, [-0.5, 2.0, 0.0])
+        model.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=10)
+        model.add_ctria3(2, 1, [1, 2, 3], theta_mcid=10)
+
+        # Quad in x=1 plane centered at (1, 0.5, 0.5): normal=(1,0,0) == cord2s.i
+        model.add_grid(5, [1.0, 0.0, 0.0])
+        model.add_grid(6, [1.0, 1.0, 0.0])
+        model.add_grid(7, [1.0, 1.0, 1.0])
+        model.add_grid(8, [1.0, 0.0, 1.0])
+        model.add_cquad4(3, 1, [5, 6, 7, 8], theta_mcid=20)
+
+        model.add_grid(101, [0.0, 0.0, 0.0])
+        model.add_grid(102, [0.0, 0.0, 1.0])
+        model.add_grid(103, [1.0, 0.0, 0.0])
+        model.add_cord1c(30, 101, 102, 103)
+        model.add_cord1s(40, 101, 102, 103)
+        model.add_cquad4(4, 1, [1, 2, 3, 4], theta_mcid=30)
+        model.add_cquad4(5, 1, [5, 6, 7, 8], theta_mcid=40)
+        model.setup()
+
+        sqrt2_2 = 2 ** 0.5 / 2
+        _, _, imat_q, jmat_q, _ = model.cquad4.material_coordinate_system()
+        assert np.allclose(imat_q[0], [0., 1., 0.]), imat_q[0]
+        assert np.allclose(jmat_q[0], [-1., 0., 0.]), jmat_q[0]
+        assert np.allclose(imat_q[1], [0., sqrt2_2, sqrt2_2]), imat_q[1]
+        assert np.allclose(jmat_q[1], [0., -sqrt2_2, sqrt2_2]), jmat_q[1]
+        assert np.allclose(imat_q[2], [0., 1., 0.]), imat_q[2]
+        assert np.allclose(imat_q[3], [0., sqrt2_2, sqrt2_2]), imat_q[3]
+
+        _, _, imat_t, _, _ = model.ctria3.material_coordinate_system()
+        e_r_tri = np.array([1., 8., 0.]) / np.hypot(1., 8.)
+        assert np.allclose(imat_t[0], e_r_tri), imat_t[0]
+
+        # Degenerate cases: e_r || normal, centroid on z-axis, centroid at origin
+        for nids, mcid in [
+            ([1, 2, 10, 9], 10),
+            ([11, 12, 13, 14], 10),
+            ([11, 12, 13, 14], 20),
+        ]:
+            m_bad = BDF(debug=False, log=None, mode='nx')
+            m_bad.add_mat1(1, 3.0e7, None, 0.3)
+            m_bad.add_pshell(1, mid1=1, t=0.1)
+            m_bad.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+            m_bad.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+            m_bad.add_grid(1, [-0.5, 1.0, 0.0])
+            m_bad.add_grid(2, [0.5, 1.0, 0.0])
+            m_bad.add_grid(9, [-0.5, 1.0, 1.0])
+            m_bad.add_grid(10, [0.5, 1.0, 1.0])
+            m_bad.add_grid(11, [-0.5, -0.5, 0.0])
+            m_bad.add_grid(12, [0.5, -0.5, 0.0])
+            m_bad.add_grid(13, [0.5, 0.5, 0.0])
+            m_bad.add_grid(14, [-0.5, 0.5, 0.0])
+            m_bad.add_cquad4(1, 1, nids, theta_mcid=mcid)
+            m_bad.setup()
+            with self.assertRaises(ValueError):
+                m_bad.cquad4.material_coordinate_system()
 
     def test_pshln2(self):
         model = BDF(debug=False)

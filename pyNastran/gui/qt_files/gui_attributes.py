@@ -1640,6 +1640,12 @@ class GuiAttributes:
         return is_failed
 
     @start_stop_performance_mode
+    def on_export_recipe(self, json_filename=None) -> bool:
+        is_failed = self.tool_actions.on_export_recipe(
+            json_filename=json_filename)
+        return is_failed
+
+    @start_stop_performance_mode
     def on_load_csv_points(self, csv_filename: Optional[PathLike]=None,
                            name: Optional[str]=None,
                            color: Optional[list[float]]=None) -> bool:

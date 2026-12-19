@@ -30,7 +30,6 @@ from pyNastran.bdfv.bdf import DTI_UNITS
 from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
 from pyNastran.bdf.cards.contact.contact_common import BCPARA
 from pyNastran.bdf.cards.contact.nx_glue import BGPARM
-from pyNastran.bdf.cards.elements.shell import SNORM
 from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
 from pyNastran.bdf.cards.optimization_nx import GROUP
 from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
@@ -2012,10 +2011,9 @@ class Add2dElements(BDFAttributes):
             tflag=tflag, T1=T1, T2=T2, T3=T3, T4=T4, comment=comment)
         return elem
 
-    def add_snorm(self, nid: int, normal: list[float], cid: int=0, comment: str='') -> SNORM:
+    def add_snorm(self, nid: int, normal: list[float], cid: int=0, comment: str='') -> int:
         """Creates an SNORM card (shell normal at a grid point)"""
-        snorm = SNORM(nid, normal, cid=cid, comment=comment)
-        self._add_methods.add_snorm_object(snorm)
+        snorm = self.snorm.add(nid, normal, cid=cid, comment=comment)
         return snorm
 
     def add_pshell(self, pid: int, mid1: int=None, t: float=None,
@@ -4994,6 +4992,13 @@ class AddThermal(BDFAttributes):
         tempd = self.tempd.add(sid, temperature, comment=comment)
         return tempd
 
+    def add_tempb3(self, sid: int, eid: int, t: list[float],
+                   tpy: list[float], tpz: list[float],
+                   tc: list[float], td: list[float], te: list[float], tf: list[float],
+                   eids: list[int], comment: str='') -> int:
+        """Creates a TEMPB3 card"""
+        return self.tempb3.add(sid, eid, t, tpy, tpz, tc, td, te, tf, eids, comment=comment)
+
     def add_qhbdy(self, sid: int, flag: str, q0: float, grids: list[int],
                   area_factor: Optional[float]=None, comment: str='') -> int:
         """
@@ -5309,6 +5314,29 @@ class AddThermal(BDFAttributes):
         """Creates a RADBC card"""
         boundary_condition = self.radbc.add(nodamb, famb, control_node, eids, comment=comment)
         return boundary_condition
+
+    def add_radcav(self, icavity: int, sets: list[int],
+                   ele_amb: int | None=None,
+                   shadow: str='YES',
+                   scale: float=0.0,
+                   prtpch: int | None=None,
+                   nefci: str | None=None,
+                   rmax: float=0.1, ncomp: int=32,
+                   comment: str='') -> int:
+        """Creates a RADCAV card"""
+        return self.radcav.add(
+            icavity, sets, ele_amb=ele_amb, shadow=shadow, scale=scale,
+            prtpch=prtpch, nefci=nefci, rmax=rmax, ncomp=ncomp, comment=comment)
+
+    def add_radlst(self, icavity: int, eids: list[int],
+                   matrix_type: int=1, comment: str='') -> int:
+        """Creates a RADLST card"""
+        return self.radlst.add(icavity, eids, matrix_type=matrix_type, comment=comment)
+
+    def add_radmtx(self, icavity: int, index: int,
+                   exchange_factors: list[float], comment: str='') -> int:
+        """Creates a RADMTX card"""
+        return self.radmtx.add(icavity, index, exchange_factors, comment=comment)
 
     def add_view(self, iview: int, icavity: int, shade: str='BOTH',
                  nbeta: int=1, ngamma: int=1, dislin: float=0.0, comment: str='') -> int:
@@ -6431,7 +6459,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
             a comment for the card
 
         """
-        load = self.load.add(sid, scale, scale_factors, load_ids, comment=comment)
+        load = self.load_card.add(sid, scale, scale_factors, load_ids, comment=comment)
         return load
 
     def add_cload(self, sid: int, scale: float,
@@ -8627,21 +8655,25 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
             offset1, offset2]
         self.reject_card_lines('NLRSFD', print_card_8(fields).split('\n'), show_log=False)
 
-    def add_nolin1(self, sid, gi, ci, s, gj, cj, t) -> None:
-        fields = ['NOLIN1', sid, gi, ci, s, gj, cj, t]
-        self.reject_card_lines('NOLIN1', print_card_8(fields).split('\n'), show_log=False)
+    def add_nolin1(self, sid: int, gi: int, ci: int, s: float,
+                   gj: int, cj: int, tid: int, comment: str='') -> int:
+        """Creates a NOLIN1 card"""
+        return self.nolin1.add(sid, gi, ci, s, gj, cj, tid, comment=comment)
 
-    def add_nolin2(self, sid, g, ci, s, gj, cj, gk, ck) -> None:
-        fields = ['NOLIN2', sid, g, ci, s, gj, cj, gk, ck]
-        self.reject_card_lines('NOLIN2', print_card_8(fields).split('\n'), show_log=False)
+    def add_nolin2(self, sid: int, gi: int, ci: int, s: float,
+                   gj: int, cj: int, gk: int, ck: int, comment: str='') -> int:
+        """Creates a NOLIN2 card"""
+        return self.nolin2.add(sid, gi, ci, s, gj, cj, gk, ck, comment=comment)
 
-    def add_nolin3(self, sid, gi, ci, s, gj, cj, a) -> None:
-        fields = ['NOLIN3', sid, gi, ci, s, gj, cj, a]
-        self.reject_card_lines('NOLIN3', print_card_8(fields).split('\n'), show_log=False)
+    def add_nolin3(self, sid: int, gi: int, ci: int, s: float,
+                   gj: int, cj: int, a: float, comment: str='') -> int:
+        """Creates a NOLIN3 card"""
+        return self.nolin3.add(sid, gi, ci, s, gj, cj, a, comment=comment)
 
-    def add_nolin4(self, sid, gi, ci, s, gj, cj, a) -> None:
-        fields = ['NOLIN4', sid, gi, ci, s, gj, cj, a]
-        self.reject_card_lines('NOLIN4', print_card_8(fields).split('\n'), show_log=False)
+    def add_nolin4(self, sid: int, gi: int, ci: int, s: float,
+                   gj: int, cj: int, a: float, comment: str='') -> int:
+        """Creates a NOLIN4 card"""
+        return self.nolin4.add(sid, gi, ci, s, gj, cj, a, comment=comment)
 
     def add_dynred(self, sid, fmax, nirv, nit, idir, nqdes) -> None:
         fields = ['DYNRED', sid, fmax, nirv, nit, idir, nqdes]

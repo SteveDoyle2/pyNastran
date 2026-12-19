@@ -2,10 +2,14 @@
 Defines functions for double precision 16 character field writing.
 """
 import sys
+import math
 import warnings
 from typing import Optional
+import numpy as np
 from pyNastran.utils.numpy_utils import integer_types
-from pyNastran.bdf.cards.utils import wipe_empty_fields
+
+_BLANK16 = '                '
+_ZERO_DOUBLE = '          0.0D+0'
 
 
 def print_scientific_double(value: float) -> str:
@@ -15,19 +19,23 @@ def print_scientific_double(value: float) -> str:
     Scientific Notation:                   5.0E+1
     Double Precision Scientific Notation:  5.0D+1
     """
-    if value < 0:
-        fmt = "%16.9e"
+    if value != value:  # NaN check without numpy ufunc overhead
+        return _BLANK16
+    if value == 0.0:
+        return _ZERO_DOUBLE
+    if math.isinf(value):
+        raise ValueError(f'Cannot format infinite float {value!r} in 16-character double field')
+
+    if value < 0.0:
+        svalue = "%16.9e" % value
+        if len(svalue) > 16:  # 3-digit exponent (e.g. -1e100, -1e-100)
+            svalue = "%16.8e" % value
     else:
-        fmt = "%16.10e"
+        svalue = "%16.10e" % value
+        if len(svalue) > 16:  # 3-digit exponent (e.g. 1e100, 1e-100)
+            svalue = "%16.9e" % value
 
-    svalue = fmt % value
-    field = svalue.replace('e', 'D')
-
-    if field == '-0.0000000000D+00':
-        field = '0.0000000000D+00'
-    #assert len(field) == 16, ('value=%r field=%r is not 16 characters '
-    #                          'long, its %s' % (value, field, len(field)))
-    return field
+    return svalue.replace('e', 'D')
 
 
 def print_field_double(value: Optional[int | float | str]) -> str:
@@ -37,14 +45,23 @@ def print_field_double(value: Optional[int | float | str]) -> str:
     :param value:   the value to print
     :returns field: an 16-character string
     """
-    if isinstance(value, integer_types):
+    if value is None:
+        return _BLANK16
+    t = type(value)
+    if t is float:
+        return print_scientific_double(value)
+    if t is int:
+        field = "%16d" % value
+    elif t is str:
         field = "%16s" % value
-    elif isinstance(value, float):
-        field = print_scientific_double(value)
-    elif value is None:
-        field = "                "
+    elif isinstance(value, integer_types):
+        field = "%16s" % value
+    elif isinstance(value, np.floating):
+        return print_scientific_double(float(value))
+    elif isinstance(value, str):
+        field = "%16s" % value
     else:
-        field = "%16s" % value
+        raise TypeError(f'Invalid field type {t.__name__}: value={value!r}')
     if len(field) != 16:
         msg = 'field=%r is not 16 characters long...rawValue=%r' % (field, value)
         raise RuntimeError(msg)
@@ -87,35 +104,80 @@ def print_card_double(fields: list[Optional[int | float | str]],
        *
 
     """
+    if not fields:
+        warnings.warn("ERROR!  fields=%s" % fields)
+        sys.stdout.flush()
+        raise ValueError('fields cannot be empty')
+
     if wipe_fields:
-        fields = wipe_empty_fields(fields)
-    nfields_main = len(fields) - 1  # chop off the card name
-    nbdf_lines = nfields_main // 8
-    if nfields_main % 8 != 0:
-        nbdf_lines += 1
-        nextra_fields = 8 * nbdf_lines - nfields_main
-        fields += [None] * nextra_fields
+        end = len(fields) - 1
+        while end > 0:
+            v = fields[end]
+            if v is not None and (type(v) is not str or v.strip()):
+                break
+            end -= 1
+        nfields_main = end
+    else:
+        nfields_main = len(fields) - 1  # chop off the card name
 
     try:
-        out = '%-8s' % (fields[0] + '*')
+        card_name = fields[0]
+        if wipe_fields and type(card_name) is str:
+            card_name = card_name.strip()
+        header = card_name + '*'
     except Exception:
         warnings.warn("ERROR!  fields=%s" % fields)
         sys.stdout.flush()
         raise
 
-    for i in range(1, len(fields)):
-        field = fields[i]
-        try:
-            out += print_field_double(field)
-        except Exception:
-            warnings.warn("bad fields = %s" % fields)
-            raise
-        if i % 4 == 0:  # allow 1+4 fields per line
-            out = out.rstrip(' ')
-            if out[-1] == '\n':  # empty line
-                out += '*'
-            out += '\n*       '
-    out = out.rstrip(' *')  # removes one continuation star
-    if not out.endswith('\n'):
-        out += '\n'
-    return out
+    if len(header) > 8:
+        warnings.warn("ERROR!  fields=%s" % fields)
+        sys.stdout.flush()
+        raise RuntimeError(f'card_name={card_name!r} is too long for large-field format (max 7 chars)')
+
+    if nfields_main == 0:
+        return f'{card_name}\n'
+
+    lines: list[str] = []
+    end_idx = nfields_main + 1
+    j = 1
+    try:
+        chunk = ['%-8s' % header]
+        limit = 5 if end_idx > 5 else end_idx
+        for j in range(1, limit):
+            v = fields[j]
+            if wipe_fields and type(v) is str:
+                v = v.strip() or None
+            chunk.append(print_field_double(v))
+        lines.append(''.join(chunk).rstrip(' '))
+
+        for i in range(5, end_idx, 4):
+            chunk = ['*       ']
+            limit = i + 4 if i + 4 < end_idx else end_idx
+            for j in range(i, limit):
+                v = fields[j]
+                if wipe_fields and type(v) is str:
+                    v = v.strip() or None
+                chunk.append(print_field_double(v))
+            lines.append(''.join(chunk).rstrip(' '))
+    except Exception as e:
+        bad = [(j, fields[j], str(e))]
+        for k in range(j + 1, end_idx):
+            v = fields[k]
+            if wipe_fields and type(v) is str:
+                v = v.strip() or None
+            try:
+                print_field_double(v)
+            except Exception as e2:
+                bad.append((k, fields[k], str(e2)))
+        bad_str = ', '.join(f'field[{idx}]={val!r}' for idx, val, _ in bad)
+        warnings.warn(f"bad {bad_str} fields={fields}")
+        if hasattr(e, 'add_note'):
+            details = '\n'.join(f'  field[{idx}]={val!r}: {err}' for idx, val, err in bad)
+            e.add_note(f"card={fields[0]!r} has {len(bad)} bad field(s):\n{details}")
+        raise
+
+    if len(lines) % 2 == 1:
+        lines.append('*')
+
+    return '\n'.join(lines) + '\n'

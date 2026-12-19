@@ -89,8 +89,9 @@ def get_shell_material_coordinate_system(model: BDF) -> tuple[np.ndarray, np.nda
 def material_coordinate_system(element,
                                normal: np.ndarray,
                                xyz1: np.ndarray,
-                               xyz2: np.ndarray) -> tuple[np.ndarray,
-                                                          np.ndarray]:
+                               xyz2: np.ndarray,
+                               centroid: np.ndarray | None = None) -> tuple[np.ndarray,
+                                                                            np.ndarray]:
     """helper function for material_coordinate_system"""
     #is_theta
     theta = element.theta
@@ -111,13 +112,41 @@ def material_coordinate_system(element,
         normali = normal[imcid, :]
         cids = mcid[imcid]
         mcid_ref = element.model.coord.slice_card_by_id(cids)
-        i = mcid_ref.i
+        ctypes = np.asarray(mcid_ref.coord_type)
+        i = np.asarray(mcid_ref.i, dtype=normal.dtype).copy()
+        if np.any((ctypes == 'C') | (ctypes == 'S')):
+            centroid_all = element.centroid() if centroid is None else centroid
+            dp = np.asarray(centroid_all[imcid, :], dtype=normal.dtype) - np.asarray(mcid_ref.origin, dtype=normal.dtype)
+
+            is_c = (ctypes == 'C')
+            if np.any(is_c):
+                i_c = np.asarray(mcid_ref.i[is_c], dtype=normal.dtype)
+                j_c = np.asarray(mcid_ref.j[is_c], dtype=normal.dtype)
+                x_loc = np.einsum('ij,ij->i', i_c, dp[is_c])
+                y_loc = np.einsum('ij,ij->i', j_c, dp[is_c])
+                r = np.hypot(x_loc, y_loc)
+                if np.any(r < 1e-12):
+                    raise ValueError(
+                        f'Cannot project cylindrical MCID radial axis onto element plane '
+                        f'(centroid lies on cylindrical z-axis)\n{element}'
+                    )
+                i[is_c] = (x_loc / r)[:, np.newaxis] * i_c + (y_loc / r)[:, np.newaxis] * j_c
+
+            is_s = (ctypes == 'S')
+            if np.any(is_s):
+                R = np.linalg.norm(dp[is_s], axis=1)
+                if np.any(R < 1e-12):
+                    raise ValueError(
+                        f'Cannot project spherical MCID radial axis onto element plane '
+                        f'(centroid lies at spherical origin)\n{element}'
+                    )
+                i[is_s] = dp[is_s] / R[:, np.newaxis]
+
         jmati = np.cross(normali, i, axis=1) # k x i
         jnorm = np.linalg.norm(jmati, axis=1)
-        try:
-            jmati /= jnorm[:, np.newaxis]
-        except FloatingPointError:  # pragma: no cover
+        if np.any(jnorm < 1e-12):
             raise ValueError(f'Cannot project i-axis onto element normal i={i} normal={normali}\n{element}')
+        jmati /= jnorm[:, np.newaxis]
         # we do an extra normalization here because
         # we had to project i onto the elemental plane
         # unlike in the next block

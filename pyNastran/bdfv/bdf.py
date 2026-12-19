@@ -420,7 +420,7 @@ MISSING_CARDS = {
     'PEULER1', 'MATDEUL', 'EOSPOL', 'SHREL', 'YLDMC', 'PMINC', 'COUPLE', 'COUCOHF',
     'COHFRIC', 'MESH', 'TICVAL', 'TICEUL1', 'TICREG', 'CYLINDR',
     'SWLDPRM', 'PLOTOPT', 'PLOTE', 'PLOTG',
-    'FTGEVNT', 'RADBND', 'RADMT', 'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',
+    'FTGEVNT', 'RADBND', 'RADMT',
     'NLFREQ1', 'NLRGAP',
     'ACADAPT', 'ACORDER',
     'NLCNTL', 'NLCNTLG', 'NLCNTL2', 'NLSTRAT', 'NLRSFD', 'NLHARM',
@@ -485,7 +485,7 @@ OBJ_CARDS = {
     # contact
     'BCTPARA', 'BCTPARM', 'BCPARA', 'BGPARM',
     # misc
-    'SNORM', 'DAMPING', 'GROUP', 'RCROSS', 'RCROSSC', 'RVDOF', 'RVDOF1',
+    'DAMPING', 'GROUP', 'RCROSS', 'RCROSSC', 'RVDOF', 'RVDOF1',
     # optimization
     'DOPTPRM',
     # tables
@@ -504,9 +504,10 @@ OBJ_CARDS = {
 def load_bdf_object(obj_filename: str, xref: bool=True, log=None, debug: bool=True):
     model = BDF(log=log, debug=debug)
     model.load(obj_filename=obj_filename)
-    model.cross_reference(
-        run_setup=True,
-        run_geom_check=False)
+    if xref:
+        model.cross_reference(
+            run_setup=True,
+            run_geom_check=False)
     return model
 
 
@@ -754,6 +755,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # dload_entries
             'ACSRCE', 'TLOAD1', 'TLOAD2', 'RLOAD1', 'RLOAD2',
+            'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',
             'QVECT',
             'RANDPS', 'RANDT1',  # random
 
@@ -804,7 +806,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CORD2R', 'CORD2C', 'CORD2S',
 
             # temperature cards
-            'TEMP', 'TEMPD', 'TEMPB3', # 'TEMPAX',
+            'TEMP', 'TEMPD', 'TEMPB3', 'TEMPAX',
             'QBDY1', 'QBDY2', 'QBDY3', 'QHBDY',
             'CHBDYE', 'CHBDYG', 'CHBDYP', 'BDYOR',
             'PCONV', 'PCONVM', 'PHBDY',
@@ -969,7 +971,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             'TEMPBC',
             #'RADMT',
-            'RADLST', # 'RADMTX', 'RADBND',
+            'RADLST', 'RADMTX', # 'RADBND',
             'TEMPP1', 'TEMPRB',
             'CONVM',
             ## ???
@@ -1017,10 +1019,18 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         # method to avoid modifying the original state.
         state = self.__dict__.copy()
         # Remove the unpicklable entries.
-        del state['_card_parser'], state['log']
-        if hasattr(self, '_card_parser_prepare'):
-            del state['_card_parser_prepare']
+        state.pop('_card_parser', None)
+        state.pop('_card_parser_prepare', None)
+        state.pop('log', None)
         return state
+
+    def __setstate__(self, state):
+        """restores unpicklable attributes (log and card parsers)"""
+        self.__dict__.update(state)
+        self.log = get_logger(log=None, level=state.get('debug', True))
+        self._make_card_parser()
+        for model in self.superelement_models.values():
+            model.log = self.log
 
     def get_h5attrs(self) -> list[str]:
         """helper method for dict_to_h5py"""
@@ -1100,66 +1110,46 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             self.uncross_reference()
         return dumps(self)
 
-    def save_obj(self, obj_filename: PathLike='model.obj', unxref: bool=True) -> None:
+    def save(self, obj_filename: PathLike='model.obj',
+             unxref: bool=True) -> None:
         """Saves a pickleable object"""
-        #del self.log
-        #del self._card_parser, self._card_parser_prepare
-
-        #try:
-            #del self.log
-        #except AttributeError:
-            #pass
-        #self.case_control_lines = str(self.case_control_deck).split('\n')
-        #del self.case_control_deck
-
         self.log.info(f'saving BDF obj {obj_filename}')
         with open(obj_filename, 'wb') as obj_file:
             dump(self, obj_file)
 
     def load_obj(self, obj_filename: PathLike='model.obj') -> None:
+        """Alias for :meth:`load`."""
+        self.load(obj_filename=obj_filename)
+
+    def save_obj(self, obj_filename: PathLike='model.obj', unxref: bool=True) -> None:
+        """Alias for :meth:`save`."""
+        self.save(obj_filename=obj_filename, unxref=unxref)
+
+    def load(self, obj_filename: PathLike='model.obj') -> None:
         """Loads a pickleable object"""
-        #del self.log
-        #lines = print(self.case_control_deck)
-        #self.case_control_lines = lines.split('\n')
-        #del self.case_control_deck
-        #import types
         self.log.info(f'loading BDF obj {obj_filename}')
         with open(obj_filename, 'rb') as obj_file:
             obj = load(obj_file)
 
-        # these are properties, functions, etc.
-        keys_to_skip = [
+        keys_to_skip = {
             'case_control_deck',
             'log',
-            'node_ids', 'coord_ids', 'element_ids', 'property_ids',
-            'material_ids', 'caero_ids', 'is_long_ids',
-            'nnodes', 'npoints', 'ncoords', 'nelements', 'nproperties',
-            'nmaterials', 'ncaeros', 'nid_map',
-            'type_slot_str',
-            #'dmig', 'dmij', 'dmik', 'dmiji', 'dti', 'dmi',
-
-            'point_ids', 'subcases',
             '_card_parser', '_card_parser_prepare',
-            'wtmass',
-        ]
-        attrs = object_attributes(self, mode='all', keys_to_skip=keys_to_skip)
-        for key in attrs:
-            if key.startswith('__') and key.endswith('__'):
+        }
+        for key, val in obj.__dict__.items():
+            if key in keys_to_skip or (key.startswith('__') and key.endswith('__')):
                 continue
+            if getattr(val, 'model', None) is obj:
+                val.model = self
+            setattr(self, key, val)
 
-            val = getattr(obj, key)
-            # print(key)
-            # if isinstance(val, types.FunctionType):
-            #     continue
-            try:
-                setattr(self, key, val)
-            except AttributeError:  # pragma: no cover
-                raise AttributeError(f'key={key!r} val={val}\nupdate ~line 1050 of bdf.py and '
-                                     f'add the new key ({key})')
-
-        self.case_control_deck = CaseControlDeck(
-            self.case_control_lines, allow_tabs=self.allow_tabs, log=self.log)
-        #self.log.debug('done loading!')
+        if getattr(self, 'case_control_lines', None):
+            self.case_control_deck = CaseControlDeck(
+                self.case_control_lines, allow_tabs=self.allow_tabs, log=self.log)
+        elif obj.case_control_deck is not None:
+            self.case_control_deck = obj.case_control_deck
+            if hasattr(self.case_control_deck, 'log'):
+                self.case_control_deck.log = self.log
         for model in self.superelement_models.values():
             model.log = self.log
 
@@ -2267,7 +2257,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BGPARM' : (BGPARM, add_methods.add_bgparm_object),
 
             # misc (pyNastran.bdf objects)
-            'SNORM' : (SNORM, add_methods.add_snorm_object),
             'DAMPING' : (DAMPING, add_methods.add_damping_object),
             'RCROSS' : (RCROSS, add_methods.add_rcross_object),
             'RCROSSC' : (RCROSSC, add_methods.add_rcross_object),
@@ -2582,7 +2571,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'PSHEAR': partial(self._prepare_card, self.pshear),
 
             # shells
-            #'SNORM': partial(self._prepare_card, self.snorm),
+            'SNORM': partial(self._prepare_card, self.snorm),
             'CQUAD4': partial(self._prepare_card, self.cquad4),
             'CTRIA3': partial(self._prepare_card, self.ctria3),
             'CQUAD8': partial(self._prepare_card, self.cquad8),
@@ -2674,6 +2663,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # radiation
             'RADCAV': partial(self._prepare_card, self.radcav),
             'RADLST' : partial(self._prepare_card, self.radlst),
+            'RADMTX' : partial(self._prepare_card, self.radmtx),
             'VIEW' : partial(self._prepare_card, self.view),
             'VIEW3D' : partial(self._prepare_card, self.view3d),
 
@@ -2683,7 +2673,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'LOADCYH' : partial(self._prepare_card, self.loadcyh),
 
             # static loads
-            'LOAD' : partial(self._prepare_card, self.load),
+            'LOAD' : partial(self._prepare_card, self.load_card),
             'PLOAD' : partial(self._prepare_card, self.pload),
             'PLOAD1' : partial(self._prepare_card, self.pload1),
             'PLOAD2' : partial(self._prepare_card, self.pload2),
@@ -2704,6 +2694,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TEMPP1': partial(self._prepare_card, self.tempp1),
             'TEMPRB': partial(self._prepare_card, self.temprb),
             'TEMPB3': partial(self._prepare_card, self.tempb3),
+            'TEMPAX': partial(self._prepare_card, self.tempax),
             #'DTEMP': partial(self._prepare_card, self.dtemp),
             'LSEQ': partial(self._prepare_card, self.lseq),
             'SPCD' : partial(self._prepare_card, self.spcd), # enforced displacement; load
@@ -2730,6 +2721,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TLOAD2': partial(self._prepare_card, self.tload2),
             'RLOAD1': partial(self._prepare_card, self.rload1),
             'RLOAD2': partial(self._prepare_card, self.rload2),
+            'NOLIN1': partial(self._prepare_card, self.nolin1),
+            'NOLIN2': partial(self._prepare_card, self.nolin2),
+            'NOLIN3': partial(self._prepare_card, self.nolin3),
+            'NOLIN4': partial(self._prepare_card, self.nolin4),
             'TIC': partial(self._prepare_card, self.tic),
             'TF': partial(self._prepare_card, self.tf),
             'QVECT': partial(self._prepare_card, self.qvect),

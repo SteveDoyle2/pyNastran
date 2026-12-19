@@ -19,7 +19,7 @@ from pyNastran.bdf.cards.elements.beam_connectivity import (
     rod_faces, tube_faces, chan1_faces,
     bar_faces, box_faces, i_faces, t_faces, t1_faces, t2_faces,
     h_faces, i1_faces, chan_faces, l_faces, z_faces,
-    hexa_faces, hat_faces,
+    hexa_faces, hat_faces, bend_faces,
 )
 from pyNastran.bdf.cards.elements.bars import rotate_v_wa_wb
 from pyNastran.bdf.mesh_utils.extract_bodies import _rsscon_node_ids
@@ -31,7 +31,7 @@ from pyNastran.femutils.utils import vstack_lists
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.gui import MainWindow
     from pyNastran.nptyping_interface import NDArray3float, NDArray33float
-    from pyNastran.bdf.bdf import BDF, PBARL, PBEAML, CROD
+    from pyNastran.bdf.bdf import BDF, PBARL, PBEAML, PBEND, CROD, CBEND
 
 from pyNastran.bdf.cards.materials import (
     MAT1, MAT2, MAT3, MAT4, MAT5, MAT8,
@@ -44,7 +44,7 @@ Material = StructuralMaterial | ThermalMaterial
 
 from pyNastran.gui.qt_files.colors import BLUE_FLOAT
 BEAM_GEOM_TYPES = [
-    'BAR', 'BOX', 'BOX1', 'CHAN', 'CHAN1', 'CHAN2', 'CROSS', 'DBOX',
+    'BAR', 'BEND', 'BOX', 'BOX1', 'CHAN', 'CHAN1', 'CHAN2', 'CROSS', 'DBOX',
     'H', 'HAT', 'HAT1', 'HEXA', 'I', 'I1', 'L', 'ROD',
     'T', 'T1', 'T2', 'TUBE', 'TUBE2', 'Z',
 ]
@@ -210,6 +210,17 @@ class NastranGeometryHelper(NastranGuiAttributes):
                 xyz1 = nodes[i1, :]
                 xyz2 = nodes[i2, :]
                 #centroid = (xyz1 + xyz2) / 2.
+
+                if elem.type == 'CBEND':
+                    if pid_ref.is_pipe:
+                        xyz_g0 = None
+                        if elem.g0 is not None:
+                            i0 = np.searchsorted(self.node_ids, elem.g0)
+                            xyz_g0 = nodes[i0, :]
+                        node0b = add_3d_bend_element(
+                            elem, pid_ref, None, node0b, points_list,
+                            add_to_ugrid=False, xyz1=xyz1, xyz2=xyz2, xyz_g0=xyz_g0)
+                    continue
 
                 i = xyz2 - xyz1
                 Li = norm(i)
@@ -633,6 +644,54 @@ def add_3d_bar_element(bar_type: str,
     points_list.append(pointsi)
     return node0
 
+
+def add_3d_bend_element(elem: CBEND,
+                        pid_ref: PBEND,
+                        ugrid: Optional[vtkUnstructuredGrid],
+                        node0: int,
+                        points_list: list[np.ndarray],
+                        add_to_ugrid: bool=True,
+                        xyz1: Optional[NDArray3float]=None,
+                        xyz2: Optional[NDArray3float]=None,
+                        xyz_g0: Optional[NDArray3float]=None,
+                        arc_geometry: Optional[tuple]=None) -> int:
+    """
+    Adds a 3D curved pipe CBEND element (all PBEND pipe FSI=1-6 forms)
+    to the unstructured grid.
+    """
+    if not pid_ref.is_pipe:
+        return node0
+
+    zc = pid_ref.zc if pid_ref.zc is not None else 0.0
+    if arc_geometry is not None:
+        center, r_a, z_axis, unused_radius, theta_b, radius_centroid = arc_geometry
+    else:
+        try:
+            center, r_a, z_axis, unused_radius, theta_b, radius_centroid = elem.get_arc_geometry(
+                xyz_a=xyz1, xyz_b=xyz2, xyz_g0=xyz_g0)
+        except (RuntimeError, ZeroDivisionError):
+            if add_to_ugrid:
+                return node0
+            # Deformed chord may exceed 2*(RB-RC) or flip GEOM=1 arc at large scale;
+            # fall back to rigidly translating the undeformed arc by the mean displacement.
+            try:
+                center, r_a, z_axis, unused_radius, theta_b, radius_centroid = elem.get_arc_geometry()
+            except (RuntimeError, ZeroDivisionError):
+                return node0
+            if xyz1 is not None and xyz2 is not None:
+                dxyz = 0.5 * ((xyz1 - elem.ga_ref.get_position()) +
+                              (xyz2 - elem.gb_ref.get_position()))
+                center = center + dxyz
+
+    faces, pointsi, dnode = bend_faces(
+        center, r_a, z_axis, radius_centroid, theta_b,
+        pid_ref.rm, pid_ref.t, zc=zc)
+    if add_to_ugrid:
+        face_idlist = faces_to_element_facelist(faces, node0)
+        ugrid.InsertNextCell(VTK_POLYHEDRON, face_idlist)
+    points_list.append(pointsi)
+    return node0 + dnode
+
 def _create_bar_types_dict(model: BDF,
                            bar_types: BarTypes,
                            bar_beam_eids: list[int],
@@ -653,10 +712,10 @@ def _create_bar_types_dict(model: BDF,
     points_list: list[np.ndarray] = []
 
     allowed_types = [
-        'BAR', 'BOX', 'BOX1', 'CHAN', 'CHAN1', 'CHAN2', 'CROSS', 'DBOX',
+        'BAR', 'BEND', 'BOX', 'BOX1', 'CHAN', 'CHAN1', 'CHAN2', 'CROSS', 'DBOX',
         'H', 'HAT', 'HAT1', 'HEXA', 'I', 'I1', 'L', 'ROD',
         'T', 'T1', 'T2', 'TUBE', 'TUBE2', 'Z',
-        'rod', 'bar', 'beam', 'pbcomp',
+        'rod', 'bar', 'beam', 'bend', 'pbcomp',
     ]
 
     #debug = True
@@ -694,6 +753,30 @@ def _create_bar_types_dict(model: BDF,
         node2 = model.nodes[nid2]
         xyz1 = node1.get_position()
         xyz2 = node2.get_position()
+
+        if elem.type == 'CBEND':
+            try:
+                arc_geometry = elem.get_arc_geometry()
+            except RuntimeError as error:
+                log.warning(f'skipping 3d CBEND eid={eid}: {error}')
+                continue
+            center, r_a, z_axis, unused_radius, theta_b, radius_centroid = arc_geometry
+            t_a = np.cross(z_axis, r_a)
+            half = theta_b / 2.
+            yhat = np.cos(half) * r_a + np.sin(half) * t_a
+            zhat = z_axis
+            zc = pid_ref.zc if pid_ref.zc is not None else 0.0
+            centroid = center + zc * z_axis + radius_centroid * yhat
+            Li = radius_centroid * theta_b
+            if bar_type == 'BEND':
+                node0 = add_3d_bend_element(
+                    elem, pid_ref, ugrid, node0, points_list,
+                    add_to_ugrid=True, arc_geometry=arc_geometry)
+            bari = bar_types[bar_type]
+            bari[0].append(eid)
+            bari[1].append((centroid, centroid + yhat * Li * scale))
+            bari[2].append((centroid, centroid + zhat * Li * scale))
+            continue
 
         # wa/wb are not considered in i_offset
         # they are considered in ihat
@@ -767,13 +850,15 @@ def _create_bar_types_dict(model: BDF,
 
 def _get_default_bar_types() -> BarTypes:
     keys = [
-        # PBEAML/PBARL
+        # PBEAML/PBARL/PBEND
         'ROD', 'TUBE', 'TUBE2', 'I', 'CHAN', 'T', 'BOX', 'BAR', 'CROSS', 'H',
         'T1', 'I1', 'CHAN1', 'Z', 'CHAN2', 'T2', 'BOX1', 'HEXA', 'HAT', 'HAT1',
         'DBOX',   # was 12
+        'BEND',   # PBEND pipe (FSI=1-6)
         'rod',    # PROD
         'bar',    # PBAR
         'beam',   # PBEAM
+        'bend',   # PBEND general section
         'pbcomp', # PBCOMP
         'L',      # PBEAML specific
     ]

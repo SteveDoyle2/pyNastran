@@ -290,8 +290,7 @@ class GEOM1:
             if nid < 0:
                 op2.log.warning(f'geom skipping SNORM nid={nid} cid={cid} normal={normal}')
                 continue
-            snorm = op2.add_snorm(nid, normal, cid=cid)
-            snorm.write()
+            op2.add_snorm(nid, normal, cid=cid)
         return n
 
     def _read_seconct(self, data: bytes, n: int) -> int:

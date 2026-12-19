@@ -377,8 +377,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('load_csv_user_points', 'Load CSV User Points...',   'user_points.png',   'Loads CSV points', self.on_load_csv_points, is_visible),
                 ('load_custom_result',   'Load Custom Results...',    '',                  'Loads a custom results file', self.on_load_custom_results, is_visible),
 
-                ('save_vtk', 'Export VTK...',        '',             'Export a VTK file', self.on_save_vtk, is_visible),
-                ('script',   'Run Python Script...', 'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
+                ('save_vtk',      'Export VTK...',             '',             'Export a VTK file', self.on_save_vtk, is_visible),
+                ('export_recipe', 'Export Headless Recipe...', '',             'Export the current view as a headless JSON recipe', self.on_export_recipe, is_visible),
+                ('script',        'Run Python Script...',      'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
             ] + recent_file_tools
             # User Formats... lives on the Preferences "Formats" tab
 
@@ -643,7 +644,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         menu_file = [
             'load_geometry', 'load_results', '',
-            'load_custom_result', 'save_vtk', '',
+            'load_custom_result', 'save_vtk', 'export_recipe', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
         if NFILES_TO_SAVE:

@@ -34,7 +34,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.contact.contact_common import BCPARA
     from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
     from pyNastran.bdf.cards.contact.nx_glue import BGPARM
-    from pyNastran.bdf.cards.elements.shell import SNORM
     from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
     from pyNastran.bdf.cards.optimization_nx import GROUP
     from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
@@ -326,17 +325,6 @@ class AddMethods:
         key = card.csid
         self.model.bgparm[key] = card
         self.model._type_to_id_map[card.type].append(key)
-
-    def add_snorm_object(self, snorm: SNORM) -> None:
-        """adds an SNORM object; a duplicate nid must be an identical card"""
-        key = snorm.nid
-        assert key > 0, f'nid={key}; snorm=\n{snorm}'
-        normals = self.model.normals
-        if key in normals:
-            assert snorm == normals[key], f'nid={key}\nold=\n{normals[key]}new=\n{snorm}'
-            return
-        normals[key] = snorm
-        self.model._type_to_id_map[snorm.type].append(key)
 
     def add_damping_object(self, damping: DAMPING, allow_overwrites: bool=False) -> None:
         """adds a DAMPING object"""
