@@ -482,7 +482,7 @@ def hdf5_load_materials(model: BDF, group, encoding: str) -> None:
             mcsid = _cast_array(sub_group['mcsid'])
             for midi, Ei, Gi, nui, rhoi, ai, trefi, gei, Sti, Sci, Ssi, mcsidi in zip(
                     mid, E, G, nu, rho, a, tref, ge, St, Sc, Ss, mcsid):
-                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, a=ai, tref=trefi,
+                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, alpha=ai, tref=trefi,
                                ge=gei, St=Sti, Sc=Sci, Ss=Ssi, mcsid=mcsidi, comment='')
 
         elif card_type == 'MAT2':
