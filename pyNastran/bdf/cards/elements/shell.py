@@ -418,7 +418,7 @@ class TriShell(ShellElement):
         """
         dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
             normal=normal, xyz123=xyz123)
-        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2)
+        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
         return dxyz, centroid, imat, jmat, normal
 
     def element_coordinate_system(self,
@@ -1969,7 +1969,7 @@ class QuadShell(ShellElement):
         """
         dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
             normal=normal, xyz1234=xyz1234)
-        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2)
+        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
         return dxyz, centroid, imat, jmat, normal
 
     def element_coordinate_system(self,
@@ -5254,19 +5254,45 @@ def transform_shell_material_coordinate_system(cids: list[int],
 def _material_coordinate_system(element: CQUAD4 | CTRIA3 | CTRIA6 | CQUAD8 | CQUADR,
                                 normal: np.ndarray,
                                 xyz1: np.ndarray,
-                                xyz2: np.ndarray) -> tuple[np.ndarray,
-                                                           np.ndarray]:
+                                xyz2: np.ndarray,
+                                centroid: Optional[np.ndarray] = None) -> tuple[np.ndarray,
+                                                                                np.ndarray]:
     """helper function for material_coordinate_system"""
     if element.theta_mcid is None:
         raise NotImplementedError('theta_mcid=%r' % element.theta_mcid)
     if isinstance(element.theta_mcid, integer_types):
         assert element.theta_mcid_ref is not None, f'mcid={element.theta_mcid} not found for\n{element}'
-        i = element.theta_mcid_ref.i
+        coord = element.theta_mcid_ref
+        ctype = coord.type
+        if ctype in ('CORD1C', 'CORD2C'):
+            c = element.Centroid() if centroid is None else centroid
+            dp = c - coord.origin
+            x_loc = np.dot(coord.i, dp)
+            y_loc = np.dot(coord.j, dp)
+            r = np.hypot(x_loc, y_loc)
+            if r < 1e-12:
+                raise ValueError(
+                    f'Cannot project cylindrical MCID radial axis onto element plane '
+                    f'(centroid lies on cylindrical z-axis)\n{element}'
+                )
+            i = (x_loc / r) * coord.i + (y_loc / r) * coord.j
+        elif ctype in ('CORD1S', 'CORD2S'):
+            c = element.Centroid() if centroid is None else centroid
+            dp = c - coord.origin
+            R = np.linalg.norm(dp)
+            if R < 1e-12:
+                raise ValueError(
+                    f'Cannot project spherical MCID radial axis onto element plane '
+                    f'(centroid lies at spherical origin)\n{element}'
+                )
+            i = dp / R
+        else:
+            i = coord.i
         jmat = np.cross(normal, i)  # k x i
-        try:
-            jmat /= np.linalg.norm(jmat)
-        except FloatingPointError:
+        jnorm = np.linalg.norm(jmat)
+        if jnorm < 1e-12:
             raise ValueError(f'Cannot project i-axis onto element normal i={i} normal={normal}\n{element}')
+        jmat /= jnorm
         # we do an extra normalization here because
         # we had to project i onto the elemental plane
         # unlike in the next block

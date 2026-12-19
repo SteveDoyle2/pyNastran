@@ -270,7 +270,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
 
@@ -987,7 +987,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
         eid = 6
@@ -1119,7 +1119,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
 

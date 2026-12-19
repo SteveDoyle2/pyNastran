@@ -85,6 +85,11 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
 
     'CBAR': 34,
 
+    'CQUAD4': 33,
+    'CTRIAR': 70,
+    'CTRIA3': 74,
+    'CQUADR': 82,
+
     'CELAS1': 11,
     'CELAS2': 12,
     'CELAS3': 13,
@@ -3527,6 +3532,52 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
         arr["BMXY"][ntime_neid0:ntime_neid1] = data[itime, :, 5]
         arr["TX"][ntime_neid0:ntime_neid1] = data[itime, :, 6]
         arr["TY"][ntime_neid0:ntime_neid1] = data[itime, :, 7]
+
+    @classmethod
+    def add_static_case(cls, table_name, element_name, element, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+
+        obj = set_static_case(cls, is_sort1, isubcase, data_code,
+                              set_element_case, (element, data))
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element, data, isubcase,
+                       modes, eigns, freqs,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+
+        obj = set_modal_case(cls, is_sort1, isubcase, data_code,
+                             set_element_case, (element, data),
+                             modes, eigns, freqs)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element, data, isubcase,
+                           times,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        obj = set_transient_case(cls, is_sort1, isubcase, data_code,
+                                 set_element_case, (element, data), times)
+        obj.is_built = True
+        return obj
 
     def _get_msgs(self):
         raise NotImplementedError()

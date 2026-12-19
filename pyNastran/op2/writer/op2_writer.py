@@ -484,7 +484,6 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         'OESNLXD', 'OESNLXR', 'OESNL1X',
         'OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESVM1', 'OESVM1C',
         'OES1XMC',
-        'OSTR1EL',
         'OES1A',
         'OES2', 'OESVM2',
         'OESCP',
@@ -497,6 +496,10 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
         # ---------------
         #strain
         'OSTR1', 'OSTR1X', 'OSTR1C', 'OSTRVM1', 'OSTRVM1C',
+        'OSTR1EL', 'OSTR1ELC',
+        'OSTR1TH', 'OSTR1THC',
+        'OSTR1PL', 'OSTR1PLC',
+        'OSTR1CR', 'OSTR1CRC',
         'OSTR2',
         'OESTRCP',
 

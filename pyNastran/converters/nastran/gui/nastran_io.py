@@ -1819,11 +1819,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         """
         gui: MainWindow = self.gui
         include_rod = False
-        card_types = ['CBAR', 'CBEAM']
+        card_types = ['CBAR', 'CBEAM', 'CBEND']
         if include_rod:
             card_types.append('CROD')
         out = model.get_card_ids_by_card_types(card_types=card_types)
-        bar_beam_eids = out['CBAR'] + out['CBEAM']
+        bar_beam_eids = out['CBAR'] + out['CBEAM'] + out['CBEND']
         if include_rod:
             bar_beam_eids += out['CROD']
 

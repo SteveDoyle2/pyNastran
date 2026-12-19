@@ -21,7 +21,7 @@ A recipe::
       "defaults": {"views": ["iso"], "colormap": "jet"},   # save_views keywords
       "shots": [
         {"output": "geom.png", "icase": null, "views": ["iso", "+z"]},
-        {"output": "vm.png", "icase": "vm_env", "show_min_max": true},
+        {"output": "vm.png", "icase": "vm_env", "groups": ["skin"], "show_min_max": true},
         {"output": "vm_gov.png", "icase": "vm_env:controlling"},
         {"output": "ply1.png", "icase": "Stress 11; Composite",
          "result_options": {"layers": [1, 2], "derivation": "Max"}},
@@ -29,8 +29,8 @@ A recipe::
         {"output": "tiles.png", "tiles": [{"icase": 5}, {"icase": 9}], "ncols": 2}
       ],
       "queries": [                     # numbers, written as JSON next to the images
-        {"output": "probe.json", "probe": {"icase": "vm_env", "element_ids": "100:110"}},
-        {"output": "stats.json", "stats": {"icase": "ms", "property_ids": [10, 11],
+        {"output": "probe.json", "probe": {"icase": "vm_env", "group": "hotspot"}},
+        {"output": "stats.json", "stats": {"icase": "ms", "group": "skin",
                                            "clip": ["y>0"]}},
         {"output": "governs.json", "envelope_summary": {"envelope": "vm_env"}},
         {"output": "cases.json", "list_cases": {"contains": "Stress"}}
@@ -70,19 +70,23 @@ import numpy as np
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
 from pyNastran.gui.headless import (
-    create_headless_gui, load_model, load_results, load_custom_results, save_views,
-    save_cases, save_tiles)
+    UNDEFORMED_ACTOR, create_headless_gui, load_model, load_results, load_custom_results,
+    save_views, save_cases, save_tiles)
 from pyNastran.gui.headless_cases import (
     ENVELOPE_MODES, find_case, find_cases, match_case, envelope_case,
     calculator_case, difference_case, probe_case, case_stats, envelope_summary,
-    get_case_info)
+    get_case_info, get_property_element_ids)
+from pyNastran.gui.headless_view import get_camera
+from pyNastran.gui.utils.colormaps import colormap_keys
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
 # the top-level recipe keys
 RECIPE_KEYS = ('input', 'results', 'results_b', 'format', 'custom_results', 'size',
-               'output_dir', 'cases', 'defaults', 'shots', 'queries')
+               'output_dir', 'groups', 'cases', 'defaults', 'shots', 'queries')
+# the keys of each top-level "groups" entry
+GROUP_KEYS = ('element_ids', 'property_ids')
 # the save_views keywords a shot may use
 SAVE_VIEWS_KEYS = tuple(name for name in inspect.signature(save_views).parameters
                         if name not in {'gui', 'png_filename'})
@@ -98,9 +102,9 @@ DERIVED_KEYS = {
 CASE_KEYWORDS = ('icase', 'icase_disp', 'icase_vector')
 # {query type: its keys} (one type per "queries" entry, plus 'output')
 QUERY_KEYS = {
-    'probe': ('icase', 'node_ids', 'element_ids', 'xyz', 'nnearest'),
-    'stats': ('icase', 'element_ids', 'property_ids', 'clip', 'percentiles', 'top'),
-    'envelope_summary': ('envelope', 'cases', 'mode', 'element_ids', 'by'),
+    'probe': ('icase', 'node_ids', 'element_ids', 'group', 'xyz', 'nnearest'),
+    'stats': ('icase', 'element_ids', 'property_ids', 'group', 'clip', 'percentiles', 'top'),
+    'envelope_summary': ('envelope', 'cases', 'mode', 'element_ids', 'group', 'by'),
     'list_cases': ('contains',),
 }
 
@@ -145,6 +149,10 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
     if not shots and not queries:
         raise ValueError("the recipe needs a 'shots' or 'queries' list")
 
+    recipe_groups = recipe.get('groups', {})
+    _check_groups(recipe_groups)
+    group_names = set(recipe_groups)
+
     for name, derived in recipe.get('cases', {}).items():
         kinds = [kind for kind in DERIVED_KEYS if kind in derived]
         if len(kinds) != 1:
@@ -172,15 +180,54 @@ def read_recipe(recipe: str | os.PathLike | dict[str, Any]) -> tuple[dict[str, A
             raise ValueError(f"shot {ishot}: use 'cases' or 'tiles', not both")
         if 'cases' in shot and 'icase' in shot:
             raise ValueError(f"shot {ishot}: use 'cases' or 'icase', not both")
-    bad = sorted(set(recipe.get('defaults', {})) - set(SAVE_VIEWS_KEYS))
+        _check_shot_groups(shot, group_names, f'shot {ishot}')
+    defaults = recipe.get('defaults', {})
+    bad = sorted(set(defaults) - set(SAVE_VIEWS_KEYS))
     if bad:
         raise ValueError(f'defaults keys {bad} are not save_views keywords')
-    _check_queries(queries, recipe.get('cases', {}))
+    _check_shot_groups(defaults, group_names, 'defaults')
+    _check_queries(queries, recipe.get('cases', {}), group_names)
     return recipe, dirname
 
 
-def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, Any]]) -> None:
+def _check_groups(groups: Any) -> None:
+    """checks the recipe's top-level "groups" (see ``GROUP_KEYS``)"""
+    if not isinstance(groups, dict):
+        raise ValueError("the recipe's 'groups' must be a dict of {name: {element_ids / property_ids}}")
+    for name, spec in groups.items():
+        if not isinstance(spec, dict):
+            raise ValueError(f'group {name!r} must be a dict of {GROUP_KEYS}')
+        bad = sorted(set(spec) - set(GROUP_KEYS))
+        if bad:
+            raise ValueError(f'group {name!r} keys {bad} not in {GROUP_KEYS}')
+        if not any(spec.get(key) is not None for key in GROUP_KEYS):
+            raise ValueError(f'group {name!r} needs element_ids or property_ids')
+
+
+def _check_shot_groups(options: dict[str, Any], group_names: set[str], where: str) -> None:
+    """checks 'groups' (and explode.by) references in a shot or defaults"""
+    if 'groups' in options and options['groups'] is not None:
+        spec = options['groups']
+        if isinstance(spec, str):
+            if spec not in group_names:
+                raise ValueError(f'{where}: group {spec!r} is not in the recipe\'s \'groups\'')
+        elif isinstance(spec, list):
+            for item in spec:
+                if not isinstance(item, str) or item not in group_names:
+                    raise ValueError(f'{where}: group {item!r} is not in the recipe\'s \'groups\'')
+        elif not isinstance(spec, dict):
+            raise ValueError(f"{where}: 'groups' must be a group name, list of names, or {{name: ids}}")
+    explode = options.get('explode')
+    if isinstance(explode, dict) and isinstance(explode.get('by'), list):
+        for item in explode['by']:
+            if not isinstance(item, str) or item not in group_names:
+                raise ValueError(f'{where}: explode group {item!r} is not in the recipe\'s \'groups\'')
+
+
+def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, Any]],
+                   group_names: Optional[set[str]]=None) -> None:
     """checks the recipe's "queries" (see ``QUERY_KEYS``)"""
+    group_names = group_names or set()
     for iquery, query in enumerate(queries):
         if not isinstance(query, dict) or 'output' not in query:
             raise ValueError(f"query {iquery} needs an 'output' .json file")
@@ -196,11 +243,20 @@ def _check_queries(queries: list[dict[str, Any]], derived: dict[str, dict[str, A
         bad = sorted(set(options) - set(QUERY_KEYS[kind]))
         if bad:
             raise ValueError(f'query {iquery} ({kind}) keys {bad} not in {QUERY_KEYS[kind]}')
+        if options.get('group') is not None:
+            group_name = options['group']
+            if group_name not in group_names:
+                raise ValueError(f"query {iquery} ({kind}): group {group_name!r} is not in the "
+                                 "recipe's 'groups'")
+            conflict = [key for key in ('element_ids', 'property_ids')
+                        if options.get(key) is not None]
+            if conflict:
+                raise ValueError(f"query {iquery} ({kind}): use 'group' or {conflict}, not both")
         if kind in ('probe', 'stats') and 'icase' not in options:
             raise ValueError(f"query {iquery} ({kind}) needs an 'icase'")
         if kind == 'probe' and not any(key in options for key in
-                                       ('node_ids', 'element_ids', 'xyz')):
-            raise ValueError(f"query {iquery} (probe) needs node_ids, element_ids, or xyz")
+                                       ('node_ids', 'element_ids', 'group', 'xyz')):
+            raise ValueError(f"query {iquery} (probe) needs node_ids, element_ids, group, or xyz")
         if kind == 'envelope_summary':
             if ('envelope' in options) == ('cases' in options):
                 raise ValueError(f"query {iquery} (envelope_summary) needs 'envelope' "
@@ -248,8 +304,44 @@ def _json_default(value: Any) -> Any:
     raise TypeError(f'{type(value).__name__} is not JSON serializable')
 
 
+def resolve_recipe_groups(gui: MainWindow,
+                          recipe_groups: dict[str, dict[str, Any]]) -> dict[str, np.ndarray]:
+    """
+    Resolves the recipe's top-level "groups" into ``{name: element_ids}``.
+    """
+    resolved: dict[str, np.ndarray] = {}
+    for name, spec in recipe_groups.items():
+        parts = []
+        if spec.get('element_ids') is not None:
+            parts.append(_query_ids(spec['element_ids']))
+        if spec.get('property_ids') is not None:
+            pids = _query_ids(spec['property_ids'])
+            parts.append(get_property_element_ids(gui, pids))
+        if len(parts) == 1:
+            resolved[name] = np.asarray(parts[0], dtype='int64')
+        else:
+            resolved[name] = np.unique(np.concatenate(parts)).astype('int64')
+    return resolved
+
+
+def _resolve_shot_groups(options: dict[str, Any], groups: dict[str, np.ndarray]) -> None:
+    """replaces group names in a shot's 'groups' / 'explode.by' with {name: element_ids}"""
+    if 'groups' in options and options['groups'] is not None:
+        spec = options['groups']
+        if isinstance(spec, str):
+            options['groups'] = {spec: groups[spec]}
+        elif isinstance(spec, list):
+            options['groups'] = {name: groups[name] for name in spec}
+        elif isinstance(spec, dict):
+            options['groups'] = {name: _query_ids(ids) for name, ids in spec.items()}
+    explode = options.get('explode')
+    if isinstance(explode, dict) and isinstance(explode.get('by'), list):
+        options['explode'] = {**explode, 'by': {name: groups[name] for name in explode['by']}}
+
+
 def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
-              derived: Optional[dict[str, dict[str, Any]]]=None) -> dict[str, Any]:
+              derived: Optional[dict[str, dict[str, Any]]]=None,
+              groups: Optional[dict[str, np.ndarray]]=None) -> dict[str, Any]:
     """
     Runs one recipe query (see the module docstring).
 
@@ -261,6 +353,8 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
         the derived case names (``add_derived_cases``)
     derived : dict[name, dict]; default=None
         the recipe's "cases" (for envelope_summary 'envelope')
+    groups : dict[name, ndarray]; default=None
+        the resolved top-level "groups" (``resolve_recipe_groups``)
 
     Returns
     -------
@@ -271,6 +365,8 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
     """
     kind = next(kind for kind in QUERY_KEYS if kind in query)
     options = query[kind]
+    group_eids = (groups[options['group']]
+                  if options.get('group') is not None and groups is not None else None)
     out: dict[str, Any] = {'query': kind}
     if kind in ('probe', 'stats'):
         icase = _case(gui, options['icase'], names)
@@ -278,11 +374,12 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
         info = get_case_info(gui)[icase]
         out['icase'] = icase
         out['case'] = info['path'] or info['title']
+        eids = group_eids if group_eids is not None else _query_ids(options.get('element_ids'))
         if kind == 'probe':
             xyz = options.get('xyz')
             out['rows'] = probe_case(
                 gui, icase, node_ids=_query_ids(options.get('node_ids')),
-                element_ids=_query_ids(options.get('element_ids')),
+                element_ids=eids,
                 xyz=None if xyz is None else np.atleast_2d(np.asarray(xyz, dtype='float64')),
                 nnearest=options.get('nnearest', 1))
         else:
@@ -290,7 +387,7 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
             if 'percentiles' in options:
                 kwargs['percentiles'] = tuple(options['percentiles'])
             out['stats'] = case_stats(
-                gui, icase, element_ids=_query_ids(options.get('element_ids')),
+                gui, icase, element_ids=eids,
                 property_ids=_query_ids(options.get('property_ids')),
                 clips=options.get('clip'), **kwargs)
     elif kind == 'envelope_summary':
@@ -301,9 +398,10 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
             spec, mode = options['cases'], options.get('mode', 'absmax')
         icases = (find_cases(gui, spec) if isinstance(spec, str) else
                   [_case(gui, case, names) for case in spec])
+        eids = group_eids if group_eids is not None else _query_ids(options.get('element_ids'))
         out['mode'] = mode
         out['rows'] = envelope_summary(
-            gui, icases, mode=mode, element_ids=_query_ids(options.get('element_ids')),
+            gui, icases, mode=mode, element_ids=eids,
             by=options.get('by', 'auto'))
     else:
         contains = options.get('contains', '').lower()
@@ -429,6 +527,7 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         load_custom_results(gui, _resolve(dirname, custom['filename']),
                             custom.get('location', 'centroid'))
     names = add_derived_cases(gui, recipe.get('cases', {}), icases_b=icases_b)
+    groups = resolve_recipe_groups(gui, recipe.get('groups', {}))
 
     defaults = recipe.get('defaults', {})
     filenames: list[str] = []
@@ -438,6 +537,7 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
         for key in CASE_KEYWORDS:
             if key in options:
                 options[key] = _case(gui, options[key], names)
+        _resolve_shot_groups(options, groups)
         if 'cases' in options:
             spec = options.pop('cases')
             cases = spec if isinstance(spec, str) else [_case(gui, case, names) for case in spec]
@@ -453,7 +553,7 @@ def run_recipe(recipe: str | os.PathLike | dict[str, Any],
             filenames.extend(save_views(gui, output, **options))
     for query in recipe.get('queries', []):
         output = os.path.join(output_dir, query['output'])
-        out = run_query(gui, query, names, derived=recipe.get('cases', {}))
+        out = run_query(gui, query, names, derived=recipe.get('cases', {}), groups=groups)
         with open(output, 'w', encoding='utf-8') as json_file:
             json.dump(out, json_file, indent=2, default=_json_default)
         filenames.append(output)
@@ -557,3 +657,165 @@ def watch_files(filenames: list[str], func: Callable[[], Any],
                     break
     except KeyboardInterrupt:
         return nruns
+
+
+def _relpath(filename: str, base_dir: Optional[str], relative_paths: bool) -> str:
+    """returns filename relative to base_dir when possible (for portable recipes)"""
+    if not relative_paths or base_dir is None:
+        return str(filename)
+    try:
+        return os.path.relpath(os.path.abspath(filename), base_dir)
+    except ValueError:
+        # Windows: paths on different drives
+        return os.path.abspath(filename)
+
+
+def _case_spec(gui: MainWindow, icase: int) -> int | str:
+    """picks a portable case string (path or title) when unique, else the int icase"""
+    info = get_case_info(gui).get(icase)
+    if info is not None:
+        for text in (info.get('path'), info.get('title')):
+            if not text:
+                continue
+            try:
+                if find_case(gui, text) == icase:
+                    return text
+            except ValueError:
+                pass
+    return int(icase)
+
+
+def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=None,
+                  output: str='view.png', relative_paths: bool=True) -> dict[str, Any]:
+    """
+    Captures the current GUI state (files, window size, camera, active
+    result/legend settings, visible group, display options, and clipping)
+    as a headless JSON recipe dict, and optionally writes it to disk.
+
+    Parameters
+    ----------
+    gui : MainWindow
+        a GUI with a loaded model
+    json_filename : str / PathLike; default=None
+        if provided, writes the recipe JSON to this file
+    output : str; default='view.png'
+        the shot's output image filename inside the recipe
+    relative_paths : bool; default=True
+        write input/results paths relative to json_filename's folder when possible
+
+    Returns
+    -------
+    recipe : dict[str, Any]
+        a validated recipe dict runnable with ``run_recipe``
+    """
+    base_dir = (os.path.dirname(os.path.abspath(json_filename))
+                if json_filename is not None else None)
+    recipe: dict[str, Any] = {}
+    if getattr(gui, 'infile_name', None):
+        recipe['input'] = _relpath(gui.infile_name, base_dir, relative_paths)
+    if (getattr(gui, 'out_filename', None) and
+            gui.out_filename != getattr(gui, 'infile_name', None)):
+        recipe['results'] = _relpath(gui.out_filename, base_dir, relative_paths)
+    if getattr(gui, 'format', None):
+        recipe['format'] = str(gui.format)
+
+    width, height = gui.render_window.GetSize()
+    if width > 0 and height > 0:
+        recipe['size'] = [int(width), int(height)]
+
+    shot: dict[str, Any] = {
+        'output': str(output),
+        'camera': get_camera(gui),
+    }
+
+    icase_fringe = getattr(gui, 'icase_fringe', None)
+    if icase_fringe is not None and icase_fringe in gui.result_cases:
+        shot['icase'] = _case_spec(gui, icase_fringe)
+        obj, (i, resname) = gui.result_cases[icase_fringe]
+        min_val, max_val = obj.get_min_max(i, resname)
+        if min_val is not None and np.isfinite(min_val):
+            shot['min_value'] = float(min_val)
+        if max_val is not None and np.isfinite(max_val):
+            shot['max_value'] = float(max_val)
+        data_format = obj.get_data_format(i, resname)
+        if data_format:
+            shot['data_format'] = str(data_format)
+        nlabels, labelsize, ncolors, colormap = obj.get_nlabels_labelsize_ncolors_colormap(i, resname)
+        if nlabels is not None and int(nlabels) >= 1:
+            shot['nlabels'] = int(nlabels)
+        if labelsize is not None and int(labelsize) >= 1:
+            shot['labelsize'] = int(labelsize)
+        if ncolors is not None and int(ncolors) >= 1:
+            shot['ncolors'] = int(ncolors)
+        if colormap in colormap_keys:
+            shot['colormap'] = str(colormap)
+    else:
+        icase_fringe = None
+        shot['icase'] = None
+
+    icase_disp = getattr(gui, 'icase_disp', None)
+    if icase_disp is not None and icase_disp in gui.result_cases:
+        if icase_disp != icase_fringe:
+            shot['icase_disp'] = _case_spec(gui, icase_disp)
+        objd, (id_, rname) = gui.result_cases[icase_disp]
+        scale = objd.get_scale(id_, rname)
+        if scale is not None and np.isfinite(scale):
+            shot['deflection_scale'] = float(scale)
+
+    icase_vector = getattr(gui, 'icase_vector', None)
+    if icase_vector is not None and icase_vector in gui.result_cases:
+        shot['icase_vector'] = _case_spec(gui, icase_vector)
+        objv, (iv, vname) = gui.result_cases[icase_vector]
+        vscale = objv.get_scale(iv, vname)
+        if vscale is not None and np.isfinite(vscale) and float(vscale) > 0.:
+            shot['arrow_scale'] = float(vscale)
+
+    settings = gui.settings
+    shot['background'] = [float(c) for c in settings.background_color]
+    shot['edges'] = bool(settings.is_edges_visible)
+    shot['lighting'] = str(settings.lighting)
+    shot['parallel_projection'] = bool(gui.rend.GetActiveCamera().GetParallelProjection())
+    if icase_fringe is not None:
+        shot['legend_horizontal'] = bool(settings.is_horizontal_scalar_bar)
+        shot['legend_reverse'] = not bool(gui.legend_obj.is_low_to_high)
+        shot['discrete_colors'] = bool(settings.is_discrete_colors)
+        if settings.use_above_range_color:
+            shot['above_color'] = [float(c) for c in settings.above_range_color]
+        if settings.use_below_range_color:
+            shot['below_color'] = [float(c) for c in settings.below_range_color]
+
+    if (UNDEFORMED_ACTOR in gui.geometry_actors and
+            gui.geometry_actors[UNDEFORMED_ACTOR].GetVisibility()):
+        shot['undeformed'] = True
+
+    group_active = getattr(gui, 'group_active', 'main')
+    if group_active != 'main' and group_active in getattr(gui, 'groups', {}):
+        group_eids = np.asarray(gui.groups[group_active].element_ids, dtype='int64')
+        all_eids = getattr(gui, 'element_ids', None)
+        if len(group_eids) > 0 and (all_eids is None or len(group_eids) < len(all_eids)):
+            recipe['groups'] = {group_active: {'element_ids': group_eids.tolist()}}
+            shot['groups'] = [group_active]
+
+    clipping_obj = getattr(gui, 'clipping_obj', None)
+    if clipping_obj is not None and clipping_obj.enabled:
+        if clipping_obj.clips:
+            shot['clip'] = list(clipping_obj.clips)
+        if clipping_obj.box is not None:
+            shot['clip_box'] = [float(v) for v in clipping_obj.box]
+        if clipping_obj.box_axes is not None:
+            shot['clip_box_axes'] = np.asarray(clipping_obj.box_axes, dtype='float64').tolist()
+        if clipping_obj.box_origin is not None:
+            shot['clip_box_origin'] = [float(v) for v in clipping_obj.box_origin]
+        shot['clip_mode'] = str(clipping_obj.mode)
+        shot['show_clip_outlines'] = bool(clipping_obj.show_outlines)
+
+    recipe['shots'] = [shot]
+    read_recipe(recipe)
+    if json_filename is not None:
+        out_dir = os.path.dirname(os.path.abspath(json_filename))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+        with open(json_filename, 'w', encoding='utf-8') as json_file:
+            json.dump(recipe, json_file, indent=2, default=_json_default)
+            json_file.write('\n')
+    return recipe

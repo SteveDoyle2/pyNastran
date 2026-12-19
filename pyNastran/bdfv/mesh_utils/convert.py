@@ -63,6 +63,7 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
     }
     CARDS_TO_SKIP = {
         'SPOINT', 'EPOINT',
+        'SNORM',  # unit normal; no dimensional data
         # elements/properties
         'CTUBE', 'CROD', 'CSHEAR',
         'CELAS1', 'CELAS3', 'PELAST',
@@ -124,7 +125,7 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         'COORD', 'SPC', 'DEFORM', 'GRAV', 'ACCEL1',
         'FORCE', 'FORCE1', 'FORCE2',
         'MOMENT', 'MOMENT1', 'MOMENT2',
-        'TEMP', 'TEMPD',
+        'TEMP', 'TEMPD', 'TEMPAX',
         # aero
         'CAERO1', 'CAERO2', 'CAERO3', 'CAERO4', 'CAERO5',
         'TRIM', 'TRIM2', 'GUST', 'MONPNT1',

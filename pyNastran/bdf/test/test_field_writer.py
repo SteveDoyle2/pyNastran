@@ -1,10 +1,12 @@
 import random
 import unittest
+import warnings
 
 import numpy as np
 from pyNastran.bdf.field_writer import print_card
 from pyNastran.bdf.field_writer_8 import (print_field_8, print_float_8,
                                           set_default_if_blank, print_int_card,
+                                          print_int_card_blocks,
                                           set_blank_if_default, is_same, print_card_8,
                                           print_scientific_8,
                                           print_int_default_8, print_float_default_8,
@@ -61,6 +63,56 @@ class Testfield_writer_8(unittest.TestCase):
             '               9      10      11      12      13      14      15\n')
         assert outg == expected
         assert outh == expected
+
+        # Exact multiple of 8 fields (16 ints -> 2 full lines)
+        card16 = ['SET1'] + list(range(1, 17))
+        self.assertEqual(print_int_card(card16), print_card_8(card16))
+        # Card name only
+        self.assertEqual(print_int_card(['ENDDATA']), 'ENDDATA\n')
+        # >8-digit int raises RuntimeError and reports all bad fields
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(RuntimeError) as ctx:
+                print_int_card(['SET1', 1, 123456789, 3, 4, 5, 6, 7, 8, 9, 987654321])
+        self.assertTrue(any('field[2]=123456789' in str(w.message) and 'field[10]=987654321' in str(w.message)
+                            for w in caught))
+        if hasattr(ctx.exception, '__notes__'):
+            notes = '\n'.join(ctx.exception.__notes__)
+            self.assertIn('field[2]=123456789', notes)
+            self.assertIn('field[10]=987654321', notes)
+
+    def test_print_int_card_blocks(self):
+        blocks = [
+            'SET1',
+            [['a', 1.0, 3], False],
+            [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], True],
+            [[], True],
+            [['THRU', 20], False],
+        ]
+        actual = print_int_card_blocks(blocks)
+        flat = ['SET1', 'a', 1.0, 3] + list(range(1, 15)) + ['THRU', 20]
+        self.assertEqual(actual, print_card_8(flat))
+
+        # Exact line boundary after True block
+        blocks_exact = [
+            'SET1',
+            [[100, 'SKIN'], False],
+            [list(range(1, 15)), True],  # 2 + 14 = 16 fields = 2 exact lines
+        ]
+        self.assertEqual(
+            print_int_card_blocks(blocks_exact),
+            print_card_8(['SET1', 100, 'SKIN'] + list(range(1, 15))),
+        )
+
+        # >8-digit int in True block raises RuntimeError
+        with warnings.catch_warnings(record=True):
+            warnings.simplefilter('always')
+            with self.assertRaises(RuntimeError):
+                print_int_card_blocks(['SET1', [[1, 123456789], True]])
+
+        # Invalid is_all_ints raises SyntaxError
+        with self.assertRaises(SyntaxError):
+            print_int_card_blocks(['SET1', [[1, 2], 'yes']])
 
     def test_field_vals_8_edge_cases(self):
         self.assertEqual(print_field_8(-999999.56), '  -10.+5',
@@ -326,6 +378,9 @@ class Testfield_writer_8(unittest.TestCase):
             # Rounding overflow: must not lose decimal point
             ('   10.+6', 9999999.5),
             ('   10.+6', 9999999.9),
+            # Subnormal floats (must not ZeroDivisionError)
+            ('4.94-324', 5e-324),
+            ('9.88-324', 1e-323),
         ]
         for expected, value in expected_value:
             actual = print_float_8(value)
@@ -333,6 +388,14 @@ class Testfield_writer_8(unittest.TestCase):
                              f'len={len(actual)} for value={value}: |{actual}|')
             self.assertEqual(actual, expected,
                              f'value={value}: actual=|{actual}| expected=|{expected}|')
+
+        # Inf raises ValueError
+        with self.assertRaises(ValueError):
+            print_float_8(float('inf'))
+        with self.assertRaises(ValueError):
+            print_float_8(float('-inf'))
+        with self.assertRaises(ValueError):
+            print_scientific_8(float('inf'))
 
     def test_print_card_8(self):
         self.assertEqual(print_card_8(['GRID', 1]), 'GRID           1\n')
@@ -355,6 +418,43 @@ class Testfield_writer_8(unittest.TestCase):
                          print_card_8(['GRID', 1, None, None, None, None, None,
                                        None, None, None, None, None, None, None,
                                        None, None, None, 1, None]))
+        # Card name only
+        self.assertEqual(print_card_8(['ENDDATA']), 'ENDDATA\n')
+        # Trailing empty string lines stripped
+        self.assertEqual(print_card_8(['GRID', 1, None, None, None, None, None,
+                                       None, None, '', '']),
+                         'GRID           1\n')
+        # >8-char card name raises RuntimeError
+        with self.assertRaises(RuntimeError):
+            print_card_8(['123456789', 1])
+        # np.float16 is formatted as a float field
+        self.assertEqual(print_field_8(np.float16(1.5)), '     1.5')
+        self.assertEqual(len(print_field_8(np.float16(1e-5))), 8)
+        # Failed field warning mentions the failing field index and value
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(RuntimeError):
+                print_card_8(['GRID', 1, 123456789])
+        self.assertTrue(any('bad field[2]=123456789' in str(w.message) for w in caught))
+
+        # Unsupported types raise TypeError
+        class _Dummy:
+            pass
+        for bad_val in ([1, 2], (1,), (1, 2), {}, _Dummy()):
+            with self.assertRaises(TypeError):
+                print_field_8(bad_val)
+
+        # Multiple bad fields on one card are all reported
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(TypeError) as ctx:
+                print_card_8(['SET1', 1, [1, 2], 3, 4, 5, 6, 7, 8, 9, 123456789])
+        self.assertTrue(any('field[2]=[1, 2]' in str(w.message) and 'field[10]=123456789' in str(w.message)
+                            for w in caught))
+        if hasattr(ctx.exception, '__notes__'):
+            notes = '\n'.join(ctx.exception.__notes__)
+            self.assertIn('field[2]=[1, 2]', notes)
+            self.assertIn('field[10]=123456789', notes)
 
     def test_same(self):
         self.assertTrue(is_same(1.0, 1.000))
@@ -669,6 +769,14 @@ class Testfield_writer_8(unittest.TestCase):
             # Full precision
             ('1.23456789012345', 1.23456789012345),
             ('-1.2345678901235', -1.23456789012345),
+            # Rounding overflow: must keep decimal point and stay 16 chars
+            ('           1.+15', 999999999999999.5),
+            ('           1.+15', 999999999999999.9),
+            ('          -1.+14', -99999999999999.5),
+            ('          -1.+14', -99999999999999.9),
+            # Subnormal floats (must not ZeroDivisionError)
+            ('4.9406564584-324', 5e-324),
+            ('9.8813129168-324', 1e-323),
         ]
         for expected, value in expected_value:
             actual = print_float_16(value)
@@ -676,6 +784,14 @@ class Testfield_writer_8(unittest.TestCase):
                              f'len={len(actual)} for value={value}: |{actual}|')
             self.assertEqual(actual, expected,
                              f'value={value}: actual=|{actual}| expected=|{expected}|')
+
+        # Inf raises ValueError
+        with self.assertRaises(ValueError):
+            print_float_16(float('inf'))
+        with self.assertRaises(ValueError):
+            print_float_16(float('-inf'))
+        with self.assertRaises(ValueError):
+            print_scientific_16(float('inf'))
 
 
     def test_print_int_default_8(self):
@@ -804,6 +920,54 @@ class Testfield_writer_8(unittest.TestCase):
         # (trailing Nones remain as blank fields)
         self.assertGreaterEqual(len(result_no_wipe), len(result_wipe))
 
+    def test_print_card_16_edge_cases(self):
+        """Test print_card_16 edge cases: non-mutation, card name length, empty card, float16."""
+        # wipe_fields=False must not mutate caller's list
+        card = ['GRID', 1, 0, 1.0, 2.0, 3.0]
+        orig = list(card)
+        _ = print_card_16(card, wipe_fields=False)
+        self.assertEqual(card, orig)
+
+        # Card name only
+        self.assertEqual(print_card_16(['ENDDATA']), 'ENDDATA\n')
+
+        # Empty fields list raises ValueError
+        with self.assertRaises(ValueError):
+            print_card_16([])
+
+        # 8-character card name cannot fit '*' in 8-char header
+        with self.assertRaises(RuntimeError):
+            print_card_16(['CQUADCZM', 1, 2, 3, 4])
+
+        # np.float16 is formatted as a float field
+        self.assertEqual(print_field_16(np.float16(1.5)), '             1.5')
+        self.assertEqual(len(print_field_16(np.float16(1e-5))), 16)
+        # Failed field warning mentions the failing field index and value
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(RuntimeError):
+                print_card_16(['GRID', 1, 12345678901234567])
+        self.assertTrue(any('bad field[2]=12345678901234567' in str(w.message) for w in caught))
+
+        # Unsupported types raise TypeError
+        class _Dummy:
+            pass
+        for bad_val in ([1, 2], (1,), (1, 2), {}, _Dummy()):
+            with self.assertRaises(TypeError):
+                print_field_16(bad_val)
+
+        # Multiple bad fields on one card are all reported
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(TypeError) as ctx:
+                print_card_16(['SET1', 1, [1, 2], 3, 4, 5, 6, 7, 8, 9, 12345678901234567])
+        self.assertTrue(any('field[2]=[1, 2]' in str(w.message) and 'field[10]=12345678901234567' in str(w.message)
+                            for w in caught))
+        if hasattr(ctx.exception, '__notes__'):
+            notes = '\n'.join(ctx.exception.__notes__)
+            self.assertIn('field[2]=[1, 2]', notes)
+            self.assertIn('field[10]=12345678901234567', notes)
+
     def test_float_16_many(self):
         """Brute-force sweep for print_float_16 verifying 16-char width (analogous to test_float_8_many)."""
         for istart in np.arange(-13, 13):
@@ -823,9 +987,9 @@ class Testfield_writer_8(unittest.TestCase):
         """Test print_scientific_double produces 16-char D-notation fields."""
         expected_value = [
             # zero
-            ('0.0000000000D+00', 0.0),
+            ('          0.0D+0', 0.0),
             # negative zero normalizes to positive
-            ('0.0000000000D+00', -0.0),
+            ('          0.0D+0', -0.0),
             # positive values
             ('1.0000000000D+00', 1.0),
             ('1.2500000000D+02', 125.0),
@@ -871,7 +1035,7 @@ class Testfield_writer_8(unittest.TestCase):
         # string -> right-justified 16-char
         self.assertEqual(print_field_double('THRU'), '            THRU')
         # floats -> scientific D-notation
-        self.assertEqual(print_field_double(0.0), '0.0000000000D+00')
+        self.assertEqual(print_field_double(0.0), '          0.0D+0')
         self.assertEqual(print_field_double(1.0), '1.0000000000D+00')
         self.assertEqual(print_field_double(-1.0), '-1.000000000D+00')
         # all results must be 16 chars
@@ -895,9 +1059,62 @@ class Testfield_writer_8(unittest.TestCase):
     def test_print_card_double_wipe_fields_false(self):
         """Test print_card_double with wipe_fields=False."""
         card = ['GRID', 1, None, 0.0, 0.0, 0.0, None, None, None]
+        orig = list(card)
         result_wipe = print_card_double(card, wipe_fields=True)
         result_no_wipe = print_card_double(card, wipe_fields=False)
         self.assertGreaterEqual(len(result_no_wipe), len(result_wipe))
+        # Must not mutate caller's list
+        self.assertEqual(card, orig)
+
+    def test_print_card_double_edge_cases(self):
+        """Test double-precision edge cases: 3-digit exp, NaN, inf, types, multi-error."""
+        # 3-digit exponents must stay 16 chars
+        for val, expected in [
+            (1e100, '1.000000000D+100'),
+            (-1e100, '-1.00000000D+100'),
+            (1e-100, '1.000000000D-100'),
+            (-1e-100, '-1.00000000D-100'),
+            (float('nan'), '                '),
+        ]:
+            actual = print_scientific_double(val)
+            self.assertEqual(len(actual), 16)
+            self.assertEqual(actual, expected)
+
+        # Inf raises ValueError
+        with self.assertRaises(ValueError):
+            print_scientific_double(float('inf'))
+        with self.assertRaises(ValueError):
+            print_scientific_double(float('-inf'))
+
+        # np.float32 / np.float16 formatted in D-notation
+        self.assertEqual(print_field_double(np.float32(1.0)), '1.0000000000D+00')
+        self.assertEqual(print_field_double(np.float16(1.0)), '1.0000000000D+00')
+
+        # Unsupported types raise TypeError
+        class _Dummy:
+            pass
+        for bad_val in ([1, 2], (1,), (1, 2), {}, _Dummy()):
+            with self.assertRaises(TypeError):
+                print_field_double(bad_val)
+
+        # Card name only, empty card, >7-char card name
+        self.assertEqual(print_card_double(['ENDDATA']), 'ENDDATA\n')
+        with self.assertRaises(ValueError):
+            print_card_double([])
+        with self.assertRaises(RuntimeError):
+            print_card_double(['CQUADCZM', 1, 2, 3, 4])
+
+        # Multiple bad fields on one card are all reported
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            with self.assertRaises(TypeError) as ctx:
+                print_card_double(['SET1', 1, [1, 2], 3, 4, 5, 6, 7, 8, 9, 12345678901234567])
+        self.assertTrue(any('field[2]=[1, 2]' in str(w.message) and 'field[10]=12345678901234567' in str(w.message)
+                            for w in caught))
+        if hasattr(ctx.exception, '__notes__'):
+            notes = '\n'.join(ctx.exception.__notes__)
+            self.assertIn('field[2]=[1, 2]', notes)
+            self.assertIn('field[10]=12345678901234567', notes)
 
 
 class TestArrayFloat8(unittest.TestCase):

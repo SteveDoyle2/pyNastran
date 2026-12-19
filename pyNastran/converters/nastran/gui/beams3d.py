@@ -17,6 +17,7 @@ from pyNastran.bdf.cards.elements.beam_connectivity import (
     t_setup, t1_setup, t2_setup,
     h_setup, l_setup, z_setup,
     hexa_setup, hat_setup,
+    bend_faces,
     _transform_points as transform_points,
     Faces,
 )
@@ -45,14 +46,14 @@ BEAM_SETUP_MAP = {
     #'DBOX' : dbox_setup,
 }
 
-from pyNastran.bdf.cards.properties.bars import PBAR, PBARL
+from pyNastran.bdf.cards.properties.bars import PBAR, PBARL, PBEND
 from pyNastran.bdf.cards.properties.beam import PBEAM, PBEAML
 
 if TYPE_CHECKING:  # pragma: no cover
     #from pyNastran.nptyping_interface import NDArray3float
     from pyNastran.bdf.bdf import (
-        BDF, CBAR, CBEAM) #, PBAR, PBARL, PBEAM, PBEAML
-BarProperty = PBAR | PBARL | PBEAM | PBEAML
+        BDF, CBAR, CBEAM, CBEND) #, PBAR, PBARL, PBEAM, PBEAML
+BarProperty = PBAR | PBARL | PBEAM | PBEAML | PBEND
 
 def get_bar_nids(model: BDF,
                  bar_beam_eids: list[int]) -> tuple[list[int],
@@ -61,14 +62,15 @@ def get_bar_nids(model: BDF,
     nids_set = set([])
     nid_release_map_default = defaultdict(list)
     for eid in bar_beam_eids:
-        elem: CBAR | CBEAM = model.elements[eid]
+        elem: CBAR | CBEAM | CBEND = model.elements[eid]
         nid1, nid2 = elem.node_ids
         nids_set.update([nid1, nid2])
 
-        if elem.pa != 0:
-            nid_release_map_default[nid1].append((eid, elem.pa))
-        if elem.pb != 0:
-            nid_release_map_default[nid2].append((eid, elem.pb))
+        if elem.type != 'CBEND':
+            if elem.pa != 0:
+                nid_release_map_default[nid1].append((eid, elem.pa))
+            if elem.pb != 0:
+                nid_release_map_default[nid2].append((eid, elem.pb))
 
     nids = list(nids_set)
     nids.sort()
@@ -83,8 +85,8 @@ def get_beam_sections_map(model: BDF,
     int_offts = []
     missing_properties_set = set()
     for eid in bar_beam_eids:
-        elem: CBAR | CBEAM = model.elements[eid]
-        if isinstance(elem.offt, int):
+        elem: CBAR | CBEAM | CBEND = model.elements[eid]
+        if elem.type != 'CBEND' and isinstance(elem.offt, int):
             int_offts.append(eid)
             continue
 
@@ -99,7 +101,11 @@ def get_beam_sections_map(model: BDF,
         pid_ref = cast(BarProperty, pid_ref)
 
         #ptype: str = pid_ref.type
-        if isinstance(pid_ref, (PBEAML, PBARL)): #ptype in {'PBEAML', 'PBARL'}:
+        if isinstance(pid_ref, PBEND):
+            if pid_ref.is_pipe:
+                bar_pid_to_eids_default[pid].append(eid)
+            continue
+        elif isinstance(pid_ref, (PBEAML, PBARL)): #ptype in {'PBEAML', 'PBARL'}:
             pass
         elif isinstance(pid_ref, (PBEAM, PBAR)): #ptype in {'PBEAM', 'PBAR'}:
             continue
@@ -131,6 +137,26 @@ def create_3d_beams(model: BDF,
     eids_bad = []
     for pid, eids in bar_pid_to_eids.items():
         pid_ref: BarProperty = model.properties[pid]
+        if isinstance(pid_ref, PBEND):
+            if not pid_ref.is_pipe:
+                continue
+            zc = pid_ref.zc if pid_ref.zc is not None else 0.0
+            for eid in eids:
+                elem = model.elements[eid]
+                try:
+                    center, r_a, z_axis, unused_radius, theta_b, radius_centroid = elem.get_arc_geometry()
+                except RuntimeError:
+                    eids_bad.append(eid)
+                    continue
+                faces, pointsi, dnode = bend_faces(
+                    center, r_a, z_axis, radius_centroid, theta_b,
+                    pid_ref.rm, pid_ref.t, zc=zc)
+                face_idlist = faces_to_element_facelist(faces, node0)
+                ugrid.InsertNextCell(VTK_POLYHEDRON, face_idlist)
+                node0 += dnode
+                points_list.append(pointsi)
+            continue
+
         #ptype = pid_ref.type
         bar_type = pid_ref.beam_type
         if bar_type == {'BAR', 'TUBE', 'TUBE2', 'ROD', 'DBOX', 'HAT1', 'BOX1'}:# TODO: wut?
@@ -204,7 +230,9 @@ def create_3d_beams(model: BDF,
 
     if eids_bad:
         eids_bad.sort()
-        model.log.warning(f'failed transform PBARL/PBEAML for eids={eids_bad}')
+        model.log.warning(f'failed transform PBARL/PBEAML/PBEND for eids={eids_bad}')
+    if not points_list:
+        return None
     points = _create_vtk_points_from_list(points_list)
     ugrid.SetPoints(points)
     ugrid.Modified()
@@ -231,6 +259,22 @@ def update_3d_beams(ugrid: vtkUnstructuredGrid,
     for pid, eids in bar_pid_to_eids.items():
         pid_ref = model.properties[pid]
         ptype = pid_ref.type
+        if isinstance(pid_ref, PBEND):
+            if not pid_ref.is_pipe:
+                continue
+            zc = pid_ref.zc if pid_ref.zc is not None else 0.0
+            for eid in eids:
+                elem = model.elements[eid]
+                try:
+                    center, r_a, z_axis, unused_radius, theta_b, radius_centroid = elem.get_arc_geometry()
+                except RuntimeError:
+                    continue
+                unused_faces, pointsi, dnode = bend_faces(
+                    center, r_a, z_axis, radius_centroid, theta_b,
+                    pid_ref.rm, pid_ref.t, zc=zc)
+                node0 += dnode
+                points_list.append(pointsi)
+            continue
         bar_type = pid_ref.beam_type
         #if bar_type == {'BAR', 'TUBE', 'TUBE2', 'ROD'}:
             #continue
@@ -321,6 +365,8 @@ def get_bar_type(ptype: str, pid_ref) -> str:
         bar_type = pid_ref.Type
     elif ptype == 'PBCOMP':
         bar_type = 'pbcomp'
+    elif ptype == 'PBEND':
+        bar_type = 'BEND' if pid_ref.is_pipe else 'bend'
     else:  # pragma: no cover
         raise NotImplementedError(pid_ref)
     return bar_type

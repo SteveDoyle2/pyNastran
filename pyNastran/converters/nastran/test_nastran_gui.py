@@ -2787,6 +2787,143 @@ class TestBeams3dGui(unittest.TestCase):
         out = model.get_card_ids_by_card_types(['CBAR', 'CBEAM'])
         self.assertEqual(out, {'CBAR': [], 'CBEAM': [10]})
 
+    def test_3d_cbend_faces(self):
+        """tests bend_faces for hollow (t > 0) and solid (t == 0) curved pipes"""
+        from pyNastran.bdf.cards.elements.beam_connectivity import bend_faces
+
+        center = np.array([0., 0., 0.])
+        r_a = np.array([1., 0., 0.])
+        z_axis = np.array([0., 0., 1.])
+        radius_centroid = 10.0
+        theta_b = np.pi / 2.
+        rm = 1.0
+        t = 0.2
+        zc = 0.5
+
+        # hollow pipe (FSI=1-6, t > 0)
+        faces, points, npoints = bend_faces(
+            center, r_a, z_axis, radius_centroid, theta_b, rm, t, zc=zc,
+            narc=17, ntheta=17)
+        self.assertEqual(npoints, 2 * 17 * 17)
+        self.assertEqual(points.shape, (npoints, 3))
+        self.assertEqual(faces.min(), 0)
+        self.assertEqual(faces.max(), npoints - 1)
+        # outer and inner radii from the centroid arc
+        nouter = 17 * 17
+        outer = points[:nouter].reshape(17, 17, 3)
+        inner = points[nouter:].reshape(17, 17, 3)
+        phi = np.linspace(0., theta_b, 17)
+        arc_centers = np.column_stack([
+            radius_centroid * np.cos(phi),
+            radius_centroid * np.sin(phi),
+            np.full(17, zc),
+        ])
+        dist_out = np.linalg.norm(outer - arc_centers[:, None, :], axis=2)
+        dist_in = np.linalg.norm(inner - arc_centers[:, None, :], axis=2)
+        np.testing.assert_allclose(dist_out, rm + t / 2., atol=1e-12)
+        np.testing.assert_allclose(dist_in, rm - t / 2., atol=1e-12)
+
+        # solid circular bend (FSI=1, t == 0)
+        faces_s, points_s, npoints_s = bend_faces(
+            center, r_a, z_axis, radius_centroid, theta_b, rm, 0.0, zc=zc,
+            narc=17, ntheta=17)
+        self.assertEqual(npoints_s, 17 * 17)
+        self.assertEqual(points_s.shape, (npoints_s, 3))
+        max_idx = max(max(face) for face in faces_s)
+        min_idx = min(min(face) for face in faces_s)
+        self.assertEqual(min_idx, 0)
+        self.assertEqual(max_idx, npoints_s - 1)
+        dist_solid = np.linalg.norm(
+            points_s.reshape(17, 17, 3) - arc_centers[:, None, :], axis=2)
+        np.testing.assert_allclose(dist_solid, rm, atol=1e-12)
+
+    def test_3d_cbend_gui(self):
+        """
+        Tests 3D CBEND/PBEND visualization in the GUI for all pipe FSI=1-6
+        (hollow and solid t=0), GEOM=1-4 (both G0 and X vector), RC/ZC offsets,
+        general-section PBEND (axes only), beams3d helpers, and deformed updates.
+        """
+        from pyNastran.bdf.cards.properties.bars import PBEND
+        from pyNastran.converters.nastran.gui.beams3d import (
+            get_beam_sections_map, create_3d_beams, update_3d_beams)
+
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3, rho=0.283)
+
+        # 90-degree arc of radius 10 in XY plane: GA=(10,0,0), GB=(0,10,0), center=(0,0,0)
+        model.add_grid(1, [10., 0., 0.])
+        model.add_grid(2, [0., 10., 0.])
+        model.add_grid(3, [0., 0., 0.])    # G0 = center of curvature (GEOM=1)
+        model.add_grid(4, [10., 10., 0.])  # G0 = tangent point / outside chord (GEOM=2/3/4)
+
+        # FSI=1..6 hollow pipes + FSI=1 solid pipe (t=0), covering GEOM=1..4 and G0/X
+        pbend_specs = [
+            # (eid, pid, fsi, rm, t, rb, theta_b, rc, zc, g0, x, geom)
+            (101, 101, 1, 1.0, 0.2, None, None, 0.0, 0.0, 3, None, 1),          # FSI=1, GEOM=1, G0
+            (102, 102, 2, 1.0, 0.2, None, None, 0.5, 0.2, None, [0., 1., 0.], 2),  # FSI=2, GEOM=2, X, RC/ZC
+            (103, 103, 3, 1.0, 0.2, 10.0, None, 0.0, 0.0, 4, None, 3),          # FSI=3, GEOM=3, G0
+            (104, 104, 4, 1.0, 0.2, None, 90.0, 0.0, 0.0, None, [1., 1., 0.], 4),  # FSI=4, GEOM=4, X
+            (105, 105, 5, 1.0, 0.2, None, None, 0.0, 0.0, None, [-1., 0., 0.], 1),  # FSI=5, GEOM=1, X
+            (106, 106, 6, 1.0, 0.2, None, 90.0, 0.0, 0.0, 4, None, 4),          # FSI=6, GEOM=4, G0
+            (107, 107, 1, 0.8, 0.0, None, None, 0.0, 0.0, 3, None, 1),          # FSI=1, solid t=0
+        ]
+        for eid, pid, fsi, rm, t, rb, theta_b, rc, zc, g0, x, geom in pbend_specs:
+            prop = PBEND.add_beam_type_2(pid, 1, fsi=fsi, rm=rm, t=t,
+                                         rb=rb, theta_b=theta_b, rc=rc, zc=zc)
+            model._add_methods.add_property_object(prop)
+            model.add_cbend(eid, pid, [1, 2], g0, x, geom)
+
+        # general-section PBEND (is_pipe=False): gets orientation axes, no 3D pipe cell
+        prop_gen = PBEND.add_beam_type_1(201, 1, A=1.5, i1=0.5, i2=0.5, j=1.0)
+        model._add_methods.add_property_object(prop_gen)
+        model.add_cbend(201, 201, [1, 2], 3, None, 1)
+        model.cross_reference()
+
+        test = NastranGUI()
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        test.load_nastran_geometry(model)
+
+        # all 8 CBENDs loaded into the main mesh (including X-vector CBENDs)
+        self.assertEqual(len(test.eid_map), 8)
+        self.assertIn('3d_bars', test.alt_grids)
+        self.assertIn('BEND_y', test.alt_grids)
+        self.assertIn('BEND_z', test.alt_grids)
+        self.assertIn('bend_y', test.alt_grids)
+        self.assertIn('bend_z', test.alt_grids)
+        self.assertEqual(group_of('BEND_y', rules=NASTRAN_GROUP_RULES), 'Bar Axes')
+
+        ugrid = test.alt_grids['3d_bars']
+        # 6 hollow pipes (2*17*17 pts each) + 1 solid pipe (17*17 pts)
+        expected_ncells = 7
+        expected_npoints = 6 * (2 * 17 * 17) + 1 * (17 * 17)
+        self.assertEqual(ugrid.GetNumberOfCells(), expected_ncells)
+        self.assertEqual(ugrid.GetNumberOfPoints(), expected_npoints)
+
+        # deformed update via follower_function (small shift + extreme deformation fallback)
+        pts0 = vtk_to_numpy(ugrid.GetPoints().GetData()).copy()
+        follower = test.follower_functions['3d_bars']
+        nodes_shifted = test.xyz_cid0.copy() + np.array([1.0, 2.0, 3.0], dtype='float32')
+        follower(test.nid_map, ugrid, ugrid.GetPoints(), nodes_shifted)
+        pts_shifted = vtk_to_numpy(ugrid.GetPoints().GetData())
+        np.testing.assert_allclose(pts_shifted, pts0 + np.array([1.0, 2.0, 3.0]), atol=1e-4)
+
+        # extreme chord stretch breaks GEOM=3 (|AB|/2 > RB-RC); fallback must not crash
+        nodes_stretched = test.xyz_cid0.copy()
+        nodes_stretched[0, 0] += 100.0
+        follower(test.nid_map, ugrid, ugrid.GetPoints(), nodes_stretched)
+        self.assertEqual(ugrid.GetNumberOfPoints(), expected_npoints)
+
+        # beams3d helpers also support CBEND/PBEND
+        all_eids = [spec[0] for spec in pbend_specs] + [201]
+        pid_map = get_beam_sections_map(model, all_eids)
+        self.assertEqual(sorted(pid_map.keys()), [spec[1] for spec in pbend_specs])
+        ugrid2 = create_3d_beams(model, pid_map)
+        self.assertIsNotNone(ugrid2)
+        self.assertEqual(ugrid2.GetNumberOfCells(), expected_ncells)
+        self.assertEqual(ugrid2.GetNumberOfPoints(), expected_npoints)
+        update_3d_beams(ugrid2, model, pid_map)
+        self.assertEqual(ugrid2.GetNumberOfPoints(), expected_npoints)
+
 class TestZaeroGui(unittest.TestCase):
     def test_gui_zaero_model_1(self):
         bdf_filename = MODEL_PATH / 'aero' / 'zona' / 'f16_ma41.bdf'

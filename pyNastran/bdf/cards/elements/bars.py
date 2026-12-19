@@ -1664,24 +1664,33 @@ class CBEND(LineElement):
         #x3 = set_blank_if_default(self.x[2], 0.0)
         return list(self.x)
 
-    def get_v_basic(self) -> np.ndarray:
+    def get_v_basic(self,
+                    xyz_a: Optional[np.ndarray]=None,
+                    xyz_g0: Optional[np.ndarray]=None) -> np.ndarray:
         """
         Gets the orientation vector v in the basic frame
 
         G0 : v = xyz(G0) - xyz(GA)
         X  : v is defined in the displacement (CD) frame of GA
         """
-        xyz_a = self.ga_ref.get_position()
+        if xyz_a is None:
+            xyz_a = self.ga_ref.get_position()
         if self.g0 is not None:
-            return self.g0_ref.get_position() - xyz_a
+            if xyz_g0 is None:
+                xyz_g0 = self.g0_ref.get_position()
+            return xyz_g0 - xyz_a
         x = np.asarray(self.x, dtype='float64')
         cd_ref = self.ga_ref.cd_ref
         if cd_ref is not None and cd_ref.cid != 0:
             x = cd_ref.transform_vector_to_global(x)
         return x
 
-    def get_arc_geometry(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
-                                        float, float, float]:
+    def get_arc_geometry(self,
+                         xyz_a: Optional[np.ndarray]=None,
+                         xyz_b: Optional[np.ndarray]=None,
+                         xyz_g0: Optional[np.ndarray]=None,
+                         ) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                    float, float, float]:
         """
         Gets the circular arc of the element (all in the basic frame)
 
@@ -1713,9 +1722,11 @@ class CBEND(LineElement):
            (O on the far side of A) is NX UFM 5004, so it raises
          - GEOM=2 can exceed 180 degrees (tangent-chord angle = theta_b/2)
         """
-        xyz_a = self.ga_ref.get_position()
-        xyz_b = self.gb_ref.get_position()
-        v = self.get_v_basic()
+        if xyz_a is None:
+            xyz_a = self.ga_ref.get_position()
+        if xyz_b is None:
+            xyz_b = self.gb_ref.get_position()
+        v = self.get_v_basic(xyz_a=xyz_a, xyz_g0=xyz_g0)
         chord = xyz_b - xyz_a
         chord_length = norm(chord)
         if chord_length == 0.:

@@ -83,7 +83,7 @@ from pyNastran.gui.headless_draw import (
     draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
     draw_load_arrows, draw_patches, draw_spheres, highlight_ids, label_region, mark_min_max,
     show_coords)
-from pyNastran.gui.headless_animation import _check_animation, _save_animation
+from pyNastran.gui.headless_animation import _animation_ext, _check_animation, _save_animation
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -623,12 +623,13 @@ def save_views(gui: MainWindow,
         the subcase whose SPC=/SUPORT1= sets are drawn (None: every set
         used in case control)
     animation : dict; default=None
-        write an animated .gif per view/group instead of an image (the
-        png_filename extension becomes .gif); the deflection is icase_disp
+        write an animated .gif, .mp4, or .webm per view/group instead of an
+        image (other extensions become .gif); the deflection is icase_disp
         (or icase, if it is a displacement) at deflection_scale (default: the
         case's).  Options (``ANIMATION_DEFAULTS``): profile, time, fps,
-        nrepeat, phase (complex), animate_fringe, and for time steps
-        icase_disp_end, icase_fringe_end, delta.  Needs imageio.
+        nrepeat (.gif only), phase (complex), animate_fringe, codec
+        (.mp4/.webm), and for time steps icase_disp_end, icase_fringe_end,
+        delta.  .gif needs imageio; .mp4/.webm need imageio-ffmpeg or ffmpeg.
     undeformed : bool or dict; default=False
         draw the undeformed shape (the 'main_copy' actor) behind a deflected
         one: True, or {'color': (r, g, b), 'opacity': float, 'wireframe':
@@ -750,7 +751,8 @@ def save_views(gui: MainWindow,
         raise ValueError(f'roll={roll} must be finite')
     animation_kwargs = None
     if animation is not None:
-        animation_kwargs = _check_animation(gui, animation, icase, icase_disp, deflection_scale)
+        animation_kwargs = _check_animation(gui, animation, icase, icase_disp,
+                                            deflection_scale, png_filename=png_filename)
     if label_ids is not None and label_ids not in AUTO_LABEL_MODES:
         raise ValueError(f'label_ids={label_ids!r} not in {AUTO_LABEL_MODES}')
     if boundary_conditions:
@@ -1176,7 +1178,7 @@ def _save_group_views(gui: MainWindow, png_filename: str,
     group_names: list[Optional[str]] = list(groups) if groups else [None]
     base, ext = os.path.splitext(png_filename)
     if animation_kwargs is not None:
-        ext = '.gif'
+        ext = _animation_ext(png_filename)
     elif not ext:
         ext = '.png'
     png_filenames = []

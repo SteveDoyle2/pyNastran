@@ -17,12 +17,12 @@ from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import (
-    Element, slice_element_by_property_id,
+    VectorizedBaseCard, Element, slice_element_by_property_id,
     parse_check, save_ifile_comment,
     #hslice_by_idim, make_idim,
     searchsorted_filter)
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_default_int,
+    array_str, array_default_int, array_float,
     array_default_float, array_float_nan,
     array_default_float_nan,
     print_card_8_comment, print_card_16_comment,
@@ -57,6 +57,169 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf_interface.bdf_card import BDFCard
     #from pyNastran.bdf.cards.materials import MAT1, MAT8
     #from pyNastran.bdfv.cards.grid import GRID
+
+
+class SNORM(VectorizedBaseCard):
+    """
+    Defines a surface normal vector at a grid point for CQUAD4, CQUADR,
+    CTRIA3, and CTRIAR shell elements.
+
+    +-------+-----+-----+----+----+----+
+    |   1   |  2  |  3  |  4 |  5  | 6  |
+    +=======+=====+=====+====+=====+====+
+    | SNORM | GID | CID | N1 | N2  | N3 |
+    +-------+-----+-----+----+-----+----+
+    | SNORM |  3  |  2  | 0. | -1. | 0. |
+    +-------+-----+-----+----+-----+----+
+
+    Notes
+    -----
+    The normal is stored as entered (it is not normalized) in coordinate
+    system ``coord_id``; Nastran normalizes it internally.
+
+    """
+    _id_name = 'node_id'
+
+    def clear(self) -> None:
+        self.n = 0
+        self.node_id = np.array([], dtype='int32')
+        self.coord_id = np.array([], dtype='int32')
+        self.normal = np.zeros((0, 3), dtype='float64')
+
+    def add(self, nid: int, normal: list[float], cid: int=0,
+            ifile: int=0, comment: str='') -> int:
+        """
+        Creates an SNORM card
+
+        Parameters
+        ----------
+        nid : int
+            node id
+        normal : list[float]
+            normal vector (n1, n2, n3)
+        cid : int; default=0
+            coordinate system of the normal
+        ifile : int; default=0
+            the file index
+        comment : str; default=''
+            a comment for the card
+
+        Returns
+        -------
+        i : int
+            the index of the card
+
+        """
+        normal = np.asarray(normal, dtype='float64')
+        assert normal.shape == (3,), f'SNORM nid={nid}: normal={normal}'
+        self.cards.append((nid, cid, normal, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """
+        Adds an SNORM card from ``BDF.add_card(...)``
+
+        Parameters
+        ----------
+        card : BDFCard()
+            a BDFCard object
+        ifile : int
+            the file index
+        comment : str; default=''
+            a comment for the card
+
+        """
+        nid = integer(card, 1, 'nid')
+        cid = integer_or_blank(card, 2, 'cid', default=0)
+        normal = np.array([
+            double_or_blank(card, 3, 'n1', default=0.0),
+            double_or_blank(card, 4, 'n2', default=0.0),
+            double_or_blank(card, 5, 'n3', default=0.0),
+        ], dtype='float64')
+        assert len(card) <= 6, f'len(SNORM card) = {len(card):d}\ncard={card}'
+        self.cards.append((nid, cid, normal, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        node_id = np.zeros(ncards, dtype='int32')
+        coord_id = np.zeros(ncards, dtype='int32')
+        normal = np.zeros((ncards, 3), dtype='float64')
+        ifile = np.zeros(ncards, dtype='int32')
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (nid, cid, normali, ifilei, commenti) = card
+            node_id[icard] = nid
+            coord_id[icard] = cid
+            normal[icard, :] = normali
+            ifile[icard] = ifilei
+            if commenti:
+                comment[nid] = commenti
+        self._save(node_id, coord_id, normal, ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, node_id: np.ndarray, coord_id: np.ndarray,
+              normal: np.ndarray,
+              ifile: Optional[np.ndarray]=None,
+              comment: Optional[dict[int, str]]=None) -> None:
+        if ifile is None:
+            ifile = np.zeros(len(node_id), dtype='int32')
+        if len(self.node_id) != 0:
+            node_id = np.hstack([self.node_id, node_id])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            normal = np.vstack([self.normal, normal])
+            ifile = np.hstack([self.ifile, ifile])
+        save_ifile_comment(self, ifile, comment)
+        self.node_id = node_id
+        self.coord_id = coord_id
+        self.normal = normal
+        self.n = len(node_id)
+
+    def __apply_slice__(self, snorm: SNORM, i: np.ndarray) -> None:
+        self._slice_comment(snorm, i)
+        snorm.n = len(i)
+        snorm.ifile = self.ifile[i]
+        snorm.node_id = self.node_id[i]
+        snorm.coord_id = self.coord_id[i]
+        snorm.normal = self.normal[i, :]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.node_id)
+        used_dict['coord_id'].append(self.coord_id)
+
+    def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
+        """helper for bdf_equivalence_nodes"""
+        nodes = self.node_id
+        for i, nid1 in enumerate(nodes):
+            nodes[i] = nid_old_to_new.get(nid1, nid1)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        nid = self.model.grid.node_id
+        cid = self.model.coord.coord_id
+        geom_check(self, missing,
+                   node=(nid, self.node_id),
+                   coord=(cid, self.coord_id))
+
+    @property
+    def max_id(self) -> int:
+        return max(self.node_id.max(), self.coord_id.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        node_ids = array_str(self.node_id, size=size)
+        coord_ids = array_default_int(self.coord_id, default=0, size=size)
+        normals = array_float(self.normal, size=size, is_double=False).tolist()
+        for node_id, coord_id, normal in zip(node_ids, coord_ids, normals):
+            list_fields = ['SNORM', node_id, coord_id] + normal
+            bdf_file.write(print_card(list_fields))
+        return
 
 
 class ShellElement(Element):
@@ -165,10 +328,10 @@ class ShellElement(Element):
         nnodes_per_element = self.nodes.shape[1]
         if nnodes_per_element in {3, 6}:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=3)
-            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2)
+            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
         else:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=4)
-            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2)
+            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
         return dxyz, centroid, imat, jmat, normal
 
     def element_coordinate_system(self) -> tuple[float,

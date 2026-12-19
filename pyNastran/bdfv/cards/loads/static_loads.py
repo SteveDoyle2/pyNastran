@@ -2058,7 +2058,7 @@ def get_reduced_static_load_from_load_id(model: BDF,
     """
     #log = model.log
 
-    load: LOAD = model.load
+    load: LOAD = model.load_card
     reduced_loads = []
     if load.n and load_id in load.load_id:
         load.get_reduced_load_by_load_id(

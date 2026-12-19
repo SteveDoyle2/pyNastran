@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from typing import TYPE_CHECKING
 
+from unittest import mock
 import numpy as np
 
 import pyNastran
@@ -22,7 +23,8 @@ from pyNastran.gui.headless_cases import (
     find_case, find_cases, result_options, export_cases_csv, controlling_labels, envelope_case,
     envelope_summary, envelope_values, get_case_info, calculator_case)
 from pyNastran.gui.headless_recipe import (
-    read_recipe, run_recipe, recipe_files, watch_files)
+    read_recipe, run_recipe, recipe_files, watch_files, export_recipe)
+from pyNastran.gui.headless_animation import _animation_ext, _check_animation
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
@@ -411,6 +413,210 @@ class TestHeadlessBatch(unittest.TestCase):
                          base + ['--watch', '--list_cases']):
                 with self.assertRaises(ValueError):
                     cmd_line(argv, quiet=True)
+
+    def test_recipe_groups(self) -> None:
+        """
+        reusable top-level "groups" in recipes:
+         - validation: bad group specs, unknown group names in shots/defaults/
+           explode/queries, conflicting group + element_ids/property_ids
+         - execution: property_ids, element_ids (Patran syntax), and union of
+           both; referenced in shots (str, list[str], explode.by) and queries
+           (probe, stats, envelope_summary)
+        """
+        # validation errors (fail fast before loading a model)
+        bad_recipes = [
+            {'groups': ['not_a_dict'], 'shots': [{'output': 'a.png'}]},
+            {'groups': {'g1': {}}, 'shots': [{'output': 'a.png'}]},
+            {'groups': {'g1': {'bad_key': [1]}}, 'shots': [{'output': 'a.png'}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'shots': [{'output': 'a.png', 'groups': 'missing'}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'shots': [{'output': 'a.png', 'groups': ['g1', 'missing']}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'defaults': {'groups': ['missing']},
+             'shots': [{'output': 'a.png'}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'shots': [{'output': 'a.png', 'explode': {'by': ['missing']}}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'queries': [{'output': 'q.json', 'stats': {'icase': 1, 'group': 'missing'}}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'queries': [{'output': 'q.json',
+                          'stats': {'icase': 1, 'group': 'g1', 'element_ids': [1]}}]},
+            {'groups': {'g1': {'element_ids': [1]}},
+             'queries': [{'output': 'q.json',
+                          'stats': {'icase': 1, 'group': 'g1', 'property_ids': [1]}}]},
+        ]
+        for bad in bad_recipes:
+            with self.assertRaises(ValueError, msg=str(bad)):
+                read_recipe(bad)
+
+        gui = create_headless_gui(200, 150, default_settings=True)
+        load_model(gui, STATIC_BDF, STATIC_OP2)
+        pids = gui.find_result_by_name('PropertyID', restype='fringe')
+        unique_pids = [int(p) for p in np.unique(pids)]
+        pid0 = unique_pids[0]
+        pid0_eids = sorted(int(e) for e in gui.element_ids[pids == pid0])
+        first_two = [int(e) for e in gui.element_ids[:2]]
+
+        with tempfile.TemporaryDirectory() as dirname:
+            recipe = {
+                'input': STATIC_BDF,
+                'results': STATIC_OP2,
+                'size': [200, 150],
+                'output_dir': dirname,
+                'groups': {
+                    'prop0': {'property_ids': [pid0]},
+                    'pair': {'element_ids': f'{first_two[0]},{first_two[1]}'},
+                    'both': {'property_ids': [pid0], 'element_ids': first_two},
+                },
+                'cases': {
+                    's11_env': {'envelope': 'absmax',
+                                'cases': 'Stress 11; Composite Plate Stress 11'},
+                },
+                'defaults': {'quality': 'draft'},
+                'shots': [
+                    {'output': 'single.png', 'icase': None, 'groups': 'prop0'},
+                    {'output': 'multi.png', 'icase': None, 'groups': ['prop0', 'pair']},
+                    {'output': 'exploded.png', 'icase': None,
+                     'explode': {'by': ['prop0', 'pair']}},
+                ],
+                'queries': [
+                    {'output': 'probe.json',
+                     'probe': {'icase': 'PropertyID', 'group': 'pair'}},
+                    {'output': 'stats.json',
+                     'stats': {'icase': 'PropertyID', 'group': 'both'}},
+                    {'output': 'env.json',
+                     'envelope_summary': {'envelope': 's11_env', 'group': 'prop0'}},
+                ],
+            }
+            out = run_recipe(recipe, gui=gui, load=False)
+            basenames = sorted(os.path.basename(f) for f in out)
+            expected = sorted([
+                'single_prop0.png', 'multi_prop0.png', 'multi_pair.png',
+                'exploded.png', 'probe.json', 'stats.json', 'env.json',
+            ])
+            assert basenames == expected, (basenames, expected)
+            with open(os.path.join(dirname, 'probe.json'), 'r', encoding='utf-8') as f:
+                probe = json.load(f)
+            assert sorted(r['element_id'] for r in probe['rows']) == sorted(first_two)
+            with open(os.path.join(dirname, 'stats.json'), 'r', encoding='utf-8') as f:
+                stats = json.load(f)['stats']
+            assert stats['n'] == len(set(pid0_eids) | set(first_two))
+
+    def test_video_animation(self) -> None:
+        """
+        .mp4 and .webm animation support in headless_animation:
+         - extension detection (.gif, .mp4, .webm; others -> .gif)
+         - fail-fast RuntimeError when ffmpeg is unavailable
+         - end-to-end save_views(..., 'mode.mp4'/'mode.webm', animation=...)
+           with mocked ffmpeg verifies PNG frames, frames.txt, codec/flags,
+           and temp-directory cleanup
+        """
+        assert _animation_ext('a.gif') == '.gif'
+        assert _animation_ext('a.MP4') == '.mp4'
+        assert _animation_ext('a.webm') == '.webm'
+        assert _animation_ext('a.png') == '.gif'
+        assert _animation_ext('a') == '.gif'
+
+        gui = create_headless_gui(161, 121, default_settings=True)
+        load_model(gui, STATIC_BDF, STATIC_OP2)
+        idisp = find_case(gui, 'Displacement T_XYZ; Subcase 1')
+
+        with mock.patch('pyNastran.gui.headless_animation._find_ffmpeg', return_value=None):
+            with self.assertRaises(RuntimeError):
+                _check_animation(gui, {'time': 1.0, 'fps': 4}, idisp, None, None,
+                                 png_filename='out.mp4')
+            with self.assertRaises(RuntimeError):
+                _check_animation(gui, {'time': 1.0, 'fps': 4}, idisp, None, None,
+                                 png_filename='out.webm')
+
+        recorded = []
+
+        def fake_run(cmd, capture_output=True, text=True, check=False):
+            list_idx = cmd.index('-i') + 1
+            with open(cmd[list_idx], 'r', encoding='utf-8') as f:
+                list_text = f.read()
+            out_path = cmd[-1]
+            with open(out_path, 'wb') as f:
+                f.write(b'fake-video-bytes')
+            recorded.append((list(cmd), list_text))
+            return mock.Mock(returncode=0, stderr='')
+
+        with tempfile.TemporaryDirectory() as dirname:
+            with mock.patch('pyNastran.gui.headless_animation._find_ffmpeg',
+                            return_value='/usr/bin/ffmpeg'), \
+                 mock.patch('pyNastran.gui.headless_animation.subprocess.run',
+                            side_effect=fake_run):
+                mp4 = os.path.join(dirname, 'disp.mp4')
+                out_mp4 = save_views(gui, mp4, icase=idisp, quality='draft',
+                                     animation={'time': 0.5, 'fps': 6, 'profile': '0 to scale'})
+                assert out_mp4 == [mp4] and os.path.getsize(mp4) > 0
+
+                webm = os.path.join(dirname, 'disp.webm')
+                out_webm = save_views(gui, webm, icase=idisp, quality='draft',
+                                      animation={'time': 0.5, 'fps': 6, 'profile': '0 to scale'})
+                assert out_webm == [webm] and os.path.getsize(webm) > 0
+
+        assert len(recorded) == 2
+        mp4_cmd, mp4_list = recorded[0]
+        assert 'libx264' in mp4_cmd and '+faststart' in mp4_cmd, mp4_cmd
+        assert 'pad=ceil(iw/2)*2:ceil(ih/2)*2' in mp4_cmd, mp4_cmd
+        assert mp4_list.count('duration ') >= 2, mp4_list
+
+        webm_cmd, webm_list = recorded[1]
+        assert 'libvpx-vp9' in webm_cmd and '-crf' in webm_cmd, webm_cmd
+        assert webm_list.count('duration ') >= 2, webm_list
+
+    def test_export_recipe_roundtrip(self) -> None:
+        """
+        GUI -> headless recipe export (export_recipe and gui.on_export_recipe):
+         - captures model/results/format, size, camera, active case (portable
+           string), legend settings, active group (as top-level "groups"),
+           and clipping
+         - exported recipe validates and runs end-to-end with run_recipe
+        """
+        gui = create_headless_gui(200, 150, default_settings=True)
+        # no model loaded -> on_export_recipe fails cleanly
+        assert gui.on_export_recipe('unused.json') is True
+
+        load_model(gui, STATIC_BDF, STATIC_OP2)
+        idisp = find_case(gui, 'Displacement T_XYZ; Subcase 1')
+        gui.cycle_results_explicit(idisp, explicit=True, show_msg=False)
+        gui.settings.set_lighting('flat', render=False)
+        gui.clipping_obj.set_clip_planes(['x>0'], mode='cut', render=False, show_log=False)
+
+        # activate a subset group
+        subset_eids = gui.element_ids[:4]
+        from pyNastran.gui.menus.groups_modify.groups_modify import Group
+        gui.groups['subset'] = Group(
+            'subset', element_str='1:4', elements_pound=len(gui.element_ids),
+            node_str='', nodes_pound=len(gui.node_ids), editable=True)
+        gui.groups['subset'].element_ids = subset_eids
+        gui.group_active = 'subset'
+
+        with tempfile.TemporaryDirectory() as dirname:
+            recipe_path = os.path.join(dirname, 'exported.json')
+            assert gui.on_export_recipe(recipe_path) is False
+            assert os.path.exists(recipe_path)
+
+            recipe, unused_dir = read_recipe(recipe_path)
+            assert recipe['format'] == 'nastran'
+            assert recipe['size'] == [200, 150]
+            assert 'subset' in recipe['groups']
+            assert recipe['groups']['subset']['element_ids'] == subset_eids.tolist()
+
+            shot = recipe['shots'][0]
+            assert shot['output'] == 'exported.png'
+            assert isinstance(shot['icase'], str)
+            assert shot['lighting'] == 'flat'
+            assert shot['groups'] == ['subset']
+            assert shot['clip'] == ['x>0']
+            assert 'camera' in shot and 'position' in shot['camera']
+
+            # round-trip: run the exported recipe!
+            out_dir = os.path.join(dirname, 'out')
+            written = run_recipe(recipe_path, output_dir=out_dir)
+            assert len(written) == 1 and os.path.getsize(written[0]) > 0, written
 
 
 if __name__ == '__main__':  # pragma: no cover

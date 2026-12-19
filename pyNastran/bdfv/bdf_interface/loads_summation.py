@@ -63,12 +63,12 @@ def get_static_loads_by_subcase_id(model: BDF,
 def get_reduced_static_load(model: BDF,
                             load: Optional[StaticLoad]=None) -> dict[int, list[tuple[float, Any]]]:
     """
-    if load is None, then use self.load (LOAD)
+    if load is None, then use self.load_card (LOAD)
     otherwise, use self.loadset
     """
     log = model.log
     if load is None:
-        load: LOAD = model.load
+        load: LOAD = model.load_card
     #model.dload.get_reduced_loads(filter_zero_scale_factors=False)
     SKIP_LOADS = {
         'LOAD', # 'SLOAD',
@@ -142,7 +142,7 @@ def sum_forces_moments(model: BDF,
     }
     log = model.log
     #reduced_loads_lseq = self.get_reduced_static_load(self.lseq)
-    reduced_loads = model.get_reduced_static_load(model.load)
+    reduced_loads = model.get_reduced_static_load(model.load_card)
     #reduced_loads2 = {loadcase_id: reduced_loads[loadcase_id]}
     loads_by_load_id = {}
     loads_by_subcase_id = {}
