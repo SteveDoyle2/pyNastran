@@ -420,7 +420,7 @@ class TestUserToolsMenu(UsesQApplication):
         Tests the format-dependent Tools menu (exact checks, no tolerances):
          - Module.formats=('cart3d',) hides the tool unless cart3d is loaded
          - get_tool_formats() {'tmp_any': ()} keeps that tool always visible
-         - Shear, Moment, Torque (nastran/nastran3) is hidden until a nastran
+         - Shear, Moment, Torque (nastran/nastranv) is hidden until a nastran
            model is loaded, then the cart3d tool is hidden
          - a hidden action is not visible (so its shortcut doesn't fire)
         """
@@ -451,7 +451,7 @@ class TestUserToolsMenu(UsesQApplication):
                 gui.is_gui = False
                 self.assertEqual(gui.tools_menu_formats['tmp_cart3d'], ('cart3d',))
                 self.assertEqual(gui.tools_menu_formats['shear_moment_torque'],
-                                 ('nastran', 'nastran3'))
+                                 ('nastran', 'nastranv'))
                 # nothing loaded
                 self.assertEqual(_menu_texts(gui),
                                  ['Any Tool', '', 'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
@@ -472,11 +472,13 @@ class TestUserToolsMenu(UsesQApplication):
                                  ['Shear, Moment, Torque...', 'Create Coordinate System...',
                                   '', 'Run Nastran...', '', 'Test BDF...', '', 'Load Case Combination...',
                                   '', 'Bar/Beam Force Diagrams...',
+                                  '', 'Plot Frequency/Transient...',
+                                  '', 'Show Loads...', '', 'Mass Properties...',
                                   '', 'Contact / Glue...',
                                   '', 'Any Tool', '',
                                   'Loaded Plugins...', 'User Tools...', 'Reload Tools'])
                 self.assertTrue(gui.actions['shear_moment_torque'].isVisible())
-                # create_coord is nastran only (not nastran3)
+                # create_coord is nastran only (not nastranv)
                 self.assertEqual(gui.tools_menu_formats['create_coord'], ('nastran',))
                 self.assertFalse(gui.actions['tmp_cart3d'].isVisible())
             finally:
@@ -491,7 +493,7 @@ class TestUserToolsMenu(UsesQApplication):
            (signature without self, then the first docstring line), and persistent
          - a user tool whose __init__ raises is under 'Not loaded' with the error
          - Reload Tools doesn't repeat the user tool errors
-         - with a nastran model, a nastran3-only tool is marked hidden
+         - with a nastran model, a non-nastran tool (cfd_regions) is marked hidden
          - the window is read-only, shows get_loaded_plugins_text, and Copy
            puts all of it on the clipboard
         """
@@ -559,8 +561,8 @@ class TestUserToolsMenu(UsesQApplication):
                                      stop_on_failure=True)
                 text = get_loaded_plugins_text(gui)
                 self.assertIn('(loaded format: nastran)', text)
-                self.assertIn('Mass Properties... (mass_properties)'
-                              '  [hidden for nastran; shown for nastran3]', text)
+                self.assertIn('CFD Regions... (cfd_regions)'
+                              '  [hidden for nastran; shown for cart3d, fluent]', text)
                 self.assertIn('  tools:          Listed Tool... (tmp_listed)\n', text)
 
                 window = gui.on_show_loaded_plugins()
@@ -745,7 +747,7 @@ class TestUserToolsMenu(UsesQApplication):
                 self.assertEqual(checkables, {'IconToggleExample.on_toggle': False})
                 self.assertTrue(gui.actions['IconToggleExample.on_toggle'].isCheckable())
                 self.assertEqual(modules[3].get_tool_formats(), {'FormatsHooksExample.on_any_format': ()})
-                self.assertEqual(gui.tools_menu_formats['FormatsHooksExample.on_model_size'], ('nastran', 'nastran3'))
+                self.assertEqual(gui.tools_menu_formats['FormatsHooksExample.on_model_size'], ('nastran', 'nastranv'))
                 self.assertEqual(gui.tools_menu_formats['example8_view_x'], ())
                 self.assertTrue(gui.actions['example8_edges'].isChecked())
 

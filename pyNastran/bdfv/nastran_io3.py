@@ -62,7 +62,7 @@ if TYPE_CHECKING:  # pragma: no cover
     SolidElement = CTETRA | CPENTA | CHEXA | CPYRAM
 
 
-class Nastran3:
+class NastranV:
     """doesn't have object bleedover like NastranIO"""
     def __init__(self, gui: MainWindow):
         self.gui = gui
@@ -94,15 +94,15 @@ class Nastran3:
         # dictionary of filename to boolean (???)
         self.card_index = {}
 
-    def get_nastran3_wildcard_geometry_results_functions(self) -> tuple:
+    def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
         gets the Nastran wildcard loader used in the file load menu
         """
         data = (
-            'Nastran3',
-            'Nastran3 (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastran3_geometry,
+            'NastranV',
+            'NastranV (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastranv_geometry,
             #'NastranV (*.h5)', self.load_h5_results,
-            'Nastran3 (*.op2)', self.load_op2_results,
+            'NastranV (*.op2)', self.load_op2_results,
         )
         return data
 
@@ -151,7 +151,7 @@ class Nastran3:
             name, plot)
         gui._finish_results_io2(name, form, cases)
 
-    def load_nastran3_geometry(self, bdf_filename: PathLike,
+    def load_nastranv_geometry(self, bdf_filename: PathLike,
                                name: str='main', plot: bool=True):
         """loads geometry from a bdf/op2/h5 file"""
         log = self.gui.log
@@ -177,10 +177,10 @@ class Nastran3:
         #log.info('xyz_cid0 exists...')
         return geo
 
-    def load_nastran3_results(self, results_filename: PathLike,
+    def load_nastranv_results(self, results_filename: PathLike,
                               name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads geometry from a op2/h5 file"""
-        #self.gui.log.info('load_nastran3_results')
+        #self.gui.log.info('load_nastranv_results')
         self.xyz_cid0
         results_filename = str(results_filename)
         results_filename_lower = results_filename.lower()
@@ -2140,8 +2140,8 @@ def get_property_index(property_id: np.ndarray) -> np.ndarray:
     return uproperty_id
 
 def load_nastran():  # pragma: no cover
-    m = Nastran3(None)
-    m.load_nastran3_geometry('spike.bdf')
+    m = NastranV(None)
+    m.load_nastranv_geometry('spike.bdf')
 
 if __name__ == '__main__':  # pragma: no cover
     load_nastran()

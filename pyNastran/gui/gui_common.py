@@ -748,7 +748,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         formats : dict[str, tuple[str, ...]]; default=None
             action name -> formats it applies to; overrides default_formats
         default_formats : tuple[str, ...]; default=() -> all formats
-            the formats (e.g., ('nastran', 'nastran3')) for the other tools
+            the formats (e.g., ('nastran', 'nastranv')) for the other tools
         checkables : dict[str, bool]; default=None
             action name -> is_checked for checkable actions
         icon_path : str; default=''
@@ -1453,7 +1453,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         Notes
         -----
-        element_ids may be unsorted (e.g., nastran3 orders them by card
+        element_ids may be unsorted (e.g., nastranv orders them by card
         type), so the cells are found with isin, not searchsorted.  IDs
         that aren't in the model are ignored.
         """

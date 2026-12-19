@@ -67,6 +67,10 @@ BAR_CD_FRAME_CASES = {
     15: ('CBEAM', 22, 23, 'GGG', _X, None, _WA, _WB),
     16: ('CBUSH', 11, 11, '', _X, None, None, None),
     17: ('CBUSH', 10, 10, '', _X, None, None, None),
+    18: ('CBAR', 11, 11, 1, _X, None, _WA, _WB),
+    19: ('CBAR', 11, 11, 0, _X, None, _WA, _WB),
+    20: ('CBAR', 11, 11, 100, _X, None, _WA, _WB),
+    21: ('CBEAM', 11, 11, 1, _X, None, _WA, _WB),
 }
 _V_RECT = [0.611700366297, 0.531499857663, 0.56862163446]
 _V_CYL = [-0.00611243074156, 0.771604190018, 0.620152894162]
@@ -103,6 +107,11 @@ BAR_CD_FRAME_EXPECTED = {
          [-0.586893239655, 0.0287122390632, -0.0687890440032]),
     16: (_V_CYL, None, None),
     17: (_V_RECT, None, None),
+    # Integer OFFT is accepted by NX Nastran 2412 and behaves identically to 'GGG'
+    18: (_V_CYL, _WA_CYL, _WB_CYL),
+    19: (_V_CYL, _WA_CYL, _WB_CYL),
+    20: (_V_CYL, _WA_CYL, _WB_CYL),
+    21: (_V_CYL, _WA_CYL, _WB_CYL),
 }
 
 

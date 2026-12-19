@@ -1332,10 +1332,14 @@ class ACCEL(Load):
     +-------+------+------+--------+------+-----+-----+--------+-----+
 
     """
-    #def slice_card_by_index(self, i: np.ndarray) -> ACCEL:
-        #load = ACCEL(self.model)
-        #self.__apply_slice__(load, i)
-        #return load
+    def slice_card_by_index(self, i: np.ndarray) -> ACCEL:
+        load = ACCEL(self.model)
+        self.__apply_slice__(load, i)
+        return load
+
+    def convert(self, xyz_scale: float=1.0, accel_scale: float=1.0, **kwargs) -> None:
+        self.locs *= xyz_scale
+        self.vals *= accel_scale
 
     def __apply_slice__(self, load: ACCEL, i: np.ndarray) -> None:
         load.n = len(i)
@@ -1402,10 +1406,11 @@ class ACCEL(Load):
         j = 0
         nfields = len(card)
         while i < nfields:
-            #raise NotImplementedError('ACCEL-line 2')
+            if card.field(i) is None and (i + 1 >= nfields or card.field(i + 1) is None):
+                i += 2
+                continue
             loc = double(card, i, 'loc%d' % j)
-            val = double(card, i, 'val%d' % j)
-            #print('i=%s j=%s len=%s loc=%s val=%s' % (i, j, len(card), loc, val))
+            val = double(card, i + 1, 'val%d' % j)
             locs.append(loc)
             vals.append(val)
             j += 1
@@ -1650,7 +1655,6 @@ class ACCEL1(Load):
 
     @property
     def inode(self) -> np.ndarray:
-        assert isinstance(self.nnodes.tolist()[0], int), self.nnodes[0]
         return make_idim(self.n, self.nnodes)
 
     @property

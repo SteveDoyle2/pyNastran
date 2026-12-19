@@ -122,7 +122,7 @@ def convert(model: BDF, units_to: list[str], units: list[str]) -> None:
         'MATT1',
         # loads
         'PLOAD', 'PLOAD1', 'PLOAD2', 'PLOAD4',
-        'COORD', 'SPC', 'DEFORM', 'GRAV', 'ACCEL1',
+        'COORD', 'SPC', 'DEFORM', 'GRAV', 'ACCEL', 'ACCEL1',
         'FORCE', 'FORCE1', 'FORCE2',
         'MOMENT', 'MOMENT1', 'MOMENT2',
         'TEMP', 'TEMPD', 'TEMPAX',

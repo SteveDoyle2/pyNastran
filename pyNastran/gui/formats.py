@@ -20,12 +20,13 @@ from pyNastran import DEV
 
 # formats that are only enabled by default for dev versions;
 # a user can enable/disable them in the Preferences "Formats" tab
-DEV_FORMATS = ('nastran3', 'avus', 'degen_geom', 'obj', 'vrml')
+DEV_FORMATS = ('avus', 'degen_geom', 'obj', 'vrml')
 
 # fmt -> [(module, class_name), ...]; the first candidate that imports wins
 # an empty list is a format that's handled by the gui itself (nastran_aero)
 FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
     'nastran_aero': [],
+    'nastranv': [('pyNastran.bdfv.nastran_io3', 'NastranV')],
     'abaqus': [('pyNastran.converters.abaqus.abaqus_io', 'AbaqusIO')],
     'avl': [('pyNastran.converters.avl.avl_io', 'AVL_IO')],
     'bedge': [('pyNastran.converters.aflr.aflr2.bedge_io', 'BEdge_IO')],
@@ -48,8 +49,6 @@ FORMAT_MODULES: dict[str, list[tuple[str, str]]] = {
             ('pyNastran.gui.gui_objects.vtk_io', 'VtkIO')],
 
     # DEV_FORMATS (disabled by default unless DEV)
-    # nastran3 requires tables (PyTables)
-    'nastran3': [('pyNastran.bdfv.nastran_io3', 'Nastran3')],
     'avus': [('pyNastran.converters.dev.avus.avus_io', 'AvusIO')],
     'degen_geom': [('pyNastran.converters.dev.openvsp.degen_geom_io', 'DegenGeomIO')],
     'obj': [('pyNastran.converters.dev.obj.obj_io', 'ObjIO')],

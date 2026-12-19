@@ -256,8 +256,8 @@ def result_options(gui: MainWindow, icase: int | str,
         the case (see ``find_case``)
     transform : int or str; default=None -> the result's default
         the coordinate system of the components: a coord id (0 -> 'Global'),
-        'Global', 'Material', or 'Coord N' (cylindrical/spherical coords
-        give R/theta/Z components, e.g. a radial deflection)
+        'Global', 'Material', 'Element', 'Ply', or 'Coord N' (cylindrical/
+        spherical coords give R/theta/Z components, e.g. a radial deflection)
     methods : list[str]; default=None -> the result's default
         the rows of the methods table (case-insensitive), e.g. ['Tx'] for a
         displacement component, ['Top'] for plate stress, ['Corner'] for solids
@@ -296,6 +296,9 @@ def result_options(gui: MainWindow, icase: int | str,
         has_transform, transforms = obj.has_coord_transform(i, resname)
         if isinstance(transform, (int, np.integer)):
             transform = 'Global' if int(transform) == 0 else f'Coord {int(transform)}'
+        elif isinstance(transform, str):
+            lower_map = {t.lower(): t for t in transforms}
+            transform = lower_map.get(transform.strip().lower(), transform)
         if not has_transform or transform not in transforms:
             raise ValueError(f'icase={icase} ({title!r}): transform={transform!r} not in '
                              f'{transforms if has_transform else []}')
@@ -525,23 +528,36 @@ def get_element_centroids(gui: MainWindow,
     return centroids
 
 
-def _case_arrays(gui: MainWindow, icase: int
+def _case_arrays(gui: MainWindow, icase: int,
+                 transform: Optional[int | str]=None,
                  ) -> tuple[str, np.ndarray, Optional[np.ndarray]]:
     """(location, (n, ) fringe, (n, 3) vector or None) of a node/centroid case"""
     obj, (i, resname) = gui.result_cases[icase]
-    location = obj.get_location(i, resname)
-    if location not in {'node', 'centroid'}:
-        raise ValueError(f'icase={icase} is at location={location!r}; '
-                         "only 'node' and 'centroid' results have values")
-    fringe, vector = obj.get_fringe_vector_result(i, resname)
-    if fringe is None:
-        raise ValueError(f'icase={icase} does not have a fringe result')
-    fringe = np.asarray(fringe, dtype='float64')
-    if vector is not None:
-        vector = np.asarray(vector)
-        if vector.ndim != 2 or vector.shape != (len(fringe), 3):
-            vector = None
-    return location, fringe, vector
+    sidebar_kwargs = (result_options(gui, icase, transform=transform)
+                      if transform is not None else None)
+    prev_transform = getattr(obj, 'transform', None) if sidebar_kwargs is not None else None
+    try:
+        if sidebar_kwargs is not None:
+            obj.set_sidebar_args(i, resname, **sidebar_kwargs)
+        location = obj.get_location(i, resname)
+        if location not in {'node', 'centroid'}:
+            raise ValueError(f'icase={icase} is at location={location!r}; '
+                             "only 'node' and 'centroid' results have values")
+        fringe, vector = obj.get_fringe_vector_result(i, resname)
+        if fringe is None:
+            raise ValueError(f'icase={icase} does not have a fringe result')
+        fringe = np.asarray(fringe, dtype='float64')
+        if vector is not None:
+            vector = np.asarray(vector)
+            if vector.ndim != 2 or vector.shape != (len(fringe), 3):
+                vector = None
+        return location, fringe, vector
+    finally:
+        if sidebar_kwargs is not None:
+            if prev_transform is not None:
+                obj.set_sidebar_args(i, resname, transform=prev_transform)
+            else:
+                obj.set_sidebar_args(i, resname)
 
 
 def _float_or_none(value: float) -> Optional[float]:
@@ -554,7 +570,8 @@ def probe_case(gui: MainWindow, icase: int | str,
                node_ids: Optional[np.ndarray]=None,
                element_ids: Optional[np.ndarray]=None,
                xyz: Optional[np.ndarray]=None,
-               nnearest: int=1) -> list[dict[str, Any]]:
+               nnearest: int=1,
+               transform: Optional[int | str]=None) -> list[dict[str, Any]]:
     """
     Gets the values of a result case at ids or near points.
 
@@ -587,7 +604,7 @@ def probe_case(gui: MainWindow, icase: int | str,
     skipped with a warning.
     """
     icase = find_case(gui, icase)
-    location, fringe, vector = _case_arrays(gui, icase)
+    location, fringe, vector = _case_arrays(gui, icase, transform=transform)
     node_xyz = get_node_xyz(gui)
     if location == 'node':
         ids, points, id_name = gui.node_ids, node_xyz, 'node_id'
@@ -645,7 +662,8 @@ def case_stats(gui: MainWindow, icase: int | str,
                property_ids: Optional[np.ndarray]=None,
                clips: Optional[list[str]]=None,
                percentiles: tuple[float, ...]=(50., 90., 99.),
-               top: int=5) -> dict[str, Any]:
+               top: int=5,
+               transform: Optional[int | str]=None) -> dict[str, Any]:
     """
     Statistics of a result case over the model or a region.
 
@@ -680,7 +698,7 @@ def case_stats(gui: MainWindow, icase: int | str,
     are already reduced by the GUI case), unweighted by area/volume.
     """
     icase = find_case(gui, icase)
-    location, fringe, unused_vector = _case_arrays(gui, icase)
+    location, fringe, unused_vector = _case_arrays(gui, icase, transform=transform)
     ncells = gui.grid.GetNumberOfCells()
     is_cell = np.ones(ncells, dtype='bool')
     if element_ids is not None:

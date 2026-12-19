@@ -273,7 +273,13 @@ class CBEAM(Element):
                    pa, pb, wa, wb, sa, sb)
         beamor = self.model.beamor
         apply_bar_default(self, beamor)
-        check_offt(self.type, element_id, offt)
+
+        # Integer OFFT/BIT leaves offt='' when BEAMOR also specifies an integer;
+        # NX Nastran treats integer OFFT as 'GGG' for orientation and offsets.
+        blank_offt = (self.offt == '') & (self.bit != -1)
+        if np.any(blank_offt):
+            self.offt[blank_offt] = 'GGG'
+        check_offt(self.type, self.element_id, self.offt)
         self.cards = []
 
     def _save(self, element_id, property_id, nodes,

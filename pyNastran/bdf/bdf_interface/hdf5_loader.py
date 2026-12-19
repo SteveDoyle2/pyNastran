@@ -1321,7 +1321,8 @@ def hdf5_load_dresps(model: BDF, group, encoding: str):
 
                 atti = []
                 if 'atti' in drespi_group:
-                    atti = _cast_array(drespi_group['atti']).tolist()
+                    atti = [v.decode(encoding) if isinstance(v, bytes) else v
+                            for v in _cast_array(drespi_group['atti']).tolist()]
 
                 model.add_dresp1(dresp_idi, labeli, response_typei, property_typei,
                                  attai, attbi, atti, region=regioni, validate=False, comment='')

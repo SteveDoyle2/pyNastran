@@ -1,54 +1,93 @@
 """
-nastran3 GUI plugin: Tools -> Show Loads...
+Nastran / NastranV GUI plugin: Tools -> Show Loads...
 
-Shows a static load set (a LOAD combination or a FORCE/PLOAD4/... load id):
- - arrows for FORCE/FORCE1/FORCE2 (red) and MOMENT/MOMENT1/MOMENT2 (blue)
- - a centroidal 'Pressure' fringe for PLOAD4
- - the total force and moment about the basic origin from
-   ``bdf_interface.loads_summation.sum_forces_moments``
+Shows a static load set (a LOAD combination or a FORCE/MOMENT/PLOAD2/PLOAD4/...
+load id) for both ``nastran`` (``pyNastran.bdf.bdf.BDF``) and ``nastranv``
+(``pyNastran.bdfv.bdf.BDF``):
+ - arrows for FORCE/FORCE1/FORCE2, PLOAD1, GRAV (red) and
+   MOMENT/MOMENT1/MOMENT2 (blue)
+ - a centroidal 'Pressure' fringe for PLOAD4 and PLOAD2
+ - the total force and moment about a chosen reference point (default basic
+   origin) from ``sum_forces_moments``
 
 +------------------------------------------+
 | Load Set: [LOAD 10 (subcase 1)       v]  |
-| [x] Arrows  [x] PLOAD4 Fringe  [ ] GRAV  |
-| Total (about the basic origin)           |
+| Ref Point: [0, 0, 0                   ]  |
+| [x] Arrows [x] Pressure Fringe [ ] GRAV  |
+| Total:                                   |
 |   F = [   0.0,    0.0, -100.0]           |
 |   M = [-50.0,    0.0,     0.0]           |
 |               [Show] [Clear] [Close]     |
 +------------------------------------------+
 
-Registered in ``pyNastran/gui/plugins/__init__.py`` with formats=('nastran3',).
+Registered in ``pyNastran/gui/plugins/__init__.py`` with
+``formats = ('nastran', 'nastranv')``.
 
 Notes
 -----
 - The scale factors of LOAD cards are applied to the arrows/fringe.
 - Arrows are drawn in the basic frame at the undeformed node locations.
-- TODO: PLOAD/PLOAD1/PLOAD2, SLOAD, and GRAV/ACCEL aren't drawn (GRAV is
-  in the total when 'GRAV' is checked).
+- TODO: PLOAD (node-based pressure) and SLOAD aren't drawn as arrows/fringe;
+  PLOAD1 arrows are supported for ``nastran``.
 """
 from __future__ import annotations
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 from qtpy.QtWidgets import (
-    QDialog, QLabel, QComboBox, QCheckBox, QPushButton, QHBoxLayout, QVBoxLayout)
+    QDialog, QLabel, QLineEdit, QComboBox, QCheckBox, QPushButton,
+    QHBoxLayout, QVBoxLayout)
 
+from pyNastran.bdf.bdf import BDF
+from pyNastran.bdf.utils import get_xyz_cid0_dict
+from pyNastran.bdf.mesh_utils.loads import (
+    sum_forces_moments as sum_forces_moments_bdf,
+    get_pload1_nodal_loads,
+)
 from pyNastran.gui.plugins.module import Module
 from pyNastran.gui.headless_draw import draw_load_arrows
 from pyNastran.gui.headless_cases import add_fringe_case
 from pyNastran.bdfv.bdf_interface.loads_summation import (
-    get_reduced_static_load, sum_forces_moments)
+    get_reduced_static_load,
+    sum_forces_moments as sum_forces_moments_bdfv,
+)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
-    from pyNastran.bdfv.bdf import BDF
+    from pyNastran.bdfv.bdf import BDF as BDFv
 
 #: the highlight set name of the load arrows
 LOADS_HIGHLIGHT_NAME = 'loads_plugin'
 FORCE_TYPES = {'FORCE', 'FORCE1', 'FORCE2'}
 MOMENT_TYPES = {'MOMENT', 'MOMENT1', 'MOMENT2'}
+THERMAL_LOAD_TYPES = {
+    'TEMP', 'TEMPD', 'TEMPP1', 'TEMPRB',
+    'QBDY1', 'QBDY2', 'QBDY3', 'QHBDY', 'QVECT', 'QVOL',
+}
+
+
+def get_nastran_model(gui: MainWindow) -> Optional[BDF | BDFv]:
+    """
+    Gets the loaded Nastran model for either ``nastran`` or ``nastranv``.
+
+    Returns
+    -------
+    model : BDF | BDFv | None
+        ``gui.model`` for ``nastran``, ``gui.load_actions.model_objs['main'].model``
+        for ``nastranv``, or None if no Nastran model is loaded.
+    """
+    if getattr(gui, 'format', None) == 'nastran':
+        model = getattr(gui, 'model', None)
+        if isinstance(model, BDF):
+            return model
+        return None
+    model_objs = getattr(getattr(gui, 'load_actions', None), 'model_objs', {})
+    if 'main' in model_objs:
+        return model_objs['main'].model
+    return None
 
 
 def _iter_load_cards(reduced_loads: list[tuple[float, Any]]):
-    """(scale, card) for every card of a reduced load"""
+    """(scale, card) for every card of a reduced bdfv load"""
     for scale, loads in reduced_loads:
         if not isinstance(loads, list):
             loads = [loads]
@@ -57,17 +96,36 @@ def _iter_load_cards(reduced_loads: list[tuple[float, Any]]):
                 yield scale, load
 
 
-def get_load_sets(model: BDF) -> dict[int, list[int]]:
+def _parse_reference_point(text: str) -> np.ndarray:
+    """Parses 'x, y, z' (or whitespace-separated) into a (3,) float ndarray."""
+    text = text.strip()
+    if not text:
+        return np.zeros(3, dtype='float64')
+    parts = text.replace(',', ' ').split()
+    if len(parts) != 3:
+        raise ValueError(f'expected 3 coordinates for reference point, got {text!r}')
+    return np.array([float(part) for part in parts], dtype='float64')
+
+
+def get_load_sets(model: BDF | BDFv) -> dict[int, list[int]]:
     """
-    Gets the static load set ids
+    Gets the static load set ids and the subcases that reference them.
 
     Returns
     -------
     load_sets : dict[int, list[int]]
         load id -> the subcases that use it (LOAD=load_id)
     """
-    reduced_loads = get_reduced_static_load(model)
-    load_sets: dict[int, list[int]] = {int(load_id): [] for load_id in sorted(reduced_loads)}
+    if isinstance(model, BDF):
+        load_ids: set[int] = set(int(lid) for lid in model.load_combinations)
+        for lid, cards in model.loads.items():
+            if any(card.type not in THERMAL_LOAD_TYPES for card in cards):
+                load_ids.add(int(lid))
+        load_sets: dict[int, list[int]] = {lid: [] for lid in sorted(load_ids)}
+    else:
+        reduced_loads = get_reduced_static_load(model)
+        load_sets = {int(load_id): [] for load_id in sorted(reduced_loads)}
+
     for subcase_id, subcase in sorted(model.subcases.items()):
         if subcase_id > 0 and 'LOAD' in subcase:
             load_id = int(subcase['LOAD'][0])
@@ -76,24 +134,123 @@ def get_load_sets(model: BDF) -> dict[int, list[int]]:
     return load_sets
 
 
-def get_load_arrows(model: BDF, load_id: int) -> list[dict[str, Any]]:
+def _get_load_arrows_bdf(model: BDF, load_id: int) -> list[dict[str, Any]]:
+    """Gets load arrows for a non-vectorized BDF."""
+    loads, scale_factors, _ = model.get_reduced_loads(
+        load_id, skip_scale_factor0=True)
+    xyz_dict = get_xyz_cid0_dict(model)
+    arrows: list[dict[str, Any]] = []
+    centroid: Optional[np.ndarray] = None
+
+    for load, scale in zip(loads, scale_factors):
+        ltype = load.type
+        if ltype == 'FORCE':
+            if load.Cid() != 0:
+                vec = scale * load.mag * load.cid_ref.transform_vector_to_global(load.xyz)
+            else:
+                vec = scale * load.mag * load.xyz
+            arrows.append({
+                'xyz': xyz_dict[load.node_id],
+                'vector': vec,
+                'kind': 'force',
+                'label': f'{ltype} {load.node_id}',
+            })
+        elif ltype in ('FORCE1', 'FORCE2'):
+            vec = scale * load.mag * load.xyz
+            arrows.append({
+                'xyz': xyz_dict[load.node_id],
+                'vector': vec,
+                'kind': 'force',
+                'label': f'{ltype} {load.node_id}',
+            })
+        elif ltype == 'MOMENT':
+            if load.Cid() != 0:
+                vec = scale * load.mag * load.cid_ref.transform_vector_to_global(load.xyz)
+            else:
+                vec = scale * load.mag * load.xyz
+            arrows.append({
+                'xyz': xyz_dict[load.node_id],
+                'vector': vec,
+                'kind': 'moment',
+                'label': f'{ltype} {load.node_id}',
+            })
+        elif ltype in ('MOMENT1', 'MOMENT2'):
+            vec = scale * load.mag * load.xyz
+            arrows.append({
+                'xyz': xyz_dict[load.node_id],
+                'vector': vec,
+                'kind': 'moment',
+                'label': f'{ltype} {load.node_id}',
+            })
+        elif ltype == 'PLOAD1':
+            out = get_pload1_nodal_loads(model, load, scale, xyz_dict, loadcase_id=load_id)
+            if out is None:
+                continue
+            nids, forces, moments = out
+            for nid, force, moment in zip(nids, forces, moments):
+                if np.linalg.norm(force) > 0.0:
+                    arrows.append({
+                        'xyz': xyz_dict[nid],
+                        'vector': force,
+                        'kind': 'force',
+                        'label': f'PLOAD1 {load.eid} ({nid})',
+                    })
+                if np.linalg.norm(moment) > 0.0:
+                    arrows.append({
+                        'xyz': xyz_dict[nid],
+                        'vector': moment,
+                        'kind': 'moment',
+                        'label': f'PLOAD1 {load.eid} ({nid})',
+                    })
+        elif ltype == 'GRAV':
+            if centroid is None:
+                centroid = (np.mean(list(xyz_dict.values()), axis=0)
+                            if xyz_dict else np.zeros(3))
+            if load.Cid() != 0:
+                vec = scale * load.scale * load.cid_ref.transform_vector_to_global(load.N)
+            else:
+                vec = scale * load.scale * load.N
+            arrows.append({
+                'xyz': centroid,
+                'vector': vec,
+                'kind': 'force',
+                'label': f'GRAV {load.sid}',
+            })
+    return arrows
+
+
+def get_load_arrows(model: BDF | BDFv, load_id: int) -> list[dict[str, Any]]:
     """
-    Gets the FORCE/MOMENT arrows of a load set for ``draw_load_arrows``
+    Gets the FORCE/MOMENT/PLOAD1/GRAV arrows of a load set for ``draw_load_arrows``.
 
     Returns
     -------
     arrows : list[dict]
         {'xyz', 'vector' (scaled, basic frame), 'kind', 'label'}
     """
+    if isinstance(model, BDF):
+        return _get_load_arrows_bdf(model, load_id)
+
     reduced_loads = get_reduced_static_load(model).get(load_id, [])
     grid = model.grid
     xyz_cid0 = grid.xyz_cid0()
-    arrows = []
+    arrows: list[dict[str, Any]] = []
+    centroid = xyz_cid0.mean(axis=0) if len(xyz_cid0) else np.zeros(3)
     for scale, load in _iter_load_cards(reduced_loads):
         if load.type in FORCE_TYPES:
             kind, icol = 'force', slice(0, 3)
         elif load.type in MOMENT_TYPES:
             kind, icol = 'moment', slice(3, 6)
+        elif load.type == 'GRAV':
+            grav_vectors = scale * load.scale[:, np.newaxis] * load.N
+            for lid, vec in zip(load.load_id, grav_vectors):
+                arrows.append({
+                    'xyz': centroid,
+                    'vector': vec,
+                    'kind': 'force',
+                    'label': f'GRAV {lid}',
+                })
+            continue
         else:
             continue
         vectors = scale * load.sum_forces_moments()[:, icol]
@@ -104,40 +261,97 @@ def get_load_arrows(model: BDF, load_id: int) -> list[dict[str, Any]]:
     return arrows
 
 
-def get_pressure_fringe(model: BDF, load_id: int, element_ids: np.ndarray) -> np.ndarray:
+def _add_element_pressures(pressure: np.ndarray, sorted_eids: np.ndarray,
+                           isort: np.ndarray, eids: np.ndarray,
+                           values: np.ndarray) -> None:
+    """Adds per-element pressure values into ``pressure`` in-place."""
+    if len(sorted_eids) == 0 or len(eids) == 0:
+        return
+    i = np.searchsorted(sorted_eids, eids)
+    i[i == len(sorted_eids)] = 0
+    is_found = (sorted_eids[i] == eids)
+    ielement = isort[i[is_found]]
+    pressure[ielement] = np.nan_to_num(pressure[ielement])
+    np.add.at(pressure, ielement, values[is_found])
+
+
+def get_pressure_fringe(model: BDF | BDFv, load_id: int,
+                        element_ids: np.ndarray) -> np.ndarray:
     """
-    Gets the scaled PLOAD4 mean pressure on each element (summed)
+    Gets the scaled PLOAD4/PLOAD2 mean pressure on each element (summed).
 
     Returns
     -------
     pressure : (nelements, ) float ndarray
-        in ``element_ids`` order; NaN for elements without a PLOAD4
+        in ``element_ids`` order; NaN for elements without a pressure load
     """
     element_ids = np.asarray(element_ids)
     pressure = np.full(len(element_ids), np.nan)
-    reduced_loads = get_reduced_static_load(model).get(load_id, [])
+    if len(element_ids) == 0:
+        return pressure
     isort = np.argsort(element_ids)
     sorted_eids = element_ids[isort]
+
+    if isinstance(model, BDF):
+        loads, scale_factors, _ = model.get_reduced_loads(
+            load_id, skip_scale_factor0=True)
+        for load, scale in zip(loads, scale_factors):
+            if load.type == 'PLOAD4':
+                eids = np.asarray(load.eids, dtype=element_ids.dtype)
+                mean_p = float(np.mean(load.pressures)) * scale
+                _add_element_pressures(
+                    pressure, sorted_eids, isort, eids,
+                    np.full(len(eids), mean_p, dtype='float64'))
+            elif load.type == 'PLOAD2':
+                eids = np.asarray(load.eids, dtype=element_ids.dtype)
+                val = float(load.pressure) * scale
+                _add_element_pressures(
+                    pressure, sorted_eids, isort, eids,
+                    np.full(len(eids), val, dtype='float64'))
+        return pressure
+
+    reduced_loads = get_reduced_static_load(model).get(load_id, [])
     for scale, load in _iter_load_cards(reduced_loads):
-        if load.type != 'PLOAD4' or len(sorted_eids) == 0:
-            continue
-        unused_area, unused_centroid, unused_normal, mean_pressure = (
-            load.area_centroid_normal_pressure())
-        eids = np.asarray(load.element_ids)
-        assert len(eids) == len(mean_pressure), (len(eids), len(mean_pressure))
-        i = np.searchsorted(sorted_eids, eids)
-        i[i == len(sorted_eids)] = 0
-        is_found = (sorted_eids[i] == eids)
-        ielement = isort[i[is_found]]
-        pressure[ielement] = np.nan_to_num(pressure[ielement])
-        np.add.at(pressure, ielement, scale * mean_pressure[is_found])
+        if load.type == 'PLOAD4':
+            unused_area, unused_centroid, unused_normal, mean_pressure = (
+                load.area_centroid_normal_pressure())
+            eids = np.asarray(load.element_ids)
+            assert len(eids) == len(mean_pressure), (len(eids), len(mean_pressure))
+            _add_element_pressures(
+                pressure, sorted_eids, isort, eids, scale * mean_pressure)
+        elif load.type == 'PLOAD2':
+            eids = np.asarray(load.element_ids)
+            pressures = np.asarray(load.pressure, dtype='float64')
+            if len(pressures) != len(eids) and hasattr(load, 'nelements'):
+                pressures = np.repeat(pressures, load.nelements)
+            _add_element_pressures(pressure, sorted_eids, isort, eids, scale * pressures)
     return pressure
 
 
-def get_load_resultant(model: BDF, load_id: int, include_grav: bool=False) -> np.ndarray:
-    """the total [Fx, Fy, Fz, Mx, My, Mz] about the basic origin"""
-    loads_by_load_id, unused_loads_by_subcase_id = sum_forces_moments(
-        model, np.zeros(3), include_grav=include_grav)
+def get_load_resultant(model: BDF | BDFv, load_id: int,
+                       p0: Optional[np.ndarray]=None,
+                       include_grav: bool=False) -> np.ndarray:
+    """
+    Gets the total [Fx, Fy, Fz, Mx, My, Mz] about ``p0`` (default basic origin).
+
+    Parameters
+    ----------
+    model : BDF | BDFv
+        the Nastran model
+    load_id : int
+        the static load set id
+    p0 : (3, ) float ndarray; default=None -> [0, 0, 0]
+        the moment summation reference point in basic coordinates
+    include_grav : bool; default=False
+        include GRAV loads in the summation
+    """
+    p0_arr = np.zeros(3, dtype='float64') if p0 is None else np.asarray(p0, dtype='float64')
+    if isinstance(model, BDF):
+        forces, moments = sum_forces_moments_bdf(
+            model, p0_arr, load_id, include_grav=include_grav)
+        return np.hstack([forces, moments])
+    loads_by_load_id, unused_loads_by_subcase_id = sum_forces_moments_bdfv(
+        model, p0_arr, include_grav=include_grav)
     return loads_by_load_id[load_id]
 
 
@@ -154,9 +368,12 @@ class LoadsWindow(QDialog):
         self.resultant: Optional[np.ndarray] = None
 
         self.load_combo = QComboBox(self)
+        self.ref_point_edit = QLineEdit('0, 0, 0', self)
+        self.ref_point_edit.setToolTip(
+            'Reference point (x, y, z) in basic coordinates for moment summation')
         self.arrows_checkbox = QCheckBox('Arrows', self)
         self.arrows_checkbox.setChecked(True)
-        self.pressure_checkbox = QCheckBox('PLOAD4 Fringe', self)
+        self.pressure_checkbox = QCheckBox('Pressure Fringe', self)
         self.pressure_checkbox.setChecked(True)
         self.grav_checkbox = QCheckBox('GRAV in Total', self)
         self.total_label = QLabel('', self)
@@ -167,6 +384,9 @@ class LoadsWindow(QDialog):
         load_row = QHBoxLayout()
         load_row.addWidget(QLabel('Load Set:', self))
         load_row.addWidget(self.load_combo, stretch=1)
+        ref_row = QHBoxLayout()
+        ref_row.addWidget(QLabel('Ref Point:', self))
+        ref_row.addWidget(self.ref_point_edit, stretch=1)
         checks = QHBoxLayout()
         for checkbox in (self.arrows_checkbox, self.pressure_checkbox, self.grav_checkbox):
             checks.addWidget(checkbox)
@@ -176,8 +396,9 @@ class LoadsWindow(QDialog):
             buttons.addWidget(button)
         vbox = QVBoxLayout(self)
         vbox.addLayout(load_row)
+        vbox.addLayout(ref_row)
         vbox.addLayout(checks)
-        vbox.addWidget(QLabel('Total (about the basic origin):', self))
+        vbox.addWidget(QLabel('Total:', self))
         vbox.addWidget(self.total_label)
         vbox.addLayout(buttons)
 
@@ -186,8 +407,11 @@ class LoadsWindow(QDialog):
         self.close_button.clicked.connect(self.close)
 
     @property
-    def model(self) -> BDF:
-        return self.gui.load_actions.model_objs['main'].model
+    def model(self) -> BDF | BDFv:
+        model = get_nastran_model(self.gui)
+        if model is None:
+            raise RuntimeError('no Nastran model is loaded')
+        return model
 
     def update_load_sets(self) -> None:
         """refills the load sets from the loaded model"""
@@ -213,6 +437,12 @@ class LoadsWindow(QDialog):
         if load_id is None:
             gui.log_error('there are no static load sets')
             return False
+        try:
+            p0 = _parse_reference_point(self.ref_point_edit.text())
+        except ValueError as error:
+            gui.log_error(f'Show Loads: invalid reference point: {error}')
+            return False
+
         model = self.model
         self.on_clear()
         if self.arrows_checkbox.isChecked():
@@ -227,7 +457,7 @@ class LoadsWindow(QDialog):
                 gui.cycle_results(self.icase)
         try:
             self.resultant = get_load_resultant(
-                model, load_id, include_grav=self.grav_checkbox.isChecked())
+                model, load_id, p0=p0, include_grav=self.grav_checkbox.isChecked())
         except (NotImplementedError, RuntimeError, KeyError) as error:
             self.resultant = None
             self.total_label.setText(f'  cannot sum the loads: {error}')
@@ -235,7 +465,9 @@ class LoadsWindow(QDialog):
         else:
             force, moment = self.resultant[:3], self.resultant[3:]
             self.total_label.setText(f'  F = {_vector_str(force)}\n  M = {_vector_str(moment)}')
-            gui.log_info(f'load_id={load_id}: F={_vector_str(force)} M={_vector_str(moment)}')
+            gui.log_info(
+                f'load_id={load_id} (about {_vector_str(p0)}): '
+                f'F={_vector_str(force)} M={_vector_str(moment)}')
         self.load_id = load_id
         return True
 
@@ -250,7 +482,8 @@ def _vector_str(vector: np.ndarray) -> str:
 
 class LoadsPlugin(Module):
     """opens the Show Loads dialog (made on first use)"""
-    formats = ('nastran3',)
+    formats = ('nastran', 'nastranv')
+    script_methods = ('show_loads', 'clear_loads')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)
@@ -260,14 +493,14 @@ class LoadsPlugin(Module):
         """the Tools menu entry"""
         tools = [
             ('show_loads', 'Show Loads...', '', None,
-             'Show a static load set: FORCE/MOMENT arrows, PLOAD4 fringe, and the total',
+             'Show a static load set: FORCE/MOMENT arrows, pressure fringe, and the total',
              self.set_menu),
         ]
         return tools, {}
 
     def set_menu(self) -> Optional[LoadsWindow]:
         """shows the dialog for the loaded model (None if no model is loaded)"""
-        if 'main' not in getattr(self.gui.load_actions, 'model_objs', {}):
+        if get_nastran_model(self.gui) is None:
             self.gui.log_error('Show Loads: no model is loaded')
             return None
         if self.window is None:
@@ -278,6 +511,35 @@ class LoadsPlugin(Module):
         self.window.activateWindow()
         return self.window
 
+    def show_loads(self, load_id: int, arrows: bool=True, pressure: bool=True,
+                   include_grav: bool=False,
+                   p0: Optional[list[float]]=None) -> dict[str, Any]:
+        """Shows a static load set and returns its resultant force and moment."""
+        model = get_nastran_model(self.gui)
+        if model is None:
+            raise RuntimeError('Show Loads: no Nastran model is loaded')
+        if self.window is None:
+            self.window = self.add_window(LoadsWindow(self.gui))
+        self.window.update_load_sets()
+        self.window.set_load_id(load_id)
+        self.window.arrows_checkbox.setChecked(arrows)
+        self.window.pressure_checkbox.setChecked(pressure)
+        self.window.grav_checkbox.setChecked(include_grav)
+        if p0 is not None:
+            self.window.ref_point_edit.setText(', '.join(str(v) for v in p0))
+        else:
+            self.window.ref_point_edit.setText('0, 0, 0')
+        self.window.on_show()
+        return {
+            'load_id': load_id,
+            'icase': self.window.icase,
+            'resultant': None if self.window.resultant is None else self.window.resultant.tolist(),
+        }
+
+    def clear_loads(self) -> None:
+        """Clears the drawn load arrows."""
+        self.gui.mark_actions.clear_highlight(LOADS_HIGHLIGHT_NAME)
+
 
 if __name__ == '__main__':  # pragma: no cover
     # debug this menu on its own (see pyNastran.gui.menus.menu_debug)
@@ -286,4 +548,4 @@ if __name__ == '__main__':  # pragma: no cover
     run_menu('show_loads', 'Show Loads...',
              default_input=os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf'),
              default_results='',
-             default_format='nastran3')
+             default_format='nastranv')

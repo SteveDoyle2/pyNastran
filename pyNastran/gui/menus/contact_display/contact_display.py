@@ -20,13 +20,13 @@ defines:
 +----------------------------------------------------------+
 
 The loader supplies the regions/pairs with ``ContactDisplayObject.set_contact``
-(nastran: BSURF/BSURFS/BCPROP + BCTSET/BGSET; nastran3 also BCPROPS).
+(nastran: BSURF/BSURFS/BCPROP + BCTSET/BGSET; nastranv also BCPROPS).
 
 Notes
 -----
 - A region (a BSURF/BSURFS/BCPROP/BCPROPS id) is the faces of its elements:
   a shell is its corner polygon; a BSURFS solid face is the element face
-  through its 3 grids.  Without the grids (nastran3 BSURFS, BCPROPS), every
+  through its 3 grids.  Without the grids (nastranv BSURFS, BCPROPS), every
   face of the solid is drawn.
 - The regions are drawn at the undeformed node locations.
 - TODO: BCBODY/BCONP/BLSEG (SOL 400/line contact) aren't drawn.
@@ -145,10 +145,10 @@ class ContactDisplayObject(Module):
     draws the contact/glue regions of the main model
 
     It's a GUI plugin (``pyNastran/gui/plugins/__init__.py``; Tools >
-    Contact / Glue...), only shown for nastran/nastran3; the GUI gets it
+    Contact / Glue...), only shown for nastran/nastranv; the GUI gets it
     with ``gui.contact_display_obj`` (None if it isn't loaded).
     """
-    formats = ('nastran', 'nastran3')
+    formats = ('nastran', 'nastranv')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)

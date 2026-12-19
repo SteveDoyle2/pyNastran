@@ -102,8 +102,8 @@ DERIVED_KEYS = {
 CASE_KEYWORDS = ('icase', 'icase_disp', 'icase_vector')
 # {query type: its keys} (one type per "queries" entry, plus 'output')
 QUERY_KEYS = {
-    'probe': ('icase', 'node_ids', 'element_ids', 'group', 'xyz', 'nnearest'),
-    'stats': ('icase', 'element_ids', 'property_ids', 'group', 'clip', 'percentiles', 'top'),
+    'probe': ('icase', 'node_ids', 'element_ids', 'group', 'xyz', 'nnearest', 'transform'),
+    'stats': ('icase', 'element_ids', 'property_ids', 'group', 'clip', 'percentiles', 'top', 'transform'),
     'envelope_summary': ('envelope', 'cases', 'mode', 'element_ids', 'group', 'by'),
     'list_cases': ('contains',),
 }
@@ -381,9 +381,10 @@ def run_query(gui: MainWindow, query: dict[str, Any], names: dict[str, int],
                 gui, icase, node_ids=_query_ids(options.get('node_ids')),
                 element_ids=eids,
                 xyz=None if xyz is None else np.atleast_2d(np.asarray(xyz, dtype='float64')),
-                nnearest=options.get('nnearest', 1))
+                nnearest=options.get('nnearest', 1),
+                transform=options.get('transform'))
         else:
-            kwargs = {key: options[key] for key in ('top',) if key in options}
+            kwargs = {key: options[key] for key in ('top', 'transform') if key in options}
             if 'percentiles' in options:
                 kwargs['percentiles'] = tuple(options['percentiles'])
             out['stats'] = case_stats(
@@ -749,6 +750,10 @@ def export_recipe(gui: MainWindow, json_filename: Optional[str | os.PathLike]=No
             shot['ncolors'] = int(ncolors)
         if colormap in colormap_keys:
             shot['colormap'] = str(colormap)
+        has_coord, transforms = obj.has_coord_transform(i, resname)
+        active_transform = getattr(obj, 'transform', None)
+        if has_coord and transforms and active_transform in transforms and active_transform != transforms[0]:
+            shot['result_options'] = {'transform': str(active_transform)}
     else:
         icase_fringe = None
         shot['icase'] = None

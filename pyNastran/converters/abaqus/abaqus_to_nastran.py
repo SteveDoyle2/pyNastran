@@ -931,7 +931,7 @@ def _create_material(nastran_model: BDF,
         E = elastic[0]
         nu = elastic[1]
         material = nastran_model.add_mat1(
-            mid, E, G, nu, rho=rho, a=alpha, tref=tref,
+            mid, E, G, nu, rho=rho, alpha=alpha, tref=tref,
             ge=0.0, St=0.0, Sc=0.0, Ss=0.0, mcsid=0, comment=comment)
     elif 'engineering constants' in sections:
         e11, e22, e3, nu12, nu13, n23, g12, g13, \

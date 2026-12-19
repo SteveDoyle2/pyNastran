@@ -9,7 +9,6 @@ from typing import Optional, Any
 import numpy as np
 from numpy import float32, float64  # type: ignore
 
-from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.field_writer_8 import set_blank_if_default
 
 _BLANK16 = '                '
@@ -195,8 +194,8 @@ def print_field_16(value: Optional[int | float | str]) -> str:
         field = "%16d" % value
     elif t is str:
         field = "%16s" % value
-    elif isinstance(value, integer_types):
-        field = "%16s" % value
+    elif isinstance(value, (int, np.integer)):
+        field = "%16d" % value
     elif isinstance(value, np.floating):
         return print_float_16(float(value))
     elif isinstance(value, str):

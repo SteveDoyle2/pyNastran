@@ -215,7 +215,7 @@ class MainWindow(GuiCommon, NastranIO):
         fmt_order = [
             # no results unless specified
             'nastran', 'nastran_aero', # results
-            'nastran3', # ['h5nastran', 'nastran2']
+            'nastranv', # ['h5nastran', 'nastran2']
         ]
 
         fmt_order += [
@@ -563,7 +563,7 @@ class MainWindow(GuiCommon, NastranIO):
     def _add_plugin_menus(self) -> None:
         """
         Builds the Tools menu (after the menus exist): the built-in format
-        tools (e.g., Shear, Moment, Torque for nastran/nastran3), one group
+        tools (e.g., Shear, Moment, Torque for nastran/nastranv), one group
         per plugin, then "Loaded Plugins...", "User Tools...", and "Reload Tools".
         """
         if not hasattr(self, 'menu_tools'):

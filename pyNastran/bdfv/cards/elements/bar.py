@@ -157,16 +157,34 @@ def init_x_g0(card: BDFCard, eid: int):
     return x, g0
 
 
+def _is_int_offt(offt: str) -> bool:
+    """Return True if *offt* is an integer string (e.g. '1', '0', '-1', '100')."""
+    s = str(offt).strip()
+    if not s:
+        return False
+    if s[0] in '+-':
+        s = s[1:]
+    return s.isdigit()
+
+
 def split_offt_vector(offt: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     neids = len(offt)
     offt_vector = np.full(neids, '', dtype='|U1')
     offt_end_a = np.full(neids, '', dtype='|U1')
     offt_end_b = np.full(neids, '', dtype='|U1')
     # print(offt)
-    for i, (offt_vectori, offt_end_ai, offt_end_bi) in enumerate(offt):
-        offt_vector[i] = offt_vectori
-        offt_end_a[i] = offt_end_ai
-        offt_end_b[i] = offt_end_bi
+    for i, offti in enumerate(offt):
+        offt_str = str(offti).strip()
+        if _is_int_offt(offt_str):
+            # NX Nastran treats integer OFFT identically to 'GGG'.
+            offt_vector[i] = 'G'
+            offt_end_a[i] = 'G'
+            offt_end_b[i] = 'G'
+        else:
+            offt_vectori, offt_end_ai, offt_end_bi = offt_str
+            offt_vector[i] = offt_vectori
+            offt_end_a[i] = offt_end_ai
+            offt_end_b[i] = offt_end_bi
     return offt_vector, offt_end_a, offt_end_b
 
 
@@ -355,7 +373,8 @@ class CBAR(Element):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 2), dtype=idtype)
-        offt = np.full(ncards, '', dtype='|U3')
+        max_offt_len = max((len(str(c[5])) for c in self.cards), default=3)
+        offt = np.full(ncards, '', dtype=f'|U{max(3, max_offt_len)}')
         g0 = np.zeros(ncards, dtype=idtype)
         x = np.full((ncards, 3), np.nan, dtype='float64')
 
@@ -985,25 +1004,19 @@ def get_offset_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
     -----
     Nastran's element length (and so the mass, (rho A + nsm) L, and the
     mass location) is between the offset ends, not the grids.  The OFFT
-    flag and the grid CD frames are applied through ``elem.get_axes``,
-    which is only called for the elements that have an offset, so an
-    element with a bad orientation vector and no offsets still has a mass.
-    An OFFT that ``get_axes`` can't transform (the integer form, e.g. '1')
-    uses the offsets as given (basic), as the standard reader does.
+    flag (including integer OFFT, which NX Nastran treats as 'GGG') and
+    the grid CD frames are applied through ``elem.get_axes``, which is
+    only called for the elements that have an offset, so an element with
+    a bad orientation vector and no offsets still has a mass.
     """
     xyz1, xyz2 = elem.get_xyz()
     has_offset = np.any(elem.wa != 0., axis=1) | np.any(elem.wb != 0., axis=1)
     if not np.any(has_offset):
         return xyz1, xyz2
-    is_offt_string = np.array([len(str(offt)) == 3 for offt in elem.offt], dtype='bool')
     p1 = xyz1.copy()
     p2 = xyz2.copy()
 
-    ibasic = np.where(has_offset & ~is_offt_string)[0]
-    p1[ibasic, :] += elem.wa[ibasic, :]
-    p2[ibasic, :] += elem.wb[ibasic, :]
-
-    ioffset = np.where(has_offset & is_offt_string)[0]
+    ioffset = np.where(has_offset)[0]
     if len(ioffset):
         elem_offset = elem.slice_card_by_index(ioffset)
         wa, wb = elem_offset.get_axes(xyz1[ioffset, :], xyz2[ioffset, :])[4:]
@@ -2455,8 +2468,9 @@ def k_from_property_id(property_id: np.ndarray,
 
 def check_offt(etype: str, element_id: np.ndarray, offt: np.ndarray) -> None:
     bad_offt = defaultdict(list)
-    for eid, offt in zip(element_id, offt):
-        if len(offt) != 3:
-            bad_offt[str(offt)].append(int(eid))
+    for eid, offti in zip(element_id, offt):
+        offt_str = str(offti).strip()
+        if len(offt_str) != 3 and not _is_int_offt(offt_str):
+            bad_offt[offt_str].append(int(eid))
     if len(bad_offt):
         raise RuntimeError('Invalid OFFTs\n' + '\n'.join(f'offt={offt!r} bad_eids={eids}' for offt, eids in bad_offt.items()))

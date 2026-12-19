@@ -618,6 +618,100 @@ class TestHeadlessBatch(unittest.TestCase):
             written = run_recipe(recipe_path, output_dir=out_dir)
             assert len(written) == 1 and os.path.getsize(written[0]) > 0, written
 
+    def test_element_material_ply_transforms(self) -> None:
+        """
+        Headless Element / Material / Ply / Global / Coord N transforms:
+         - result_options accepts case-insensitive 'element', 'material', 'ply', 'global', int cid
+         - probe_case and case_stats accept transform= and restore the result's active frame
+         - recipe probe/stats queries support 'transform'
+         - export_recipe captures a non-default transform in shot['result_options']
+         - CLI --transform passes through to save_views
+        """
+        from pyNastran.gui.headless import cmd_line
+        from pyNastran.gui.headless_cases import probe_case, case_stats
+        from pyNastran.gui.headless_recipe import export_recipe
+
+        gui = create_headless_gui(200, 150, default_settings=True)
+        load_model(gui, STATIC_BDF, STATIC_OP2)
+
+        iplate = find_case(gui, 'Plate Stress; Normal XX')
+        icomp = find_case(gui, 'Stress 11; Composite Plate Stress 11')
+        isolid = find_case(gui, 'Solid Stress; Normal XX')
+        iforce = find_case(gui, 'Plate Force; Mxy')
+
+        # 1. result_options case-insensitive frame matching
+        assert result_options(gui, iplate, transform='element') == {'transform': 'Element'}
+        assert result_options(gui, iplate, transform='material') == {'transform': 'Material'}
+        assert result_options(gui, iplate, transform=0) == {'transform': 'Global'}
+        assert result_options(gui, iforce, transform='material') == {'transform': 'Material'}
+        assert result_options(gui, icomp, transform='ply') == {'transform': 'Ply'}
+        assert result_options(gui, icomp, transform='material') == {'transform': 'Material'}
+        assert result_options(gui, icomp, transform='element') == {'transform': 'Element'}
+        assert result_options(gui, isolid, transform='material') == {'transform': 'Material'}
+        assert result_options(gui, isolid, transform='element') == {'transform': 'Element'}
+
+        # 2. probe_case & case_stats with transform= restore the original frame
+        obj_c, (ic, rname_c) = gui.result_cases[icomp]
+        assert obj_c.transform == 'Ply'
+        stats_ply = case_stats(gui, icomp, transform='Ply')
+        stats_mat = case_stats(gui, icomp, transform='Material')
+        stats_elem = case_stats(gui, icomp, transform='Element')
+        stats_c2 = case_stats(gui, icomp, transform=2)
+        assert obj_c.transform == 'Ply'
+        assert stats_ply['n'] == stats_mat['n'] == stats_elem['n'] == stats_c2['n'] > 0
+        assert not np.isclose(stats_ply['mean'], stats_c2['mean'])
+
+        eids_solid = np.array([stats_elem['max']['id']])
+        rows_elem = probe_case(gui, icomp, element_ids=eids_solid, transform='Element')
+        assert len(rows_elem) == 1 and rows_elem[0]['value'] is not None
+        assert obj_c.transform == 'Ply'
+
+        # Solid Element frame
+        obj_s, (is_, rname_s) = gui.result_cases[isolid]
+        assert obj_s.transform == 'Material'
+        stats_s_mat = case_stats(gui, isolid, transform='Material')
+        stats_s_elem = case_stats(gui, isolid, transform='Element')
+        assert obj_s.transform == 'Material'
+        assert stats_s_mat['n'] == stats_s_elem['n'] > 0
+
+        # 3. export_recipe preserves a non-default transform
+        gui.icase_fringe = icomp
+        obj_c.set_sidebar_args(ic, rname_c, transform='Material')
+        try:
+            recipe_exp = export_recipe(gui)
+            assert recipe_exp['shots'][0].get('result_options') == {'transform': 'Material'}
+        finally:
+            obj_c.set_sidebar_args(ic, rname_c, transform='Ply')
+
+        # 4. recipe query with transform + CLI --transform
+        with tempfile.TemporaryDirectory() as dirname:
+            recipe = {
+                'input': STATIC_BDF,
+                'results': STATIC_OP2,
+                'size': [200, 150],
+                'queries': [
+                    {'output': 'comp_mat.json',
+                     'stats': {'icase': 'Stress 11; Composite Plate Stress 11',
+                               'transform': 'Material'}},
+                    {'output': 'plate_mat.json',
+                     'probe': {'icase': 'Plate Stress; Normal XX',
+                               'element_ids': [int(gui.element_ids[0])],
+                               'transform': 'Material'}},
+                ],
+            }
+            written = run_recipe(recipe, output_dir=dirname, gui=gui, load=False)
+            assert len(written) == 2
+            with open(os.path.join(dirname, 'comp_mat.json'), encoding='utf-8') as f:
+                qstats = json.load(f)['stats']
+            assert np.isclose(qstats['mean'], stats_mat['mean'])
+
+            cli_png = os.path.join(dirname, 'cli_mat.png')
+            out = cmd_line(['headless', STATIC_BDF, STATIC_OP2,
+                            '--case', 'Stress 11; Composite Plate Stress 11',
+                            '--transform', 'Material',
+                            '--size', '200', '150', '-o', cli_png], quiet=True)
+            assert out == [cli_png] and os.path.getsize(cli_png) > 0
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

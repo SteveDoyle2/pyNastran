@@ -5,9 +5,9 @@ import warnings
 from typing import Optional, Any
 
 import numpy as np
-from numpy import int32, int64, float32, float64, isnan
+from numpy import float32, float64, isnan
 
-_INT_TYPES = (int, int32, int64)
+_INT_TYPES = (int, np.integer)
 _BLANK8 = '        '
 _ZERO8 = '      0.'
 _SCI_FMTS_8 = tuple(f'%1.{i}f' for i in range(6))

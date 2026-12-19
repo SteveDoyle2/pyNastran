@@ -840,6 +840,9 @@ class Testfield_writer_8(unittest.TestCase):
     def test_print_field_8_numpy_types(self):
         """Test print_field_8 with numpy int32, int64, float32, float64."""
         # numpy integers
+        self.assertEqual(print_field_8(np.int8(0)), '       0')
+        self.assertEqual(print_field_8(np.int16(-12)), '     -12')
+        self.assertEqual(print_field_8(np.uint8(255)), '     255')
         self.assertEqual(print_field_8(np.int32(7)), '       7')
         self.assertEqual(print_field_8(np.int64(-100)), '    -100')
         self.assertEqual(print_field_8(np.int32(12345678)), '12345678')
@@ -854,6 +857,9 @@ class Testfield_writer_8(unittest.TestCase):
     def test_print_field_16_numpy_types(self):
         """Test print_field_16 with numpy int32, int64, float32."""
         # numpy integers
+        self.assertEqual(print_field_16(np.int8(0)), '               0')
+        self.assertEqual(print_field_16(np.int16(-12)), '             -12')
+        self.assertEqual(print_field_16(np.uint8(255)), '             255')
         self.assertEqual(print_field_16(np.int32(7)), '               7')
         self.assertEqual(print_field_16(np.int64(-100)), '            -100')
         self.assertEqual(print_field_16(np.int64(1234567890123456)), '1234567890123456')
@@ -1086,7 +1092,10 @@ class Testfield_writer_8(unittest.TestCase):
         with self.assertRaises(ValueError):
             print_scientific_double(float('-inf'))
 
-        # np.float32 / np.float16 formatted in D-notation
+        # np.float32 / np.float16 formatted in D-notation, np.int8/int16/uint8 as ints
+        self.assertEqual(print_field_double(np.int8(0)), '               0')
+        self.assertEqual(print_field_double(np.int16(-12)), '             -12')
+        self.assertEqual(print_field_double(np.uint8(255)), '             255')
         self.assertEqual(print_field_double(np.float32(1.0)), '1.0000000000D+00')
         self.assertEqual(print_field_double(np.float16(1.0)), '1.0000000000D+00')
 

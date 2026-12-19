@@ -3451,7 +3451,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         is_visible = True
         tools = []
         if hasattr(self, 'shear_moment_torque_obj'):
-            # grid point forces come from nastran/nastran3 models
+            # grid point forces come from nastran/nastranv models
             tools.append(
                 # ('script', 'Run Python Script...', 'python48.png', None, 'Runs pyNastranGUI in batch mode', self.on_run_script),
                 ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
@@ -3464,7 +3464,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
              self.on_create_coord, is_visible))
         gui.add_tools_menu_group('nastran', tools,
                                  formats={'create_coord': ('nastran',)},
-                                 default_formats=('nastran', 'nastran3'))
+                                 default_formats=('nastran', 'nastranv'))
 
     def toggle_caero_panels(self):
         """

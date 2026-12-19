@@ -440,6 +440,17 @@ class TestWriteOp2Displacements(unittest.TestCase):
         assert disp.data.shape == (1, 3, 6)
         assert self._write(disp) > 100
 
+    def test_contact_forces_static(self):
+        """RealContactForcesArray.add_static_case('OQGCF1') + write_op2."""
+        from pyNastran.op2.tables.oqg_constraintForces.oqg_contact_forces import RealContactForcesArray
+        node_gridtype = np.array([[1, 1], [2, 1]], dtype='int32')
+        data = np.zeros((1, 2, 6), dtype='float32')
+        data[0, 0, :3] = [10.0, -5.0, 100.0]
+        cf = RealContactForcesArray.add_static_case('OQGCF1', node_gridtype, data, isubcase=1, is_msc=False)
+        assert cf.table_code == 63
+        assert cf.data.shape == (1, 2, 6)
+        assert self._write(cf) > 100
+
     def test_displacement_transient(self):
         """RealDisplacementArray.add_transient_case + write_op2.
 

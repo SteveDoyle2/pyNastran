@@ -657,11 +657,11 @@ class TestHeadless(unittest.TestCase):
         Each input format/extension loads and writes an image:
          - format=None guesses like pyNastranGUI: .bdf/.op2 -> nastran,
            .h5 -> its contents (pyNastran BDF h5 + OP2 h5 results -> nastran,
-           MSC h5 -> nastran3), .obj -> obj (Wavefront)
+           MSC h5 -> nastranv), .obj -> obj (Wavefront)
          - format='nastran' loads a pickled BDF .obj
-        Also a regression test for nastran3 (a CQUAD8 without midside nodes
+        Also a regression test for nastranv (a CQUAD8 without midside nodes
         crashed VTK) and the BDF hdf5 loader (CBEAM offt, encoding).
-        A disabled format (nastran3) says so instead of "import failed".
+        A disabled format (nastranv) says so instead of "import failed".
         Tolerances: none (element counts are exact).
         """
         bdf_filename = os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf')
@@ -692,9 +692,9 @@ class TestHeadless(unittest.TestCase):
             nelements = {}
             for name, input_format, geom_filename, results_filename in cases:
                 gui = create_headless_gui(200, 100, default_settings=True)
-                # nastran3/obj are DEV formats (off by default in a release);
-                # turn on the ones tested here
-                gui.settings.format_enabled.update({'nastran3': True, 'obj': True})
+                # obj is a DEV format (off by default in a release);
+                # nastranv is enabled by default in a release
+                gui.settings.format_enabled['obj'] = True
                 gui.update_formats()
                 png_filename = os.path.join(dirname, f'{name}.png')
                 load_model(gui, geom_filename, output_filename=results_filename,
@@ -708,17 +708,17 @@ class TestHeadless(unittest.TestCase):
             assert nelements['wavefront_obj'] == 375, nelements
 
             gui = create_headless_gui(200, 100, default_settings=True)
-            gui.settings.format_enabled['nastran3'] = False
+            gui.settings.format_enabled['nastranv'] = False
             gui.update_formats()
             with self.assertRaisesRegex(RuntimeError, 'disabled'):
-                gui.on_load_geometry(msc_h5_filename, geometry_format='nastran3')
+                gui.on_load_geometry(msc_h5_filename, geometry_format='nastranv')
 
 
     def test_headless_objects_camera_clip(self):
         """
         Tests (pixel counts: pixel_utils defaults, rel rtol=0.2; offscreen):
          - load_model takes a BDF object ('nastran'); another object needs
-           input_format (BDFv3 -> 'nastran3' is tested in bdf_vectorized3)
+           input_format (BDFv3 -> 'nastranv' is tested in bdf_vectorized3)
          - save_camera/load_camera (json) reproduce the camera (exact, but
            the reset clip range) and the image (pixel_absent: <= 5 pixels
            differ); camera can't be combined with views

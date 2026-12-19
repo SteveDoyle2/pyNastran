@@ -3521,7 +3521,7 @@ class AddAero(BDFAttributes):
                    crefc: float=1.0, crefs: float=1.0,
                    pllim: float=-np.pi/2., pulim: float=np.pi/2.,
                    hmllim=None, hmulim=None,  # hinge moment lower/upper limits
-                   tqllim=None, tqulim=None,  # TABLEDi deflection limits vs. dynamic pressure
+                   tqllim: Optional[int]=None, tqulim: int=0,  # TABLEDi deflection limits vs. dynamic pressure
                    comment: str='') -> int:
         """
         Creates an AESURF card, which defines a control surface
@@ -3549,7 +3549,7 @@ class AddAero(BDFAttributes):
         hmllim / hmulim : float; default=None
             Lower/Upper hinge moment limits for the control surface in
             force-length units
-        tqllim / tqulim : int; default=None
+        tqllim / tqulim : int; default=None / 0
             Set identification numbers of TABLEDi entries that provide the
             lower/upper deflection limits for the control surface as a
             function of the dynamic pressure
@@ -7522,7 +7522,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
         return method
 
     def add_eigrl(self, sid, v1=None, v2=None, nd=None, msglvl=0, maxset=None, shfscl=None,
-                  norm=None, options=None, values=None, comment: str='') -> EIGRL:
+                  norm: str='', options=None, values=None, comment: str='') -> EIGRL:
         """
         Adds an EIGRL card
 
@@ -7542,9 +7542,9 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
             Number of vectors in block or set
         shfscl : float; default=None
             estimate of first flexible mode natural frequency
-        norm : str; default=None
+        norm : str; default=''
             {MAX, MASS}
-            None -> MAX for buckling; MASS for normal modes
+            '' -> MAX for buckling; MASS for normal modes
         options : ???; default=None -> []
             ???
         values : ???; default=None -> []

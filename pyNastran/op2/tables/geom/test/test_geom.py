@@ -280,5 +280,29 @@ class TestOP2GeomUnit(unittest.TestCase):
         ints_to_secset1s('SECSET1', [ 1, 123456,    1,   1001,   1006,
                                       1, 123456,    0,   1066,     -1])
 
+    def test_cbar_cbeam_map_offt(self):
+        """Tests OP2 GEOM2 CBAR/CBEAM FE bitmask decoding to OFFT."""
+        from pyNastran.op2.tables.geom.geom2 import _map_offt, BAR_FE_MAP
+        # Verified directly against Simcenter NX Nastran 2412 OP2 GEOM2 output
+        expected = {
+            0: 'GGG', 1: 'GGG', 2: 'GGG',
+            4: 'GOG', 5: 'GOG', 6: 'GOG',
+            8: 'GBG', 9: 'GBG', 10: 'GBG',
+            16: 'GGO', 17: 'GGO', 18: 'GGO',
+            20: 'GOO', 21: 'GOO', 22: 'GOO',
+            25: 'GBO', 33: 'GGB', 34: 'GGB', 37: 'GOB',
+            41: 'GBB', 42: 'GBB',
+            64: 'BGG', 65: 'BGG', 66: 'BGG',
+            69: 'BOG', 73: 'BBG',
+            81: 'BGO', 85: 'BOO', 86: 'BOO',
+            89: 'BBO', 97: 'BGB', 101: 'BOB', 105: 'BBB',
+        }
+        for fe, offt in expected.items():
+            self.assertEqual(_map_offt(fe), offt, f'fe={fe}')
+            self.assertEqual(BAR_FE_MAP[fe], offt, f'BAR_FE_MAP[{fe}]')
+        for bad_fe in (-1, 12, 48, 128, 256):
+            with self.assertRaises(KeyError):
+                _map_offt(bad_fe)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

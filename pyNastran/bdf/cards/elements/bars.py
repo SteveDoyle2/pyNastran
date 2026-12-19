@@ -584,8 +584,9 @@ class CBAR(LineElement):
             raise RuntimeError(msg)
 
         if isinstance(self.offt, integer_types):
-            assert self.offt in [1, 2, 21, 22, 41, 42], 'invalid offt; offt=%i' % self.offt
-            #raise NotImplementedError('invalid offt; offt=%i' % self.offt)
+            # Integer OFFT (legacy BIT flag) is accepted by NX Nastran and
+            # behaves identically to 'GGG' for orientation and offsets.
+            pass
         elif not isinstance(self.offt, str):
             raise SyntaxError('invalid offt expected a string of length 3 '
                               'offt=%r; Type=%s' % (self.offt, type(self.offt)))
@@ -2209,7 +2210,10 @@ def rotate_v_wa_wb(model: BDF, elem: CBAR | CBEAM,
     v, cd1, cd1_ref, cd2, cd2_ref = get_bar_vector(model, elem, node1, node2, xyz1)
 
     #--------------------------------------------------------------------------
-    offt_vector, offt_end_a, offt_end_b = elem.offt
+    if elem.offt is None or isinstance(elem.offt, integer_types):
+        offt_vector, offt_end_a, offt_end_b = 'G', 'G', 'G'
+    else:
+        offt_vector, offt_end_a, offt_end_b = elem.offt
 
     # rotate v
     if elem.g0:
@@ -2390,9 +2394,8 @@ def get_bar_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
     Nastran's element length (and so the mass, (rho A + nsm) L, and the mass
     location) is between the offset ends; NX 2412 GRDPNT matches this.
     The OFFT flag (and the grid CD frames) are respected through
-    :func:`rotate_v_wa_wb`; zero offsets and OFFT='GGG' on CD=0 grids skip the
-    orientation vector. An OFFT that cannot be transformed (e.g., the integer
-    form) uses the offsets as given (basic).
+    :func:`rotate_v_wa_wb`; zero offsets and OFFT='GGG' (or integer OFFT) on
+    CD=0 grids skip the orientation vector.
     """
     node1, node2 = elem.nodes_ref
     xyz1 = node1.get_position()
@@ -2401,8 +2404,8 @@ def get_bar_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
     wb = np.zeros(3) if elem.wb is None else np.asarray(elem.wb, dtype='float64')
     if not (wa.any() or wb.any()):
         return xyz1, xyz2
-    offt = elem.offt if isinstance(elem.offt, str) else None
-    if offt is None or (offt in ('GGG', 'BGG') and node1.Cd() == 0 and node2.Cd() == 0):
+    offt = 'GGG' if (elem.offt is None or isinstance(elem.offt, integer_types)) else elem.offt
+    if offt in ('GGG', 'BGG') and node1.Cd() == 0 and node2.Cd() == 0:
         return xyz1 + wa, xyz2 + wb
     i = xyz2 - xyz1
     length = float(np.linalg.norm(i))
@@ -2420,9 +2423,8 @@ def check_offt(element):
     Note: The character 'O' in the table replaces the obsolete character 'E'
     allowed = 'GGG,BGG,GGO,BGO,GOG,BOG,GOO,BOO,GGE,BGE,GEG,BEG,GEE,BEE,GGB,BGB,GBG,BBG,GBB,BBB,B'
     """
-    if isinstance(element.offt, integer_types):
-        raise SyntaxError('invalid offt expected a string of length 3; '
-                          'offt=%r; Type=%s\n%s' % (element.offt, type(element.offt), str(element)))
+    if element.offt is None or isinstance(element.offt, integer_types):
+        return
 
     allowed = 'GGG,BGG,GGO,BGO,GOG,BOG,GOO,BOO,GGE,BGE,GEG,BEG,GEE,BEE,GGB,BGB,GBG,BBG,GBB,BBB,B'
     msg = f'invalid offt parameter of {element.type}...offt={element.offt}\nallowed={allowed}'

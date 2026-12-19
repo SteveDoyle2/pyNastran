@@ -883,7 +883,7 @@ class RunTestBdfPlugin(Module):
 
     The options are kept between GUI sessions.
     """
-    formats = ('nastran', 'nastran3')
+    formats = ('nastran', 'nastranv')
     script_methods = ('run_test_bdf',)
     persistent = True
 

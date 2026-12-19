@@ -6,7 +6,6 @@ import math
 import warnings
 from typing import Optional
 import numpy as np
-from pyNastran.utils.numpy_utils import integer_types
 
 _BLANK16 = '                '
 _ZERO_DOUBLE = '          0.0D+0'
@@ -54,8 +53,8 @@ def print_field_double(value: Optional[int | float | str]) -> str:
         field = "%16d" % value
     elif t is str:
         field = "%16s" % value
-    elif isinstance(value, integer_types):
-        field = "%16s" % value
+    elif isinstance(value, (int, np.integer)):
+        field = "%16d" % value
     elif isinstance(value, np.floating):
         return print_scientific_double(float(value))
     elif isinstance(value, str):

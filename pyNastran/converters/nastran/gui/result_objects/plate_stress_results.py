@@ -7,7 +7,7 @@ from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import (
     PlateStressStrainData, DERIVATION_METHODS, get_plate_cases)
 from pyNastran.op2.tools.result_transforms import (
-    MATERIAL, PLATE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    ELEMENT, PLATE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
     is_transformable_result)
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -73,8 +73,8 @@ class PlateStrainStressResults2(VectorResultsCommon):
         uname : str
             some unique name for ...
         geometry : ResultGeometry; default=None
-            the coords/nodes for the 'Transform' pulldown; None -> 'Material' only
-            ('Material' is the element frame, which is the OP2 output frame)
+            the coords/nodes for the 'Transform' pulldown; None -> 'Element' only
+            ('Element' is the OP2 output frame)
         element_rows : ElementRowMap; default=None
             maps element ids to rows when element_id isn't sorted
             (e.g., the GUI cells are grouped by element type);
@@ -179,7 +179,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
         # the GUI-independent data/derivation/nodal averaging object
         self.data = PlateStressStrainData(cases, geometry, element_id)
         # transform name -> data in that frame; filled as needed
-        self.transformed_data: dict[str, PlateStressStrainData] = {MATERIAL: self.data}
+        self.transformed_data: dict[str, PlateStressStrainData] = {ELEMENT: self.data}
 
         # index of the result ids into the full element/node arrays
         self.ielement_centroid = get_rows(element_id, self.data.element_id, element_rows)
@@ -250,7 +250,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
         """elemental"""
         self._set_top_bottom_both(top_bottom_both)
         self._set_derivation_method(min_max_method)
-        self.transform = 'Material'
+        self.transform = ELEMENT
         self.nodal_combine = 'Centroid'
 
     def set_corner(self,
@@ -261,7 +261,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
         self._set_top_bottom_both(top_bottom_both)
         self._set_derivation_method(min_max_method)
         assert nodal_combine_method.title() != 'Centroid', f'nodal_combine_method={nodal_combine_method}'
-        self.transform = 'Material'
+        self.transform = ELEMENT
         self._set_nodal_combine_method(nodal_combine_method)
 
     def _set_top_bottom_both(self, top_bottom_both: str) -> None:
@@ -339,21 +339,21 @@ class PlateStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        """['Material', 'Global', 'Coord 1', ...]; Material is the element frame"""
+        """['Element', 'Material', 'Global', 'Coord 1', ...]; Element is the OP2 frame"""
         coord_ids = [] if self.geometry is None else self.geometry.coord_ids
         if not coord_ids or not is_transformable_result(res_name, PLATE_TRANSFORM_COLUMNS):
             # principal/von Mises/max shear are invariant
-            return True, [MATERIAL]
-        return True, get_transform_names(coord_ids, include_material=True)
+            return True, [ELEMENT]
+        return True, get_transform_names(
+            coord_ids, include_material=True, include_element=True, native=ELEMENT)
 
     def _get_data(self, case_tuple: tuple) -> PlateStressStrainData:
         """gets the data in the self.transform frame; invariant results use the original"""
         if not is_transformable_result(case_tuple, PLATE_TRANSFORM_COLUMNS):
             return self.data
         if self.transform not in self.transformed_data:
-            cid = transform_name_to_cid(self.transform)
             self.transformed_data[self.transform] = self.data.transform_to_coord(
-                cid, self.geometry)
+                self.transform, self.geometry)
         return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: tuple) -> tuple[bool, list[str]]:
         """min/max/avg"""
@@ -418,7 +418,7 @@ class PlateStrainStressResults2(VectorResultsCommon):
         #annotation_label = f'{self.title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {header}): {result}'
 
         title = self.get_legend_title(itime, case_tuple)
-        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
+        transform = '' if self.transform == ELEMENT else f'{self.transform}, '
         annotation_label = f'Plate {title}; {layer_str} ({self.min_max_method}, {self.nodal_combine}, {transform}{header})'
 
         #return self.uname

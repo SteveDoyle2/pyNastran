@@ -419,8 +419,8 @@ class LoadActions(BaseGui):
             name = 'main'
             if name in self.model_objs:
                 model = self.model_objs[name]
-                if fmt[0] == 'nastran3':
-                    fmti, geo1, geo2, res1, res2 = model.get_nastran3_wildcard_geometry_results_functions()
+                if fmt[0] == 'nastranv':
+                    fmti, geo1, geo2, res1, res2 = model.get_nastranv_wildcard_geometry_results_functions()
                     load_function = res2
 
             try:

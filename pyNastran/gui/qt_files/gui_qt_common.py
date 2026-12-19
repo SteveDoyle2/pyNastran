@@ -1441,6 +1441,8 @@ class GuiQtCommon(GuiAttributes):
         if explicit and show_msg:
             self.log_command(f'self.cycle_results(case={self.icase:d})')
         assert self.icase is not False, self.icase
+        for module in getattr(self, 'modules', {}).values():
+            module.on_cycle_results(self.icase)
         return self.icase
 
     def set_normal_result(self, icase: int, name: str, unused_subcase_id: int) -> None:

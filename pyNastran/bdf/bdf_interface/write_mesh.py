@@ -1117,16 +1117,16 @@ class Writer:
 
         """
         model = self.model
-        if size == 8:
-            print_func = print_card_8
-        else:
-            print_func = print_card_16
-
         if model.reject_cards:
             bdf_file.write('$REJECT_CARDS\n')
             for reject_card in model.reject_cards:
                 try:
-                    bdf_file.write(print_func(reject_card))
+                    max_len = max((len(str(field)) for field in reject_card
+                                   if field is not None), default=0)
+                    if max_len <= 8:
+                        bdf_file.write(print_card_8(reject_card))
+                    else:
+                        bdf_file.write(print_card_16(reject_card))
                 except RuntimeError:
                     if len(reject_card) > 0:
                         line0 = reject_card[0].upper()

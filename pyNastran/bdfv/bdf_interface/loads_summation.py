@@ -199,6 +199,10 @@ def sum_forces_moments(model: BDF,
                         print(load.write())
                         raise
                 force_moment_global += scale * force_sumi.sum(axis=0)
+        if p0 is not None:
+            p0_arr = np.asarray(p0, dtype='float64')
+            if np.any(p0_arr != 0.0):
+                force_moment_global[3:] -= np.cross(p0_arr, force_moment_global[:3])
         loads_by_load_id[load_id] = force_moment_global
 
     for subcase_id, subcase in sorted(model.subcases.items()):

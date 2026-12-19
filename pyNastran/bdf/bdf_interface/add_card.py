@@ -3348,7 +3348,7 @@ class AddRigidElements:
     def add_rbar(self, eid: int, nids: list[int],
                  cna, cnb, cma, cmb,
                  alpha: float=0.,
-                 tref: float | None=None,
+                 tref: float=0.0,
                  comment='') -> RBAR:
         """
         Creates a RBAR element
@@ -3365,7 +3365,7 @@ class AddRigidElements:
             dependent DOFs in '123456'
         alpha : float; default=0.0
             coefficient of thermal expansion
-        tref : float; default=None
+        tref : float; default=0.0
             reference temperature
         comment : str; default=''
             a comment for the card

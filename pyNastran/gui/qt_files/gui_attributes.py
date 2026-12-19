@@ -358,7 +358,7 @@ class GuiAttributes:
     @property
     def contact_display_obj(self):
         """
-        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastran3);
+        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastranv);
         None if it isn't loaded
         """
         return self.modules.get('contact_display')

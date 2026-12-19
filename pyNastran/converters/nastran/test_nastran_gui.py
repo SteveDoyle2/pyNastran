@@ -103,12 +103,21 @@ def _check_coord_transforms(bdf_filename: str, op2_filename: str) -> tuple[int, 
         elif isinstance(res, (PlateStrainStressResults2, SolidStrainStressResults2,
                               PlateForceTableResults, CompositeStrainStressResults2)):
             ncomposite += isinstance(res, CompositeStrainStressResults2)
-            if transforms == ['Material']:
+            if isinstance(res, (PlateStrainStressResults2, PlateForceTableResults)):
+                native = 'Element'
+                expected = ['Element', 'Material', 'Global'] + coord_names
+            elif isinstance(res, SolidStrainStressResults2):
+                native = 'Material'
+                expected = ['Material', 'Element', 'Global'] + coord_names
+            else:
+                native = 'Ply'
+                expected = ['Ply', 'Material', 'Element', 'Global'] + coord_names
+            if transforms == [native]:
                 # principal/von Mises/max shear are invariant
                 ninvariant += 1
                 assert not isinstance(res, PlateForceTableResults)
                 continue
-            assert transforms == ['Material', 'Global'] + coord_names, transforms
+            assert transforms == expected, (type(res).__name__, transforms, expected)
             for transform in transforms:
                 res.set_sidebar_args(itime, res_name, transform=transform)
                 fringe = res.get_fringe_result(itime, res_name)

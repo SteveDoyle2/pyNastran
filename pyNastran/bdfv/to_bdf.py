@@ -482,7 +482,7 @@ def _v2b_mat(modelv: BDFv, model: BDF) -> None:
             mat1.alpha, mat1.tref,
             mat1.St, mat1.Sc, mat1.Ss, mat1.mcsid):
             mat1i = model.add_mat1(
-                mid, e, g, nu, rho=rho, a=alpha, tref=tref,
+                mid, e, g, nu, rho=rho, alpha=alpha, tref=tref,
                 St=st, Sc=sc, Ss=ss, mcsid=mcsid,
                 comment='')
         model.card_count['MAT1'] = len(mat1)

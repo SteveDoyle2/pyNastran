@@ -163,7 +163,7 @@ class TestVectorLoads(unittest.TestCase):
             model.add_grid(nid, [0., 0., 0.])
 
         for card_lines in cards:
-            model.add_card(card_lines, '_ACCEL1', comment='',
+            model.add_card(card_lines, 'ACCEL1', comment='',
                            is_list=False, has_none=True)
 
         #for unused_key, loads in sorted(model.loads.items()):
@@ -201,7 +201,12 @@ class TestVectorLoads(unittest.TestCase):
         accel.write(size=8)
         accel.write(size=16)
         accel.write(size=16, is_double=True)
-        save_load_deck(model)
+        model2 = save_load_deck(model, run_convert=False)
+        assert np.allclose(model2.accel.locs, locs), (model2.accel.locs, locs)
+        assert np.allclose(model2.accel.vals, vals), (model2.accel.vals, vals)
+        model3 = save_load_deck(model, run_convert=True)
+        assert np.allclose(model3.accel.locs, 2.0 * np.array(locs)), model3.accel.locs
+        assert np.allclose(model3.accel.vals, 2.0 * np.array(vals)), model3.accel.vals
 
     def test_darea_01(self):
         """tests a DAREA"""

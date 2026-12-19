@@ -39,7 +39,7 @@ def run_menu(action_name: str, description: str,
         the model used when no input is given (e.g., a pyNastran test model);
         '' -> no file
     default_format : str; default=None -> guess from the extension
-        the GUI format of the default model (e.g., 'nastran3')
+        the GUI format of the default model (e.g., 'nastranv')
     argv : list[str]; default=None -> sys.argv[1:]
         the command line arguments
 
@@ -55,7 +55,7 @@ def run_menu(action_name: str, description: str,
     - ``--default_settings`` ignores ~/pyNastranGUI.json (like the tests),
       so a broken saved setting can be ruled out.
     - The menu's tool only exists for its formats (e.g., Show Loads is
-      'nastran3' only), so ``-f`` must match.
+      'nastranv' only), so ``-f`` must match.
     """
     parser = argparse.ArgumentParser(
         description=f'Opens the pyNastran GUI with {description} open (debugging)')

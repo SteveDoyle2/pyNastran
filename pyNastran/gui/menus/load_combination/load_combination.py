@@ -1,5 +1,5 @@
 """
-Linear load case combination of static subcases (nastran and nastran3).
+Linear load case combination of static subcases (nastran and nastranv).
 
 defines:
  - get_results_filenames(gui)
@@ -322,7 +322,7 @@ def combine_into_gui(gui: MainWindow, models: dict[str, OP2],
             obj.label = title
             combined.isubcase_name_map[subcase_id] = [title, '', 1, title]
 
-    if gui.format == 'nastran3':
+    if gui.format == 'nastranv':
         gui.load_actions.model_objs['main'].load_op2_results(combined)
     else:
         _to_tuple_keys(combined)
