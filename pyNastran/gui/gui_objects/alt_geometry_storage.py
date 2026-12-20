@@ -22,6 +22,9 @@ class AltGeometry:
                  point_value: str='',
                  point_scale: str='',
                  merge_name: str='',
+                 has_shell_thickness: bool=False,
+                 show_shell_thickness: bool=False,
+                 shell_scale: float=1.0,
                  ):
         """
         Creates an AltGeometry object
@@ -132,13 +135,19 @@ class AltGeometry:
         self.point_value = point_value
         self.point_scale = point_scale
         self.merge_name = merge_name
+        assert isinstance(has_shell_thickness, bool), has_shell_thickness
+        assert isinstance(show_shell_thickness, bool), show_shell_thickness
+        self.has_shell_thickness = has_shell_thickness
+        self.show_shell_thickness = show_shell_thickness
+        self.shell_scale = float(shell_scale)
 
     def __deepcopy__(self, memo):
         """doesn't copy the label_actors to speed things up?"""
         keys = ['name', '_color', 'display', 'line_width', 'point_size', '_opacity',
                 '_representation', 'is_visible', 'bar_scale', 'is_pickable',
                 'visible_in_geometry_properties',
-                'point_value', 'point_scale', 'merge_name']
+                'point_value', 'point_scale', 'merge_name',
+                'has_shell_thickness', 'show_shell_thickness', 'shell_scale']
         cls = self.__class__
         result = cls.__new__(cls)
         idi = id(self)

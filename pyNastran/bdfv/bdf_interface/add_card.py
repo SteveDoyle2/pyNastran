@@ -7242,7 +7242,7 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
                    sid: int,
                    eids: list[int],
                    pressures: list[float],
-                   g1=-1, g34=-1, cid: int=0,
+                   g1: int=0, g34: int=0, cid: int=0,
                    nvector=None,
                    surf_or_line: str='SURF', line_load_dir: str='NORM',
                    comment: str='') -> int:

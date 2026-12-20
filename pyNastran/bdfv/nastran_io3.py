@@ -314,6 +314,7 @@ class NastranV:
                                       name, plot)
         self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
 
     def load_bdf_geometry(self, bdf_filename: PathLike,
@@ -325,7 +326,67 @@ class NastranV:
             model, name, plot)
         self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
+
+    def _register_shell_thickness(self, model: BDF, name: str='main') -> None:
+        """Lazily register vectorized 2D shell thickness + ZOFFS for nastranv."""
+        gui = self.gui
+        gui.shell_thickness_data.pop(name, None)
+        gui.shell_thickness_grids.pop(name, None)
+        geom_prop = gui.geometry_properties.get(name)
+        if geom_prop is not None:
+            geom_prop.has_shell_thickness = False
+            geom_prop.show_shell_thickness = False
+
+        if not any(card.n > 0 for card in model.shell_element_cards):
+            return
+
+        def _extract():
+            from pyNastran.gui.utils.vtk.shell_thickness import ShellThicknessData
+            eids_gui = np.asarray(gui.element_ids, dtype=np.int64)
+            if eids_gui.size == 0:
+                return None
+            isort = np.argsort(eids_gui)
+            eids_sorted = eids_gui[isort]
+
+            idx_parts: list[np.ndarray] = []
+            t_parts: list[np.ndarray] = []
+            off_parts: list[np.ndarray] = []
+            for card in model.shell_element_cards:
+                if card.n == 0:
+                    continue
+                try:
+                    t = np.asarray(card.total_thickness(), dtype=np.float64)
+                except Exception:
+                    continue
+                ceids = np.asarray(card.element_id, dtype=np.int64)
+                pos = np.searchsorted(eids_sorted, ceids)
+                in_bounds = pos < eids_sorted.size
+                pos_safe = np.minimum(pos, eids_sorted.size - 1)
+                matched = in_bounds & (eids_sorted[pos_safe] == ceids) & np.isfinite(t) & (t > 0.0)
+                if not np.any(matched):
+                    continue
+                cell_idx = isort[pos_safe[matched]]
+                zoff_raw = getattr(card, 'zoffset', None)
+                if zoff_raw is None:
+                    zoff = np.zeros(int(matched.sum()), dtype=np.float64)
+                else:
+                    zoff = np.asarray(zoff_raw[matched], dtype=np.float64)
+                    zoff = np.where(np.isfinite(zoff), zoff, 0.0)
+                idx_parts.append(cell_idx)
+                t_parts.append(t[matched])
+                off_parts.append(zoff)
+
+            if not idx_parts:
+                return None
+            return ShellThicknessData(
+                thickness=np.concatenate(t_parts),
+                offset=np.concatenate(off_parts),
+                cell_indices=np.concatenate(idx_parts),
+            )
+
+        gui.register_shell_thickness(name, provider=_extract)
 
     def _create_groups(self, model: BDF) -> None:
         """creates the property/material/'$ group:' groups from the loaded results"""

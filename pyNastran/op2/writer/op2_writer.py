@@ -28,6 +28,7 @@ from .dit_writer import write_dit
 from .contact_writer import write_contact
 from .trim_writer import write_trim_tables
 from .flutter_writer import write_ovg
+from .trmb_writer import write_trmbu, write_trmbd
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -213,7 +214,7 @@ class OP2Writer(OP2_F06_Common):
 #: vg_vf_response: written by write_ovg
 #: TODO: cddata (CDDATA Campbell diagram) has no writer
 SKIP_RESULTS = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm',
-                'vg_vf_response', 'cddata'}
+                'vg_vf_response', 'cddata', 'trmbu', 'trmbd'}
 GEOM_TABLES = {'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'DYNAMIC',
                'EDT', 'EDOM', 'DIT'}
 
@@ -362,9 +363,23 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
         if nflutter:
             aero_table_names = aero_table_names + ['OVG']
 
+    # NX SOL 401/402 material-to-basic axis-angle transforms (TRMBU, TRMBD)
+    ntrmb = 0
+    if hasattr(obj, 'op2_results'):
+        if 'trmbu' not in skips and obj.op2_results.trmbu:
+            n_u = write_trmbu(op2_file, fop2_ascii, obj.op2_results.trmbu, size=size)
+            if n_u:
+                ntrmb += n_u
+                aero_table_names = aero_table_names + ['TRMBU']
+        if 'trmbd' not in skips and obj.op2_results.trmbd:
+            n_d = write_trmbd(op2_file, fop2_ascii, obj.op2_results.trmbd, size=size)
+            if n_d:
+                ntrmb += n_d
+                aero_table_names = aero_table_names + ['TRMBD']
+
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips, size=size)
-    case_count += naero + nflutter
+    case_count += naero + nflutter + ntrmb
     table_names = aero_table_names + table_names
     return case_count, table_names
 

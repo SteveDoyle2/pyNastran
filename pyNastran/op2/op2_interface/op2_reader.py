@@ -1211,6 +1211,12 @@ class OP2Reader:
                     print(op2.coords)
                 raise RuntimeError(msg)
 
+            # Populate op2_results.cstm consistently with the 2-block branch
+            cstm = CSTM()
+            zeros = np.zeros((ncstm, 2), dtype=floats.dtype)
+            cstm.data = np.concatenate([ints.astype(floats.dtype), zeros, floats], axis=1)
+            op2.op2_results.cstm = cstm
+
             if not is_geometry:
                 return
             for intsi, valuesi in zip(ints, floats):

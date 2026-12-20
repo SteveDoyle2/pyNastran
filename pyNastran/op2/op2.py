@@ -1121,8 +1121,7 @@ class OP2(OP2_Scalar, OP2Writer):
         not_results = (
             'eigenvalues', 'eigenvalues_fluid', 'params', 'gpdt', 'bgpdt',
             'eqexin', 'desvars', 'grid_point_weight', 'psds', 'monitor1', 'monitor3',
-            'cstm',
-            #'trmbu', 'trmbd',
+            'cstm', 'trmbu', 'trmbd',
         )
         for result_type in result_types:
             if result_type in not_results or result_type.startswith('responses.'):

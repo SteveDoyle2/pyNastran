@@ -752,7 +752,7 @@ class PLOAD4(Load):
             sid: int,
             eids: list[int],
             pressures: list[float],
-            g1=-1, g34=-1, cid: int=0,
+            g1: int=0, g34: int=0, cid: int=0,
             nvector=None,
             surf_or_line: str='SURF', line_load_dir: str='NORM',
             comment: str='') -> int:
@@ -797,8 +797,8 @@ class PLOAD4(Load):
             eids = [eids]
         eid = eids[0]
 
-        g1 = g1 if g1 is not None else -1
-        g34 = g34 if g34 is not None else -1
+        g1 = g1 if g1 is not None else 0
+        g34 = g34 if g34 is not None else 0
         self.cards.append((sid, eid, pressures, eids, g1, g34,
                            cid, nvector, surf_or_line, line_load_dir, comment))
         self.n += 1
@@ -825,13 +825,13 @@ class PLOAD4(Load):
                 eids = list(np.unique(
                     expand_thru([eid, 'THRU', eid2], set_fields=False, sort_fields=False)
                 ))
-            g1 = -1
-            g34 = -1
+            g1 = 0
+            g34 = 0
         else:
             # standard form
             eids = [eid]
-            g1 = integer_or_blank(card, 7, 'g1', default=-1)
-            g34 = integer_or_blank(card, 8, 'g34', default=-1)
+            g1 = integer_or_blank(card, 7, 'g1', default=0)
+            g34 = integer_or_blank(card, 8, 'g34', default=0)
 
         # If both (CID, N1, n2, N3) and LDIR are blank, then the default is LDIR=NORM.
         cid = integer_or_blank(card, 9, 'cid', default=-1)
@@ -856,7 +856,7 @@ class PLOAD4(Load):
         load_id = np.zeros(ncards, dtype='int32')
         coord_id = np.full(ncards, -1, dtype='int32')
         pressure = np.zeros((ncards, 4), dtype='float64')
-        nodes_g1_g34 = np.full((ncards, 2), -1, dtype=idtype)
+        nodes_g1_g34 = np.zeros((ncards, 2), dtype=idtype)
 
         surf_or_line = np.full(ncards, '', dtype='|U8')
         line_load_dir = np.full(ncards, '', dtype='|U8')
@@ -930,7 +930,7 @@ class PLOAD4(Load):
         """helper for bdf_equivalence_nodes"""
         nodes = self.nodes_g1_g34.ravel()
         for i, nid1 in enumerate(nodes):
-            if nid1 == -1:
+            if nid1 <= 0:
                 continue
             nid2 = nid_old_to_new.get(nid1, nid1)
             nodes[i] = nid2
@@ -1014,7 +1014,7 @@ class PLOAD4(Load):
         # Fast path: shell loads with single element, uniform pressure,
         # no nvector, default SURF/NORM
         all_single_eid = np.all(self.nelement == 1)
-        all_shell = np.all(self.nodes_g1_g34 == -1)
+        all_shell = np.all(self.nodes_g1_g34 == 0)
         no_nvector = np.all(self.nvector == 0.)
         all_surf = np.all((self.surf_or_line == 'SURF') | (self.surf_or_line == ''))
         all_norm = np.all((self.line_load_dir == 'NORM') | (self.line_load_dir == ''))
@@ -1064,9 +1064,9 @@ class PLOAD4(Load):
             list_fields = ['PLOAD4', load_id, eid, pressures[0], p2, p3, p4]
 
             g1, g34 = g1_g34
-            if g1 != -1:
+            if g1 != 0:
                 # is it a SOLID element
-                list_fields += [g1, g34]
+                list_fields += [g1, set_blank_if_default(g34, 0)]
             else:
                 if len(eids) > 1:
                     try:
@@ -1134,7 +1134,7 @@ class PLOAD4(Load):
         nloads = len(self.load_id)
         min_nid = self.nodes_g1_g34.min(axis=1)
         assert len(min_nid) == nloads, min_nid.shape
-        is_shell = (min_nid == -1)
+        is_shell = (min_nid == 0)
         #assert len(is_shell) == self.element_ids
         return is_shell
 
@@ -1454,7 +1454,7 @@ def get_solid_face_area(element_type: str, element: CTETRA | CHEXA | CPENTA | CP
     normal = np.full((nloads, 3), np.nan, dtype=xyz_cid0.dtype)
     centroid = np.full((nloads, 3), np.nan, dtype=xyz_cid0.dtype)
 
-    iblank34 = (g34 == -1)
+    iblank34 = (g34 == 0)
     i34 = ~iblank34
     all_ids = np.arange(nloads, dtype=element_nodes.dtype)
     ids_with_34 = all_ids[i34]
