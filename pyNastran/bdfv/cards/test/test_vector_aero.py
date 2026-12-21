@@ -3164,6 +3164,16 @@ class TestVectorAero(unittest.TestCase):
         bdf_card = BDFCard(card, has_none=True)
         csschd.clear()
         csschd.add_card(bdf_card, ifile=0, comment='csschd card')
+        csschd.add_card(BDFCard(['CSSCHD', sid + 1, aesid, lalpha, None, lschd], has_none=True), ifile=0)
+        csschd.add_card(BDFCard(['CSSCHD', sid + 2, aesid, None, lmach, lschd], has_none=True), ifile=0)
+        csschd.parse_cards()
+        assert csschd.lalpha.tolist() == [lalpha, lalpha, 0]
+        assert csschd.lmach.tolist() == [lmach, 0, lmach]
+        assert csschd.lschd.tolist() == [lschd, lschd, lschd]
+        csschd.validate()
+        csschd.write()
+        csschd.clear()
+        csschd.add_card(bdf_card, ifile=0, comment='csschd card')
         csschd.parse_cards()
         csschd.validate()
         csschd.write()

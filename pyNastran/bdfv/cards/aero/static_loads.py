@@ -45,7 +45,7 @@ class CSSCHD(VectorizedBaseCard):
         self.lschd = np.array([], dtype='int32')
 
     def add(self, sid: int, aesurf_id: int,
-            lschd: int, lalpha: int=None, lmach: int=None,  # aefact
+            lschd: int, lalpha: int=0, lmach: int=0,  # aefact
             ifile: int=0, comment: str='') -> int:
         """
         Creates an CSSCHD card, which defines a specified control surface
@@ -70,6 +70,8 @@ class CSSCHD(VectorizedBaseCard):
         #assert lalpha is None or isinstance(lalpha, integer_types), lalpha
         #assert lmach is None or isinstance(lmach, integer_types), lmach
         #assert lschd is None or isinstance(lschd, integer_types), lschd
+        lalpha = 0 if lalpha is None else lalpha
+        lmach = 0 if lmach is None else lmach
         card = (sid, aesurf_id, lalpha, lmach, lschd, ifile, comment)
         self.cards.append(card)
         self.n += 1
@@ -89,11 +91,13 @@ class CSSCHD(VectorizedBaseCard):
         """
         sid = integer(card, 1, 'sid')
         aesurf_id = integer(card, 2, 'aesid')         # AESURF
-        lalpha = integer_or_blank(card, 3, 'lAlpha')  # AEFACT
-        lmach = integer_or_blank(card, 4, 'lMach')    # AEFACT
+        lalpha = integer_or_blank(card, 3, 'lAlpha', default=0)  # AEFACT
+        lmach = integer_or_blank(card, 4, 'lMach', default=0)    # AEFACT
         lschd = integer(card, 5, 'lSchd')             # AEFACT
         assert len(card) <= 6, f'len(CSSCHD card) = {len(card):d}\ncard={card}'
         #return CSSCHD(sid, aesurf_id, lalpha, lmach, lschd, comment=comment)
+        lalpha = 0 if lalpha is None else lalpha
+        lmach = 0 if lmach is None else lmach
         card = (sid, aesurf_id, lalpha, lmach, lschd, ifile, comment)
         self.cards.append(card)
         self.n += 1
@@ -171,7 +175,7 @@ class CSSCHD(VectorizedBaseCard):
         if (nalpha == 0) or (nalpha != nmach):
             raise RuntimeError(f'CSSCHD csschd_id=%s; nalpha={nalpha} nmach={nmach}')
 
-        ibad = (self.lalpha == 0) and (self.lmach == 0)
+        ibad = (self.lalpha == 0) & (self.lmach == 0)
         if np.any(ibad):
             csschd = self.csschd_id[ibad]
             card = self.slice_card_by_index(ibad)

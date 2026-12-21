@@ -462,7 +462,7 @@ class CSSCHD(Aero):
         lmach = integer_or_blank(card, 4, 'lMach')    # AEFACT
         lschd = integer(card, 5, 'lSchd')             # AEFACT
         assert len(card) <= 6, f'len(CSSCHD card) = {len(card):d}\ncard={card}'
-        return CSSCHD(sid, aesurf_id, lalpha, lmach, lschd, comment=comment)
+        return CSSCHD(sid, aesurf_id, lschd, lalpha=lalpha, lmach=lmach, comment=comment)
 
     @classmethod
     def add_op2_data(cls, data, comment: str=''):
@@ -471,7 +471,7 @@ class CSSCHD(Aero):
         lalpha = data[2]      # AEFACT
         lmach = data[3]       # AEFACT
         lschd = data[4]       # AEFACT
-        return CSSCHD(sid, aesurf_id, lalpha, lmach, lschd, comment=comment)
+        return CSSCHD(sid, aesurf_id, lschd, lalpha=lalpha, lmach=lmach, comment=comment)
 
     def cross_reference(self, model: BDF) -> None:
         """

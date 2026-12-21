@@ -3488,7 +3488,7 @@ class AddAero(BDFAttributes):
         return diverg
 
     def add_csschd(self, sid: int, aesurf_id: int,
-                   lschd: int, lalpha: int=None, lmach: int=None,  # aefact
+                   lschd: int, lalpha: int=0, lmach: int=0,  # aefact
                    comment: str='') -> int:
         """
         Creates an CSSCHD card, which defines a specified control surface
