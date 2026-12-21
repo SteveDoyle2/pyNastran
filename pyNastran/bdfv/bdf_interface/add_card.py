@@ -5867,6 +5867,10 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
                    run_geom_check=run_geom_check)
         # self.log.warning('no xref')
 
+    def uncross_reference(self, word: str='') -> None:
+        """stub for backward compatibility with pyNastran.bdf.BDF"""
+        pass
+
     def add_param(self, key: str, values: list[int | float | str],
                   comment: str='') -> PARAM:
         return self._add_param_nastran(key, values, comment=comment)
