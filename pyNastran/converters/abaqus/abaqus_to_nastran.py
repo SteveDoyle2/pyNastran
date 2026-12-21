@@ -77,6 +77,7 @@ def _add_part_to_nastran(nastran_model: BDF,
     map_eids = (len(all_eids) != len(ueids))
     abaqus_type_to_etype = {
         'mass': 'CONM2',
+        't3d2': 'CROD',
         'b31': 'CBEAM',
         'b31h': 'CBEAM',
         'b31r': 'CBEAM',
@@ -144,9 +145,14 @@ def _add_part_to_nastran(nastran_model: BDF,
             log.warning('skipping r2d2; should this be a RBE1/RBAR?')
             continue
 
+        if etype == 't3d2':
+            for eid, nids in zip(eids, part_nids):
+                nastran_model.add_crod(eid, pid, nids, comment=comment)
+                comment = ''
+
         #Euler-Bernoulli beams (B23, B23H, B33, and B33H) are available only in Abaqus/Standard
         #Timoshenko beams (B21, B22, B31, B31OS, B32, B32OS, PIPE21, PIPE22, PIPE31, PIPE32, and their 'hybrid' equivalents)
-        if etype in {'b31', 'b31h', 'b31r'}:
+        elif etype in {'b31', 'b31h', 'b31r'}:
             comment = f' etype={etype}; TODO: update this to a Timoshenko beam?'
             #g0 = nids[2]
             add_bars(nastran_model.add_cbar, pid, eids, part_nids, comment)
