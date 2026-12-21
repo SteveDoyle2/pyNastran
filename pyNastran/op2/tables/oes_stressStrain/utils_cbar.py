@@ -182,7 +182,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
             # self.itime = 0
             # self.ielement = 0
             # self.itotal = 0

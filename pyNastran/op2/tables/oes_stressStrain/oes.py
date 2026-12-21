@@ -3011,7 +3011,24 @@ class OES:
 
             nelements = ndata // ntotal
             obj = op2.obj
-            n = oes_csolidnl_real(op2, data, obj, etype, nnodes, nelements, ntotal)
+            if op2.use_vector and is_vectorized and op2.sort_method == 1:
+                n = nelements * ntotal
+                itotal = obj.itotal
+                itotal2 = itotal + nelements * nnodes
+                obj._times[obj.itime] = dt
+                if obj.itime == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
+                    eids = ints[:, 0] // 10
+                    assert eids.min() > 0, eids.min()
+                    grids = ints[:, 2:].reshape(nelements * nnodes, 16)[:, 0]
+                    obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes)
+                    obj.element_node[itotal:itotal2, 1] = grids
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, numwide_random)[:, 2:].reshape(nelements * nnodes, 16)
+                obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
+                obj.itotal = itotal2
+            else:
+                n = oes_csolidnl_real(op2, data, obj, etype, nnodes, nelements, ntotal)
 
         elif op2.format_code == 1 and op2.num_wide == 148 and op2.table_name == b'OESNLXR':
             # 93 CHEXANL: numwide= 148
@@ -3039,13 +3056,29 @@ class OES:
             #print(op2.read_mode, RealNonlinearSolidArray)
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, RealNonlinearSolidArray)
-            is_vectorized = False
             if auto_return:
                 op2._data_factor = nnodes
                 return nelements * ntotal, None, None
 
             obj = op2.obj
-            n = oes_csolidnl_real2(op2, data, obj, etype, nnodes, nelements, ntotal)
+            if op2.use_vector and is_vectorized and op2.sort_method == 1:
+                n = nelements * ntotal
+                itotal = obj.itotal
+                itotal2 = itotal + nelements * nnodes
+                obj._times[obj.itime] = dt
+                if obj.itime == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, num_wide)
+                    eids = ints[:, 0] // 10
+                    assert eids.min() > 0, eids.min()
+                    grids = ints[:, 4:].reshape(nelements * nnodes, 16)[:, 0]
+                    obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes)
+                    obj.element_node[itotal:itotal2, 1] = grids
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, num_wide)[:, 4:].reshape(nelements * nnodes, 16)
+                obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
+                obj.itotal = itotal2
+            else:
+                n = oes_csolidnl_real2(op2, data, obj, etype, nnodes, nelements, ntotal)
 
         else:  # pragma: no cover
             #msg = op2.code_information()
@@ -3140,23 +3173,20 @@ class OES:
                 op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
             obj = op2.obj
-            if op2.use_vector and is_vectorized and op2.sort_method == 1 and 0:
-                # self.itime = 0
-                # self.ielement = 0
-                # self.itotal = 0
-                #self.ntimes = 0
-                #self.nelements = 0
-                n = nelements * op2.num_wide * 4 * op2.factor
+            if op2.use_vector and is_vectorized and op2.sort_method == 1:
+                n = nelements * ntotal
 
                 ielement = obj.ielement
                 ielement2 = ielement + nelements
                 obj._times[obj.itime] = dt
                 obj_set_element(op2, obj, ielement, ielement2, data, nelements)
 
-                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
-
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 15)
+                isave1 = [1, 2, 3, 4, 5, 6, 7]
+                isave2 = [8, 9, 10, 11, 12, 13, 14]
+                real_imag = apply_mag_phase(floats, is_magnitude_phase, isave1, isave2)
                 #[axial, maxa, mina, maxb, minb, max_shear, bearing]
-                obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:].copy()
+                obj.data[obj.itime, ielement:ielement2, :] = real_imag
                 obj.itotal = ielement2
                 obj.ielement = ielement2
             else:
@@ -3777,7 +3807,24 @@ class OES:
                 return nelements * ntotal, None, None
 
             obj: RealSolidCompositeStressArray = op2.obj
-            n = oes_composite_solid_nx_real_center(op2, data, obj, nelements, ntotal)
+            if op2.use_vector and is_vectorized and op2.sort_method == 1:
+                n = nelements * ntotal
+                itotal = obj.itotal
+                itotal2 = itotal + nelements
+                obj._times[obj.itime] = dt
+                if obj.itime == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11)
+                    eids = ints[:, 0] // 10
+                    assert eids.min() >= 0, eids.min()
+                    obj.element_layer_node[itotal:itotal2, 0] = eids
+                    obj.element_layer_node[itotal:itotal2, 1] = ints[:, 1]
+                    obj.element_layer_node[itotal:itotal2, 2] = ints[:, 3]
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
+                obj.data[obj.itime, itotal:itotal2, :] = floats[:, 4:].copy()
+                obj.itotal = itotal2
+                obj.ielement = itotal2
+            else:
+                n = oes_composite_solid_nx_real_center(op2, data, obj, nelements, ntotal)
 
         elif result_type == 0 and op2.num_wide == 43:  # real; center
             #op2.log.warning(f'skipping center option for composite solid-{op2.element_name}-{op2.element_type}')
@@ -3791,7 +3838,26 @@ class OES:
                 return nelements * ntotal, None, None
 
             obj: RealSolidCompositeStressArray = op2.obj
-            n = oes_composite_solid_nx_real_172(op2, data, obj, nelements, ntotal)
+            if op2.use_vector and is_vectorized and op2.sort_method == 1:
+                n = nelements * ntotal
+                itotal = obj.itotal
+                itotal2 = itotal + nelements * 5
+                obj._times[obj.itime] = dt
+                if obj.itime == 0:
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 43)
+                    eids = ints[:, 0] // 10
+                    layers = ints[:, 1]
+                    grids = ints[:, 3:].reshape(nelements * 5, 8)[:, 0]
+                    obj.element_layer_node[itotal:itotal2, 0] = np.repeat(eids, 5)
+                    obj.element_layer_node[itotal:itotal2, 1] = np.repeat(layers, 5)
+                    obj.element_layer_node[itotal:itotal2, 2] = grids
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, 43)[:, 3:].reshape(nelements * 5, 8)
+                obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
+                obj.itotal = itotal2
+                obj.ielement = itotal2
+            else:
+                n = oes_composite_solid_nx_real_172(op2, data, obj, nelements, ntotal)
         else:
             raise NotImplementedError(op2.code_information())
         return n, nelements, ntotal
@@ -4514,44 +4580,69 @@ def oes_cbeam_nonlinear(op2: OP2, data, ndata: int, dt,
             #op2.binary_debug.write('                           s1b, s2b, s3b, s4b, smaxb, sminb,        MSc]\n')
             #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
-        if op2.size == 4:
-            struct1 = Struct(op2._endian + b'2i 4s5f 4s5f 4s5f 4s5f i 4s5f 4s5f 4s5f 4s5f')  # 2 + 6*8 + 1 = 51
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = nelements * ntotal
+            itotal = obj.itotal
+            itotal2 = itotal + nlayers
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 51)
+                eids = ints[:, 0] // 10
+                assert eids.min() > 0, eids.min()
+                grid_a = ints[:, 1]
+                grid_b = ints[:, 26]
+                grids = np.concatenate([
+                    np.repeat(grid_a[:, None], 4, axis=1),
+                    np.repeat(grid_b[:, None], 4, axis=1),
+                ], axis=1).ravel()
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, 8)
+                obj.element_node[itotal:itotal2, 1] = grids
+                obj.element_node[itotal:itotal2, 2] = np.tile(np.arange(8, dtype=op2.idtype8), nelements)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 51)
+            pts_a = floats[:, 2:26].reshape(nelements, 4, 6)[:, :, 1:]
+            pts_b = floats[:, 27:51].reshape(nelements, 4, 6)[:, :, 1:]
+            obj.data[obj.itime, itotal:itotal2, :] = np.concatenate([pts_a, pts_b], axis=1).reshape(nlayers, 5)
+            obj.itotal = itotal2
+            obj.ielement += nelements
         else:
-            assert op2.size == 8, op2.size
-            struct1 = Struct(op2._endian + b'2q 8s5d 8s5d 8s5d 8s5d q 8s5d 8s5d 8s5d 8s5d')  # 2 + 6*8 + 1 = 51
+            if op2.size == 4:
+                struct1 = Struct(op2._endian + b'2i 4s5f 4s5f 4s5f 4s5f i 4s5f 4s5f 4s5f 4s5f')  # 2 + 6*8 + 1 = 51
+            else:
+                assert op2.size == 8, op2.size
+                struct1 = Struct(op2._endian + b'2q 8s5d 8s5d 8s5d 8s5d q 8s5d 8s5d 8s5d 8s5d')  # 2 + 6*8 + 1 = 51
 
-        for unused_i in range(nelements):  # num_wide=51
-            edata = data[n:n + ntotal]
-            out = struct1.unpack(edata)
+            for unused_i in range(nelements):  # num_wide=51
+                edata = data[n:n + ntotal]
+                out = struct1.unpack(edata)
 
-            if op2.is_debug_file:
-                op2.binary_debug.write('BEAMNL-94 - %s\n' % str(out))
+                if op2.is_debug_file:
+                    op2.binary_debug.write('BEAMNL-94 - %s\n' % str(out))
 
-            #gridA, CA, long_CA, eqS_CA, tE_CA, eps_CA, ecs_CA,
-            #       DA, long_DA, eqS_DA, tE_DA, eps_DA, ecs_DA,
-            #       EA, long_EA, eqS_EA, tE_EA, eps_EA, ecs_EA,
-            #       FA, long_FA, eqS_FA, tE_FA, eps_FA, ecs_FA,
-            #gridB, CB, long_CB, eqS_CB, tE_CB, eps_CB, ecs_CB,
-            #       DB, long_DB, eqS_DB, tE_DB, eps_DB, ecs_DB,
-            #       EB, long_EB, eqS_EB, tE_EB, eps_EB, ecs_EB,
-            #       FB, long_FB, eqS_FB, tE_FB, eps_FB, ecs_FB,
-            # A
-            assert out[3-1].rstrip() == b'   C', out[3-1]
-            assert out[9-1].rstrip() == b'   D', out[9-1]
-            assert out[15-1].rstrip() == b'   E', out[15-1]
-            assert out[21-1].rstrip() == b'   F', out[21-1]
+                #gridA, CA, long_CA, eqS_CA, tE_CA, eps_CA, ecs_CA,
+                #       DA, long_DA, eqS_DA, tE_DA, eps_DA, ecs_DA,
+                #       EA, long_EA, eqS_EA, tE_EA, eps_EA, ecs_EA,
+                #       FA, long_FA, eqS_FA, tE_FA, eps_FA, ecs_FA,
+                #gridB, CB, long_CB, eqS_CB, tE_CB, eps_CB, ecs_CB,
+                #       DB, long_DB, eqS_DB, tE_DB, eps_DB, ecs_DB,
+                #       EB, long_EB, eqS_EB, tE_EB, eps_EB, ecs_EB,
+                #       FB, long_FB, eqS_FB, tE_FB, eps_FB, ecs_FB,
+                # A
+                assert out[3-1].rstrip() == b'   C', out[3-1]
+                assert out[9-1].rstrip() == b'   D', out[9-1]
+                assert out[15-1].rstrip() == b'   E', out[15-1]
+                assert out[21-1].rstrip() == b'   F', out[21-1]
 
-            # B
-            assert out[28-1].rstrip() == b'   C', out[28-1]
-            assert out[34-1].rstrip() == b'   D', out[34-1]
-            assert out[40-1].rstrip() == b'   E', out[40-1]
-            assert out[46-1].rstrip() == b'   F', out[46-1]
+                # B
+                assert out[28-1].rstrip() == b'   C', out[28-1]
+                assert out[34-1].rstrip() == b'   D', out[34-1]
+                assert out[40-1].rstrip() == b'   E', out[40-1]
+                assert out[46-1].rstrip() == b'   F', out[46-1]
 
-            eid_device = out[0]
-            eid, dt = get_eid_dt_from_eid_device(
-                eid_device, op2.nonlinear_factor, op2.sort_method)
-            obj.add_new_eid_sort1(dt, eid, *out[1:])
-            n += ntotal
+                eid_device = out[0]
+                eid, dt = get_eid_dt_from_eid_device(
+                    eid_device, op2.nonlinear_factor, op2.sort_method)
+                obj.add_new_eid_sort1(dt, eid, *out[1:])
+                n += ntotal
 
     elif result_type == 2 and op2.num_wide == numwide_random:  # random
         msg = op2.code_information()

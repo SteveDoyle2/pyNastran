@@ -241,6 +241,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             #              o1i, o2i, t12i, o1zi, o2zi, ovm]
             obj.data[obj.itime, istart:iend, :-1] = real_imag
             obj.data[obj.itime, istart:iend, -1] = floats[:, -1]
+            obj.itotal = iend
         elif is_vectorized and op2.use_vector and sort_method == 2 and obj.is_sort2:
             n = nelements * ntotal
             ielem = obj.itime
@@ -309,7 +310,23 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        n = oes_composite_shells_nx_random_7(op2, data, obj, nelements, ntotal)
+        if is_vectorized and op2.use_vector and sort_method == 1:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 7)
+                eids = ints[:, 0] // 10
+                plys = ints[:, 1]
+                obj.element_layer[istart:iend, 0] = eids
+                obj.element_layer[istart:iend, 1] = plys
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 7)
+            obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+            obj.itotal = iend
+            obj.ielement = iend
+        else:
+            n = oes_composite_shells_nx_random_7(op2, data, obj, nelements, ntotal)
 
     elif result_type == 2 and num_wide == 8:  # random VM
         # analysis_code = 5   Frequency
@@ -388,6 +405,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             # [eid, layer, o1r, o2r, t12r, o1zr, o2zr,
             #              o1i, o2i, t12i, o1zi, o2zi]
             obj.data[obj.itime, istart:iend, :] = real_imag
+            obj.itotal = iend
         else:
             n = oes_shell_composite_complex_12(
                 op2, data, obj,
@@ -453,8 +471,38 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
             op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         element_type = op2.element_type
-        if op2.use_vector and is_vectorized and sort_method == 1 and 0:
-            n = nelements * op2.num_wide * 4 * factor
+        if op2.use_vector and is_vectorized and sort_method == 1 and op2.size == 4:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
+            raw = np.frombuffer(
+                data,
+                dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S8'),
+                                ('fi', 'S4'), ('pad2', 'S8'), ('fl', 'S4')]),
+            )
+            if obj.itime == 0:
+                eids = ints[:, 0].copy()
+                if istart > 0 and eids[0] == -1:
+                    eids[0] = obj.element_layer[istart - 1, 0]
+                mask = eids != -1
+                idx = np.maximum.accumulate(np.where(mask, np.arange(nelements), 0))
+                eids = eids[idx]
+                obj.element_layer[istart:iend, 0] = eids
+                obj.element_layer[istart:iend, 1] = ints[:, 3]
+                ft = np.char.rstrip(raw['ft'].astype('U8'))
+                fl = np.char.rstrip(raw['fl'].astype('U4'))
+                obj.failure_theory_flag[istart:iend, 0] = ft
+                obj.failure_theory_flag[istart:iend, 1] = fl
+            fi = floats[:, 5].copy()
+            fi[raw['fi'] == b'    '] = np.nan
+            obj.data[obj.itime, istart:iend, 0] = floats[:, 4]
+            obj.data[obj.itime, istart:iend, 1] = fi
+            obj.data[obj.itime, istart:iend, 2] = floats[:, 6]
+            obj.itotal = iend
+            obj.ielement += int(np.sum(ints[:, 0] != -1))
         else:
             op2.log.warning(f'need to vectorize oes_shell_composite; {op2.element_name}-{op2.element_type} '
                             f'(numwide={op2.num_wide}) {op2.table_name_str}')
