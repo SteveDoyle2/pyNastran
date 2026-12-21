@@ -24,11 +24,7 @@ class ComplexSolidVMArray(OES_Object):
         self.nelements = 0  # result specific
         #self.cid = {}  # gridGauss
 
-        if is_sort1:
-            #sort1
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     @property
     def is_real(self) -> bool:
@@ -91,39 +87,26 @@ class ComplexSolidVMArray(OES_Object):
             #self.ntimes, self.nelements, self.ntotal, self.subtitle))
         nnodes = self.nnodes_per_element
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        #self.ntotal //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements * nnodes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        #self.element_types2 = np.array(self.nelements, dtype='|S8')
-        #self.element_types3 = np.zeros((self.nelements, 2), dtype='int32')
-
-
-        #self.ntotal = self.nelements * nnodes
-
-        # TODO: could be more efficient by using nelements for cid
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element_node = np.zeros((self.ntotal, 2), dtype=idtype)
-        self.element_cid = np.zeros((self.nelements, 2), dtype=idtype)
-
-        # the number is messed up because of the offset for the element's properties
-
-        #if not self.nelements * nnodes == self.ntotal:
-            #msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (self.ntimes,
-                                                                           #self.nelements, nnodes,
-                                                                           #self.nelements * nnodes,
-                                                                           #self.ntotal)
-            #raise RuntimeError(msg)
+        self.element_cid = np.zeros((nelements, 2), dtype=idtype)
 
         # [oxx, oyy, ozz, txy, tyz, txz, ovm]
-        self.data = np.zeros((self.ntimes, self.ntotal, 7), dtype=cfdtype)
+        self.data = np.zeros((ntimes, self.ntotal, 7), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

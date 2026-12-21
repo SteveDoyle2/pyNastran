@@ -217,7 +217,7 @@ class OGPF:
         result_name = prefix + 'grid_point_forces'
         self.op2.log.warning(f'skipping {result_name} in read_grid_point_forces2')
         #print(op2.code_information())
-        is_saved, slot = get_is_slot_saved(result_name)
+        is_saved, slot = get_is_slot_saved(op2, result_name)
         if not is_saved:
             return ndata
 
@@ -252,6 +252,10 @@ class OGPF:
                     #op2.binary_debug.write('  nid=%s - %s\n' % (nid, str(out)))
                 #op2.obj.add_sort1(dt, nid, eid, elem_name, f1, f2, f3, m1, m2, m3)
                 n += ntotal
+        elif op2.num_wide == 14:
+            ntotal = 56 * op2.factor # 4*14
+            nnodes = ndata // ntotal
+            return nnodes * ntotal
         else:
             raise RuntimeError(op2.code_information())
         return n

@@ -71,6 +71,7 @@ from pyNastran.op2.op2_interface.nx_tables import NX_RESULT_TABLES, NX_MATRIX_TA
 
 from pyNastran.op2.op2_interface.op2_common import OP2Common
 from pyNastran.op2.op2_interface.read_matrix import read_matrix
+from pyNastran.op2.op2_interface.op2_dispatch import dispatch_unregistered_block
 from pyNastran.op2.fortran_format import FortranFormat
 
 from pyNastran.op2.result_objects.grid_point_weight import GridPointWeight
@@ -453,6 +454,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
 
     # vbaop2_test
     b'STABFEM',
+    b'DORESFLX',
 }
 def _check_unique_sets(*sets: list[set[str]]) -> None:
     """verifies that the sets are unique"""
@@ -765,8 +767,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OSTRVM1C' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'NX random strain'],  # isat_random
 
             b'OSTRVM2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
+            b'OSTRVM2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
 
             b'OESVM2' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],    # big random
+            b'OESVM2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OES2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OSTR2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'], # TODO: disable
             b'OSTR2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
@@ -2235,10 +2239,12 @@ class OP2_Scalar(OP2Common, FortranFormat):
                 read_matrix(op2_reader, table_name)
             elif table_name in RESULT_TABLES:
                 op2_reader.read_results_table()
-            elif self.skip_undefined_matrices:
-                read_matrix(op2_reader, table_name)
             elif table_name.strip() in self.additional_matrices:
                 read_matrix(op2_reader, table_name)
+            elif dispatch_unregistered_block(
+                op2_reader, table_name, allow_matrices=self.skip_undefined_matrices
+            ):
+                pass
             else:
                 #self.show(1000, types='ifsq')
                 msg = (

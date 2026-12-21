@@ -56,8 +56,8 @@ SORT2_TABLES_BYTES = [
     b'OUGPSD2', b'OUGATO2', b'OESCP',
     b'OFMPF2M', b'OLMPF2M', b'OPMPF2M', b'OSMPF2M', b'OGPMPF2M',
 
-    b'OES2', b'OES2C', b'OESVM2',
-    b'OSTR2', b'OSTR2C', b'OSTRVM2',
+    b'OES2', b'OES2C', b'OESVM2', b'OESVM2C',
+    b'OSTR2', b'OSTR2C', b'OSTRVM2', b'OSTRVM2C',
     b'OEF2',
 
     # shock

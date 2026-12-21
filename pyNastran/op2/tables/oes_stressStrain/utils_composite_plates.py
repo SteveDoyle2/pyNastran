@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 # from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_composite_plates import (
     ComplexLayeredCompositeStrainVMArray, ComplexLayeredCompositeStressVMArray,
     ComplexLayeredCompositeStressArray, ComplexLayeredCompositeStrainArray,
@@ -123,6 +123,19 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
             # [o1, o2, t12, t1z, t2z, angle, major, minor, ovm]
             obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 11, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 2:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize COMP_SHELL real SORT{sort_method}')
@@ -195,7 +208,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             result_type, sort_method, obj_vector_strength,
             data, ndata, dt)
 
-    elif result_type == 1 and num_wide == 13 and table_name_bytes in [b'OESVM1C', b'OSTRVM1C']:  # complex
+    elif result_type == 1 and num_wide == 13 and table_name_bytes in [b'OESVM1C', b'OSTRVM1C', b'OESVM2C', b'OSTRVM2C']:  # complex
         ntotal = 52 * factor
         nelements = ndata // ntotal
         op2.table_name = table_name_bytes
@@ -205,7 +218,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if is_vectorized and op2.use_vector:
+        if is_vectorized and op2.use_vector and sort_method == 1:
             # op2.log.warning(f'vectorize COMP_SHELL complex SORT{sort_method} (numwide=13)')
             n = len(data)
 
@@ -228,6 +241,23 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             #              o1i, o2i, t12i, o1zi, o2zi, ovm]
             obj.data[obj.itime, istart:iend, :-1] = real_imag
             obj.data[obj.itime, istart:iend, -1] = floats[:, -1]
+        elif is_vectorized and op2.use_vector and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 13, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 13)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 13)
+            isave1 = [2, 3, 4, 5, 6]
+            isave2 = [7, 8, 9, 10, 11]
+            real_imag = apply_mag_phase(floats, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, ielem, :-1] = real_imag
+            obj.data[itime0:itime1, ielem, -1] = floats[:, -1]
+            obj.itotal = itime1
         else:
             n = oes_shell_composite_complex_13(op2, data, obj,
                                                ntotal, nelements, sort_method,

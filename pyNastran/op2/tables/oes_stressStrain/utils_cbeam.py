@@ -7,7 +7,7 @@ import pyNastran
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_interface.op2_codes import TABLES_BYTES
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_beams import (
@@ -113,6 +113,24 @@ def oes_cbeam_2(op2: OP2, data: bytes, ndata: int,
                 obj.data[obj.itime, itotal:itotal2, :] = floats2[:, 2:]
                 # self.data[self.itime, self.itotal, :] = [sxc, sxd, sxe, sxf,
                 # smax, smin, mst, msc]
+            elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+                n = nelements * ntotal
+                ielem = obj.itime
+                itime0 = obj.itotal
+                itime1 = itime0 + nelements
+                row0 = ielem * 11
+                row1 = row0 + 11
+                set_sort2_times(op2, obj, data, nelements, 111, itime0, itime1)
+                floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                    nelements, 111)[:, 1:].reshape(nelements, 11, 10)
+                if itime0 == 0:
+                    ints2 = np.frombuffer(data, dtype=op2.idtype8).reshape(
+                        nelements, 111)[0, 1:].reshape(11, 10)
+                    obj.element_node[row0:row1, 0] = dt
+                    obj.element_node[row0:row1, 1] = ints2[:, 0]
+                    obj.xxb[row0:row1] = floats2[0, :, 1]
+                obj.data[itime0:itime1, row0:row1, :] = floats2[:, :, 2:]
+                obj.itotal = itime1
             else:
                 if op2.use_vector:
                     op2.log.debug('vectorize CBEAM real SORT%s' % op2.sort_method)
@@ -173,6 +191,25 @@ def oes_cbeam_2(op2: OP2, data: bytes, ndata: int,
 
             obj.itotal = itotal2
             # obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 11
+            row1 = row0 + 11
+            set_sort2_times(op2, obj, data, nelements, 111, itime0, itime1)
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 111)[:, 1:].reshape(nelements * 11, 10).copy()
+            if itime0 == 0:
+                ints2 = np.frombuffer(data, dtype=op2.idtype8).reshape(
+                    nelements, 111)[0, 1:].reshape(11, 10)
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = ints2[:, 0]
+                obj.sd[row0:row1] = floats2[:11, 1]
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, [2, 3, 4, 5], [6, 7, 8, 9])
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, 11, 4)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CBEAM imag SORT%s' % op2.sort_method)

@@ -509,7 +509,7 @@ class RealCompositePlateArray(OES_Object):
         itotal = self.itime
         self._times[itime] = dt
         #self.element_layer[itotal, :] = [eid, layer]
-        self.data[self.itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
+        self.data[itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:

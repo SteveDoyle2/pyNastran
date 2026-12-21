@@ -1206,7 +1206,11 @@ class OES:
         elif table_name_bytes in [b'OSTR1X', b'OSTR1', b'OSTR1C', b'OSTR1XMC']:
             prefix = 'strain.'
             self._set_as_sort1()
-        elif table_name_bytes in [b'OES2', b'OSTR2', b'OES2C', b'OSTR2C']:
+        elif table_name_bytes in [b'OES2', b'OES2C']:
+            prefix = 'stress.'
+            self._set_as_sort2()
+        elif table_name_bytes in [b'OSTR2', b'OSTR2C']:
+            prefix = 'strain.'
             self._set_as_sort2()
         #elif table_name_bytes in ['OESNLXR']:
             #prefix = 'sideline_'
@@ -1234,8 +1238,7 @@ class OES:
             #op2.sort_bits[1] = 0 # sort1
             #op2.sort_bits[2] = 1 # random; ???
         elif table_name_bytes in [b'OESVM1C', b'OSTRVM1C', b'OESVM1', b'OSTRVM1',
-                                  #b'OESVM1C', b'OSTRVM1C',
-                                  b'OESVM2', b'OSTRVM2',]:
+                                  b'OESVM2C', b'OSTRVM2C', b'OESVM2', b'OSTRVM2',]:
             prefix = 'modal_contribution.'
             op2.to_nx(f' because table_name={table_name_bytes} was found')
 

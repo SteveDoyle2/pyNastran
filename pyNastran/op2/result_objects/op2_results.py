@@ -108,6 +108,71 @@ class GridPointStress:
         return tables
 
 
+class SuperelementResults:
+    """
+    Storage for superelement, CLA (NAS2CAM), and DRM1/DRM2 OP2 tables.
+
+    Attributes
+    ----------
+    tree : np.ndarray | None
+        ``(nse, 2)`` integer array from the ``SLIST`` table giving the
+        superelement hierarchy: ``[seid, downstream_seid]`` (residual is
+        ``[0, 0]``).
+    summary : np.ndarray | None
+        ``(nse, 7)`` integer array from record 1 of the ``EMAP`` table:
+        ``[seid, bitpos, proc_order, downstream_seid, downstream_bitpos,
+        primary_seid, se_type]``.
+    downstream_boundary_grids : dict[int, np.ndarray]
+        Mapping of upstream ``seid -> 1D int array`` of downstream boundary
+        grid/SPOINT IDs, populated from ``EMAP`` or the ``DNIDS`` matrix
+        (NX Nastran 2021+ alternative to ``EMAP``).
+    uset : np.ndarray | None
+        1D unsigned int array of Nastran DOF-set bitmasks from the most
+        recently read ``USET`` / ``USETTAB`` table (bit 2 cleared for S-set
+        DOFs).
+    uset_list : list[np.ndarray]
+        All ``USET`` / ``USETTAB`` arrays in file order (one per superelement
+        in multi-SE OP2 files such as NAS2CAM).
+    aset_maps : list[Matrix]
+        All ``MAPS`` upstream-to-downstream A-set permutation/scale matrices
+        in file order (also stored in ``op2.matrices['MAPS']``).
+    bgpdt_list : list[BGPDT]
+        All ``BGPDT`` / ``BGPDTS`` basic grid point definition tables in file
+        order (one per superelement; ``op2_results.bgpdt`` holds the last one).
+    drm_tables : dict[str, dict]
+        DRM1/DRM2 DMAP data recovery tables keyed by table name:
+          - ``'XYCDBDRS'`` : ``{'dr': 1D int array, 'drs': (n, 6) int array}``
+          - ``'TOUGV1'``, ``'TOUGS1'``, ``'TOUGD1'``, ``'TOQGS1'``,
+            ``'TOQGD1'``, ``'TOEFS1'``, ``'TOEFD1'``, ``'TOESS1'``,
+            ``'TOESD1'`` : ``{'header', 'directory', 'dof_table', 'trailer'}``.
+    tables : dict[str, dict]
+        External superelement and data-recovery directory tables (``TUG1``,
+        ``TEF1``, ``TES1``, ``TEE1``, ``TQMG1``, ``TUGD``, ``TUGF``,
+        ``TEFD``, ``TEFF``, ``TESD``, ``TEED``, ``TQGD``, and DRM2 ``TO*``).
+        Aliased by ``op2_results.superelement_tables`` for backward
+        compatibility.
+    """
+    def __init__(self) -> None:
+        #: (nse, 2) int array [seid, downstream_seid] from SLIST
+        self.tree: Optional[np.ndarray] = None
+        #: (nse, 7) int superelement summary array from EMAP
+        self.summary: Optional[np.ndarray] = None
+        #: {seid: downstream_boundary_grid_ids} from EMAP or DNIDS
+        self.downstream_boundary_grids: dict[int, np.ndarray] = {}
+        #: 1D uint DOF-set bitmask array from the last USET / USETTAB table
+        self.uset: Optional[np.ndarray] = None
+        #: all USET / USETTAB arrays in file order (one per SE)
+        self.uset_list: list[np.ndarray] = []
+        #: all MAPS upstream-to-downstream A-set matrices in file order
+        self.aset_maps: list[Any] = []
+        #: all BGPDT / BGPDTS objects in file order (one per SE)
+        self.bgpdt_list: list[Any] = []
+        #: DRM1/DRM2 request and directory tables (XYCDBDRS, TO*)
+        self.drm_tables: dict[str, Any] = {}
+        #: data recovery / OTM directory tables (TUG1, TUGD, TEFD, TO*, etc.)
+        self.tables: dict[str, Any] = {}
+
+
 class Results:
     """storage object for even more op2_results (see op2.op2_results)"""
     def __init__(self):
@@ -197,7 +262,8 @@ class Results:
         self.trmbd = {}
         self.trmbu = {}
         self.vg_vf_response: dict[int, FlutterResponse] = {}
-        self.superelement_tables = {}
+        self.se = SuperelementResults()
+        self.superelement_tables = self.se.tables
 
     def _get_sum_objects_map(self):
         """what is this for?"""
@@ -498,6 +564,8 @@ class ModalContribution:
         self.cshear_force = {}
         self.cbush_stress = {}
         self.cbush_strain = {}
+        self.cbush1d_stress_strain = {}
+        self.cbend_strain = {}
 
     def get_h5_nodal_tables(self, nodal_dicts) -> None:
         split_table_by_type(nodal_dicts, self.displacements,
@@ -578,8 +646,8 @@ class ModalContribution:
             'cquadr_strain', 'cquad4_strain', 'cquad8_strain',
             'ctetra_strain', 'cpenta_strain', 'chexa_strain', 'cpyram_strain',
 
-            'cbend_stress',  # 'cbend_strain', 'cbend_force',
-            'cbush_stress', 'cbush_strain',
+            'cbend_stress', 'cbend_strain',  # 'cbend_force',
+            'cbush_stress', 'cbush_strain', 'cbush1d_stress_strain',
             'cshear_stress', 'cshear_strain', 'cshear_force',
 
             'cquad4_composite_stress', 'cquad8_composite_stress', 'cquadr_composite_stress',

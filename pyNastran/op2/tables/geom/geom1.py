@@ -110,7 +110,7 @@ class GEOM1:
             (1101,   11,  66): ('CMASS2', geom2.read_cmass2),  # record
             (3901,   39,  50): ('CVISC', self.read_cvisc),  # record
             (13301, 133, 509): ('', self.read_fake),  # record
-            (1127,   11, 461): ('SELOAD', self.read_fake),  # record NX
+            (1127,   11, 461): ('SELOAD', self._read_seload),  # record NX
             (4501, 45, 1120001): ('GRID', self._read_grid_maybe),  # record ???; test_ibulk
             (4501, 45, 810001): ('GRID', self._read_grid),
 
@@ -280,6 +280,25 @@ class GEOM1:
             #print(seset)
         op2.card_count['SESET'] = ncards
         assert n == len(data), f'factor={op2.factor} size={size} n={n} ndata={len(data)}'
+        return n
+
+    def _read_seload(self, data: bytes, n: int) -> int:
+        """
+        Record - SELOAD(1127, 11, 461)
+        Word Name   Type Description
+        1    LID_S0 I    Load set ID in residual structure
+        2    SEID   I    Superelement ID
+        3    LID_SE I    Load set ID in superelement
+        """
+        op2: OP2Geom = self.op2
+        ntotal = 12 * op2.factor
+        nentries = (len(data) - n) // ntotal
+        structi = Struct(mapfmt(op2._endian + b'3i', op2.size))
+        for _ in range(nentries):
+            lid_s0, seid, lid_se = structi.unpack(data[n : n + ntotal])
+            op2.add_seload(lid_s0, seid, lid_se)
+            n += ntotal
+        op2.card_count['SELOAD'] = nentries
         return n
 
     def _read_snorm(self, data: bytes, n: int) -> int:

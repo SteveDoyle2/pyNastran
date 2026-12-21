@@ -107,6 +107,9 @@ def _parse_nastran_version_8(data: bytes, version: bytes, encoding: str,
         mode = 'msc'
     elif version in MSC_VERSIONS:
         mode = 'msc'
+    elif version in (b'DBWRITE', b'DRM'):
+        # Custom DMAP tape labels (NAS2CAM -> DBWRITE, DRM1/DRM2 -> DRM)
+        mode = 'msc'
     #elif version in [b'XXXXXXXX']:
         ##log.warning('Assuming MSC Nastran')
         #mode = 'msc'

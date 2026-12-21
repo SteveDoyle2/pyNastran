@@ -376,7 +376,7 @@ class Subcase:
                 self.add('MPCFORCES', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OGPFB1', 'RAGCONS', 'RAGEATC']:
+        elif table_name in ['OGPFB1', 'OGPFB2', 'RAGCONS', 'RAGEATC']:
             if table_code == 19:
                 self.add('GPFORCE', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
@@ -393,7 +393,7 @@ class Subcase:
                 self.add('STRESS', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OES2', 'OES2C', 'OESVM2', ]:
+        elif table_name in ['OES2', 'OES2C', 'OESVM2', 'OESVM2C']:
             options.append('SORT2')
             if table_code == 5:
                 self.add('STRESS', 'ALL', options, 'STRESS-type')
@@ -436,7 +436,7 @@ class Subcase:
                 self.add('STRAIN', 'ALL', options, 'STRESS-type')
             else:  # pragma: no cover
                 self._write_op2_error_msg(log, msg, data_code)
-        elif table_name in ['OSTRVM1', 'OSTRVM1C', 'OSTRVM2']:
+        elif table_name in ['OSTRVM1', 'OSTRVM1C', 'OSTRVM2', 'OSTRVM2C']:
             #assert data_code['is_stress_flag'] == True, data_code
             if table_code == 5:
                 self.add('STRAIN', 'ALL', options, 'STRESS-type')

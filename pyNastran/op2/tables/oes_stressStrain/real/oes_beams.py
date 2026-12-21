@@ -175,11 +175,12 @@ class RealBeamArray(OES_Object):
             # self.ntimes = 2 # should be 4
             # self.ntotal = 44
             # self.nelements = 88  # should be 2
-            ntimes = self.ntotal // 11  # 44/11 = 4
-            nelements = self.nelements // self.ntotal  # 88/44=2
-            ntotal = self.ntotal
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
             self.ntimes = ntimes
             self.nelements = nelements
+            self.ntotal = ntotal
             #print('CBEAM-2: ntimes=%s nelements=%s ntotal=%s' % (ntimes, nelements, ntotal))
         self.itime = 0
         self.ielement = 0

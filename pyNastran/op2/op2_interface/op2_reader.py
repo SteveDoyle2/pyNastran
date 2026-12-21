@@ -89,6 +89,10 @@ from pyNastran.op2.op2_interface.read_optimization import (
     read_dbcopt, read_descyc, read_destab, read_dscmcol,
     read_hisadd, read_r1tabrg)
 from pyNastran.op2.op2_interface.read_trmbu_trmbd import read_trmbu, read_trmbd
+from pyNastran.op2.op2_interface.read_superelement_tables import (
+    read_slist, read_emap, read_dnids, read_uset, read_maps,
+    read_xycdbdrs, read_data_recovery_table, read_tougv1_or_drm,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -262,6 +266,34 @@ class OP2Reader:
             b'TES1': (fread_tug1, 'external SE element stress OTM table (SORT1)'),
             b'TEE1': (fread_tug1, 'external SE element strain OTM table (SORT1)'),
             b'TQMG1': (fread_tug1, 'external SE MPC force OTM table (g-set, SORT1)'),
+
+            # Superelement / CLA (NAS2CAM) tables and matrices
+            b'SLIST': (partial(read_slist, self), 'superelement tree table ([seid, downstream_seid])'),
+            b'EMAP': (partial(read_emap, self), 'superelement map and downstream boundary grid IDs'),
+            b'DNIDS': (partial(read_dnids, self), 'superelement downstream boundary grid IDs matrix'),
+            b'USET': (partial(read_uset, self), 'DOF-set bitmask table'),
+            b'USETTAB': (partial(read_uset, self), 'DOF-set bitmask table (NAS2CAM)'),
+            b'MAPS': (partial(read_maps, self), 'upstream-to-downstream A-set mapping matrix'),
+            b'SUPERID': (fread_mef1, 'superelement ID matrix (NAS2CAM)'),
+
+            # Data recovery directory tables (PARAM,POST,-1 and DRM1/DRM2 DMAPs)
+            b'XYCDBDRS': (partial(read_xycdbdrs, self), 'DRM1/DRM2 data recovery request table'),
+            b'TUGD': (partial(read_data_recovery_table, self), 'displacement data recovery directory table'),
+            b'TUGF': (partial(read_data_recovery_table, self), 'fluid/modal displacement data recovery directory table'),
+            b'TEFD': (partial(read_data_recovery_table, self), 'element force data recovery directory table'),
+            b'TEFF': (partial(read_data_recovery_table, self), 'fluid/modal element force data recovery directory table'),
+            b'TESD': (partial(read_data_recovery_table, self), 'element stress data recovery directory table'),
+            b'TEED': (partial(read_data_recovery_table, self), 'element strain data recovery directory table'),
+            b'TQGD': (partial(read_data_recovery_table, self), 'SPC force data recovery directory table'),
+            b'TOUGV1': (partial(read_tougv1_or_drm, self), 'grid point temperature (OUG) or DRM2 displacement directory table'),
+            b'TOUGS1': (partial(read_data_recovery_table, self), 'DRM2 static displacement data recovery directory table'),
+            b'TOUGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic displacement data recovery directory table'),
+            b'TOQGS1': (partial(read_data_recovery_table, self), 'DRM2 static SPC force data recovery directory table'),
+            b'TOQGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic SPC force data recovery directory table'),
+            b'TOEFS1': (partial(read_data_recovery_table, self), 'DRM2 static element force data recovery directory table'),
+            b'TOEFD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element force data recovery directory table'),
+            b'TOESS1': (partial(read_data_recovery_table, self), 'DRM2 static element stress data recovery directory table'),
+            b'TOESD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element stress data recovery directory table'),
 
             b'MEF1': (fread_mef1, 'external SE element force OTM matrix'),
             b'MES1': (fread_mef1, 'external SE element stress OTM matrix'),
@@ -773,7 +805,7 @@ class OP2Reader:
         fmt1 = mapfmt(self._endian + b'7i', self.size)
 
         idata = unpack(fmt1, data)
-        assert idata[0] == 101, idata
+        assert idata[0] >= 101, idata
         unused_nnodes = idata[1]
         assert idata[2] == 0, idata
         assert idata[3] == 0, idata
@@ -1269,27 +1301,30 @@ class OP2Reader:
                 str(coord)
         elif nblocks == 2:
             # cstm style
-            #block4 - 4 values  - cid, type, int_index, double_index
-            #block5 - 12 values - ox, oy, oz, T11, T12, T13, T21, T22, T23, T31, T32, T33
+            # block4 - 4 ints per coord: cid, type, int_index, double_index (1-based)
+            # block5 - 12 doubles per entry: ox, oy, oz, T11..T33
             ints = np.frombuffer(blocks[0], dtype=self.op2.idtype8)
-            doubles = np.frombuffer(blocks[1], dtype='float64')
+            doubles = np.frombuffer(blocks[1], dtype=self._uendian + 'f8')
             nints = len(ints)
             ndoubles = len(doubles)
             ncoords = nints // 4
             ints = ints.reshape(ncoords, 4)
-            #doubles2 = doubles.reshape(ncoords, 12)
 
-            # origins = doubles[:, 3]
-            # zaxes = origins + doubles[:, 9:12]
-            # xzplanes = origins + doubles[:, 6:9]
-
-            #print('ints =', ints.tolist())
-            if ncoords == ndoubles // 12:
+            double_indices = ints[:, 3]
+            has_valid_offsets = (
+                ncoords > 0
+                and np.all(double_indices >= 1)
+                and np.all(double_indices - 1 + 12 <= ndoubles)
+            )
+            if has_valid_offsets:
+                values = np.empty((ncoords, 12), dtype=doubles.dtype)
+                for row_idx, start_1based in enumerate(double_indices):
+                    start = int(start_1based) - 1
+                    values[row_idx, :] = doubles[start : start + 12]
+            elif ncoords == ndoubles // 12:
                 values = doubles.reshape(ncoords, 12)
-                #print('doubles =', doubles.tolist())
             else:
-                values = np.frombuffer(blocks[1], dtype='float32').reshape(ncoords // 4, 12)
-                #print('floats =', floats.tolist())
+                values = np.frombuffer(blocks[1], dtype=self._uendian + 'f4').reshape(ncoords // 4, 12)
 
             cstm = CSTM()
             cstm.data = np.concatenate([ints, values], axis=1)

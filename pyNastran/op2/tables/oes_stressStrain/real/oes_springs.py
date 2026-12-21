@@ -360,8 +360,8 @@ class RealSpringArray(OES_Object):
         self._times[itime] = dt
         #if self.itime == 0:
         #print('itime=%s eid=%s' % (self.itime, eid))
-        self.element[self.ielement] = eid
-        self.data[itime, self.ielement, :] = [stress]
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [stress]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:

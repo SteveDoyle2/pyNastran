@@ -43,6 +43,9 @@ from pyNastran.op2.writer.op2_writer import OP2Writer
 #from pyNastran.op2.op2_interface.op2_f06_common import Op2F06Attributes
 from pyNastran.op2.op2_interface.types import NastranKey
 from pyNastran.op2.op2_interface.op2_scalar import OP2_Scalar
+from pyNastran.op2.op2_interface.op2_directory import (
+    OP2Directory, OP2DataBlock, get_op2_directory,
+)
 from pyNastran.op2.op2_interface.transforms import (
     transform_displacement_to_global, transform_gpforce_to_globali,
     transform_displacement_global_to_local)
@@ -1810,6 +1813,7 @@ def _check_result_slice(result, log: SimpleLogger,
         'node_gridtype', 'node_element',
     ]
     skip_classes = [
+        'dict',
         'CampbellData',
         'FlutterResponse',
         'GridPointWeight',
