@@ -5928,9 +5928,9 @@ class AddThermal:
 
     def add_radlst(self, icavity: int, eids: list[int],
                    matrix_type: int=1, comment: str='') -> RADLST:
-        """TODO"""
+        """adds a RADLST card"""
         radlst = RADLST(icavity, eids, matrix_type=matrix_type, comment=comment)
-        # self._add_methods.add_radlst_object(radlst)
+        self._add_methods.add_radlst_object(radlst)
         return radlst
 
     def add_radmtx(self, icavity: int, index: int,

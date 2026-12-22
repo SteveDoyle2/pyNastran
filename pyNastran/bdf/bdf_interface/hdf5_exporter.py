@@ -82,7 +82,7 @@ dict_int_obj_attrs: list[str] = [
     'nxstrats',
     'pbusht', 'pdampt', 'pelast', 'phbdys', 'points',
     'properties_mass',
-    'radcavs', 'radmtx', 'random_tables',
+    'radcavs', 'radlsts', 'radmtx', 'random_tables',
     'rotors', 'rotorgs',
     'sets',
     'spcoffs',

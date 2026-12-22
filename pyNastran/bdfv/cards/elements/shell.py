@@ -30,7 +30,10 @@ from pyNastran.bdfv.cards.write_utils import (
 )
 from .utils import expanded_mass_material_id
 
-from .shell_coords import element_coordinate_system, material_coordinate_system
+from .shell_coords import (
+    element_coordinate_system, quad_element_coordinate_system,
+    material_coordinate_system,
+)
 from .shell_utils import (
     tri_area, tri_area_centroid_normal, tri_centroid,
     quad_area, quad_area_centroid_normal, quad_centroid,
@@ -296,9 +299,10 @@ class ShellElement(Element):
             raise RuntimeError(nnodes_per_element)
         return x, y
 
-    def material_coordinate_system(self) -> tuple[float,
-                                                  np.ndarray, np.ndarray,
-                                                  np.ndarray, np.ndarray]:
+    def material_coordinate_system(self,
+                                   stop_on_failure: bool = True) -> tuple[float,
+                                                                          np.ndarray, np.ndarray,
+                                                                          np.ndarray, np.ndarray]:
         """
         Determines the material coordinate system
 
@@ -328,15 +332,18 @@ class ShellElement(Element):
         nnodes_per_element = self.nodes.shape[1]
         if nnodes_per_element in {3, 6}:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=3)
-            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
+            imat, jmat = material_coordinate_system(
+                self, normal, xyz1, xyz2, centroid=centroid, stop_on_failure=stop_on_failure)
         else:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=4)
-            imat, jmat = material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
+            imat, jmat = material_coordinate_system(
+                self, normal, xyz1, xyz2, centroid=centroid, stop_on_failure=stop_on_failure)
         return dxyz, centroid, imat, jmat, normal
 
-    def element_coordinate_system(self) -> tuple[float,
-                                                 np.ndarray, np.ndarray,
-                                                 np.ndarray, np.ndarray]:
+    def element_coordinate_system(self,
+                                  stop_on_failure: bool = True) -> tuple[float,
+                                                                         np.ndarray, np.ndarray,
+                                                                         np.ndarray, np.ndarray]:
         """
         Determines the element coordinate system
 
@@ -366,11 +373,41 @@ class ShellElement(Element):
         nnodes_per_element = self.nodes.shape[1]
         if nnodes_per_element in {3, 6}:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=3)
-            ielement, jelement = element_coordinate_system(self, normal, xyz1, xyz2)
+            ielement, jelement = element_coordinate_system(
+                self, normal, xyz1, xyz2, stop_on_failure=stop_on_failure)
         else:
-            dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=4)
-            ielement, jelement = element_coordinate_system(self, normal, xyz1, xyz2)
+            dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4 = self._dxyz_centroid_normal_xyz1234()
+            ielement, jelement = quad_element_coordinate_system(
+                self, normal, xyz1, xyz2, xyz3, xyz4, stop_on_failure=stop_on_failure)
         return dxyz, centroid, ielement, jelement, normal
+
+    def _dxyz_centroid_normal_xyz1234(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
+                                                     np.ndarray, np.ndarray,
+                                                     np.ndarray, np.ndarray]:
+        neid = len(self.element_id)
+        normal = self.normal()  # k = kmat
+
+        grid = self.model.grid
+        xyz = grid.xyz_cid0()
+        nid = grid.node_id
+
+        inids = np.searchsorted(nid, self.base_nodes[:, :4])
+        assert self.base_nodes.shape[1] == 4, inids.shape
+        xyz1 = xyz[inids[:, 0], :]
+        xyz2 = xyz[inids[:, 1], :]
+        xyz3 = xyz[inids[:, 2], :]
+        xyz4 = xyz[inids[:, 3], :]
+        centroid = (xyz1 + xyz2 + xyz3 + xyz4) / 4.
+
+        # take the mean length to size the vectors in the GUI
+        dxyz21 = np.linalg.norm(xyz2 - xyz1, axis=1)
+        dxyz32 = np.linalg.norm(xyz3 - xyz2, axis=1)
+        dxyz43 = np.linalg.norm(xyz4 - xyz3, axis=1)
+        dxyz14 = np.linalg.norm(xyz1 - xyz4, axis=1)
+        assert dxyz14.shape == (neid,)
+        dxyz = np.mean([dxyz21, dxyz32, dxyz43, dxyz14], axis=0) / 2.
+        assert dxyz.shape == (neid,)
+        return dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4
 
     def _dxyz_centroid_normal_xyz1_xyz2(self, ndim: int) -> tuple[np.ndarray, np.ndarray, np.ndarray,
                                                                   np.ndarray, np.ndarray]:

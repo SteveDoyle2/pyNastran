@@ -58,7 +58,7 @@ if TYPE_CHECKING:  # pragma: no cover
         # CHBYDP, CHBDYE, CHBDYP,
         PHBDY,
         CONV, PCONV, PCONVM,  # CONVM,
-        RADCAV, RADMTX, VIEW, VIEW3D,
+        RADCAV, RADLST, RADMTX, VIEW, VIEW3D,
         RADBC, RADSET,  # TEMPBC,
         # aero
         MONPNT1, MONPNT2, MONPNT3,
@@ -404,7 +404,8 @@ SLOT_TO_TYPE_MAP: dict[str, list[str]] = {
     'se_usets': ['SEUSET', 'SEUSET1'],
     'se_sets': ['SESET'],
     'radset': ['RADSET'],
-    'radcavs': ['RADCAV', 'RADLST'],
+    'radcavs': ['RADCAV'],
+    'radlsts': ['RADLST'],
     'radmtx': ['RADMTX'],
     # SEBSEP
 
@@ -1179,7 +1180,8 @@ class BDFAttributes:
         self.view3ds: dict[int, VIEW3D] = {}
         self.radset: Optional[RADSET] = None
         self.radcavs: dict[int, RADCAV] = {}
-        self.radmtx: dict[int, RADMTX] = {}
+        self.radlsts: dict[int, RADLST] = {}
+        self.radmtx: dict[tuple[int, int], RADMTX] = {}
 
         # -------------------------contact cards-------------------------------
         self.bcbodys: dict[int, BCBODY] = {}

@@ -2604,5 +2604,102 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
         assert np.isclose(total, 780.0, atol=1e-8), f'{total} != 780.0'
 
 
+class TestShellCoordinateSystems(unittest.TestCase):
+    def test_quad_skewed_warped_bdf_bdfv_parity_and_dtype(self):
+        """Verify skewed/warped CQUAD4 element & material CS in bdf & bdfv, dtype preservation, and stop_on_failure."""
+        from pyNastran.bdf.bdf import BDF as BDF_scalar
+        from pyNastran.bdfv.cards.elements.shell_coords import (
+            get_shell_element_coordinate_system,
+            get_shell_material_coordinate_system,
+        )
+
+        # Element 1: skewed flat quad (30 deg); Element 2: warped 3D quad with THETA=30 deg
+        dx = float(np.tan(np.radians(30.0)))
+        pts_skew = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0 + dx, 1.0, 0.0), (dx, 1.0, 0.0)]
+        pts_warp = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.3, 1.0, 0.25), (0.2, 1.0, -0.10)]
+
+        ms = BDF_scalar(debug=False)
+        mv = BDF(debug=False)
+        for m in (ms, mv):
+            for idx, pt in enumerate(pts_skew, start=1):
+                m.add_grid(idx, list(pt))
+            for idx, pt in enumerate(pts_warp, start=5):
+                m.add_grid(idx, list(pt))
+            m.add_pshell(1, mid1=1, t=0.1)
+            m.add_mat1(1, 3e7, None, 0.3)
+            m.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=0.0)
+            m.add_cquad4(2, 1, [5, 6, 7, 8], theta_mcid=30.0)
+        ms.cross_reference()
+        mv.setup()
+
+        _, _, ie_v, je_v, n_v = mv.cquad4.element_coordinate_system()
+        _, _, im_v, jm_v, _ = mv.cquad4.material_coordinate_system()
+
+        for row, eid in enumerate((1, 2)):
+            elem = ms.elements[eid]
+            _, _, ie_s, je_s, n_s = elem.element_coordinate_system()
+            _, _, im_s, jm_s, _ = elem.material_coordinate_system()
+            np.testing.assert_allclose(ie_v[row], ie_s, atol=1e-14)
+            np.testing.assert_allclose(je_v[row], je_s, atol=1e-14)
+            np.testing.assert_allclose(im_v[row], im_s, atol=1e-14)
+            np.testing.assert_allclose(jm_v[row], jm_s, atol=1e-14)
+            # Strict orthonormality on warped quad as well as flat skewed quad
+            for iv, jv in ((ie_s, je_s), (im_s, jm_s)):
+                self.assertAlmostEqual(float(np.linalg.norm(iv)), 1.0, places=14)
+                self.assertAlmostEqual(float(np.linalg.norm(jv)), 1.0, places=14)
+                self.assertAlmostEqual(float(np.dot(iv, n_s)), 0.0, places=14)
+                self.assertAlmostEqual(float(np.dot(jv, n_s)), 0.0, places=14)
+                self.assertAlmostEqual(float(np.dot(iv, jv)), 0.0, places=14)
+
+        # Skewed quad element x-axis must be diagonal bisector (not G1->G2 edge [1, 0, 0])
+        self.assertGreater(abs(float(ie_v[0, 1])), 0.05)
+        np.testing.assert_allclose(im_v[0], [1.0, 0.0, 0.0], atol=1e-14)
+
+        # Dtype preservation: float64 stays float64; float32 stays float32
+        _, l64, c64, ie64, je64 = get_shell_element_coordinate_system(mv)
+        _, ml64, mc64, im64, jm64 = get_shell_material_coordinate_system(mv)
+        for arr in (l64, c64, ie64, je64, ml64, mc64, im64, jm64):
+            self.assertEqual(arr.dtype, np.float64)
+
+        mv.grid.xyz = mv.grid.xyz.astype(np.float32)
+        _, l32, c32, ie32, je32 = get_shell_element_coordinate_system(mv)
+        _, ml32, mc32, im32, jm32 = get_shell_material_coordinate_system(mv)
+        for arr in (l32, c32, ie32, je32, ml32, mc32, im32, jm32):
+            self.assertEqual(arr.dtype, np.float32)
+
+    def test_stop_on_failure_degenerate_mcid(self):
+        """stop_on_failure=True raises ValueError; stop_on_failure=False returns NaN for bad rows."""
+        from pyNastran.bdf.bdf import BDF as BDF_scalar
+
+        # Coord 10 has i-axis = [0, 0, 1], parallel to XY-plane element normal [0, 0, 1]
+        ms = BDF_scalar(debug=False)
+        mv = BDF(debug=False)
+        for m in (ms, mv):
+            m.add_grid(1, [0.0, 0.0, 0.0])
+            m.add_grid(2, [1.0, 0.0, 0.0])
+            m.add_grid(3, [1.0, 1.0, 0.0])
+            m.add_grid(4, [0.0, 1.0, 0.0])
+            m.add_cord2r(10, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+            m.add_pshell(1, mid1=1, t=0.1)
+            m.add_mat1(1, 3e7, None, 0.3)
+            m.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=0)    # valid MCID=0 (i=[1,0,0])
+            m.add_cquad4(2, 1, [1, 2, 3, 4], theta_mcid=10)   # degenerate MCID=10 (i=[0,0,1] || n)
+        ms.cross_reference()
+        mv.setup()
+
+        with self.assertRaises(ValueError):
+            ms.elements[2].material_coordinate_system()
+        _, _, im_s, jm_s, _ = ms.elements[2].material_coordinate_system(stop_on_failure=False)
+        self.assertTrue(np.all(np.isnan(im_s)))
+        self.assertTrue(np.all(np.isnan(jm_s)))
+
+        with self.assertRaises(ValueError):
+            mv.cquad4.material_coordinate_system()
+        _, _, im_v, jm_v, _ = mv.cquad4.material_coordinate_system(stop_on_failure=False)
+        np.testing.assert_allclose(im_v[0], [1.0, 0.0, 0.0], atol=1e-14)
+        self.assertTrue(np.all(np.isnan(im_v[1])))
+        self.assertTrue(np.all(np.isnan(jm_v[1])))
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

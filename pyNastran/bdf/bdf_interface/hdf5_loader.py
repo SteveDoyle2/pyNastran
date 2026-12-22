@@ -1511,7 +1511,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
     card_count = model.card_count
 
     # 'dmig', 'dmik', 'dmij', 'dmiji', 'dmi', 'dmiax'
-    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry']:
+    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry', 'radmtx']:
         #print('keys =', keys, cast_int_keys, name)
         try:
             keys = [int(key) for key in keys]
@@ -1531,7 +1531,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
             print('values = ', values)
             raise
 
-    tuple_integer_casts = ('seconct', 'sebndry')
+    tuple_integer_casts = ('seconct', 'sebndry', 'radmtx')
     if name in tuple_integer_casts:
         for key, value in zip(keys, values):
             key = tuple(key)

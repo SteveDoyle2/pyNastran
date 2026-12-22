@@ -1275,7 +1275,8 @@ class Writer:
         # PHBDY
         model = self.model
         is_thermal = (model.phbdys or model.convection_properties or model.bcs or
-                      model.views or model.view3ds or model.radset or model.radcavs)
+                      model.views or model.view3ds or model.radset or model.radcavs or
+                      model.radlsts or model.radmtx)
         if not is_thermal:
             return
         bdf_file.write('$THERMAL\n')
@@ -1296,6 +1297,8 @@ class Writer:
         if model.radset:
             bdf_file.write(model.radset.write_card(size, is_double))
         write_dict(bdf_file, model.radcavs, size, is_double, is_csv, is_long_ids, sort_cards)
+        write_dict(bdf_file, model.radlsts, size, is_double, is_csv, is_long_ids, sort_cards)
+        write_dict(bdf_file, model.radmtx, size, is_double, is_csv, is_long_ids, sort_cards)
 
     def write_thermal_materials(self, bdf_file: TextFile,
                                 size: int=8, is_double: bool=False,

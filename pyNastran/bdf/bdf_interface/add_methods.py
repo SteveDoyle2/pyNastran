@@ -801,15 +801,28 @@ class AddMethods:
             model.radcavs[key] = radcav
             model._type_to_id_map[radcav.type].append(key)
 
+    def add_radlst_object(self, radlst: RADLST, allow_overwrites: bool=False) -> None:
+        """adds an RADLST object"""
+        key = radlst.icavity
+        model = self.model
+        if key in model.radlsts and not allow_overwrites:
+            if not radlst == model.radlsts[key]:
+                assert key not in model.radlsts, 'icavity=%s old RADLST=\n%snew RADLST=\n%s' % (
+                    key, model.radlsts[key], radlst)
+        else:
+            assert key > 0, 'icavity=%s radlst=%s' % (key, radlst)
+            model.radlsts[key] = radlst
+            model._type_to_id_map[radlst.type].append(key)
+
     def add_radmtx_object(self, radmtx: RADMTX, allow_overwrites: bool=False) -> None:
         """adds an RADMTX object"""
-        key = radmtx.icavity
+        key = (radmtx.icavity, radmtx.index)
         model = self.model
         if key in model.radmtx and not allow_overwrites:
             if not radmtx == model.radmtx[key]:
-                assert key not in model.radmtx, 'pid=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
+                assert key not in model.radmtx, 'key=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
         else:
-            assert key > 0, 'pid=%s radmtx=%s' % (key, radmtx)
+            assert radmtx.icavity > 0, 'icavity=%s radmtx=%s' % (radmtx.icavity, radmtx)
             model.radmtx[key] = radmtx
             model._type_to_id_map[radmtx.type].append(key)
 

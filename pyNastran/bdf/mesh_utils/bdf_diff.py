@@ -49,7 +49,7 @@ dict_cards = [
     'normals',
     'nxstrats',
     'phbdys', 'points',
-    'radcavs', 'radmtx',
+    'radcavs', 'radlsts', 'radmtx',
     'rotors', 'rotorgs',
     'spcoffs', 'spoints', 'suport1',
     'tables_d', 'tables_m', 'tables_sdamping', 'random_tables',

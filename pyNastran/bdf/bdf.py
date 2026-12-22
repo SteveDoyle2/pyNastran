@@ -2973,8 +2973,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCPROP': (BCPROP, add_methods.add_bcprop_object),
 
             'RADCAV': (RADCAV, add_methods.add_radcav_object),
-            #'RADLST': (RADLST, add_methods.add_radcav_object), # TestOP2.test_bdf_op2_thermal_02
-            #'RADMTX': (RADMTX, add_methods.add_radmtx_object), # TestOP2.test_bdf_op2_thermal_02
+            'RADLST': (RADLST, add_methods.add_radlst_object),
+            'RADMTX': (RADMTX, add_methods.add_radmtx_object),
             #'RADMT': (Crash, None),
 
             'ASET': (ASET, add_methods.add_aset_object),
