@@ -329,12 +329,16 @@ class CWELD(Element):
         self.ga_ref = None
         self.gb_ref = None
         self.mcid_ref = None
-        assert connectype in ['ELEMID', 'ELPAT', 'PARTPAT'], connectype
+        assert connectype in ['ELEMID', 'ELPAT', 'PARTPAT', 'ALIGN'], connectype
 
     def validate(self):
-        if self.connectype in ['GRIDID', 'ALIGN']:
-            msg = f'Format "GRIDID" or "ALIGN" of CWELD of element eid={self.eid} is not supported'
+        if self.connectype == 'GRIDID':
+            msg = f'Format "GRIDID" of CWELD of element eid={self.eid} is not supported'
             raise TypeError(msg)
+
+        if self.connectype == 'ALIGN':
+            assert self.ga is not None and self.gb is not None, self.get_stats()
+            return
 
         if self.gs is None and self.ga is None:
             msg = f'The definition of CWELD; eid={self.eid} is not correct, either GS or GA must be defined'
@@ -399,7 +403,9 @@ class CWELD(Element):
                  double_or_blank(card, 20, 'zs', default=0.0)]
             assert len(card) <= 21, f'len(CWELD card) = {len(card):d}\ncard={card}'
         #elif connect_type == 'GRIDID':
-        #elif connect_type == 'ALIGN':
+        elif connect_type == 'ALIGN':
+            x = None
+            assert len(card) <= 9, f'len(CWELD card) = {len(card):d}\ncard={card}'
         else:  # pragma: no cover
             raise NotImplementedError(f'connect_type={connect_type!r} is not supported')
         return CWELD(eid, pid, gs, connect_type, ga, gb, mcid=mcid, shida=shida_pida, shidb=shidb_pidb, x=x, comment=comment)
@@ -465,6 +471,11 @@ class CWELD(Element):
             list_fields = ['CWELD', self.eid, pid, gs, self.connectype, ga, gb, None, mcid,
                            self.pida, self.pidb, None, None, None, None, None, None,
                            ] + list(self.x)
+        elif self.connectype == 'ALIGN':
+            #     | CWELD | EWID| PWID| GS  |"ALIGN" | GA  | GB  |     | MCID|
+            mcid_out = None if mcid == -1 else mcid
+            list_fields = ['CWELD', self.eid, pid, gs, self.connectype, ga, gb,
+                           None, mcid_out]
         else:  # pragma: no cover
             raise NotImplementedError(f'connectype={self.connectype!r} is not supported')
         return list_fields
