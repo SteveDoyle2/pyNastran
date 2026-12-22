@@ -219,10 +219,9 @@ class ShellSection:
             thicknessi = 0.0
             theta = [0.]
             if len(data_lines) == 1:
-                assert len(data_lines) == 1, data_lines
-                line0 = data_lines[0].split()
-                assert len(line0) == 1, data_lines
-                thicknessi = float(line0[0])
+                sline = [val.strip() for val in data_lines[0].split(',') if val.strip()]
+                assert len(sline) in {1, 2}, data_lines
+                thicknessi = float(sline[0])
             else:  # pragma: no cover
                 raise RuntimeError(data_lines)
             thickness = [thicknessi]
@@ -735,6 +734,7 @@ class Orientation:
     def __init__(self, name: str, system: str,
                  origin: np.ndarray,
                  x_axis=None, xy_plane=None,
+                 z_axis=None,
                  axis=None, alpha=None):
         self.name = name
         self.system = system
@@ -742,6 +742,7 @@ class Orientation:
         self.origin = origin
         self.x_axis = x_axis
         self.xy_plane = xy_plane
+        self.z_axis = z_axis
 
         self.axis = axis
         self.alpha = alpha
