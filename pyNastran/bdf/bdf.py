@@ -5155,7 +5155,10 @@ def save_traceback_file(model: BDF, card_obj: BDFCard, card: list[str],
     model.log.error(card_obj)
     if ifile is not None:
         assert isinstance(ifile, int), f'ifile={ifile} type={type(ifile)}'
-        filename = model.active_filenames[ifile]
+        if 0 <= ifile < len(model.active_filenames):
+            filename = model.active_filenames[ifile]
+        else:
+            filename = '<StringIO>'
         model.log.error(f' - {filename}')
         # print(f'var_listA: {var_list}')
         # print('len(varlist) = ', len(var_list))

@@ -278,6 +278,14 @@ class TestReadWrite(unittest.TestCase):
         card_lines4 = ['GRDSET', 1, 'd2', 'e2', 'f2']
         model.add_card(card_lines4, 'GRDSET')
 
+    def test_stringio_parse_error_no_index_error(self):
+        """save_traceback_file should not raise IndexError when active_filenames is empty."""
+        log = SimpleLogger(level='warning', encoding='utf-8')
+        model = BDF(log=log, debug=False)
+        bdf_text = 'MDLPRM,HDF5,1ss\nENDDATA\n'
+        with self.assertRaises(SyntaxError):
+            model.read_bdf(StringIO(bdf_text), punch=True, encoding='utf-8')
+
     def test_include_end(self):
         """tests multiple levels of includes"""
         log = SimpleLogger(level='info', encoding='utf-8')
