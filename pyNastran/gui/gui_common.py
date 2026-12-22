@@ -1,6 +1,7 @@
 # coding: utf-8
 # pylint: disable=W0201,C0301
 import os.path
+import sys
 import contextlib
 import copy
 from math import ceil
@@ -134,6 +135,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         #self.set_tools()
 
         self.html_logging = html_logging
+        self._startup_log_messages: Optional[list[tuple[str, str, int, str]]] = None
         self.execute_python = True
 
         # inputs a tool that embeds the GUI can set:
@@ -1163,6 +1165,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             print(name, msg2)
             return msg
 
+        if log_type in ['GUI ERROR', 'GUI COMMAND', 'GUI DEBUG', 'GUI INFO', 'GUI WARNING']:
+            log_type = log_type[4:] # drop the GUI
+
+        if self._startup_log_messages is not None:
+            self._startup_log_messages.append((log_type, filename, lineno, msg))
+
         settings = self.settings
         if 'DEBUG' in log_type and not settings.show_debug:
             return msg
@@ -1174,9 +1182,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             return msg
         elif 'ERROR' in log_type and not settings.show_error:
             return msg
-
-        if log_type in ['GUI ERROR', 'GUI COMMAND', 'GUI DEBUG', 'GUI INFO', 'GUI WARNING']:
-            log_type = log_type[4:] # drop the GUI
 
         html_msg = str_to_html(log_type, filename, lineno, msg)
 
@@ -1195,6 +1200,29 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         text_cursor.insertHtml(msg)
         self.log_widget.ensureCursorVisible() # new message will be visible
         self.log_mutex.unlock()
+
+    def dump_startup_log(self) -> None:
+        """
+        Writes buffered HTML startup log messages to stdout.
+
+        Called when startup fails before the GUI event loop runs so that
+        log messages that would otherwise only live in the closed log
+        widget are visible on the screen.  Uses ``SimpleLogger.stdout_logging``
+        (available in cpylog 1.6.0+).
+        """
+        messages = self._startup_log_messages
+        self._startup_log_messages = None
+        if not messages or sys.stdout is None:
+            return
+        log = self.log
+        for log_type, filename, lineno, msg in messages:
+            if log is not None and hasattr(log, 'stdout_logging'):
+                log.stdout_logging(log_type, filename, lineno, msg)
+            else:
+                name = '%-8s' % (log_type + ':')
+                filename_n = f'{filename}:{lineno}'
+                print(f'{name} {filename_n:<28s} {msg}')
+        sys.stdout.flush()
 
     def log_info(self, msg: str) -> None:
         """ Helper function: log a message msg with a 'INFO:' prefix """

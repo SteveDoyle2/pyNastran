@@ -4,6 +4,8 @@ model loading, add_results, highlight_elements, element_picked,
 quit_on_close/settings_filename, entry-point plugins, alt-grid cell
 scalars, the NaN color/opacity and save_views of the current case.
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -424,6 +426,54 @@ class TestGuiInputs(unittest.TestCase):
             finally:
                 sys.path.remove(tmp_dir)
                 sys.modules.pop('tmp_gui_plugin', None)
+
+    def test_startup_crash_dumps_log(self) -> None:
+        """
+        Crashing during MainWindow startup dumps buffered HTML log messages
+        to stdout (compatible with cpylog 1.6.0 SimpleLogger.stdout_logging):
+         - early crash (before log_widget exists)
+         - late crash in setup_post (after log_widget exists)
+         - normal startup clears the startup buffer without dumping
+        """
+        gui0 = create_headless_gui(200, 200, default_settings=True)  # makes the QApplication
+        self.assertIsNone(gui0._startup_log_messages)
+        MainWindow = type(gui0)
+
+        class EarlyCrashWindow(MainWindow):
+            def _load_user_tool_modules(self) -> None:
+                self.log.info('early startup info message')
+                self.log.error('early startup error message')
+                raise RuntimeError('early startup boom')
+
+        class LateCrashWindow(MainWindow):
+            def setup_post(self, inputs) -> None:
+                self.settings.show_debug = False
+                self.log.debug('late startup debug message')
+                self.log.warning('late startup warning message')
+                self.log_error('late startup gui error')
+                raise RuntimeError('late startup boom')
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            settings_filename = os.path.join(tmp_dir, 'tmp_settings.json')
+            for cls, expected_msgs, err_msg in [
+                (EarlyCrashWindow,
+                 ['early startup info message', 'early startup error message'],
+                 'early startup boom'),
+                (LateCrashWindow,
+                 ['late startup debug message', 'late startup warning message', 'late startup gui error'],
+                 'late startup boom'),
+            ]:
+                inputs = get_inputs(argv=[])
+                inputs['is_gui'] = False
+                inputs['settings_filename'] = settings_filename
+                inputs['quit_on_close'] = False
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    with self.assertRaisesRegex(RuntimeError, err_msg):
+                        cls(inputs)
+                output = buf.getvalue()
+                for expected in expected_msgs:
+                    self.assertIn(expected, output)
 
 
 if __name__ == '__main__':  # pragma: no cover

@@ -2017,7 +2017,7 @@ class QuadShell(ShellElement):
         dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4 = self._dxyz_centroid_normal_xyz1234(
             normal=normal, xyz1234=xyz1234)
         ielement, jelement = _quad_element_coordinate_system(
-            self, normal, xyz1, xyz2, xyz3, xyz4, stop_on_failure=stop_on_failure)
+            self, normal, xyz1, xyz2, xyz3, xyz4)
         return dxyz, centroid, ielement, jelement, normal
 
     def _dxyz_centroid_normal_xyz1_xyz2(self,

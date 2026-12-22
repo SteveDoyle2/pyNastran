@@ -1384,6 +1384,7 @@ class TestNastranGUI(unittest.TestCase):
         op2_filename = os.path.join(MODEL_PATH, 'beam_modes', 'beam_modes_m2.op2')
 
         test = NastranGUI()
+        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         test.load_nastran_geometry(bdf_filename)
         test.load_nastran_results(op2_filename)
 
@@ -2936,9 +2937,17 @@ class TestBeams3dGui(unittest.TestCase):
 class TestZaeroGui(unittest.TestCase):
     def test_gui_zaero_model_1(self):
         bdf_filename = MODEL_PATH / 'aero' / 'zona' / 'f16_ma41.bdf'
+        warnings: list[str] = []
         test = NastranGUI()
-        test.log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        test.log = SimpleLogger(
+            level='warning', encoding='utf-8',
+            log_func=lambda typ, filename, lineno, msg: warnings.append(f'{typ}: {msg}'))
         test.load_nastran_geometry(bdf_filename)
+        all_spline_warnings = [w for w in warnings if 'all_spline_points' in w]
+        self.assertEqual(len(all_spline_warnings), 1, all_spline_warnings)
+        self.assertIn('unmirrored nids=[', all_spline_warnings[0])
+        self.assertIn('mirrored nids=[', all_spline_warnings[0])
+        self.assertIn('ZAERO model: negative NIDs are mirrored half-span nodes', all_spline_warnings[0])
 
     def test_gui_zona_model_2(self):
         bdf_file = get_zaero_model()
@@ -3254,4 +3263,4 @@ def get_nreal_nresults(
 
 
 if __name__ == '__main__':  # pragma: no cover
-    unittest.main()
+    unittest.main(verbosity=2) # don't edit this

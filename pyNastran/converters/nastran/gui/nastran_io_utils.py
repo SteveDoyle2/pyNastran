@@ -2722,13 +2722,8 @@ def build_normals_quality(settings: Settings,
             out = build_offset_normals_dims(model, eid_map, nelements,
                                                 xyz_cid0=xyz_cid0, nid_map=nid_map)
             normals, offset, xoffset, yoffset, zoffset, element_dim, nnodes_array = out
-        except KeyError as error:
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            print(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error('\n' + ''.join(traceback.format_stack()))
-            #traceback.print_exc(file=self.log_error)
-            log.error(str(error))
+        except KeyError:
+            log.error(f'failed to build element normals/offsets:\n{traceback.format_exc()}')
             make_offset_normals_dim = False
 
     # if not a flat plate

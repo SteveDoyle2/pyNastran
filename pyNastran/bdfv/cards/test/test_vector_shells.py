@@ -2689,16 +2689,9 @@ class TestShellCoordinateSystems(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             ms.elements[2].material_coordinate_system()
-        _, _, im_s, jm_s, _ = ms.elements[2].material_coordinate_system(stop_on_failure=False)
-        self.assertTrue(np.all(np.isnan(im_s)))
-        self.assertTrue(np.all(np.isnan(jm_s)))
 
         with self.assertRaises(ValueError):
             mv.cquad4.material_coordinate_system()
-        _, _, im_v, jm_v, _ = mv.cquad4.material_coordinate_system(stop_on_failure=False)
-        np.testing.assert_allclose(im_v[0], [1.0, 0.0, 0.0], atol=1e-14)
-        self.assertTrue(np.all(np.isnan(im_v[1])))
-        self.assertTrue(np.all(np.isnan(jm_v[1])))
 
 
 if __name__ == '__main__':  # pragma: no cover

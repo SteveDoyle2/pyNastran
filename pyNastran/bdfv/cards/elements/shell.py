@@ -340,10 +340,9 @@ class ShellElement(Element):
                 self, normal, xyz1, xyz2, centroid=centroid, stop_on_failure=stop_on_failure)
         return dxyz, centroid, imat, jmat, normal
 
-    def element_coordinate_system(self,
-                                  stop_on_failure: bool = True) -> tuple[float,
-                                                                         np.ndarray, np.ndarray,
-                                                                         np.ndarray, np.ndarray]:
+    def element_coordinate_system(self) -> tuple[float,
+                                                 np.ndarray, np.ndarray,
+                                                 np.ndarray, np.ndarray]:
         """
         Determines the element coordinate system
 
@@ -374,11 +373,11 @@ class ShellElement(Element):
         if nnodes_per_element in {3, 6}:
             dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(ndim=3)
             ielement, jelement = element_coordinate_system(
-                self, normal, xyz1, xyz2, stop_on_failure=stop_on_failure)
+                self, normal, xyz1, xyz2)
         else:
             dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4 = self._dxyz_centroid_normal_xyz1234()
             ielement, jelement = quad_element_coordinate_system(
-                self, normal, xyz1, xyz2, xyz3, xyz4, stop_on_failure=stop_on_failure)
+                self, normal, xyz1, xyz2, xyz3, xyz4)
         return dxyz, centroid, ielement, jelement, normal
 
     def _dxyz_centroid_normal_xyz1234(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
