@@ -135,7 +135,7 @@ nogui = [
 ]
 gui_pyqt5 = [
     'pyNastran[gui]',
-    'PyQt5',    # gui library
+    'PyQt5<5.15.12',    # 5.15.12 breaks xcb on Linux and requires PyQt5-Qt5>=5.15.19 (no Windows wheels)
 ]
 gui = [
     'pyNastran[nogui]',

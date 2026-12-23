@@ -51,7 +51,7 @@ jobs:
 
   build:
     needs: lint
-    name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}
+    name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}${{ matrix.qt-api && format(' ({0})', matrix.qt-api) || '' }}${{ matrix.constraints && format(' [{0}]', matrix.constraints) || '' }}
     # x86_64 only; arm64 isn't supported (pinned so ubuntu-latest can't drift)
     runs-on: ubuntu-24.04
     strategy:
