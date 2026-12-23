@@ -1343,7 +1343,7 @@ class TestOP2StreamWriter(unittest.TestCase):
                         if hasattr(res, 'table_name_str'):
                             subcase_results.setdefault(isubcase, []).append(res)
 
-                with OP2StreamWriter(op2_filename_out, mode=src._nastran_format,
+                with OP2StreamWriter(op2_filename_out, nastran_format=src._nastran_format,
                                      log=log) as writer:
                     if include_geometry:
                         writer.write_geometry(src)
@@ -1385,7 +1385,7 @@ class TestOP2StreamWriter(unittest.TestCase):
             # an open file handle isn't closed by the writer
             op2_filename_out = Path(tmp_dir) / 'handle_stream.op2'
             with open(op2_filename_out, 'wb') as op2_file:
-                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                with OP2StreamWriter(op2_file, nastran_format='nx', log=log) as writer:
                     writer.write_results(list(static_src.displacements.values()))
                 assert not op2_file.closed
             out = read_op2(op2_filename_out, log=log)
@@ -1421,7 +1421,7 @@ class TestOP2StreamWriter(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             op2_filename_out = Path(tmp_dir) / 'stream_matrix.op2'
             with open(op2_filename_out, 'wb') as op2_file:
-                with OP2StreamWriter(op2_file, mode='nx', log=log) as writer:
+                with OP2StreamWriter(op2_file, nastran_format='nx', log=log) as writer:
                     nheader = op2_file.tell()
                     for name in names:
                         writer.write_matrix(name, src.matrices[name])
@@ -1459,7 +1459,7 @@ class TestOP2StreamWriter(unittest.TestCase):
                               log=log)
             op2_filename_out = Path(tmp_dir) / 'stream_matrix2.op2'
             writer_log, msgs = capture_log(level='warning')
-            with OP2StreamWriter(op2_filename_out, mode='msc', log=writer_log) as writer:
+            with OP2StreamWriter(op2_filename_out, nastran_format='msc', log=writer_log) as writer:
                 writer.write_results(list(static.displacements.values()))
                 for name, matrix, form, unused_form, tout, unused_expected in matrices:
                     if name == 'RECTD':
@@ -1488,6 +1488,198 @@ class TestOP2StreamWriter(unittest.TestCase):
                                       3: 'complex64', 4: 'complex128'}[tout]
                     assert actual.dtype == expected_dtype, (name, actual.dtype)
                 assert np.array_equal(actual, expected), name
+
+    def test_open_op2_writer_and_open_table(self):
+        """
+        Tests OP2.open_op2_writer(), write_params, write_grid_point_weight,
+        and incremental OP2TableWriter via open_table().
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        src = read_op2_geom(
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+            log=log,
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            op2_out = Path(tmp_dir) / 'open_table_out.op2'
+            with src.open_op2_writer(op2_out, nastran_format='nx', size=4) as stream:
+                stream.write_params(src.params)
+                stream.write_geometry(src)
+                if src.grid_point_weight:
+                    stream.write_grid_point_weight(src.grid_point_weight)
+
+                stream.write_results([src.displacements[1]])
+                with stream.open_table('OES1X') as tbl:
+                    # Cannot open a second table or close stream while a table is open
+                    with self.assertRaises(RuntimeError):
+                        stream.open_table('OUGV1')
+                    with self.assertRaises(RuntimeError):
+                        stream.close()
+                    tbl.write_result(src.op2_results.stress.cquad4_stress[1])
+                    tbl.write_result(src.op2_results.stress.chexa_stress[1])
+                    tbl.write_result(src.op2_results.stress.cbar_stress[1])
+                self.assertIn('OES1X', stream.table_names)
+                stream.flush()
+
+            out = read_op2_geom(op2_out, log=log)
+            self.assertEqual(list(out.nodes), list(src.nodes))
+            self.assertEqual(sorted(out.elements), sorted(src.elements))
+            # other test modules call np.seterr(all='raise');
+            # rtol*|tiny float32| underflows (e.g. subnormal CBAR margins 1.4e-45)
+            with np.errstate(under='ignore'):
+                self.assertTrue(np.allclose(out.displacements[1].data, src.displacements[1].data))
+                self.assertTrue(np.allclose(out.op2_results.stress.cquad4_stress[1].data, src.op2_results.stress.cquad4_stress[1].data, rtol=1e-6, atol=1e-2))
+                self.assertTrue(np.allclose(out.op2_results.stress.chexa_stress[1].data, src.op2_results.stress.chexa_stress[1].data, rtol=1e-6, atol=1e-2))
+                self.assertTrue(np.allclose(out.op2_results.stress.cbar_stress[1].data, src.op2_results.stress.cbar_stress[1].data, rtol=1e-6, atol=1e-2))
+
+    @unittest.skipIf(not IS_SCIPY, 'scipy not installed')
+    def test_stream_writer_64bit_and_interleaved_matrices(self):
+        """
+        Tests 64-bit (size=8) NX OP2 streaming: header, params, geometry,
+        matrices interleaved before/between/after subcases, and multi-subcase
+        displacements + stresses.
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        src = read_op2_geom(
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+            log=log,
+        )
+        disp1 = src.displacements[1]
+        stress1 = src.op2_results.stress.cquad4_stress[1]
+        disp2 = deepcopy(disp1)
+        disp2.isubcase = 2
+        disp2.data = disp2.data * 2.0
+        stress2 = deepcopy(stress1)
+        stress2.isubcase = 2
+        stress2.data = stress2.data * 2.0
+
+        k_mat = np.array([[4.0, -1.0, 0.0], [-1.0, 4.0, -1.0], [0.0, -1.0, 4.0]], dtype=np.float64)
+        m_csc = scipy.sparse.csc_matrix(np.diag([1.5, 2.5, 3.5]))
+        c_mat = np.array([[1.0 + 2.0j, 0.0], [0.0, 3.0 - 4.0j]], dtype=np.complex128)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            op2_out = Path(tmp_dir) / 'stream_64bit.op2'
+            # Validation guards for size=8
+            with self.assertRaises(NotImplementedError):
+                OP2StreamWriter(op2_out, nastran_format='msc', size=8, log=log)
+            with self.assertRaises(NotImplementedError):
+                OP2StreamWriter(op2_out, nastran_format='nx', endian=b'>', size=8, log=log)
+            with self.assertRaises(NotImplementedError):
+                OP2StreamWriter(op2_out, nastran_format='nx', post=-2, size=8, log=log)
+
+            with OP2StreamWriter(op2_out, nastran_format='nx', size=8, log=log) as stream:
+                stream.write_params(src.params)
+                stream.write_geometry(src)
+                stream.write_matrix('KGG', k_mat, form=6)
+                stream.write_results([disp1, stress1])
+                stream.write_matrix('MGG', m_csc, form=6)
+                stream.write_results([disp2, stress2])
+                stream.write_matrix('QHHL', c_mat, form=1)
+
+            self.assertEqual(
+                [t for t in stream.table_names if t != 'PVT0'],
+                ['KGG', 'OUGV1', 'OES1X1', 'MGG', 'OUGV1', 'OES1X1', 'QHHL'],
+            )
+
+            out = read_op2_geom(op2_out, log=log)
+            self.assertEqual(list(out.nodes), list(src.nodes))
+            self.assertEqual(sorted(out.elements), sorted(src.elements))
+            self.assertEqual(out.displacements[1].data.dtype, np.float64)
+            self.assertTrue(np.allclose(out.displacements[1].data, disp1.data, rtol=1e-6))
+            self.assertTrue(np.allclose(out.displacements[2].data, disp2.data, rtol=1e-6))
+            self.assertTrue(np.allclose(out.op2_results.stress.cquad4_stress[1].data, stress1.data, rtol=1e-6, atol=1e-2))
+            self.assertTrue(np.allclose(out.op2_results.stress.cquad4_stress[2].data, stress2.data, rtol=1e-6, atol=1e-2))
+            np.testing.assert_array_equal(out.matrices['KGG'].data.toarray(), k_mat)
+            np.testing.assert_array_equal(out.matrices['MGG'].data.toarray(), m_csc.toarray())
+            qhhl_out = out.matrices['QHHL'].data
+            if hasattr(qhhl_out, 'toarray'):
+                qhhl_out = qhhl_out.toarray()
+            np.testing.assert_array_equal(qhhl_out, c_mat)
+
+    def test_stream_writer_subcase_ordering_and_delete_on_error(self):
+        """
+        Tests subcase-major grouping in write_results (sort_tables=True/False)
+        and delete_on_error cleanup.
+        """
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        src = read_op2(
+            MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2',
+            include_results=['displacements', 'stress.cquad4_stress'],
+            log=log,
+        )
+        d1 = src.displacements[1]
+        s1 = src.op2_results.stress.cquad4_stress[1]
+        d2 = deepcopy(d1)
+        d2.isubcase = 2
+        s2 = deepcopy(s1)
+        s2.isubcase = 2
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            # sort_tables=True: SC1 OUGV1 -> SC1 OES1X1 -> SC2 OUGV1 -> SC2 OES1X1
+            out_sorted = Path(tmp_dir) / 'sorted.op2'
+            with OP2StreamWriter(out_sorted, nastran_format='nx', log=log) as stream:
+                stream.write_results([s1, d1, s2, d2], sort_tables=True)
+            self.assertEqual(stream.table_names, ['OUGV1', 'OES1X1', 'OUGV1', 'OES1X1'])
+
+            # sort_tables=False: preserves caller's table order within each subcase
+            out_unsorted = Path(tmp_dir) / 'unsorted.op2'
+            with OP2StreamWriter(out_unsorted, nastran_format='nx', log=log) as stream:
+                stream.write_results([s1, d1, s2, d2], sort_tables=False)
+            self.assertEqual(stream.table_names, ['OES1X1', 'OUGV1', 'OES1X1', 'OUGV1'])
+
+            # delete_on_error=True removes incomplete file on exception
+            out_err = Path(tmp_dir) / 'aborted.op2'
+            with self.assertRaises(ValueError):
+                with OP2StreamWriter(out_err, nastran_format='nx',
+                                     delete_on_error=True, log=log) as stream:
+                    stream.write_results([d1])
+                    raise ValueError('simulated solver failure')
+            self.assertFalse(out_err.exists())
+
+    def test_stream_writer_matpool_and_bdfv_geometry(self):
+        """Tests write_matpool (DMIG) and vectorized bdfv geometry writing."""
+        from pyNastran.bdf.cards.dmig import DMIG
+        from pyNastran.bdfv.bdf import read_bdf as read_bdfv
+
+        log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
+        bdf_path = MODEL_PATH / 'solid_bending' / 'solid_bending.bdf'
+        bdfv = read_bdfv(bdf_path, log=log)
+
+        dmig = DMIG(
+            name='KAAX',
+            ifo=6,
+            tin=2,
+            tout=2,
+            polar=0,
+            ncols=2,
+            GCj=np.array([[1, 1], [1, 1], [1, 2]], dtype=np.int32),
+            GCi=np.array([[1, 1], [1, 2], [1, 2]], dtype=np.int32),
+            Real=np.array([10.0, -2.0, 20.0], dtype=np.float64),
+            Complex=None,
+            finalize=True,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            op2_out = Path(tmp_dir) / 'bdfv_matpool.op2'
+            with OP2StreamWriter(op2_out, nastran_format='nx', size=4, log=log) as stream:
+                stream.write_geometry(bdfv)
+                stream.write_matpool('KAAX', dmig)
+
+            out = OP2Geom(log=log)
+            out.read_matpool = True
+            out.read_op2(op2_out)
+            self.assertEqual(len(out.nodes), len(bdfv.grid.node_id))
+            self.assertIn('KAAX', out.matrices)
+            kaax = out.matrices['KAAX'].data
+            if hasattr(kaax, 'toarray'):
+                kaax = kaax.toarray()
+            np.testing.assert_allclose(kaax, [[10.0, -2.0], [-2.0, 20.0]])
+
+            # 64-bit bdfv geometry
+            op2_out64 = Path(tmp_dir) / 'bdfv_64.op2'
+            with OP2StreamWriter(op2_out64, nastran_format='nx', size=8, log=log) as stream:
+                stream.write_geometry(bdfv)
+            out64 = read_op2_geom(op2_out64, log=log)
+            self.assertEqual(len(out64.nodes), len(bdfv.grid.node_id))
 
 
 if __name__ == '__main__':   # pragma: no cover

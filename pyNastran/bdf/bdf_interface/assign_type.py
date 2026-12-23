@@ -16,6 +16,14 @@ RE_INT = re.compile('^[-+]?[0-9]+$', flags=0)
 # Translation table for D->E (Nastran uses 'D' as exponent marker)
 _D_TO_E = str.maketrans('dD', 'eE')
 
+# Precomputed canonical Nastran DOF component strings ('0' and all 63 non-empty sorted subsets of '123456')
+_VALID_COMPONENTS = frozenset(
+    ['0'] + [
+        ''.join(c for j, c in enumerate('123456') if mask & (1 << j))
+        for mask in range(1, 64)
+    ]
+)
+
 
 def nastran_str_to_float(svalue: str) -> float:
     """Fast conversion of a Nastran field string to float.
@@ -23,34 +31,21 @@ def nastran_str_to_float(svalue: str) -> float:
     Handles standard floats, E-notation (1.0E+3), D-notation (1.0D+3),
     and implicit exponent notation (1.0+3, 1.0-3, 1+3, 1-3).
     """
-    # Fast path: look for an internal +/- sign (after position 0) which
-    # indicates either E/D-notation or implicit exponent. Plain floats
-    # like "1.5", "-3.14" have no internal sign so we skip all checks.
-    start = 1 if svalue[0] in '+-' else 0
-    idx_plus = svalue.find('+', start + 1)
-    idx_minus = svalue.find('-', start + 1)
-
-    if idx_plus < 0 and idx_minus < 0:
-        # No internal sign — plain float (most common case)
-        # But check for D-notation without sign (e.g., "1.0D3")
-        if 'd' in svalue or 'D' in svalue:
-            return float(svalue.translate(_D_TO_E))
+    try:
         return float(svalue)
-
-    # Has internal sign — check notation type
-    # E-notation: let Python handle it directly
-    if 'e' in svalue or 'E' in svalue:
-        return float(svalue)
-
-    # Implicit exponent (most common Nastran exponent form): "1.0+3", "-9.31-4", "1+9"
-    if 'd' not in svalue and 'D' not in svalue:
-        idx = idx_plus if idx_plus > 0 else idx_minus
-        if idx_plus > 0 and idx_minus > 0:
-            idx = min(idx_plus, idx_minus)
+    except ValueError:
+        pass
+    idx = svalue.find('+', 1)
+    if idx < 0:
+        idx = svalue.find('-', 1)
+    if idx > 0:
+        ch = svalue[idx - 1]
+        if ch == 'd' or ch == 'D':
+            return float(svalue[:idx - 1] + 'E' + svalue[idx:])
         return float(svalue[:idx] + 'E' + svalue[idx:])
-
-    # D-notation: translate D->E and parse
-    return float(svalue.translate(_D_TO_E))
+    if 'd' in svalue or 'D' in svalue:
+        return float(svalue.translate(_D_TO_E))
+    raise ValueError(f'could not convert string to float: {svalue!r}')
 
 
 #[-+]?      - an optional (this is what ? means) minus or plus sign
@@ -100,7 +95,17 @@ def parse_components(card: BDFCard, ifield: int, fieldname: str) -> str:
     # assert isinstance(card, BDFCard), type(card)
     # assert isinstance(ifield, int), type(ifield)
     # assert isinstance(fieldname, str), type(fieldname)
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
+    if isinstance(svalue, str):
+        if svalue in _VALID_COMPONENTS:
+            return svalue
+        if svalue == '':
+            svalue = None
     if isinstance(svalue, integer_types):
         pass
     elif svalue is None or '.' in svalue:
@@ -158,11 +163,24 @@ def parse_components_or_blank(card: BDFCard,
     # assert isinstance(card, BDFCard), type(card)
     # assert isinstance(ifield, int), type(ifield)
     # assert isinstance(fieldname, str), type(fieldname)
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
+    if svalue is None:
+        return default
+    if isinstance(svalue, str):
+        if svalue in _VALID_COMPONENTS:
+            return svalue
+        if not svalue:
+            return default
     if isinstance(svalue, integer_types):
         pass
-    elif svalue is None:
-        return default
     elif isinstance(svalue, float_types):
         dtype = _get_dtype(svalue)
         raise SyntaxError('%s = %r (field #%s) on card must be an integer (not %s).\n'
@@ -227,14 +245,29 @@ def components_or_blank(card: BDFCard,
     # assert isinstance(fieldname, str), type(fieldname)
     #if default is not None:
         #assert isinstance(default, str), f'component default={default!r} and must be a string'
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
     if svalue is None:
         return default
-    elif isinstance(svalue, integer_types):
-        svalue = str(svalue)
-    else:
+    if isinstance(svalue, str):
+        if svalue in _VALID_COMPONENTS:
+            return svalue
         svalue = svalue.strip()
-
+        if not svalue:
+            return default
+        if svalue in _VALID_COMPONENTS:
+            return svalue
+        return parse_components(card, ifield, fieldname)
+    if isinstance(svalue, integer_types):
+        return parse_components(card, ifield, fieldname)
+    svalue = svalue.strip()
     if svalue:
         return parse_components(card, ifield, fieldname)
     return default
@@ -257,14 +290,22 @@ def blank(card: BDFCard, ifield: int, fieldname: str, default=None) -> None:
     # assert isinstance(card, BDFCard), type(card)
     # assert isinstance(ifield, int), type(ifield)
     # assert isinstance(fieldname, str), type(fieldname)
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
     if svalue is None:
         return default
 
     if isinstance(svalue, str):
-        svalue = svalue.strip()
-        if len(svalue) == 0:
+        if not svalue or not svalue.strip():
             return default
+        svalue = svalue.strip()
     dtype = _get_dtype(svalue)
     raise SyntaxError('%s = %r (field #%s) on card must be blank (not %s).\n'
                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
@@ -311,39 +352,55 @@ def integer_double_string_or_blank(card: BDFCard, ifield: int, fieldname: str,
         the field value
 
     """
-    svalue = card.field(ifield)
-
-    if isinstance(svalue, integer_float_types):
-        return svalue
-    elif svalue is None:
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
         return default
+    except AttributeError:
+        svalue = card.field(ifield)
 
-    svalue = svalue.strip().upper()
-    if svalue:
-        # integer/float/string
-        if '.' in svalue or '-' in svalue[1:] or '+' in svalue[1:]:
-            # float
+    if svalue is None:
+        return default
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
+        svalue = svalue.strip()
+        if not svalue:
+            return default
+        if '.' in svalue:
             try:
-                value = double(card, ifield, fieldname)
-            except SyntaxError:
-                value = interpret_value(card[ifield], card)
-        elif RE_INT.match(svalue):  # svalue[0].isdigit() or svalue[1:].isdigit():
-            # int
-            try:
-                value = int(svalue)
+                return float(svalue)
             except ValueError:
-                dtype = _get_dtype(svalue)
-                msg = ('%s = %r (field #%s) on card must be an integer, float, '
-                       'or string (not %s).\n'
-                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
-                raise SyntaxError(msg)
-        elif ' ' in svalue:
+                try:
+                    return nastran_str_to_float(svalue)
+                except ValueError:
+                    return interpret_value(card[ifield], card)
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or c0 == '+':
+            try:
+                return int(svalue)
+            except ValueError:
+                pass
+            if svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+                try:
+                    return double_from_str(svalue)
+                except SyntaxError:
+                    return interpret_value(card[ifield], card)
+        elif svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+            try:
+                return double_from_str(svalue)
+            except SyntaxError:
+                return interpret_value(card[ifield], card)
+        if ' ' in svalue:
             raise SyntaxError('%s = %r (field #%s) on card must be an integer, float or string '
                               '(without a blank space).\n'
-                              'card=%s' % (fieldname, svalue, ifield, card))
-        else:
-            value = svalue
-        return value
+                              'card=%s' % (fieldname, svalue.upper(), ifield, card))
+        return svalue.upper()
+    if isinstance(svalue, integer_float_types):
+        return svalue
     return default
 
 #def assert_int_bounded_range(card, ifield, fieldname, lower=None, upper=None):
@@ -424,19 +481,25 @@ def integer(card: BDFCard, ifield: int, fieldname: str) -> int:
         name of field
 
     """
-    svalue = card.field(ifield)
-    if isinstance(svalue, integer_types):
-        return svalue
-    if isinstance(svalue, float_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
     try:
-        return int(svalue)
-    except (ValueError, TypeError):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
+
+    if isinstance(svalue, str):
+        try:
+            return int(svalue)
+        except ValueError:
+            pass
+    elif isinstance(svalue, integer_types):
+        return svalue
+    if svalue == '':
+        svalue = None
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def integer_or_blank(card: BDFCard, ifield: int, fieldname: str,
@@ -456,31 +519,94 @@ def integer_or_blank(card: BDFCard, ifield: int, fieldname: str,
         the default value for the field (default=None)
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
 
     if svalue is None:
         return default
-    if isinstance(svalue, integer_types):
-        return svalue
     if isinstance(svalue, str):
-        svalue = svalue.strip()
         if not svalue:
             return default
-        if '.' in svalue or '-' in svalue[1:] or '+' in svalue[1:]:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be an integer or blank (not %s).\n'
-                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
         try:
             return int(svalue)
-        except (ValueError, TypeError):
+        except ValueError:
+            svalue = svalue.strip()
+            if not svalue:
+                return default
             dtype = _get_dtype(svalue)
             raise SyntaxError('%s = %r (field #%s) on card must be an integer or blank (not %s).\n'
                               'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
+    if isinstance(svalue, integer_types):
+        return svalue
     dtype = _get_dtype(svalue)
     raise SyntaxError('%s = %r (field #%s) on card must be an integer (not %s).\n'
                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
+
+
+def _double_error(card: BDFCard, ifield: int, fieldname: str,
+                  svalue: Any, end: str) -> None:
+    if svalue == '':
+        svalue = None
+    dtype = _get_dtype(svalue)
+    raise SyntaxError(
+        f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a float (not {dtype}).{end}\n'
+        'card=%s\n%s' % (card, print_card(card)))
+
+
+def _double_fallback(svalue: str, card: BDFCard, ifield: int,
+                     fieldname: str, end: str) -> float:
+    """Fallback parser for Nastran short-form ('1.0+3', '-9.31-4') and D-notation ('1.0D+3')."""
+    idx = svalue.find('+', 1)
+    if idx < 0:
+        idx = svalue.find('-', 1)
+    if idx > 0:
+        ch = svalue[idx - 1]
+        try:
+            if ch == 'd' or ch == 'D':
+                return float(svalue[:idx - 1] + 'E' + svalue[idx:])
+            return float(svalue[:idx] + 'E' + svalue[idx:])
+        except ValueError:
+            pass
+    elif 'D' in svalue or 'd' in svalue:
+        try:
+            return float(svalue.translate(_D_TO_E))
+        except ValueError:
+            pass
+    _double_error(card, ifield, fieldname, svalue, end)
+
+
+def _double_nodot(svalue: str, card: BDFCard, ifield: int,
+                  fieldname: str, end: str) -> float:
+    """Parser for Nastran float strings without a decimal point ('1-9', '1E3', '1D3')."""
+    if svalue:
+        idx = svalue.find('+', 1)
+        if idx < 0:
+            idx = svalue.find('-', 1)
+        if idx > 0:
+            ch = svalue[idx - 1]
+            try:
+                if ch == 'e' or ch == 'E':
+                    return float(svalue)
+                if ch == 'd' or ch == 'D':
+                    return float(svalue[:idx - 1] + 'E' + svalue[idx:])
+                return float(svalue[:idx] + 'E' + svalue[idx:])
+            except ValueError:
+                pass
+        elif not svalue.lstrip('+-').isdigit():
+            try:
+                if 'd' in svalue or 'D' in svalue:
+                    return float(svalue.translate(_D_TO_E))
+                return float(svalue)
+            except ValueError:
+                pass
+    _double_error(card, ifield, fieldname, svalue, end)
 
 
 def double(card: BDFCard, ifield: int, fieldname: str,
@@ -503,28 +629,24 @@ def double(card: BDFCard, ifield: int, fieldname: str,
         the value from the desired field
 
     """
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
+
+    if isinstance(svalue, str):
+        if '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                return _double_fallback(svalue, card, ifield, fieldname, end)
+        return _double_nodot(svalue, card, ifield, fieldname, end)
+
     if isinstance(svalue, float_types):
         return svalue
-    elif isinstance(svalue, integer_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a float (not {dtype}).{end}\n'
-                          'card=%s\n%s' % (card, print_card(card)))
-    elif svalue is None or len(svalue) == 0:  # None
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a float (not {dtype}).{end}\n'
-                          'card=%s\n%s' % (card, print_card(card)))
-
-    if svalue.lstrip('+-').isdigit():
-        raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a float (not an integer).{end}\n'
-                          'card=%s\n%s' % (card, print_card(card)))
-
-    try:
-        return nastran_str_to_float(svalue)
-    except (ValueError, TypeError):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a float (not {dtype}).{end}\n'
-                          'card=%s\n%s' % (card, print_card(card)))
+    _double_error(card, ifield, fieldname, svalue, end)
 
 
 def double_from_str(svalue: str) -> float:
@@ -542,14 +664,37 @@ def double_from_str(svalue: str) -> float:
         the value from the desired field
 
     """
-    if svalue.lstrip('+-').isdigit():
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'field = {svalue} on card must be a float (not {dtype}).')
-    try:
-        return nastran_str_to_float(svalue)
-    except (ValueError, TypeError):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'field = {svalue} on card must be a float (not {dtype}).')
+    if '.' in svalue:
+        try:
+            return float(svalue)
+        except ValueError:
+            try:
+                return nastran_str_to_float(svalue)
+            except (ValueError, TypeError):
+                pass
+    elif svalue:
+        idx = svalue.find('+', 1)
+        if idx < 0:
+            idx = svalue.find('-', 1)
+        if idx > 0:
+            ch = svalue[idx - 1]
+            try:
+                if ch == 'e' or ch == 'E':
+                    return float(svalue)
+                if ch == 'd' or ch == 'D':
+                    return float(svalue[:idx - 1] + 'E' + svalue[idx:])
+                return float(svalue[:idx] + 'E' + svalue[idx:])
+            except ValueError:
+                pass
+        elif not svalue.lstrip('+-').isdigit():
+            try:
+                if 'd' in svalue or 'D' in svalue:
+                    return float(svalue.translate(_D_TO_E))
+                return float(svalue)
+            except (ValueError, TypeError):
+                pass
+    dtype = _get_dtype(svalue)
+    raise SyntaxError(f'field = {svalue} on card must be a float (not {dtype}).')
 
 
 def double_or_blank(card: BDFCard, ifield: int, fieldname: str,
@@ -570,26 +715,60 @@ def double_or_blank(card: BDFCard, ifield: int, fieldname: str,
         the default value for the field (default=None)
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
 
     if svalue is None:
         return default
     if isinstance(svalue, str):
+        if not svalue:
+            return default
+        if '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                svalue = svalue.strip()
+                if svalue == '.':
+                    return 0.
+                try:
+                    return nastran_str_to_float(svalue)
+                except ValueError:
+                    dtype = _get_dtype(svalue)
+                    raise SyntaxError('%s = %r (field #%s) on card must be a float or blank (not %s).\n'
+                                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
         svalue = svalue.strip()
         if not svalue:
             return default
-        if svalue == '.':
-            return 0.
-        if svalue.lstrip('+-').isdigit():
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be a float or blank (not %s).\n'
-                              'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
-        try:
-            return nastran_str_to_float(svalue)
-        except (ValueError, TypeError):
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be a float or blank (not %s).\n'
-                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        idx = svalue.find('+', 1)
+        if idx < 0:
+            idx = svalue.find('-', 1)
+        if idx > 0:
+            ch = svalue[idx - 1]
+            try:
+                if ch == 'e' or ch == 'E':
+                    return float(svalue)
+                if ch == 'd' or ch == 'D':
+                    return float(svalue[:idx - 1] + 'E' + svalue[idx:])
+                return float(svalue[:idx] + 'E' + svalue[idx:])
+            except ValueError:
+                pass
+        elif not svalue.lstrip('+-').isdigit():
+            try:
+                if 'd' in svalue or 'D' in svalue:
+                    return float(svalue.translate(_D_TO_E))
+                return float(svalue)
+            except ValueError:
+                pass
+        dtype = _get_dtype(svalue)
+        raise SyntaxError('%s = %r (field #%s) on card must be a float or blank (not %s).\n'
+                          'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
     if isinstance(svalue, float_types):
         return svalue
     dtype = _get_dtype(svalue)
@@ -612,41 +791,43 @@ def double_or_string(card: BDFCard, ifield: int, fieldname: str,
         name of field
 
     """
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
 
-    if isinstance(svalue, float_types):
+    if isinstance(svalue, str):
+        svalue = svalue.strip()
+        if not svalue:
+            svalue = None
+        elif '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                try:
+                    return nastran_str_to_float(svalue)
+                except ValueError:
+                    dtype = _get_dtype(svalue)
+                    raise SyntaxError('%s = %r (field #%s) on card must be an float or string (not %s).\n'
+                                      'card=%s%s' % (fieldname, svalue.upper(), ifield, dtype, card, end))
+        elif svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+            try:
+                return double_from_str(svalue)
+            except Exception:
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an float or string (not %s).\n'
+                                  'card=%s%s' % (fieldname, svalue.upper(), ifield, dtype, card, end))
+        elif not svalue.isdigit():
+            if ' ' in svalue or svalue[0].isdigit() or svalue[0] == '+' or svalue[0] == '-':
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an float or '
+                                  'string (without a blank space; not %s).\n'
+                                  'card=%s%s' % (fieldname, svalue.upper(), ifield, dtype, card, end))
+            return svalue.upper()
+    elif isinstance(svalue, float_types):
         return svalue
-    elif svalue is None or isinstance(svalue, integer_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an float or string (not %s).\n'
-                          'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
-    elif isinstance(svalue, str):
-        svalue = svalue.strip().upper()
-
-    if '.' in svalue or '-' in svalue[1:] or '+' in svalue[1:]:
-        # float
-        try:
-            return double(card, ifield, fieldname)
-        except Exception:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be an float or string (not %s).\n'
-                              'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
-    elif svalue.isdigit():  # 1, not +1, or -1
-        # fail
-        pass
-    elif svalue:
-        # string
-        if ' ' in svalue:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be an float or '
-                              'string (without a blank space; not %s).\n'
-                              'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
-        elif svalue[0].isdigit() or '.' in svalue or '+' in svalue or '-' in svalue:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be an float or '
-                              'string (without a blank space; not %s).\n'
-                              'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
-        return str(svalue)
     dtype = _get_dtype(svalue)
     raise SyntaxError('%s = %r (field #%s) on card must be an float or string (not %s).\n'
                       'card=%s%s' % (fieldname, svalue, ifield, dtype, card, end))
@@ -675,40 +856,59 @@ def double_string_or_blank(card: BDFCard, ifield: int, fieldname: str, default=N
     :raises SyntaxError: if there is an invalid type
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
 
+    if svalue is None:
+        return default
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
+        svalue = svalue.strip()
+        if not svalue:
+            return default
+        if '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                try:
+                    return nastran_str_to_float(svalue)
+                except ValueError:
+                    dtype = _get_dtype(svalue)
+                    raise SyntaxError('%s = %r (field #%s) on card must be a float, string '
+                                      'or blank (not %s).\n'
+                                      'card=%s' % (fieldname, svalue.upper(), ifield, dtype, card))
+        if svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+            try:
+                return double_from_str(svalue)
+            except Exception:
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be a float, string '
+                                  'or blank (not %s).\n'
+                                  'card=%s' % (fieldname, svalue.upper(), ifield, dtype, card))
+        if svalue.isdigit():  # 1, not +1, or -1
+            dtype = _get_dtype(svalue)
+            raise SyntaxError('%s = %r (field #%s) on card must be a float, string or blank (not %s).\n'
+                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        if ' ' in svalue:
+            dtype = _get_dtype(svalue)
+            raise SyntaxError('%s = %r (field #%s) on card must be an float, '
+                              'string (without a blank space) or blank (not %s).\n'
+                              'card=%s' % (fieldname, svalue.upper(), ifield, dtype, card))
+        return svalue.upper()
     if isinstance(svalue, float_types):
         return svalue
-    elif svalue is None:
-        return default
-    elif isinstance(svalue, str):
-        svalue = svalue.strip().upper()
-    elif isinstance(svalue, integer_types):
-        dtype = _get_dtype(svalue)
-        msg = ('%s = %r (field #%s) on card must be an float, string, or blank (not %s).\n'
-               'card=%s' % (fieldname, svalue, ifield, dtype, card))
-        raise SyntaxError(msg)
-
-    if '.' in svalue or '-' in svalue[1:] or '+' in svalue[1:]:
-        try:
-            return double(card, ifield, fieldname)
-        except Exception:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be a float, string '
-                              'or blank (not %s).\n'
-                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    elif svalue.isdigit():  # 1, not +1, or -1
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a float, string or blank (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    elif svalue == '':
-        return default
-    if ' ' in svalue:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an float, '
-                          'string (without a blank space) or blank (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    return svalue
+    dtype = _get_dtype(svalue)
+    msg = ('%s = %r (field #%s) on card must be an float, string, or blank (not %s).\n'
+           'card=%s' % (fieldname, svalue, ifield, dtype, card))
+    raise SyntaxError(msg)
 
 
 def integer_or_double(card: BDFCard, ifield: int, fieldname: str) -> int | float:
@@ -732,36 +932,39 @@ def integer_or_double(card: BDFCard, ifield: int, fieldname: str) -> int | float
     :raises SyntaxError: if there's an invalid type
 
     """
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
 
+    if isinstance(svalue, str):
+        if '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                return _double_fallback(svalue, card, ifield, fieldname, '')
+        try:
+            return int(svalue)
+        except ValueError:
+            if svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+                return _double_nodot(svalue, card, ifield, fieldname, '')
+            if svalue:
+                value = interpret_value(svalue, card)
+                if isinstance(value, (int, float)):
+                    return value
+            else:
+                svalue = None
+        dtype = _get_dtype(svalue)
+        raise SyntaxError('%s = %r (field #%s) on card must be an integer or a '
+                          'float (not %s).\n'
+                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
     if isinstance(svalue, integer_float_types):
         return svalue
-    elif svalue is None:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or float (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    if '.' in svalue or '-' in svalue[1:] or '+' in svalue[1:]:
-        # float/exponent
-        try:
-            value = double(card, ifield, fieldname)
-        except ValueError:
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be a integer or a float (not %s).\n'
-                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    else:
-        # int
-        try:
-            value = int(svalue)
-        except (ValueError, TypeError):
-            value = interpret_value(svalue, card)
-            if isinstance(value, (int, float)):
-                return value
-            dtype = _get_dtype(svalue)
-            raise SyntaxError('%s = %r (field #%s) on card must be an integer or a '
-                              'float (not %s).\n'
-                              'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    return value
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer or float (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def integer_double_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):
@@ -780,23 +983,58 @@ def integer_double_or_blank(card: BDFCard, ifield: int, fieldname: str, default=
         the default value for the field (default=None)
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
 
     if svalue is None:
         return default
-    if isinstance(svalue, integer_float_types):
-        return svalue
     if isinstance(svalue, str):
-        svalue = svalue.strip()
         if not svalue:
             return default
-    try:
-        return integer_or_double(card, ifield, fieldname)
-    except Exception:
+        if '.' in svalue:
+            try:
+                return float(svalue)
+            except ValueError:
+                try:
+                    return nastran_str_to_float(svalue.strip())
+                except ValueError:
+                    pass
+        else:
+            try:
+                return int(svalue)
+            except ValueError:
+                svalue = svalue.strip()
+                if not svalue:
+                    return default
+                if svalue.find('-', 1) > 0 or svalue.find('+', 1) > 0:
+                    try:
+                        return double_from_str(svalue)
+                    except SyntaxError:
+                        pass
+                else:
+                    try:
+                        value = interpret_value(svalue, card)
+                        if isinstance(value, (int, float)):
+                            return value
+                    except Exception:
+                        pass
         dtype = _get_dtype(svalue)
         raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or '
                           'blank (not %s).\n'
                           'card=%s' % (fieldname, svalue, ifield, dtype, card))
+    if isinstance(svalue, integer_float_types):
+        return svalue
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or '
+                      'blank (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def integer_or_string(card: BDFCard, ifield: int, fieldname: str) -> int | str:
@@ -815,48 +1053,50 @@ def integer_or_string(card: BDFCard, ifield: int, fieldname: str) -> int | str:
         the default value for the field (default=None)
 
     """
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
 
+    if isinstance(svalue, str):
+        svalue = svalue.strip()
+        if not svalue:
+            dtype = _get_dtype(None)
+            raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
+                              'card=%s' % (fieldname, None, ifield, dtype, card))
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or c0 == '+':
+            try:
+                return int(svalue)
+            except ValueError:
+                pass
+            if c0.isdigit():
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s; '
+                                  'strings must start with a character).\n'
+                                  'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        if ' ' in svalue:
+            raise SyntaxError('%s = %r (field #%s) on card must be an integer or string '
+                              '(without a blank space).\n'
+                              'card=%s' % (fieldname, svalue, ifield, card))
+        if c0 in '.+-' or svalue.lower() in ('inf', 'nan', 'infinity'):
+            try:
+                value = double_from_str(svalue)
+            except SyntaxError:
+                return svalue.upper()
+            if isinstance(value, float_types):
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
+                                  'card=%s' % (fieldname, svalue, ifield, dtype, card))
+            raise RuntimeError(f'unhandled integer_or_string; value={svalue}')
+        return svalue.upper()
     if isinstance(svalue, integer_types):
         return svalue
-    elif isinstance(svalue, float_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    elif svalue is None:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    try:
-        value = int(svalue)
-        return value
-    except ValueError:
-        pass
-
-    svalue = svalue.strip()
-    if svalue[0].isdigit():
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s; '
-                          'strings must start with a character).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    elif ' ' in svalue:
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string '
-                          '(without a blank space).\n'
-                          'card=%s' % (fieldname, svalue, ifield, card))
-
-    # string
-    try:
-        value = double_from_str(svalue)
-    except SyntaxError:
-        return str(svalue.upper())
-
-    if isinstance(value, float_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    raise RuntimeError(f'unhandled integer_or_string; value={svalue}')
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def integer_string_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):
@@ -875,27 +1115,56 @@ def integer_string_or_blank(card: BDFCard, ifield: int, fieldname: str, default=
         the default value for the field (default=None)
 
     """
-    svalue = card.field(ifield)
-    if isinstance(svalue, integer_types):
-        return svalue
-    elif svalue is None:
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
         return default
-    elif isinstance(svalue, float_types):
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
+    except AttributeError:
+        svalue = card.field(ifield)
 
-    svalue = svalue.strip()
-    if svalue:
-        # integer/string
-        try:
-            return integer_or_string(card, ifield, fieldname)
-        except Exception:
+    if svalue is None:
+        return default
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
+        svalue = svalue.strip()
+        if not svalue:
+            return default
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or c0 == '+':
+            try:
+                return int(svalue)
+            except ValueError:
+                pass
+            if c0.isdigit():
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an integer, '
+                                  'string (without a blank space), or blank (not %s).\n'
+                                  'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        if ' ' in svalue:
             dtype = _get_dtype(svalue)
             raise SyntaxError('%s = %r (field #%s) on card must be an integer, '
                               'string (without a blank space), or blank (not %s).\n'
                               'card=%s' % (fieldname, svalue, ifield, dtype, card))
-    return default
+        if c0 in '.+-' or svalue.lower() in ('inf', 'nan', 'infinity'):
+            try:
+                value = double_from_str(svalue)
+            except SyntaxError:
+                return svalue.upper()
+            if isinstance(value, float_types):
+                dtype = _get_dtype(svalue)
+                raise SyntaxError('%s = %r (field #%s) on card must be an integer, '
+                                  'string (without a blank space), or blank (not %s).\n'
+                                  'card=%s' % (fieldname, svalue, ifield, dtype, card))
+        return svalue.upper()
+    if isinstance(svalue, integer_types):
+        return svalue
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer or string (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def _get_dtype(value):
@@ -949,44 +1218,47 @@ def integer_double_or_string(card: BDFCard, ifield: int, fieldname: str) -> int 
         the value of the field
 
     """
-    svalue = card.field(ifield)
-    if isinstance(svalue, integer_float_types):
-        return svalue
-    elif svalue is None:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be an integer or float (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
 
-    svalue = str(svalue.strip())
-    if svalue:  # integer/float/string
-        if '.' in svalue or '-' in svalue or '+' in svalue:
-            if svalue.lstrip('+-').isdigit():
-                # signed integer: -1, +1
-                value = int(svalue)
-                return value
-            # float
-            value = double(card, ifield, fieldname)
-        elif svalue.isdigit():  # 1, not +1, or -1
-            # int
+    if isinstance(svalue, str):
+        svalue = svalue.strip()
+        if not svalue:
+            dtype = _get_dtype(None)
+            raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or string (not %s).\n'
+                              'card=%s' % (fieldname, None, ifield, dtype, card))
+        if '.' in svalue:
             try:
-                value = int(svalue)
-            except (ValueError, TypeError):
-                raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, '
-                                  'or string (not blank).\n'
-                                  'card=%s' % (fieldname, svalue, ifield, card))
-        elif ' ' in svalue:
+                return float(svalue)
+            except ValueError:
+                return _double_fallback(svalue, card, ifield, fieldname, '')
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or c0 == '+':
+            try:
+                return int(svalue)
+            except ValueError:
+                pass
+        if '-' in svalue or '+' in svalue:
+            return _double_nodot(svalue, card, ifield, fieldname, '')
+        if ' ' in svalue:
             raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or string '
                               '(not a string with a blank).\n'
                               'card=%s' % (fieldname, svalue, ifield, card))
-        elif svalue[0].isdigit():
+        if c0.isdigit():
             raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or string '
                               '(not a string with a leading integer).\n'
                               'card=%s' % (fieldname, svalue, ifield, card))
-        else:
-            value = interpret_value(svalue, card)
-        return value
+        if c0.isalpha():
+            return svalue.upper()
+        return interpret_value(svalue, card)
+    if isinstance(svalue, integer_float_types):
+        return svalue
     dtype = _get_dtype(svalue)
-    raise SyntaxError('%s = %r (field #%s) on card must be an integer, float, or string (not %s).\n'
+    raise SyntaxError('%s = %r (field #%s) on card must be an integer or float (not %s).\n'
                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
@@ -1009,26 +1281,30 @@ def string(card: BDFCard, ifield: int, fieldname: str) -> str:
         the value of the field
 
     """
-    svalue = card.field(ifield)
+    try:
+        svalue = card.card[ifield]
+    except IndexError:
+        svalue = None
+    except AttributeError:
+        svalue = card.field(ifield)
+
     if isinstance(svalue, str):
         svalue = svalue.strip()
+        if not svalue:
+            dtype = _get_dtype(None)
+            raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
+                              'card=%s' % (fieldname, None, ifield, dtype, card))
         if ' ' in svalue:
             raise SyntaxError('%s = %r (field #%s) on card must be a string without a space.\n'
                               'card=%s' % (fieldname, svalue, ifield, card))
-
-    else:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    if svalue[0].isdigit() or '.' in svalue or '+' in svalue or '-' in svalue[0]:
-        value = integer_or_double(card, ifield, fieldname)
-        dtype = _get_dtype(value)
-        raise SyntaxError('%s = %r (field #%s) on card must be a '
-                          'string with a character (not %s).\n'
-                          'card=%s' % (fieldname, value, ifield, dtype, card))
-    if svalue:  # string
-        return str(svalue.upper())
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or '.' in svalue or '+' in svalue:
+            value = integer_or_double(card, ifield, fieldname)
+            dtype = _get_dtype(value)
+            raise SyntaxError('%s = %r (field #%s) on card must be a '
+                              'string with a character (not %s).\n'
+                              'card=%s' % (fieldname, value, ifield, dtype, card))
+        return svalue.upper()
     dtype = _get_dtype(svalue)
     raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
                       'card=%s' % (fieldname, svalue, ifield, dtype, card))
@@ -1041,20 +1317,16 @@ def check_string(svalue: str, ifield: int, fieldname: str) -> str:
     """
     if isinstance(svalue, str):
         svalue = svalue.strip()
+        if not svalue:
+            dtype = _get_dtype(svalue)
+            raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a string (not {dtype}).\n')
         if ' ' in svalue:
             raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a string without a space.\n')
-
-    else:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a string (not {dtype}).\n')
-
-    if svalue[0].isdigit() or '.' in svalue or '+' in svalue or '-' in svalue[0]:
-        #value = integer_or_double(card, ifield, fieldname)
-        #dtype = _get_dtype(value)
-        raise SyntaxError(f'{fieldname} = {svalue} (field #{ifield:d}) on card must be a '
-                          'string with a character.\n')
-    if svalue:  # string
-        return str(svalue.upper())
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or '.' in svalue or '+' in svalue:
+            raise SyntaxError(f'{fieldname} = {svalue} (field #{ifield:d}) on card must be a '
+                              'string with a character.\n')
+        return svalue.upper()
     dtype = _get_dtype(svalue)
     raise SyntaxError(f'{fieldname} = {svalue!r} (field #{ifield:d}) on card must be a string (not {dtype}).\n')
 
@@ -1078,36 +1350,42 @@ def string_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):
         the value of the field
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
+
     if svalue is None:
         return default
-    elif isinstance(svalue, str):
-        svalue = svalue.strip().upper()
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
+        svalue = svalue.strip()
+        if not svalue:
+            return default
         if ' ' in svalue:
             raise SyntaxError('%s = %r (field #%s) on card must be a string without a space.\n'
-                              'card=%s' % (fieldname, svalue, ifield, card))
-        # chars = ''
-        if len(svalue) and (svalue[0].isdigit() or '.' in svalue or '+' in svalue or '-' in svalue[0]):
-            chars = ''.join(list(set('%s.+-' % svalue[0] if svalue[0].isdigit() else '')))
-            if len(chars):
+                              'card=%s' % (fieldname, svalue.upper(), ifield, card))
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or '.' in svalue or '+' in svalue:
+            svalue_up = svalue.upper()
+            if c0.isdigit():
+                chars = ''.join(list(set('%s.+-' % c0)))
                 raise SyntaxError('%s = %r (field #%s) on card must be a string without '
                                   'the following characters %s\n'
-                                  'card=%s' % (fieldname, svalue, ifield, chars, card))
-    else:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    svalue = svalue.strip()
-    if len(svalue) and (svalue.isdigit() or '.' in svalue or '+' in svalue or '-' in svalue[0]):
-        # integer or float
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string or blank (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    if svalue:  # string
-        return str(svalue.upper())
-    return default
+                                  'card=%s' % (fieldname, svalue_up, ifield, chars, card))
+            dtype = _get_dtype(svalue_up)
+            raise SyntaxError('%s = %r (field #%s) on card must be a string or blank (not %s).\n'
+                              'card=%s' % (fieldname, svalue_up, ifield, dtype, card))
+        return svalue.upper()
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def string_choice_or_blank(card: BDFCard, ifield: int, fieldname: str,
@@ -1130,23 +1408,31 @@ def string_choice_or_blank(card: BDFCard, ifield: int, fieldname: str,
         the value of the field
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
+
     if svalue is None:
         return default
-    elif isinstance(svalue, str):
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
         svalue = svalue.strip().upper()
-    else:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    if svalue:  # string
-        svalue = svalue.upper()
+        if not svalue:
+            return default
         if svalue not in choices:
             raise RuntimeError(f'{fieldname} = {svalue} (field #{ifield}) on card is a string, but must be {choices}.\n'
                                f'card={card}')
         return svalue
-    return default
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def filename_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):
@@ -1170,34 +1456,38 @@ def filename_or_blank(card: BDFCard, ifield: int, fieldname: str, default=None):
         the value of the field
 
     """
-    svalue = card.field(ifield)
+    try:
+        fields_ = card.card
+        if ifield >= len(fields_):
+            return default
+        svalue = fields_[ifield]
+    except IndexError:
+        return default
+    except AttributeError:
+        svalue = card.field(ifield)
+
     if svalue is None:
         return default
-    elif isinstance(svalue, str):
-        svalue = svalue.strip().upper()
+    if isinstance(svalue, str):
+        if not svalue:
+            return default
+        svalue = svalue.strip()
+        if not svalue:
+            return default
         if ' ' in svalue:
             raise SyntaxError('%s = %r (field #%s) on card must be a string without a space.\n'
-                              'card=%s' % (fieldname, svalue, ifield, card))
-        if svalue[0].isdigit() or '+' in svalue or '-' in svalue[0]:
-            chars = ''.join(list(set('%s+-' % svalue[0] if svalue[0].isdigit() else '')))
+                              'card=%s' % (fieldname, svalue.upper(), ifield, card))
+        c0 = svalue[0]
+        if c0.isdigit() or c0 == '-' or '+' in svalue:
+            svalue_up = svalue.upper()
+            chars = ''.join(list(set('%s+-' % c0 if c0.isdigit() else '')))
             raise SyntaxError('%s = %r (field #%s) on card must not have the '
                               'following characters %s\n'
-                              'card=%s' % (fieldname, svalue, ifield, chars, card))
-    else:
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    svalue = svalue.strip()
-    if svalue.isdigit() or '+' in svalue or '-' in svalue[0]:
-        # integer or float
-        dtype = _get_dtype(svalue)
-        raise SyntaxError('%s = %r (field #%s) on card must be a string or blank (not %s).\n'
-                          'card=%s' % (fieldname, svalue, ifield, dtype, card))
-
-    if svalue:  # string
-        return str(svalue.upper())
-    return default
+                              'card=%s' % (fieldname, svalue_up, ifield, chars, card))
+        return svalue.upper()
+    dtype = _get_dtype(svalue)
+    raise SyntaxError('%s = %r (field #%s) on card must be a string (not %s).\n'
+                      'card=%s' % (fieldname, svalue, ifield, dtype, card))
 
 
 def loose_string(card: BDFCard, ifield: int, fieldname: str, default=None):
@@ -1425,8 +1715,9 @@ def string_multifield(card: BDFCard, ifields: tuple[int, ...],
     # remarkb = string_or_blank(card, 8, 'label', default='')
     value = ''
     for ifield in ifields:
-        if card.field(ifield):
-            value += card.field(ifield)
+        val = card.field(ifield)
+        if val:
+            value += val
     value = value.strip()
     assert len(value), f'{fieldname}={value!r}'
     assert ' ' not in value, f'{fieldname}={value!r}'
@@ -1458,8 +1749,9 @@ def string_multifield_or_blank(card: BDFCard, ifields: tuple[int, ...],
     # remarkb = string_or_blank(card, 8, 'label', default='')
     value = ''
     for ifield in ifields:
-        if card.field(ifield):
-            value += card.field(ifield)
+        val = card.field(ifield)
+        if val:
+            value += val
         # else:
         #     value += '        '
     value = value.strip()

@@ -559,43 +559,118 @@ _NEG_BINS_8 = [
 ]
 
 
+_POS_SCALES_8 = (
+    (1e7, 0),
+    (1e6, 1),
+    (1e5, 2),
+    (1e4, 3),
+    (1e3, 4),
+    (1e2, 5),
+    (1e1, 6),
+)
+
+_NEG_SCALES_8 = (
+    (1e6, 1),
+    (1e5, 2),
+    (1e4, 3),
+    (1e3, 4),
+    (1e2, 5),
+    (1e1, 6),
+)
+
+_POS_EDGES_8 = np.array([1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0])
+_NEG_EDGES_8 = np.array([1.0, 10.0, 100.0, 1000.0, 10000.0])
+_ZERO_ASCII_8 = np.frombuffer(b'      0.', dtype=np.uint8)
+
+
+def _write_7digits_pos(sub: np.ndarray, iv: np.ndarray, dot_col: int) -> None:
+    v = iv
+    cols = [c for c in range(7, -1, -1) if c != dot_col]
+    for c in cols[:-1]:
+        v, r = np.divmod(v, 10)
+        sub[:, c] = r + 48
+    sub[:, cols[-1]] = v + 48
+    sub[:, dot_col] = 46  # '.'
+
+
+def _write_6digits_neg(sub: np.ndarray, iv: np.ndarray, dot_col: int) -> None:
+    v = iv
+    sub[:, 0] = 45  # '-'
+    cols = [c for c in range(7, 0, -1) if c != dot_col]
+    for c in cols[:-1]:
+        v, r = np.divmod(v, 10)
+        sub[:, c] = r + 48
+    sub[:, cols[-1]] = v + 48
+    sub[:, dot_col] = 46  # '.'
+
+
+def _strip_trailing_zeros_8(sub: np.ndarray, dot_col: int) -> None:
+    for _ in range(7 - dot_col):
+        z = (sub[:, 7] == 48)
+        if not np.any(z):
+            break
+        sub[z, 1:8] = sub[z, 0:7]
+        sub[z, 0] = 32  # ' '
+
+
+def array_float_8_ascii(ndarray: np.ndarray) -> np.ndarray:
+    """Vectorized print_float_8 returning a uint8 ASCII array of shape (*ndarray.shape, 8)."""
+    shape = ndarray.shape
+    flat = np.asarray(ndarray, dtype=np.float64).ravel()
+    n = len(flat)
+    out = np.empty((n, 8), dtype=np.uint8)
+    if n == 0:
+        return out.reshape(shape + (8,))
+
+    handled = np.zeros(n, dtype=bool)
+    izero = (flat == 0.0)
+    if np.any(izero):
+        out[izero] = _ZERO_ASCII_8
+        handled |= izero
+
+    abs_v = np.abs(flat)
+    for in_mask, edges, scales, limit, write_fn in (
+        ((flat >= 0.1) & (flat < 1e6), _POS_EDGES_8, _POS_SCALES_8, 10_000_000, _write_7digits_pos),
+        ((flat <= -0.1) & (flat > -1e5), _NEG_EDGES_8, _NEG_SCALES_8, 1_000_000, _write_6digits_neg),
+    ):
+        idx_all = np.flatnonzero(in_mask)
+        if len(idx_all) == 0:
+            continue
+        v_all = abs_v[idx_all]
+        bins = np.searchsorted(edges, v_all, side='right')
+        for b, (scale, dot_col) in enumerate(scales):
+            b_mask = (bins == b)
+            if not np.any(b_mask):
+                continue
+            b_idx = idx_all[b_mask]
+            iv = np.rint(v_all[b_mask] * scale).astype(np.int32)
+            carry = (iv >= limit)
+            if np.any(carry):
+                good = ~carry
+                b_idx = b_idx[good]
+                iv = iv[good]
+            if len(b_idx) == 0:
+                continue
+            handled[b_idx] = True
+            sub = np.empty((len(b_idx), 8), dtype=np.uint8)
+            write_fn(sub, iv, dot_col)
+            has_tz = (sub[:, 7] == 48)
+            if np.any(has_tz):
+                tz_sub = sub[has_tz]
+                _strip_trailing_zeros_8(tz_sub, dot_col)
+                sub[has_tz] = tz_sub
+            out[b_idx] = sub
+
+    rem_idx = np.flatnonzero(~handled)
+    if len(rem_idx):
+        rem_strs = [print_float_8(v) for v in flat[rem_idx].tolist()]
+        out[rem_idx] = np.frombuffer(''.join(rem_strs).encode('ascii'), dtype=np.uint8).reshape(-1, 8)
+
+    return out.reshape(shape + (8,))
+
+
 def array_float_8(ndarray: np.ndarray) -> np.ndarray:
     """Vectorized print_float_8 for arrays — bins values by magnitude
-    and formats in batches to avoid per-element Python call overhead."""
-    shape = ndarray.shape
-    flat = ndarray.ravel()
-    n = len(flat)
-    result = np.empty(n, dtype='|U8')
-    abs_val = np.abs(flat)
-    processed = np.zeros(n, dtype=bool)
-
-    izero = flat == 0.0
-    result[izero] = '      0.'
-    processed |= izero
-
-    pos = flat > 0
-    neg = flat < 0
-
-    for lo, hi, fmt in _POS_BINS_8:
-        mask = pos & (flat >= lo) & (flat < hi)
-        if not np.any(mask):
-            continue
-        indices = np.where(mask)[0]
-        result[indices] = [((fmt % v).strip(' 0') or '0.').rjust(8)
-                           for v in flat[indices]]
-        processed[indices] = True
-
-    for lo, hi, fmt in _NEG_BINS_8:
-        mask = neg & (abs_val >= lo) & (abs_val < hi)
-        if not np.any(mask):
-            continue
-        indices = np.where(mask)[0]
-        result[indices] = [((fmt % v).replace('-0.', '-.').strip(' 0') or '-.').rjust(8)
-                           for v in flat[indices]]
-        processed[indices] = True
-
-    remaining = np.where(~processed)[0]
-    for idx in remaining:
-        result[idx] = print_float_8(flat[idx])
-
-    return result.reshape(shape)
+    and formats in vectorized ASCII integer math."""
+    ascii_arr = array_float_8_ascii(ndarray)
+    return ascii_arr.view('|S8').reshape(ndarray.shape).astype('|U8')

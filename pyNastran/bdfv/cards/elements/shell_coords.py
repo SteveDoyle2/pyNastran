@@ -289,7 +289,8 @@ def quad_element_coordinate_system(element,
 def element_coordinate_system(element,
                               normal: np.ndarray,
                               xyz1: np.ndarray,
-                              xyz2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                              xyz2: np.ndarray,
+                              stop_on_failure: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the G1->G2 in-plane axes (projected onto the plane perpendicular to ``normal``).
 
@@ -315,7 +316,7 @@ def element_coordinate_system(element,
         jmat_v = np.cross(n[idx], imat_v, axis=1)  # k x i
         jnorm = np.linalg.norm(jmat_v, axis=1)
         ok_j = (jnorm >= 1e-12)
-        if not np.all(ok_j):
+        if not np.all(ok_j) and stop_on_failure:
             raise ValueError(f'Cannot project i-axis onto element normal i={imat_v} normal={normal[idx]}\n{element}')
         if np.any(ok_j):
             idx2 = idx[ok_j]
