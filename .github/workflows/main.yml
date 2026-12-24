@@ -114,7 +114,9 @@ jobs:
             python -m pip install -e ".[${EXTRAS}]" -c constraints_oldest.txt
           elif [ "${CONSTRAINTS}" = "scipy2" ]; then
             python -m pip install -e ".[${EXTRAS}]"
-            python -m pip install --pre --upgrade "scipy>=2,<3"
+            # In PEP 440, 2.0.0rc1 < 2, so ">=2,<3" rejects 2.0 prereleases.
+            # "--pre --upgrade scipy<3" installs the newest prerelease or stable <3.
+            python -m pip install --pre --upgrade "scipy<3"
           else
             python -m pip install -e ".[${EXTRAS}]"
           fi
@@ -157,8 +159,14 @@ jobs:
         run: coverage run pyNastran/all_tests_no_scipy.py
 
       - name: Run non-GUI tests
+        id: non_gui_tests
         if: matrix.mode == 'latest' || matrix.mode == 'basic'
+        continue-on-error: ${{ matrix.allow-failure == true }}
         run: coverage run pyNastran/all_tests_no_gui.py
+
+      - name: Warn on allowed test failure
+        if: steps.non_gui_tests.outcome == 'failure'
+        run: echo "::warning::Allowed-to-fail test suite failed (${{ matrix.constraints }})"
 
       - name: Run GUI and non-GUI tests
         if: matrix.mode == 'gui'
@@ -171,6 +179,7 @@ jobs:
         run: xvfb-run --auto-servernum coverage run pyNastran/all_tests.py
 
       - name: Upload coverage
+        if: steps.non_gui_tests.outcome != 'failure'
         uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
