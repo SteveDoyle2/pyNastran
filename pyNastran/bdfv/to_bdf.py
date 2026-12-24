@@ -146,6 +146,7 @@ SKIP_FINAL = [
     'case_control_lines',
     'special_cards',
     'include_filenames',
+    'use_sparray',
     # ?
     'app',
 ]
