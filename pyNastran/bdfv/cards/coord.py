@@ -726,6 +726,7 @@ class COORD(VectorizedBaseCard):
         self.xyz_to_global_transform = {
             0: np.eye(3, dtype='float64')
         }
+        self.is_resolved[:] = False
         self._set_global_coord()
 
         grid = model.grid
