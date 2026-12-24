@@ -1943,8 +1943,9 @@ class Solver:
         tf_matrix_a = np.ones((ndof_a, ndof_a, nfreq), dtype="complex128")
         # tf_matrix_a = np.ma.masked_array(tf_matrix, tf_mask)
         backend = get_solver()
+        Kaa_dense = Kaa.toarray() if issparse(Kaa) else np.asarray(Kaa)
         for i, omegai in enumerate(omegas):
-            mat = -(omegai**2) * Maa + 1j * omegai * Caa + Kaa
+            mat = -(omegai**2) * Maa + 1j * omegai * Caa + Kaa_dense
             res = backend.inv(mat)
             tf_matrix_a[:, :, i] = res
 
@@ -2167,8 +2168,8 @@ def remove_rows(Kgg: NDArrayNNfloat, aset: NDArrayNint, idtype: str = "int32") -
     if isinstance(Kgg, np.ndarray):
         ipositive = np.where((col_kgg > 0.0) | (row_kgg > 0))[0]
     elif issparse(Kgg):
-        ipositive1 = col_kgg.todense().nonzero()[1]
-        ipositive2 = row_kgg.todense().T.nonzero()[1]
+        ipositive1 = col_kgg.toarray().nonzero()[1]
+        ipositive2 = row_kgg.toarray().T.nonzero()[1]
         ipositive = np.union1d(ipositive1, ipositive2)
         if not isinstance(Kgg, csc_matrix):
             Kgg = Kgg.tocsc()
@@ -3369,7 +3370,7 @@ def solve_eigenvector(
     # print(f'eig backend = {backend}')
     if ndof2 <= neigenvalues:
         # print(f'  ndof={ndof2}; neig={neigenvalues}')
-        Kaa2_dense = Kaa2.todense()
+        Kaa2_dense = Kaa2.toarray()
         eigenvalues, xa = scipy.linalg.eigh(Kaa2_dense, Maa2)
     elif use_lobpcg:
         # print(f'  use_lobpcg; neig={neigenvalues}')

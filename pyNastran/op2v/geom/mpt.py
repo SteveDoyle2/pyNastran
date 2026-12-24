@@ -955,51 +955,36 @@ class MPT:
         nmaterials = (len(data) - n) // ntotal
         assert nmaterials > 0, nmaterials
 
-        if hasattr(self.op2, 'mat11'):
+        if not hasattr(self.op2, 'mat11'):
             op2.log.warning('skipping MAT11')
             return len(data)
 
         n, ints, floats = get_ints_floats(data, n, nmaterials, 32,
                                           size=op2.size, endian=op2._endian)
         material = op2.mat11
-        #(mid, bulk, rho, c, ge, alpha) = out
-
         # (mid, e1, e2, e3, nu12, nu13, nu23, g12, g13, g23,
-        # rho, a1, a2, a3, tref, ge) = out[:16]
+        #  rho, a1, a2, a3, tref, ge) = out[:16]
         material_id = ints[:, 0]
-        bulk = floats[:, 1]
-        e1 = floats[:, 2]
-        e2 = floats[:, 3]
-        e3 = floats[:, 4]
-        nu12 = floats[:, 5]
-        nu13 = floats[:, 6]
-        nu23 = floats[:, 7]
-        g12 = floats[:, 8]
-        g13 = floats[:, 9]
-        g23 = floats[:, 10]
+        bulk = np.zeros(nmaterials, dtype='float64')
+        e1 = floats[:, 1]
+        e2 = floats[:, 2]
+        e3 = floats[:, 3]
+        nu12 = floats[:, 4]
+        nu13 = floats[:, 5]
+        nu23 = floats[:, 6]
+        g12 = floats[:, 7]
+        g13 = floats[:, 8]
+        g23 = floats[:, 9]
+        rho = floats[:, 10]
         alpha1 = floats[:, 11]
         alpha2 = floats[:, 12]
         alpha3 = floats[:, 13]
         tref = floats[:, 14]
         ge = floats[:, 15]
 
-        struc = Struct(mapfmt(op2._endian + b'i 15f 16i', self.size))
-        for unused_i in range(nmaterials):
-            edata = data[n:n+ntotal]
-
-            out = struc.unpack(edata)
-            #(mid, e1, e2, e3, nu12, nu13, nu23, g12, g13, g23,
-             #rho, a1, a2, a3, tref, ge) = out[:16]
-            if op2.is_debug_file:
-                op2.binary_debug.write('  MA11=%s\n' % str(out))
-            mat = MAT11.add_op2_data(out)
-            self.add_op2_material(mat)
-            n += ntotal
-
         material._save(material_id, bulk, e1, e2, e3, nu12, nu13, nu23,
                        g12, g13, g23, alpha1, alpha2, alpha3, rho, tref,
                        ge)
-        material.write()
         op2.card_count['MAT11'] = nmaterials
         return n
 

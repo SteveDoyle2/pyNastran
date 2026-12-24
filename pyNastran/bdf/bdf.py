@@ -58,6 +58,7 @@ from .bdf_interface.assign_type import (
     integer, double, integer_or_string, string)
 
 from pyNastran.bdf.cards.deqatn import split_deqatn_line0
+from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from .cards.elements.elements import (
     CFAST, CWELD, CGAP, CRAC2D, CRAC3D, GENEL)
@@ -580,7 +581,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
     def __init__(self, debug: str | bool | None=True,
                  log: SimpleLogger | None=None,
-                 mode: str='msc') -> None:
+                 mode: str='msc',
+                 use_sparray: Optional[bool]=None) -> None:
         """
         Initializes the BDF object
 
@@ -600,6 +602,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         assert debug in [True, False, None], f'debug={debug!r}'
+        self._use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
         self.echo = False
         self.read_includes = True
         #self.skip_includes = []
@@ -1042,6 +1047,23 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         self._nastran_format = mode
         map_version(self, mode)
+
+    @property
+    def use_sparray(self) -> bool:
+        """
+        Sparse matrix format: False -> scipy.sparse.*_matrix, True -> scipy.sparse.*_array.
+        Automatically switches to sparray on scipy >= 2.2.
+        """
+        return self._use_sparray
+
+    @use_sparray.setter
+    def use_sparray(self, value: bool) -> None:
+        self._use_sparray = bool(value)
+        for name in ('dmi', 'dmig', 'dmiax', 'dmij', 'dmiji', 'dmik'):
+            matrix_dict = getattr(self, name, None)
+            if matrix_dict:
+                for matrix in matrix_dict.values():
+                    matrix.use_sparray = self._use_sparray
 
     def set_allow_duplicates(self, duplicate_cards: set[str]):
         self.log.warning('allowing card overwrites')

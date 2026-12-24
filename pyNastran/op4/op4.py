@@ -10,7 +10,8 @@ from numpy import float32, float64, complex64, complex128
 from cpylog import SimpleLogger, __version__ as CPYLOG_VERSION
 
 from pyNastran.utils import is_binary_file as file_is_binary, PathLike, PurePath
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import (
+    coo_matrix, coo_types, get_coo_type, USE_SPARRAY_DEFAULT)
 from pyNastran.utils.mathematics import print_matrix #, print_annotated_matrix
 from pyNastran.op2.result_objects.matrix import Matrix
 if CPYLOG_VERSION > '1.6.0':
@@ -30,7 +31,8 @@ class OP4:
     todo:: finish write_op4
 
     """
-    def __init__(self, log=None, debug: bool=False):
+    def __init__(self, log=None, debug: bool=False,
+                 use_sparray: Optional[bool]=None):
         self.n = 0
         self._endian = ''
         self.debug = debug
@@ -38,6 +40,9 @@ class OP4:
         self.log = get_logger(log, debug)
         self._new = False
         self.large = False
+        self.use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
 
     def read_op4(self, op4_filename: Optional[PathLike]=None,
                  matrix_names: Optional[list[str]]=None,
@@ -230,7 +235,8 @@ class OP4:
 
         rows_array = np.array(rows, dtype='int32') - 1
         cols_array = np.array(cols, dtype='int32') - 1
-        data_mat = coo_matrix((entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
+        data_mat = get_coo_type(self.use_sparray)(
+            (entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
         #print("type = %s %s" % (type(data_mat),type(data_mat.toarray())))
         #data_mat = data_mat.toarray()
         return data_mat, iline
@@ -319,7 +325,8 @@ class OP4:
         cols_array = np.hstack(cols)
         rows_array = np.array(rows, dtype='int32') - 1
         cols_array = np.array(cols_array, dtype='int32') - 1
-        data_mat = coo_matrix((entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
+        data_mat = get_coo_type(self.use_sparray)(
+            (entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
         #print("type = %s %s" % (type(data_mat), type(data_mat.toarray())))
         #data_mat = data_mat.toarray()
         return data_mat, iline
@@ -467,7 +474,8 @@ class OP4:
 
         rows_array = np.array(rows, dtype='int32') - 1
         cols_array = np.array(cols, dtype='int32') - 1
-        data_mat = coo_matrix((entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
+        data_mat = get_coo_type(self.use_sparray)(
+            (entries, (rows_array, cols_array)), shape=(nrows, ncols), dtype=dtype)
         op4.readline()
         iline += 1
         return data_mat, iline
@@ -926,8 +934,8 @@ class OP4:
         #if rows == []:  # NULL matrix
             #raise NotImplementedError()
 
-        A = coo_matrix((entries, (rows, cols)), shape=(nrows, ncols),
-                       dtype=dtype)
+        A = get_coo_type(self.use_sparray)((entries, (rows, cols)), shape=(nrows, ncols),
+                                           dtype=dtype)
         op4.read(4)
         self.n += 4
         return A
@@ -1202,7 +1210,8 @@ class OP4:
                 #print(print_matrix(A))
                 #print("********", data)
 
-        data_mat = coo_matrix((entries, (rows, cols)), shape=(nrows, ncols), dtype=dtype)
+        data_mat = get_coo_type(self.use_sparray)(
+            (entries, (rows, cols)), shape=(nrows, ncols), dtype=dtype)
         op4.read(4)
         self.n += 4
         return data_mat
@@ -1316,7 +1325,7 @@ class OP4:
         for name in name_order:
             form, matrix = _write_form_matrix_helper(matrices, name)
 
-            if isinstance(matrix, coo_matrix):
+            if isinstance(matrix, coo_types):
                 nrows = matrix.shape[0]
                 is_big_mat = (nrows > 65535)
                 _write_sparse_matrix_ascii(
@@ -1327,7 +1336,7 @@ class OP4:
                     self.log, op4, name, matrix, form=form, precision=precision, debug=self.debug)
             else:
                 msg = ('Matrix type=%r is not supported.  '
-                       'types=[coo_matrix, ndarray]' % type(matrix))
+                       'types=[coo_matrix, coo_array, ndarray]' % type(matrix))
                 raise NotImplementedError(msg)
 
     def _write_op4_file_binary(self, op4: BinaryIO,
@@ -1340,7 +1349,7 @@ class OP4:
         for name in name_order:
             form, matrix = _write_form_matrix_helper(matrices, name)
 
-            if isinstance(matrix, coo_matrix):
+            if isinstance(matrix, coo_types):
                 _write_sparse_matrix_binary(
                     op4, name, matrix, form=form, precision=precision, endian=self._endian)
             elif isinstance(matrix, np.ndarray):
@@ -1348,7 +1357,7 @@ class OP4:
                     op4, name, matrix, form=form, precision=precision, endian=self._endian)
             else:
                 msg = ('Matrix type=%r is not supported.  '
-                       'types=[coo_matrix, ndarray]' % type(matrix))
+                       'types=[coo_matrix, coo_array, ndarray]' % type(matrix))
                 raise NotImplementedError(msg)
 
     def __backup(self, name: str, matrix: np.ndarray, form: int=2, precision: str='default'):
@@ -2286,7 +2295,8 @@ def get_dtype_dtval(matrix_type: int,
             
 def _read_op4_ascii(op4_filename: PathLike,
                     precision: str='default',
-                    matrix_names: Optional[list[str]]=None) -> dict[str, Matrix]:
+                    matrix_names: Optional[list[str]]=None,
+                    use_sparray: Optional[bool]=None) -> dict[str, Matrix]:
     """
     Fast ASCII OP4 reader. Minimizes per-line Python
     overhead by deferring string-to-float conversion
@@ -2481,6 +2491,7 @@ def _read_op4_ascii(op4_filename: PathLike,
                 pass
             i += 1
 
+        coo_cls = get_coo_type(use_sparray)
         if rows_list:
             all_rows = np.array(rows_list, dtype=np.int32)
             all_cols = np.array(cols_list, dtype=np.int32)
@@ -2489,10 +2500,10 @@ def _read_op4_ascii(op4_filename: PathLike,
                 all_vals = (raw[0::2] + 1j * raw[1::2]).astype(dtype)
             else:
                 all_vals = np.array(vals_strs, dtype=dtype)
-            data_mat = coo_matrix((all_vals, (all_rows, all_cols)),
-                                  shape=(nrows, ncols), dtype=dtype)
+            data_mat = coo_cls((all_vals, (all_rows, all_cols)),
+                               shape=(nrows, ncols), dtype=dtype)
         else:
-            data_mat = coo_matrix((nrows, ncols), dtype=dtype)
+            data_mat = coo_cls((nrows, ncols), dtype=dtype)
 
         amat = Matrix(name, form, data=data_mat)
         _save_matrix(matrices, name, amat)
@@ -2519,7 +2530,8 @@ MATRIX_TYPE_MAP = {
 
 def read_op4_fast(op4_filename: PathLike | None,
                   precision: str='default',
-                  matrix_names: Optional[list[str]]=None) -> dict[str, Matrix]:
+                  matrix_names: Optional[list[str]]=None,
+                  use_sparray: Optional[bool]=None) -> dict[str, Matrix]:
     """
     Fast OP4 reader using bulk buffer reads and numpy parsing.
     Supports both binary and ASCII formats.
@@ -2576,7 +2588,7 @@ def read_op4_fast(op4_filename: PathLike | None,
     if not file_is_binary(op4_filename):
         return _read_op4_ascii(
             op4_filename, precision=precision,
-            matrix_names=matrix_names)
+            matrix_names=matrix_names, use_sparray=use_sparray)
 
     with open(op4_filename, 'rb') as f:
         buf = f.read()
@@ -2794,10 +2806,10 @@ def read_op4_fast(op4_filename: PathLike | None,
                         bi += nb
                     all_vals = np.frombuffer(val_buf, dtype=dt_val)
 
-                data_mat = coo_matrix((all_vals, (all_rows, all_cols)),
-                                      shape=(nrows, ncols), dtype=dtype)
+                data_mat = get_coo_type(use_sparray)((all_vals, (all_rows, all_cols)),
+                                                     shape=(nrows, ncols), dtype=dtype)
             else:
-                data_mat = coo_matrix((nrows, ncols), dtype=dtype)
+                data_mat = get_coo_type(use_sparray)((nrows, ncols), dtype=dtype)
         else:
             # Dense column format: optimized two-pass approach
             # Pass 1: scan record positions using int.from_bytes on memoryview
@@ -2902,10 +2914,10 @@ def read_op4_fast(op4_filename: PathLike | None,
                             bi += nb
                         all_vals = np.frombuffer(val_buf, dtype=dt_val)
 
-                    data_mat = coo_matrix((all_vals, (all_rows, all_cols)),
-                                          shape=(nrows, ncols), dtype=dtype)
+                    data_mat = get_coo_type(use_sparray)((all_vals, (all_rows, all_cols)),
+                                                         shape=(nrows, ncols), dtype=dtype)
             else:
-                data_mat = coo_matrix((nrows, ncols), dtype=dtype)
+                data_mat = get_coo_type(use_sparray)((nrows, ncols), dtype=dtype)
 
         matrix_type2 = MATRIX_TYPE_MAP[(matrix_type, precision)]
         if matrix_type != matrix_type2:
@@ -2929,7 +2941,8 @@ def read_op4_fast(op4_filename: PathLike | None,
 def read_op4(op4_filename: Optional[PathLike]=None,
              matrix_names: Optional[list[str]]=None,
              precision: str='default',
-             debug: bool=False, log=None) -> dict[str, Matrix]:
+             debug: bool=False, log=None,
+             use_sparray: Optional[bool]=None) -> dict[str, Matrix]:
     """
     Reads a NASTRAN OUTPUT4 file, and stores the
     matrices as the output arguments.  The number of
@@ -3009,7 +3022,7 @@ def read_op4(op4_filename: Optional[PathLike]=None,
               with sparse matrices.
 
     """
-    op4 = OP4(log=log, debug=debug)
+    op4 = OP4(log=log, debug=debug, use_sparray=use_sparray)
     matrices = op4.read_op4(
         op4_filename, matrix_names, precision)
     return matrices
@@ -3019,7 +3032,7 @@ def write_op4(op4_filename: Optional[PathLike],
               name_order=None,
               precision: str='default', is_binary: bool=True,
               log: Optional[SimpleLogger]=None, debug: bool=False) -> None:
-    op4 = OP4(log=log, debug=debug)
+    op4 = OP4(log=log, debug=debug, use_sparray=use_sparray)
     op4.write_op4(op4_filename, matrices,
                   name_order=name_order, precision=precision,
                   is_binary=is_binary)

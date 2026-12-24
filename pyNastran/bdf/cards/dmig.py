@@ -6,7 +6,7 @@ import warnings
 from typing import Callable, Optional, Any, TYPE_CHECKING
 
 import numpy as np
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import coo_matrix, get_coo_type
 
 from pyNastran.utils import PathLike
 from pyNastran.utils.numpy_utils import integer_types
@@ -376,6 +376,7 @@ class NastranMatrix(BaseCard):
     """
     Base class for the DMIG, DMIJ, DMIJI, DMIK matrices
     """
+    use_sparray: Optional[bool] = None
     def _finalize_hdf5(self, encoding):
         """hdf5 helper function"""
         self.finalize()
@@ -778,7 +779,8 @@ class NastranMatrix(BaseCard):
         plt.show()
 
     def get_matrix(self, is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[npt.NDArray | scipy.coomatrix,
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[npt.NDArray | scipy.coomatrix,
                                                        dict[int, tuple[int, int]],
                                                        dict[int, tuple[int, int]],
                                                        ]:
@@ -806,7 +808,10 @@ class NastranMatrix(BaseCard):
         .. warning:: is_sparse=True WILL fail
 
         """
-        return get_matrix(self, is_sparse=is_sparse, apply_symmetry=apply_symmetry)
+        if use_sparray is None:
+            use_sparray = self.use_sparray
+        return get_matrix(self, is_sparse=is_sparse, apply_symmetry=apply_symmetry,
+                          use_sparray=use_sparray)
 
     @property
     def is_real(self) -> bool:
@@ -2432,7 +2437,8 @@ class DMI(NastranMatrix):
 
     def get_matrix(self,
                    is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[npt.NDArray, None, None]:
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[npt.NDArray, None, None]:
         """
         Builds the Matrix
 
@@ -2457,8 +2463,11 @@ class DMI(NastranMatrix):
         .. warning:: is_sparse=True WILL fail
 
         """
+        if use_sparray is None:
+            use_sparray = self.use_sparray
         mat, rows, cols = get_dmi_matrix(
-            self, is_sparse=is_sparse, apply_symmetry=apply_symmetry)
+            self, is_sparse=is_sparse, apply_symmetry=apply_symmetry,
+            use_sparray=use_sparray)
         return mat, rows, cols
 
     def write_card_16(self) -> str:
@@ -2864,7 +2873,8 @@ def _get_row_col_map_2d(matrix, GCi, GCj, ifo):
 
 
 def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
-                        apply_symmetry: bool) -> coo_matrix:
+                        apply_symmetry: bool,
+                        use_sparray: Optional[bool]=None) -> coo_matrix:
     """helper method for ``get_matrix``"""
     if matrix.GCi.ndim == 1:
         assert matrix.GCj.ndim == 1, matrix.GCj.ndim
@@ -2932,7 +2942,7 @@ def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
             rows = rows2
             cols = cols2
 
-    sparse_matrix = coo_matrix(
+    sparse_matrix = get_coo_type(use_sparray)(
         (data, (rows, cols)),
         shape=(nrows, ncols), dtype=dtype)
     return sparse_matrix
@@ -3186,7 +3196,8 @@ def _fill_dense_column_matrix_complex(matrix: DMIG,
 
 def get_dmi_matrix(matrix: DMI,
                    is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[np.array, None, None]:
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[np.array, None, None]:
     """
     Builds the Matrix
 
@@ -3239,7 +3250,7 @@ def get_dmi_matrix(matrix: DMI,
         ncols = matrix.ncols
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     elif matrix_form_str == 'diagonal':
         nrows = max(matrix.nrows, matrix.ncols)
         assert matrix.ncols == 1, (matrix.nrows, matrix.ncols)
@@ -3247,14 +3258,14 @@ def get_dmi_matrix(matrix: DMI,
         ncols = 1
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     elif matrix_form_str == 'square':
         nrows = matrix.nrows
         ncols = matrix.ncols
         assert nrows == ncols, (nrows, ncols)
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     else:  # pragma: no cover
         raise RuntimeError(matrix_form_str)
         nrows = matrix.nrows
@@ -3265,7 +3276,7 @@ def get_dmi_matrix(matrix: DMI,
             #matrix_form_str = 'square'
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
 
     if not is_sparse:
         M = M.toarray()
@@ -3282,7 +3293,8 @@ def get_dmi_matrix(matrix: DMI,
 
 def get_matrix(self: DMIG,
                is_sparse: bool=False,
-               apply_symmetry: bool=False) -> tuple[npt.NDArray,
+               apply_symmetry: bool=False,
+               use_sparray: Optional[bool]=None) -> tuple[npt.NDArray,
                                                     dict[int, Any],
                                                     dict[int, Any]]:
     """
@@ -3320,7 +3332,8 @@ def get_matrix(self: DMIG,
     #is_sparse = False
     if is_sparse:
         #assert isinstance(self, (DMIG, DMIK, DMIJI)), type(self)
-        matrix = _fill_sparse_matrix(self, nrows, ncols, apply_symmetry)
+        matrix = _fill_sparse_matrix(self, nrows, ncols, apply_symmetry,
+                                     use_sparray=use_sparray)
     else:
         if ndim == 1:
             #assert isinstance(self, int), type(self)
@@ -3337,10 +3350,11 @@ def get_matrix(self: DMIG,
 def _set_matrix(nrows: int, ncols: int,
                 data: npt.NDArray,
                 GCi: npt.NDArray, GCj: npt.NDArray,
-                dtype: str) -> coo_matrix:
+                dtype: str,
+                use_sparray: Optional[bool]=None) -> coo_matrix:
     try:
-        matrixi = coo_matrix((data, (GCi, GCj)),
-                             shape=(nrows, ncols), dtype=dtype)
+        matrixi = get_coo_type(use_sparray)((data, (GCi, GCj)),
+                                            shape=(nrows, ncols), dtype=dtype)
     except ValueError:
         print(f'nrows, cols = ({nrows}, {ncols})')
         print('data = ', data)

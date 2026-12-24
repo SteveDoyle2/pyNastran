@@ -1453,7 +1453,13 @@ class CGAP(Element):
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
         if len(self.element_id):
-            raise RuntimeError(f'stacking of {self.type} is not supported')
+            ifile = np.hstack([self.ifile, ifile])
+            element_id = np.hstack([self.element_id, element_id])
+            property_id = np.hstack([self.property_id, property_id])
+            nodes = np.vstack([self.nodes, nodes])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            x = np.vstack([self.x, x])
+            g0 = np.hstack([self.g0, g0])
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id
@@ -1461,6 +1467,7 @@ class CGAP(Element):
         self.coord_id = coord_id
         self.x = x
         self.g0 = g0
+        self.n = len(element_id)
 
     def convert(self, xyz_scale: float=1.0, **kwargs) -> None:
         """

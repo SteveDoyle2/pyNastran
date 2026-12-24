@@ -193,6 +193,17 @@ class CBUSH(Element):
         ncards = len(element_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
+        if len(self.element_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            element_id = np.hstack([self.element_id, element_id])
+            property_id = np.hstack([self.property_id, property_id])
+            nodes = np.vstack([self.nodes, nodes])
+            x = np.vstack([self.x, x])
+            g0 = np.hstack([self.g0, g0])
+            s = np.hstack([self.s, s])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            ocid = np.hstack([self.ocid, ocid])
+            ocid_offset = np.vstack([self.ocid_offset, ocid_offset])
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id
@@ -1216,6 +1227,7 @@ class CBUSH1D(Element):
         self.property_id = property_id
         self.nodes = nodes
         self.coord_id = coord_id
+        self.n = len(element_id)
 
     def __apply_slice__(self, elem: CBUSH1D, i: np.ndarray) -> None:
         self._slice_comment(elem, i)

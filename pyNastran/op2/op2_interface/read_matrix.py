@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 #import scipy  # type: ignore
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import coo_matrix, get_coo_type
 
 #from pyNastran.utils.numpy_utils import integer_types
 
@@ -216,7 +216,10 @@ def read_matrix_mat(op2_reader: OP2Reader, matrix_name: str | None=None) -> None
         raise RuntimeError(size)
 
     GCi, GCj, reals = _read_matrix_strings(op2_reader, tout, store=True)
-    matrix = _cast_matrix_mat(GCi, GCj, mrows, ncols, reals, tout, dtype, log)
+    use_sparray = getattr(op2, 'use_sparray', None)
+    matrix = _cast_matrix_mat(
+        GCi, GCj, mrows, ncols, reals, tout, dtype, log,
+        use_sparray=use_sparray)
     if table_name in DENSE_MATRICES:
         matrix = matrix.toarray()
     m.data = matrix
@@ -480,7 +483,8 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
                      mrows: int, ncols: int,
                      reals: np.ndarray,
                      tout: int,
-                     dtype: str, log: SimpleLogger) -> np.ndarray:
+                     dtype: str, log: SimpleLogger,
+                     use_sparray: bool | None=None) -> np.ndarray:
     """helper method for _read_matrix_mat"""
     #assert max(GCi) <= mrows, 'GCi=%s GCj=%s mrows=%s' % (GCi, GCj, mrows)
     #assert max(GCj) <= ncols, 'GCi=%s GCj=%s ncols=%s' % (GCi, GCj, ncols)
@@ -488,6 +492,7 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
     # we subtract 1 to the indicides to account for Fortran
     GCi = np.array(GCi, dtype='int32') - 1
     GCj = np.array(GCj, dtype='int32') - 1
+    coo_cls = get_coo_type(use_sparray)
     try:
         if dtype == '???':
             matrix = None
@@ -495,7 +500,7 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
         elif tout in {1, 2}:
             # real
             real_array = np.array(reals, dtype=dtype)
-            matrix = coo_matrix(
+            matrix = coo_cls(
                 (real_array, (GCi, GCj)),
                 shape=(mrows, ncols), dtype=dtype)
             #log.info(f'created {op2_reader.table_name} (real)')
@@ -509,7 +514,7 @@ def _cast_matrix_mat(GCi: np.ndarray, GCj: np.ndarray,
                 #op2_reader.binary_debug.write('reals = %s' % real_complex[:, 0])
                 #op2_reader.binary_debug.write('imags = %s' % real_complex[:, 1])
                 #op2_reader.binary_debug.write('real_imag = %s' % real_imag)
-            matrix = coo_matrix(
+            matrix = coo_cls(
                 (real_imag, (GCi, GCj)),
                 shape=(mrows, ncols), dtype=dtype)
             #msg = 'created %s (complex)' % op2_reader.table_name

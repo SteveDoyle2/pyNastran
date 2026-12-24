@@ -480,18 +480,17 @@ class GEOM1:
         """
         op2 = self.op2
         ntotal = 24 * op2.factor  # 6*4
-        struct_6i = Struct(mapfmt(op2._endian + b'6i', op2.size))
         nentries = (len(data) - n) // ntotal
-        for unused_i in range(nentries):
-            edata = data[n:n + ntotal]
-            out = struct_6i.unpack(edata)
-            (cid, one, two, g1, g2, g3) = out
-            assert one in [1, 2], one
-            assert two in [1, 2], two
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CORD1C=%s\n' % str(out))
-            coord = op2.add_cord1c(cid, g1, g2, g3)
-            n += ntotal
+        n, ints = get_ints(data, n, nentries, 6, size=op2.size, endian=op2._endian)
+        cid = ints[:, 0]
+        one = ints[:, 1]
+        two = ints[:, 2]
+        assert np.all((one == 1) | (one == 2)), one
+        assert np.all((two == 1) | (two == 2)), two
+        if op2.is_debug_file:
+            for out in ints.tolist():
+                op2.binary_debug.write('  CORD1C=%s\n' % str(tuple(out)))
+        op2.coord._save_cord1(cid, 'C', ints[:, 3:6])
         op2.increase_card_count('CORD1C', nentries)
         return n
 
@@ -501,18 +500,17 @@ class GEOM1:
         """
         op2 = self.op2
         ntotal = 24 * op2.factor  # 6*4
-        struct_6i = Struct(mapfmt(op2._endian + b'6i', op2.size))
         nentries = (len(data) - n) // ntotal
-        for unused_i in range(nentries):
-            edata = data[n:n + ntotal]
-            out = struct_6i.unpack(edata)
-            (cid, one1, one2, g1, g2, g3) = out
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CORD1R=%s\n' % str(out))
-            assert one1 == 1, one1
-            assert one2 == 1, one2
-            coord = op2.add_cord1r(cid, g1, g2, g3)
-            n += ntotal
+        n, ints = get_ints(data, n, nentries, 6, size=op2.size, endian=op2._endian)
+        cid = ints[:, 0]
+        one1 = ints[:, 1]
+        one2 = ints[:, 2]
+        assert np.all(one1 == 1), one1
+        assert np.all(one2 == 1), one2
+        if op2.is_debug_file:
+            for out in ints.tolist():
+                op2.binary_debug.write('  CORD1R=%s\n' % str(tuple(out)))
+        op2.coord._save_cord1(cid, 'R', ints[:, 3:6])
         op2.increase_card_count('CORD1R', nentries)
         return n
 
@@ -522,18 +520,17 @@ class GEOM1:
         """
         op2 = self.op2
         ntotal = 24 * op2.factor  # 6*4
-        struct_6i = Struct(mapfmt(op2._endian + b'6i', op2.size))
         nentries = (len(data) - n) // ntotal
-        for unused_i in range(nentries):
-            edata = data[n:n + ntotal]
-            out = struct_6i.unpack(edata)
-            (cid, three, one, g1, g2, g3) = out
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CORD1S=%s\n' % str(out))
-            assert three == 3, three
-            assert one == 1, one
-            coord = op2.add_cord1s(cid, g1, g2, g3)
-            n += ntotal
+        n, ints = get_ints(data, n, nentries, 6, size=op2.size, endian=op2._endian)
+        cid = ints[:, 0]
+        three = ints[:, 1]
+        one = ints[:, 2]
+        assert np.all(three == 3), three
+        assert np.all(one == 1), one
+        if op2.is_debug_file:
+            for out in ints.tolist():
+                op2.binary_debug.write('  CORD1S=%s\n' % str(tuple(out)))
+        op2.coord._save_cord1(cid, 'S', ints[:, 3:6])
         op2.increase_card_count('CORD1S', nentries)
         return n
 
@@ -587,25 +584,29 @@ class GEOM1:
         record is 88 bytes (32-bit) or 104 bytes (64-bit) per entry.
         """
         op2 = self.op2
+        endian = op2._endian.decode('ascii') if isinstance(op2._endian, bytes) else op2._endian
         if op2.size == 4:
-            structi = Struct(op2._endian + b'4i 9d')
+            dtype = np.dtype([('ints', f'{endian}i4', (4,)), ('xyz', f'{endian}f8', (3, 3))])
             ntotal = 88  # 4*4 + 9*8
         else:
-            structi = Struct(op2._endian + b'4q 9d')
+            dtype = np.dtype([('ints', f'{endian}i8', (4,)), ('xyz', f'{endian}f8', (3, 3))])
             ntotal = 104  # 13*8
         ndatai = len(data) - n
         nentries = ndatai // ntotal
         assert nentries > 0, nentries
         assert ndatai % ntotal == 0, f'ndatai={ndatai} ntotal={ntotal}'
-        for unused_i in range(nentries):
-            out = structi.unpack(data[n:n + ntotal])
-            (cid, one, two, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3) = out
-            assert (one, two) == flags, f'{card_name}: (one, two)={(one, two)}; expected={flags}'
-            if op2.is_debug_file:
-                op2.binary_debug.write(f'  {card_name}={out}\n')
-            add_method(cid, origin=[a1, a2, a3], zaxis=[b1, b2, b3],
-                       xzplane=[c1, c2, c3], rid=rid)
-            n += ntotal
+        arr = np.frombuffer(data, dtype=dtype, offset=n)
+        ints = arr['ints']
+        xyz = arr['xyz']
+        assert np.all(ints[:, 1] == flags[0]) and np.all(ints[:, 2] == flags[1]), (
+            f'{card_name}: (one, two) mismatch; expected={flags}')
+        if op2.is_debug_file:
+            for intsi, xyzi in zip(ints.tolist(), xyz.reshape(nentries, 9).tolist()):
+                op2.binary_debug.write(f'  {card_name}={tuple(intsi + xyzi)}\n')
+        coord_type = card_name[-1]
+        op2.coord._save_cord2(ints[:, 0], coord_type, ints[:, 3],
+                              xyz[:, 0, :], xyz[:, 1, :], xyz[:, 2, :])
+        n = len(data)
         op2.increase_card_count(card_name, nentries)
         op2.to_nx(f'; because {card_name}-NX was found')
         return n
@@ -630,76 +631,56 @@ class GEOM1:
 
     def _read_cord2x_22(self, data: bytes, n: int,
                         coord_name: str,
-                        flags: tuple[int, int]) -> int:
+                        flags: tuple[int, int]) -> tuple[int, int]:
         """
         (2101,21,8) - CORD2R
         (2201,22,10) - CORD2S
 
         """
         op2 = self.op2
+        assert coord_name in ('CORD2R', 'CORD2C', 'CORD2S'), coord_name
+        coord_type = coord_name[-1]
 
-        if coord_name == 'CORD2R':
-            coord_method = op2.add_cord2r
-        elif coord_name == 'CORD2C':
-            coord_method = op2.add_cord2c
-        elif coord_name == 'CORD2S':
-            coord_method = op2.add_cord2s
-        else:  # pragma: no cover
-            raise RuntimeError(coord_name)
-
+        endian = op2._endian.decode('ascii') if isinstance(op2._endian, bytes) else op2._endian
         ntotal = 88 * op2.factor # 22*4
-        s = Struct(op2._endian + b'4i9d')
+        dtype = np.dtype([('ints', f'{endian}i4', (4,)), ('xyz', f'{endian}f8', (3, 3))])
         ndatai = len(data) - n
         nentries = ndatai // ntotal
         assert ndatai % ntotal == 0
-        coords = []
-        for unused_i in range(nentries):
-            edata = data[n:n + ntotal]
-            out = s.unpack(edata)
-            (cid, sixty5, eight, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3) = out
-            #data_in = [cid, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3]
-            assert (sixty5, eight) == flags, f'(sixty5,eight)={(sixty5, eight)} flags={flags}'
-            if op2.is_debug_file:
-                op2.binary_debug.write(f'  {coord_name}={out}\n')
-            coord = coord_method(cid,
-                                 origin=[a1, a2, a3],
-                                 zaxis=[b1, b2, b3],
-                                 xzplane=[c1, c2, c3], rid=rid)
-            coords.append(coord)
-            n += ntotal
-        return n, coords
+        arr = np.frombuffer(data, dtype=dtype, offset=n)
+        ints = arr['ints']
+        xyz = arr['xyz']
+        assert np.all(ints[:, 1] == flags[0]) and np.all(ints[:, 2] == flags[1]), (
+            f'(sixty5,eight) mismatch flags={flags}')
+        if op2.is_debug_file:
+            for intsi, xyzi in zip(ints.tolist(), xyz.reshape(nentries, 9).tolist()):
+                op2.binary_debug.write(f'  {coord_name}={tuple(intsi + xyzi)}\n')
+        op2.coord._save_cord2(ints[:, 0], coord_type, ints[:, 3],
+                              xyz[:, 0, :], xyz[:, 1, :], xyz[:, 2, :])
+        n = len(data)
+        return n, nentries
 
     def _read_cord2x_13(self, data: bytes, n: int,
                         coord_name: str,
-                        flags: tuple[int, int]) -> int:
+                        flags: tuple[int, int]) -> tuple[int, int]:
         """
         ints    = (2001, 20, 9, 1, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1083129856, 0, 1083129856, 0, 0, 0, 0)
         floats  = (2.803998227113959e-42, 2.802596928649634e-44, 1.2611686178923354e-44, 1.401298464324817e-45, 2.802596928649634e-45, 2.802596928649634e-45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.4765625, 0.0, 4.4765625, 0.0, 0.0, 0.0, 0.0)
         """
-
         op2 = self.op2
-        if coord_name == 'CORD2R':
-            coord_method = op2.add_cord2r
-        elif coord_name == 'CORD2C':
-            coord_method = op2.add_cord2c
-        elif coord_name == 'CORD2S':
-            coord_method = op2.add_cord2s
-        else:  # pragma: no cover
-            raise RuntimeError(coord_name)
+        assert coord_name in ('CORD2R', 'CORD2C', 'CORD2S'), coord_name
+        coord_type = coord_name[-1]
 
         ntotal = 52 * op2.factor # 13*4
-        s = Struct(mapfmt(op2._endian + b'4i9f', op2.size))
         ndatai = len(data) - n
         nentries = ndatai // ntotal
         assert ndatai % ntotal == 0
-        for unused_i in range(nentries):
-            edata = data[n:n + ntotal]
-            out = s.unpack(edata)
-            (cid, sixty5, eight, rid, a1, a2, a3, b1, b2, b3, c1, c2, c3) = out
-            if op2.is_debug_file:
-                op2.binary_debug.write(f'  {coord_name}={out}\n')
-            coord = coord_method(cid, [a1, a2, a3], [b1, b2, b3], [c1, c2, c3], rid=rid)
-            n += ntotal
+        n, ints, floats = get_ints_floats(data, n, nentries, 13, size=op2.size, endian=op2._endian)
+        if op2.is_debug_file:
+            for intsi, floatsi in zip(ints[:, :4].tolist(), floats[:, 4:].tolist()):
+                op2.binary_debug.write(f'  {coord_name}={tuple(intsi + floatsi)}\n')
+        op2.coord._save_cord2(ints[:, 0], coord_type, ints[:, 3],
+                              floats[:, 4:7], floats[:, 7:10], floats[:, 10:13])
         return n, nentries
 
     def _read_cord3g(self, data: bytes, n: int) -> int:

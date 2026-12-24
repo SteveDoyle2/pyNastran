@@ -712,80 +712,38 @@ class GEOM2:
         op2 = self.op2
         cbar = op2.cbar
         ntotal = 64 * self.factor # 16*4
-        fe1 = 28 * self.factor
-        fe2 = 32 * self.factor
         nelements = (len(data) - n) // ntotal
-        struct_i = op2.struct_i if self.size == 4 else self.struct_q
-        s1 = Struct(mapfmt(op2._endian + b'4i3f3i6f', self.size))
-        #s2 = Struct(op2._endian + b'4i3f3i6f')
-        s2 = s1
-        s3 = Struct(mapfmt(op2._endian + b'7ii2i6f', self.size))
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            # we need this flag before we can figure out how to read f
-            # per DMAP: F = FE bit-wise AND with 3
-            fe, = struct_i.unpack(edata[fe1:fe2])
-            f = fe & 3
-            #if f not in [0, 1, 2]: f = 0
+        n, ints, floats = get_ints_floats(data, n, nelements, 16,
+                                          size=op2.size, endian=op2._endian)
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:4]
+        fes = ints[:, 7]
+        fs = fes & 3
+        invalid_f = (fs < 0) | (fs > 2)
+        if np.any(invalid_f):
+            raise RuntimeError(f'invalid f value...f={fs[invalid_f]}')
 
-            # CBAR    EID     PID     GA      GB      X1       X2     X3        OFFT
-            #          PA      PB     W1A     W2A     W3A      W1B    W2B       W3B
-            # CBAR    401     3       2217    81      .2769987-.931498-.235759  B
-            # 'fe = 65; fe&3=1'
-            # ints    = (401, 3, 2217, 81, 0.277, -0.931498, -0.235759, 65, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-            if f == 0:
-                # nodes defined in cid=0
-                # XYZ option -- basic coordinate system
-                out = s1.unpack(edata)
-                (eid, pid, ga, gb, x1, x2, x3, _f, pa, pb,
-                 w1a, w2a, w3a, w1b, w2b, w3b) = out
-                data_in = [[eid, pid, ga, gb, pa, pb, w1a, w2a, w3a, w1b, w2b, w3b],
-                           [f, x1, x2, x3]]
-                x = [x1, x2, x3]
-                g0 = None
-                #print(f'eid={eid} fe,f={fe},{f} x=[{x1},{x2},{x3}]')
-            elif f == 1:
-                # nodes defined in a coordinate system
-                #XYZ option -- global coordinate system
-                out = s2.unpack(edata)
-                (eid, pid, ga, gb, x1, x2, x3, _f, pa, pb,
-                 w1a, w2a, w3a, w1b, w2b, w3b) = out
-                data_in = [[eid, pid, ga, gb, pa, pb, w1a, w2a, w3a, w1b, w2b, w3b],
-                           [f, x1, x2, x3]]
-                x = [x1, x2, x3]
-                g0 = None
-                #print(f'eid={eid} fe,f={fe},{f} x=[{x1},{x2},{x3}]')
-            elif f == 2:
-                # Grid option
-                out = s3.unpack(edata)
-                (eid, pid, ga, gb, g0, unused_junk1, unused_junk2, _f, pa,
-                 pb, w1a, w2a, w3a, w1b, w2b, w3b) = out
-                data_in = [[eid, pid, ga, gb, pa, pb, w1a,
-                            w2a, w3a, w1b, w2b, w3b], [f, g0]]
-                #print(f'eid={eid} fe,f={fe},{f} g0={g0}')
-                x = None
-            else:
-                raise RuntimeError(f'invalid f value...f={f}')
+        g0 = np.zeros(nelements, dtype=element_id.dtype)
+        x = np.zeros((nelements, 3), dtype='float64')
+        i01 = (fs == 0) | (fs == 1)
+        i2 = (fs == 2)
+        if np.any(i01):
+            x[i01, :] = floats[i01, 4:7]
+        if np.any(i2):
+            g0[i2] = ints[i2, 4]
 
-            wa = [w1a, w2a, w3a]
-            wb = [w1b, w2b, w3b]
-            try:
-                offt = BAR_FE_MAP[fe]
-            except Exception:
-                #print(elem)
-                raise
+        pa = ints[:, 8]
+        pb = ints[:, 9]
+        wa = floats[:, 10:13].astype('float64', copy=False)
+        wb = floats[:, 13:16].astype('float64', copy=False)
 
-            nids = [ga, gb]
-            cbar.add(eid, pid, nids, x, g0, offt=offt,
-                     pa=pa, pb=pb,
-                     wa=wa, wb=wb, validate=True)
-            #elem = CBAR.add_op2_data(data_in)
-            #elem.offt = offt
-            #print(f'eid={eid} f={f} fe={fe} offt={offt}')
-            #assert f == fe, 'f=%s type(f)=%s fe=%s\n%s' % (f, type(f), fe, elem)
+        offt = np.empty(nelements, dtype='|U3')
+        for i, fei in enumerate(fes.tolist()):
+            offt[i] = BAR_FE_MAP[fei]
 
-            #self.add_op2_element(elem)
-            n += ntotal
+        cbar._save(element_id, property_id, nodes, g0=g0, x=x, offt=offt,
+                   pa=pa, pb=pb, wa=wa, wb=wb)
         op2.card_count['CBAR'] = nelements
         return n
 
@@ -824,22 +782,8 @@ class GEOM2:
 
     def read_cbeam3(self, data: bytes, n: int) -> int:
         """Common method for reading CBEAM3s"""
-        if not hasattr(self.op2, 'cbeam3'):
-            self.op2.log.warning('skipping CBEAM3')
-            return len(data)
-        card_name = 'CBEAM3'
-        card_obj = CBEAM3
-        methods = {
-            104 : self._read_cbeam3_104,
-            108 : self._read_cbeam3_108,
-        }
-        try:
-            n = self._read_double_card(
-                card_name, card_obj, self.add_op2_element,
-                methods, data, n)
-        except DoubleCardError:
-            raise
-        return n
+        self.op2.log.warning('skipping CBEAM3')
+        return len(data)
 
     def _read_cbeam3_104(self, card_obj, data: bytes, n: int) -> int:
         """
@@ -1081,13 +1025,13 @@ class GEOM2:
             offt[i] = offti
 
         if i0.sum():
-            x[i0, :] = floats[i0, :][6, 7, 8]
+            x[i0, :] = floats[i0, 6:9]
             pa[i0] = ints[i0, 10]
             pb[i0] = ints[i0, 11]
             #wa[i0, :] = floats[i0, [12, 13, 14]]
             #wb[i0, :] = floats[i0, [15, 16, 17]]
         if i1.sum():
-            x[i1, :] = floats[i1, :][:, [6, 7, 8]]
+            x[i1, :] = floats[i1, 6:9]
             pa[i1] = ints[i1, 10]
             pb[i1] = ints[i1, 11]
             #wa[i1, :] = floats[i1, [12, 13, 14]]
@@ -1251,44 +1195,33 @@ class GEOM2:
         ntotal = 56 * self.factor
         ndata = len(data) - n
         nelements = ndata // ntotal
-        assert ndata % ntotal == 0, (ndata, ntotal, nelements) 
+        assert ndata % ntotal == 0, (ndata, ntotal, nelements)
         assert nelements > 0, (ndata, ntotal, nelements)
-        struct_obj1 = Struct(mapfmt(op2._endian + b'4i iii i ifi3f', self.size))
-        struct_obj2 = Struct(mapfmt(op2._endian + b'4i fff i ifi3f', self.size))
-        cbush = op2.cbush
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]  # 14*4
-            out = struct_obj1.unpack(edata)
-            eid, pid, ga, gb, five, unused_sixi, unused_seven, f, cid, s, ocid, s1, s2, s3 = out
-            si = [s1, s2, s3]
-            if f == -1: # Use Element CID below for orientation
-                x = [None, None, None]
-                g0 = None
-            elif f in [0, 1]:
-                # 5, 6, 7, f
-                #0:4 4:8 8:12 12:16 16:20 20:24 24:28 28:32 32:36
-                #0   1   2    3     4     5     6     7     8
-                #x1, x2, x3, f2 = unpack('3f i', edata[20:36])
-                out = struct_obj2.unpack(edata)
-                eid, pid, ga, gb, x1, x2, x3, f2, cid, s, ocid, s1, s2, s3 = out
+        n, ints, floats = get_ints_floats(data, n, nelements, 14,
+                                          size=op2.size, endian=op2._endian)
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:4]
+        fs = ints[:, 7]
+        invalid = ~np.isin(fs, [-1, 0, 1, 2])
+        if np.any(invalid):
+            raise RuntimeError(f'invalid f value...f={fs[invalid]}')
 
-                assert f == f2, 'f=%s f2=%s' % (f, f2)
-                x = [x1, x2, x3]
-                g0 = None
-            elif f == 2:
-                x = [None, None, None]
-                g0 = five
-            else:
-                raise RuntimeError('invalid f value...f=%r' % f)
-            if cid == -1:
-                cid = None
-            data_in = [[eid, pid, ga, gb, cid, s, ocid, si], x, g0]
+        x = np.full((nelements, 3), np.nan, dtype='float64')
+        g0 = np.full(nelements, -1, dtype=element_id.dtype)
+        i01 = (fs == 0) | (fs == 1)
+        i2 = (fs == 2)
+        if np.any(i01):
+            x[i01, :] = floats[i01, 4:7]
+        if np.any(i2):
+            g0[i2] = ints[i2, 4]
 
-            #elem = CBUSH.add_op2_data(data_in, f)
-            #self.add_op2_element(elem)
-            nids = [ga, gb]
-            cbush.add(eid, pid, nids, x, g0, cid=cid, s=s, ocid=ocid, si=si, comment='')
-            n += ntotal
+        coord_id = ints[:, 8]
+        s = floats[:, 9].astype('float64', copy=False)
+        ocid = ints[:, 10]
+        ocid_offset = floats[:, 11:14].astype('float64', copy=False)
+        op2.cbush._save(element_id, property_id, nodes, x, g0, s,
+                        coord_id, ocid, ocid_offset)
         op2.card_count['CBUSH'] = nelements
         return n
 
@@ -1306,17 +1239,15 @@ class GEOM2:
         op2 = self.op2
         ntotal = 32 * self.factor # 4*8
         nelements = (len(data) - n) // ntotal
-        struct_6i = Struct(mapfmt(op2._endian + b'8i', self.size))
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            out = struct_6i.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CBUSH1D=%s\n' % str(out))
-            (eid, pid, g1, g2, cid, unused_a, unused_b, unused_c) = out
-            if cid == -1:
-                cid = None
-            op2.add_cbush1d(eid, pid, [g1, g2], cid=cid)
-            n += ntotal
+        n, ints = get_ints(data, n, nelements, 8, size=op2.size, endian=op2._endian)
+        if op2.is_debug_file:
+            for out in ints.tolist():
+                op2.binary_debug.write('  CBUSH1D=%s\n' % str(tuple(out)))
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:4]
+        coord_id = ints[:, 4]
+        op2.cbush1d._save(element_id, property_id, nodes, coord_id)
         op2.card_count['CBUSH1D'] = nelements
         return n
 
@@ -1395,7 +1326,7 @@ class GEOM2:
         """
         op2 = self.op2
 
-        nelements = (len(data) - n) // 16
+        nelements = (len(data) - n) // (16 * self.factor)
         element = op2.cdamp3
         n, ints = get_ints(data, n, nelements, 4, size=op2.size, endian=op2._endian)
         element_id = ints[:, 0]
@@ -1411,7 +1342,7 @@ class GEOM2:
         CDAMP4(501,5,72) - the marker for Record 19
         """
         op2 = self.op2
-        nelements = (len(data) - n) // 16
+        nelements = (len(data) - n) // (16 * self.factor)
 
         element = op2.cdamp4
         n, ints, floats = get_ints_floats(data, n, nelements, 4, size=op2.size, endian=op2._endian)
@@ -1440,7 +1371,7 @@ class GEOM2:
         CDAMP5(10608,106,404) - the marker for Record 20
         """
         op2 = self.op2
-        nelements = (len(data) - n) // 16
+        nelements = (len(data) - n) // (16 * self.factor)
 
         n, ints = get_ints(data, n, nelements, 4, size=op2.size, endian=op2._endian)
 
@@ -1866,43 +1797,27 @@ class GEOM2:
         """
         op2 = self.op2
         ntotal = 36 * self.factor  # 9*4
-        s1 = Struct(mapfmt(op2._endian + b'4i3fii', self.size))
-        struct_i = op2.struct_i if self.size == 4 else self.struct_q
-        f2a = 28 * self.factor
-        f2b = 32 * self.factor
-        g0a = 16 * self.factor
-        g0b = 20 * self.factor
-
         ndatai = len(data) - n
         nelements = ndatai // ntotal
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            out = s1.unpack(edata)
-            (eid, pid, ga, gb, x1, x2, x3, f, cid) = out  # f=0,1
-            g0 = None
-            f2, = struct_i.unpack(edata[f2a:f2b])
-            assert f == f2, 'f=%s f2=%s' % (f, f2)
-            if f == 2:
-                g0, = struct_i.unpack(edata[g0a:g0b])
-                x = None
-            else:
-                x = [x1, x2, x3]
-                assert f == 1, 'CGAP - f=%r f2=%r' % (f, f2)
-                assert f2 == 1, 'CGAP - f=%r f2=%r' % (f, f2)
-                if op2.is_debug_file:
-                    op2.binary_debug.write('  CGAP eid=%s pid=%s gab0=[%s,%s,%s] x123=[%s,%s,%s] '
-                                            'cid=%s f=%s\n' % (eid, pid, ga, gb,
-                                                               g0, x1, x2, x3, cid, f))
-                #raise NotImplementedError('CGAP - f=%r f2=%r' % (f, f2))
-            #print('  CGAP eid=%s pid=%s gab0=[%s,%s,%s] x123=[%s,%s,%s] '
-                  #'cid=%s f=%s\n' % (eid, pid, ga, gb,
-                                     #g0, x1, x2, x3, cid, f))
+        n, ints, floats = get_ints_floats(data, n, nelements, 9,
+                                          size=op2.size, endian=op2._endian)
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:4]
+        fs = ints[:, 7]
+        coord_id = ints[:, 8]
 
-            #data_in = [eid, pid, ga, gb, g0, x1, x2, x3, cid]
-            #elem = CGAP.add_op2_data(data_in)
-            #self.add_op2_element(elem)
-            op2.add_cgap(eid, pid, [ga, gb], x, g0, cid=cid, comment='')
-            n += ntotal
+        x = np.full((nelements, 3), np.nan, dtype='float64')
+        g0 = np.full(nelements, -1, dtype=element_id.dtype)
+        i2 = (fs == 2)
+        i1 = ~i2
+        if np.any(i2):
+            g0[i2] = ints[i2, 4]
+        if np.any(i1):
+            assert np.all(fs[i1] == 1), f'CGAP - f={fs[i1]}'
+            x[i1, :] = floats[i1, 4:7]
+
+        op2.cgap._save(element_id, property_id, nodes, coord_id, x, g0)
         op2.card_count['CGAP'] = nelements
         return n
 
@@ -2227,7 +2142,7 @@ class GEOM2:
         CMASS3(1201,12,67) - the marker for Record 53
         """
         op2 = self.op2
-        nelements = (len(data) - n) // 16
+        nelements = (len(data) - n) // (16 * self.factor)
 
         element: CMASS3 = op2.cmass3
 
@@ -2258,7 +2173,7 @@ class GEOM2:
         CMASS4(1301,13,68) - the marker for Record 54
         """
         op2 = self.op2
-        nelements = (len(data) - n) // 16
+        nelements = (len(data) - n) // (16 * self.factor)
 
         n, ints, floats = get_ints_floats(data, n, nelements, 4, size=op2.size, endian=op2._endian)
         element: CMASS4 = op2.cmass4
@@ -2875,36 +2790,22 @@ class GEOM2:
         #432 = 16 * 27
         op2 = self.op2
         op2.to_nx(' because CPLSTS6-NX was found')
-        struct_16i = Struct(mapfmt(op2._endian + b'2i 8i fi 4f 4i 4f', self.size))
         ntotal = 96 * self.factor  # 24*4
-        #ntotal = 128 * self.factor  # 16*4
-        #struct_16i = Struct(mapfmt(op2._endian + b'2i 8i f i4f 4i 4f', self.size))
         ndatai = len(data) - n
         nelements = ndatai // ntotal
         leftover = ndatai % ntotal
         assert leftover == 0, leftover
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            #self.show_data(edata, types='if')
-            out = struct_16i.unpack(edata)
-
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CPLSTS6=%s\n' % str(out))
-            (eid, pid, n1, n2, n3, n4, n5, n6, undef7, undef8, theta,
-             tflag, t1, t2, t3, zero1, zero2, zero3, zero4, zero5, t4, t5, t6, undef8b) = out
-            nids = [n1, n2, n3, n4, n5, n6]
-            undef = (zero1, zero2, zero3, zero4, zero5, undef7, undef8, undef8b)
-            #print(eid, pid, nids, theta,
-                  #(tflag, t1, t2, t3, t4, t5, t6), undef)
-            assert min(nids) >= 0, nids
-            assert min(t1, t2, t3, t4, t5, t6) == -1.0, (t1, t2, t3, t4, t5, t6)
-            assert max(t1, t2, t3, t4, t5, t6) == -1.0, (t1, t2, t3, t4, t5, t6)
-            thickness = [t1, t2, t3, t4, t5, t6]
-            cplsts6 = op2.add_cplsts6(eid, pid, nids, theta=theta,
-                                       tflag=tflag, thickness=thickness)
-            #print(cplsts6)
-            str(cplsts6)
-            n += ntotal
+        n, ints, floats = get_ints_floats(data, n, nelements, 24,
+                                          size=op2.size, endian=op2._endian)
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:8]
+        theta = floats[:, 10]
+        tflag = ints[:, 11]
+        thickness = np.hstack([floats[:, 12:15], floats[:, 20:23]])
+        assert nodes.min() >= 0, nodes
+        op2.cplsts6._save(element_id, property_id, nodes, theta, tflag, thickness)
+        op2.card_count['CPLSTS6'] = nelements
         return n
 
     def read_cplsts8(self, data: bytes, n: int) -> int:
@@ -2927,33 +2828,22 @@ class GEOM2:
         """
         op2 = self.op2
         op2.to_nx(' because CPLSTS8 was found')
-        struct_16i = Struct(mapfmt(op2._endian + b'2i 8i fi 4f 4i 4f', self.size))
         ntotal = 96 * self.factor  # 24*4
         ndatai = len(data) - n
         nelements = ndatai // ntotal
         leftover = ndatai % ntotal
         assert leftover == 0, leftover
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            out = struct_16i.unpack(edata)
-
-            if op2.is_debug_file:
-                op2.binary_debug.write('  CPLSTS8=%s\n' % str(out))
-            (eid, pid, n1, n2, n3, n4, n5, n6, n7, n8, theta,
-             tflag, t1, t2, t3, t4, zero1, zero2, zero3, zero4, t5, t6, t7, t8) = out
-            nids = [n1, n2, n3, n4, n5, n6, n7, n8]
-            #print(eid, pid, nids, theta,
-                  #(tflag, t1, t2, t3, t4, t5, t6, t7, t8))
-            assert min(nids) >= 0, nids
-            assert min(t5, t6, t7, t8) == -1.0, (t5, t6, t7, t8)
-            assert max(t5, t6, t7, t8) == -1.0, (t5, t6, t7, t8)
-            thickness = [t1, t2, t3, t4, t5, t6, t7, t8]
-            cplsts8 = op2.add_cplsts8(eid, pid, nids, theta=theta,
-                                       tflag=tflag,
-                                       thickness=thickness)
-            #print(cplsts8)
-            str(cplsts8)
-            n += ntotal
+        n, ints, floats = get_ints_floats(data, n, nelements, 24,
+                                          size=op2.size, endian=op2._endian)
+        element_id = ints[:, 0]
+        property_id = ints[:, 1]
+        nodes = ints[:, 2:10]
+        theta = floats[:, 10]
+        tflag = ints[:, 11]
+        thickness = np.hstack([floats[:, 12:16], floats[:, 20:24]])
+        assert nodes.min() >= 0, nodes
+        op2.cplsts8._save(element_id, property_id, nodes, theta, tflag, thickness)
+        op2.card_count['CPLSTS8'] = nelements
         return n
 
     def read_cplstn3(self, data: bytes, n: int) -> int:
@@ -3325,6 +3215,7 @@ class GEOM2:
     def _read_double_card(self, card_name: str, card_obj, add_method,
                           methods, data: bytes, n: int) -> int:
         op2 = self.op2
+        n0 = card_obj.n if hasattr(card_obj, 'n') else 0
         n, elements = self._read_double_card_load(
             card_name, card_obj,
             methods, data, n)
@@ -3335,7 +3226,10 @@ class GEOM2:
             # (e.g., SPLINE4/SPLINE5 call model.add_spline4/5)
             for elem in elements:
                 add_method(elem)
-        op2.card_count[card_name] = nentries
+        if nentries == 0 and hasattr(card_obj, 'n'):
+            nentries = card_obj.n - n0
+        if nentries:
+            op2.increase_card_count(card_name, nentries)
         return n
 
     def _read_double_card_load(self, card_name: str, card_obj,
@@ -3497,7 +3391,7 @@ class GEOM2:
     def _run_3nodes(self, element: CTRIA3, data: bytes, n: int) -> int:
         """common method for CTRIA3, VUTRIA3"""
         op2 = self.op2
-        nelements = (len(data) - n) // 20
+        nelements = (len(data) - n) // (20 * self.factor)
 
         n, ints = get_ints(data, n, nelements, 5, size=op2.size, endian=op2._endian)
         element_id = ints[:, 0]
@@ -3513,7 +3407,7 @@ class GEOM2:
     def _run_4nodes(self, element: CQUAD4 | CAABSF, data: bytes, n: int) -> int:
         """common method for CQUAD4, CQUADR"""
         op2 = self.op2
-        nelements = (len(data) - n) // 24
+        nelements = (len(data) - n) // (24 * self.factor)
         #s = Struct(op2._endian + b'6i')
         #if op2.is_debug_file:
             #op2.binary_debug.write('ndata=%s\n' % (nelements * 44))
@@ -4071,7 +3965,7 @@ class GEOM2:
         """
         op2 = self.op2
         structi = Struct(op2._endian + b'6if')
-        nelements = (len(data) - n) // 28  # 7*4
+        nelements = (len(data) - n) // (28 * self.factor)  # 7*4
         n, ints, floats = get_ints_floats(data, n, nelements, 7, size=op2.size, endian=op2._endian)
         element = op2.rrod
         element_id = ints[:, 0]
@@ -4372,10 +4266,10 @@ class GEOM2:
 
         """
         card_name = 'CTRIA3'
-        card_obj = CTRIA3
+        card_obj = self.op2.ctria3
         methods = {
             32 : self._read_ctria3fd_32,
-            40 : self._read_ctria3fd_40,
+            40 : self.read_ctria3fd_40,
         }
         try:
             n = self._read_double_card(card_name, card_obj, self.add_op2_element,
@@ -4394,11 +4288,10 @@ class GEOM2:
         n, ints, floats = get_ints_floats(data, n, nelements, 10,
                                               size=op2.size, endian=op2._endian)
 
-        element = op2.ctria6
+        element = op2.ctria3
         element_id = ints[:, 0]
         property_id = ints[:, 1]
-        nodes = ints[:, [2, 3, 4,
-                         5, 6, 7]]
+        nodes = ints[:, 2:5]
 
         #element.zoffset = np.full(nelements, np.nan, dtype=floats.dtype)
         #element.tflag = np.zeros(nelements, dtype=ints.dtype)
@@ -4793,8 +4686,9 @@ class GEOM2:
         """
         op2 = self.op2
         s = Struct(op2._endian + b'8i 5f')
-        nelements = (len(data) - n) // 52  # 13*4
-        assert (len(data) - n) % 52 == 0
+        ntotal = 52 * self.factor  # 13*4
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0
         elements = []
 
         n, ints, floats = get_ints_floats(data, n, nelements, 13,

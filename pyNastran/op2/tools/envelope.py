@@ -608,10 +608,10 @@ def envelope(
         results_dict,
         (
             ctria3_comp_eids,
-            ctria6_comp_eids,
-            ctriar_comp_eids,
             cquad4_comp_eids,
+            ctria6_comp_eids,
             cquad8_comp_eids,
+            ctriar_comp_eids,
             cquadr_comp_eids,
         ),
         _fill_comp_plate_list,
@@ -1435,7 +1435,7 @@ def _envelope_corner_stress_strain(
         nsubcase_obj = len(subcases)
         if nsubcase_obj == 0:
             warnings.warn(f"no results for {obj_name}")
-            break
+            continue
 
         neid_obj = len(eids)
         solid_data = np.full((nsubcase_obj, neid_obj), np.nan, dtype=dtype)
@@ -1477,7 +1477,7 @@ def _envelope_stress_strain(
         nsubcase_obj = len(subcases)
         if nsubcase_obj == 0:
             warnings.warn(f"no results for {obj_name}")
-            break
+            continue
 
         neid_obj = len(eids)
         comp_data = np.full((nsubcase_obj, neid_obj), np.nan, dtype=dtype)

@@ -169,7 +169,16 @@ class SolidElement(Element):
             ifile = np.hstack([self.ifile, ifile])
             element_id = np.hstack([self.element_id, element_id])
             property_id = np.hstack([self.property_id, property_id])
-            nodes = np.vstack([self.nodes, nodes])
+            nnode_old = self.nodes.shape[1]
+            nnode_new = nodes.shape[1]
+            if nnode_old == nnode_new:
+                nodes = np.vstack([self.nodes, nodes])
+            elif nnode_old > nnode_new:
+                pad = np.zeros((nodes.shape[0], nnode_old - nnode_new), dtype=nodes.dtype)
+                nodes = np.vstack([self.nodes, np.hstack([nodes, pad])])
+            else:
+                pad = np.zeros((self.nodes.shape[0], nnode_new - nnode_old), dtype=self.nodes.dtype)
+                nodes = np.vstack([np.hstack([self.nodes, pad]), nodes])
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id

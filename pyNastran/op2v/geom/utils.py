@@ -11,10 +11,10 @@ def get_ints(data: bytes, n: int,
              nrows: int, ncols: int,
              size: int=4, endian: bytes=b'<') -> tuple[int, np.ndarray]:
     if size == 4:
-        ints = np.frombuffer(data, dtype='int32', offset=n).reshape(nrows, ncols)
+        ints = np.frombuffer(data, dtype='int32', offset=n).reshape(nrows, ncols).copy()
     else:
         #intsi = np.frombuffer(data, dtype='int64', offset=n).tolist()
-        ints = np.frombuffer(data, dtype='int64', offset=n).reshape(nrows, ncols)
+        ints = np.frombuffer(data, dtype='int64', offset=n).reshape(nrows, ncols).copy()
     if endian == b'>':
         ints = ints.newbyteorder('>')
     n = len(data)
@@ -24,13 +24,13 @@ def get_ints_floats(data: bytes, n: int,
                     nrows: int, ncols: int,
                     size: int=4, endian: bytes=b'<') -> tuple[int, np.ndarray, np.ndarray]:
     if size == 4:
-        ints = np.frombuffer(data, dtype='int32', offset=n).reshape(nrows, ncols)
-        floats = np.frombuffer(data, dtype='float32', offset=n).reshape(nrows, ncols)
+        ints = np.frombuffer(data, dtype='int32', offset=n).reshape(nrows, ncols).copy()
+        floats = np.frombuffer(data, dtype='float32', offset=n).reshape(nrows, ncols).copy()
     else:
         #intsi = np.frombuffer(data, dtype='int64', offset=n)
         #print(intsi.tolist(), len(intsi), nrows, ncols)
-        ints = np.frombuffer(data, dtype='int64', offset=n).reshape(nrows, ncols)
-        floats = np.frombuffer(data, dtype='float64', offset=n).reshape(nrows, ncols)
+        ints = np.frombuffer(data, dtype='int64', offset=n).reshape(nrows, ncols).copy()
+        floats = np.frombuffer(data, dtype='float64', offset=n).reshape(nrows, ncols).copy()
     if endian == b'>':
         ints = ints.newbyteorder('>')
         floats = floats.newbyteorder('>')

@@ -803,13 +803,16 @@ class GEOM3:
         coord_id = ints[:, 8]
         nvector = floats[:, [9, 10, 11]]
 
-        # surf_or_line = np.core.defchararray.decode(
-        #     np.core.defchararray.add(strings[:, 12], strings[:, 13]),
-        #     'latin1')
-        surf_or_line = np.char.decode(
+        surf_or_line = np.char.strip(np.char.decode(
             np.char.add(strings[:, 12], strings[:, 13]),
-            'latin1')
-        line_load_dir = strings[:, [12, 13]]
+            'latin1'))
+        line_load_dir = np.char.strip(np.char.decode(
+            np.char.add(strings[:, 14], strings[:, 15]),
+            'latin1'))
+        line_load_dir = np.where(line_load_dir == '', 'NORM', line_load_dir)
+
+        assert np.all(np.isin(surf_or_line, ['SURF', 'LINE'])), surf_or_line
+        assert np.all(np.isin(line_load_dir, ['LINE', 'X', 'Y', 'Z', 'TANG', 'NORM'])), line_load_dir
 
         assert element_id.min() > 0, element_id
         assert g1_34.min() >= 0, g1_34

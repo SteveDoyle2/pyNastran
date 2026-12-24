@@ -34,6 +34,7 @@ from pyNastran import IS_CI
 from pyNastran.utils import (
     object_attributes, object_methods, ipython_info, PathLike)
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import (SortCodeError, DeviceCodeError,
@@ -66,7 +67,8 @@ class OP2(OP2_Scalar, OP2Writer):
                  log: Any=None,
                  debug_file: Optional[PathLike]=None,
                  mode: Optional[str]=None,
-                 revision: str='') -> None:
+                 revision: str='',
+                 use_sparray: Optional[bool]=None) -> None:
         """
         Initializes the OP2 object
 
@@ -114,6 +116,12 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # flag that you can disable
         self.read_matpool = True
+
+        # sparse matrix format: False -> scipy.sparse.*_matrix, True -> scipy.sparse.*_array
+        # automatically switches to sparray on scipy >= 2.2
+        self.use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
 
         self.encoding = None
         self.mode = mode
