@@ -888,7 +888,7 @@ def t_section(class_name: str, beam_type: str, dim, prop):
     yna = hw*tw*(hw+tf)/(2*A)
     i1 = (
        (d*tf**3 + tw*hw**3) / 12. +
-       hw*tw*(yna + 0.5 * (hw + tf))**2 + d*tf*yna**2
+       hw*tw*(0.5 * (hw + tf) - yna)**2 + d*tf*yna**2
     )
     i2 = (tf*d**3 + hw*tw**3)/12.
     i12 = 0.
@@ -1199,13 +1199,14 @@ def l_section(class_type: str, beam_type: str, dim, prop):
     i1 = (
         t1 ** 3 * (b + 0.5 * t2) / 12. +
         t1 * (b + 0.5 * t2) * yc ** 2 +
-        t2 * h ** 3 / 12 +
+        t2 * h2 ** 3 / 12. +
         h2 * t2 * (0.5 * (h2 + t1) - yc) ** 2
     )
     i2 = (
         t2 ** 3 * h2 / 12. +
         t1*(b + 0.5 * t2) ** 3 / 12. +
-        t1*(b + 0.5 * t2) * (0.5 * b1 - zc) ** 2  # zc is z2 in the docs...
+        t1*(b + 0.5 * t2) * (0.5 * b1 - zc) ** 2 +  # zc is z2 in the docs...
+        h2 * t2 * zc ** 2
     )
     i12 = (
         zc * yc * t1 * t2
