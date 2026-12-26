@@ -1526,6 +1526,7 @@ class ComplexPlateForceArray(ComplexForceObject):
     def add_to_h5_array(self, arr, ntime_neid0: int, ntime_neid1: int, itime: int):
         #print(self.get_stats())
         data = self.data
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["MXR"][ntime_neid0:ntime_neid1] = data[itime, :, 0].real
         arr["MYR"][ntime_neid0:ntime_neid1] = data[itime, :, 1].real
         arr["MXYR"][ntime_neid0:ntime_neid1] = data[itime, :, 2].real
@@ -1949,7 +1950,7 @@ class ComplexPlate2ForceArray(ComplexForceObject):
         h5_table_dict = {  # force
             'EID': Int64Col(pos=0),
             'TERM': StringCol(4, pos=1),
-            'GRID': Float64Col(shape=(nnode,), pos=2),
+            'GRID': Int64Col(shape=(nnode,), pos=2),
             'MXR': Float64Col(shape=(nnode,), pos=3),
             'MYR': Float64Col(shape=(nnode,), pos=4),
             'MXYR': Float64Col(shape=(nnode,), pos=5),
@@ -1988,6 +1989,7 @@ class ComplexPlate2ForceArray(ComplexForceObject):
         element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nnode, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["TERM"][ntime_neid0:ntime_neid1] = 'CEN/'
         arr["GRID"][ntime_neid0:ntime_neid1] = element_node
         arr["MXR"][ntime_neid0:ntime_neid1] = data[itime, :, :, 0].real

@@ -3524,6 +3524,7 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
         #element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["MX"][ntime_neid0:ntime_neid1] = data[itime, :, 0]
         arr["MY"][ntime_neid0:ntime_neid1] = data[itime, :, 1]
         arr["MXY"][ntime_neid0:ntime_neid1] = data[itime, :, 2]
@@ -4051,7 +4052,7 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         h5_table_dict = {  # force
             'EID': Int64Col(pos=0),
             'TERM': StringCol(4, pos=1),
-            'GRID': Float64Col(shape=(nnode,), pos=2),
+            'GRID': Int64Col(shape=(nnode,), pos=2),
             'MX': Float64Col(shape=(nnode,), pos=3),
             'MY': Float64Col(shape=(nnode,), pos=4),
             'MXY': Float64Col(shape=(nnode,), pos=5),
@@ -4083,6 +4084,7 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nnode, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element_node[::nnode, 0]
         arr["TERM"][ntime_neid0:ntime_neid1] = 'CEN/'
         arr["GRID"][ntime_neid0:ntime_neid1] = element_node
         arr["MX"][ntime_neid0:ntime_neid1] = data[itime, :, :, 0]

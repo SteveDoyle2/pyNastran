@@ -625,10 +625,11 @@ def write_elemental_dicts(elemental_dicts: list[tuple],
             table_index = h5file.create_table(elemental_index_group, name, domain_table_dicti)
 
             ntime, ntime_neid = get_ntime_neid(name, key_obj_tuple)
-            arr = np.empty(ntime_neid, dtype=table.dtype)
-            arr_index = np.empty(ntime, dtype=table_index.dtype)
+            arr = np.zeros(ntime_neid, dtype=table.dtype)
+            arr_index = np.zeros(ntime, dtype=table_index.dtype)
 
             ntime_neid0 = 0
+            iindex = 0
             for keyi, obj in key_obj_tuple:
                 domain_keys = obj_to_domain_key(obj)
                 domain_key = domain_keys[0]
@@ -645,17 +646,19 @@ def write_elemental_dicts(elemental_dicts: list[tuple],
                     # print(f'ntime_neid0={ntime_neid0} ntime_neid1={ntime_neid1} nelements={len(obj.element)}')
                     assert ntime_neid1 > ntime_neid0
                     obj.add_to_h5_array(arr, ntime_neid0, ntime_neid1, itime)
-                    arr["DOMAIN_ID"][ntime_neid0:ntime_neid1] = np.full(neid, idomain0, dtype='int64')
+                    arr["DOMAIN_ID"][ntime_neid0:ntime_neid1] = np.full(neid, idomain, dtype='int64')
 
                     # domain
-                    arr_index["DOMAIN_ID"][itime] = idomain
-                    arr_index["POSITION"][itime] = ntime_neid0
-                    arr_index["LENGTH"][itime] = ntime_neid1 - ntime_neid0
+                    arr_index["DOMAIN_ID"][iindex] = idomain
+                    arr_index["POSITION"][iindex] = ntime_neid0
+                    arr_index["LENGTH"][iindex] = ntime_neid1 - ntime_neid0
+                    ntime_neid0 = ntime_neid1
+                    iindex += 1
 
-                table.append(arr)
-                table.flush()
-                table_index.append(arr_index)
-                table_index.flush()
+            table.append(arr)
+            table.flush()
+            table_index.append(arr_index)
+            table_index.flush()
     return
 
 def write_nodal_dicts(nodal_dicts: list[tuple],
@@ -685,8 +688,9 @@ def write_nodal_dicts(nodal_dicts: list[tuple],
         ntime, ntime_nnode = get_ntime_nnode(name, key_obj_tuple)
 
         ntime_nnode0 = 0
-        arr = np.empty(ntime_nnode, dtype=table.dtype)
-        arr_index = np.empty(ntime, dtype=table_index.dtype)
+        iindex = 0
+        arr = np.zeros(ntime_nnode, dtype=table.dtype)
+        arr_index = np.zeros(ntime, dtype=table_index.dtype)
         for key, obj in key_obj_tuple:
             domain_keys = obj_to_domain_key(obj)
             domain_key = domain_keys[0]
@@ -694,45 +698,23 @@ def write_nodal_dicts(nodal_dicts: list[tuple],
             data = obj.data
             ntime, nnode = data.shape[:2]
 
-            if name == 'GRID_POINT_FORCE':
-                for itime in range(ntime):
-                    idomain = idomain0 + itime
-                    # print(f'idomain: {idomain}')
-                    # assert idomain < 20, idomain
+            for itime in range(ntime):
+                idomain = idomain0 + itime
+                ntime_nnode1 = ntime_nnode0 + nnode
+                obj.add_to_h5_array(arr, ntime_nnode0, ntime_nnode1, itime)
+                arr["DOMAIN_ID"][ntime_nnode0:ntime_nnode1] = np.full(nnode, idomain, dtype='int64')
 
-                    ntime_nnode1 = ntime_nnode0 + nnode
-                    obj.add_to_h5_array(arr, ntime_nnode0, ntime_nnode1, itime)
-                    arr["DOMAIN_ID"][ntime_nnode0:ntime_nnode1] = np.full(nnode, idomain, dtype='int64')
+                # domain
+                arr_index["DOMAIN_ID"][iindex] = idomain
+                arr_index["POSITION"][iindex] = ntime_nnode0
+                arr_index["LENGTH"][iindex] = ntime_nnode1 - ntime_nnode0
+                ntime_nnode0 = ntime_nnode1
+                iindex += 1
 
-                    # domain
-                    arr_index["DOMAIN_ID"][itime] = idomain
-                    arr_index["POSITION"][itime] = ntime_nnode0
-                    arr_index["LENGTH"][itime] = ntime_nnode1 - ntime_nnode0
-                table.append(arr)
-                table.flush()
-                table_index.append(arr_index)
-                table_index.flush()
-            else:
-                for itime in range(ntime):
-                    idomain = idomain0 + itime
-                    # assert idomain < 20, idomain
-                    ntime_nnode1 = ntime_nnode0 + nnode
-                    obj.add_to_h5_array(arr, ntime_nnode0, ntime_nnode1, itime)
-                    arr["DOMAIN_ID"][ntime_nnode0:ntime_nnode1] = np.full(nnode, idomain, dtype='int64')
-
-                    # domain
-                    # print(f'idomain={idomain} position={ntime_nnode0} length={ntime_nnode1-ntime_nnode0+1} nnode={nnode}')
-                    arr_index["DOMAIN_ID"][itime] = idomain
-                    arr_index["POSITION"][itime] = ntime_nnode0
-                    arr_index["LENGTH"][itime] = ntime_nnode1 - ntime_nnode0
-                    ntime_nnode0: ntime_nnode1
-                    ntime_nnode0 += nnode
-                # print('DOMAIN_ID', arr_index["DOMAIN_ID"])
-                # print('POSITION', arr_index["POSITION"])
-                table.append(arr)
-                table.flush()
-                table_index.append(arr_index)
-                table_index.flush()
+        table.append(arr)
+        table.flush()
+        table_index.append(arr_index)
+        table_index.flush()
     return
 
 def get_ntime_nnode(name: str, key_obj_tuple) -> tuple[int, int]:
