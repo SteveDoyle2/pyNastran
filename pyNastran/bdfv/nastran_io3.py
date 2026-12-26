@@ -1743,6 +1743,42 @@ def _load_oug(model: OP2,
 
         uname = f'{res_name}Results'
         ntimes = case.data.shape[0]
+        if deflects_str == 'temp':
+            if not case.is_sort1:
+                model.log.warning('Skipping because SORT2\n' + str(case))
+                continue
+            res_form = _get_res_form(subcase_form, res_name, ntimes)
+            case_node_ids = case.node_gridtype[:, 0]
+            is_dense = (
+                len(node_id) == len(case_node_ids) and
+                np.array_equal(node_id, case_node_ids)
+            )
+            if not is_dense:
+                unused_common, inode_common, inode_result = np.intersect1d(
+                    node_id, case_node_ids, return_indices=True)
+            for itime in range(ntimes):
+                dt = case._times[itime]
+                header = _get_nastran_header(case, dt, itime)
+                if is_dense:
+                    scalar = case.data[itime, :, 0]
+                else:
+                    scalar = np.full(len(node_id), np.nan, dtype=case.data.dtype)
+                    scalar[inode_common] = case.data[itime, inode_result, 0]
+                header_full = f'{res_name}: {header}' if header else res_name
+                temp_res = GuiResult(
+                    subcase_id,
+                    header=header_full,
+                    title=res_name,
+                    location='node',
+                    scalar=scalar,
+                    data_format='%g',
+                    uname=uname)
+                cases[icase] = (temp_res, (0, res_name))
+                formii: Form = (header or res_name, icase, [])
+                res_form.append(formii)
+                icase += 1
+            continue
+
         res_form = _get_res_form(subcase_form, res_name, ntimes)
 
         for t123_offset in [0, 3]:
