@@ -322,6 +322,8 @@ def get_pressure_fringe(model: BDF | BDFv, load_id: int,
         elif load.type == 'PLOAD2':
             eids = np.asarray(load.element_ids)
             pressures = np.asarray(load.pressure, dtype='float64')
+            # TODO: BDFv PLOAD2 uses `nelement` (singular), not `nelements`, so
+            # multi-element PLOAD2 cards skip np.repeat and raise IndexError.
             if len(pressures) != len(eids) and hasattr(load, 'nelements'):
                 pressures = np.repeat(pressures, load.nelements)
             _add_element_pressures(pressure, sorted_eids, isort, eids, scale * pressures)

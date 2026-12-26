@@ -353,6 +353,9 @@ def _get_mass_breakdown_bdfv(model: BDFv, mode: str,
                     if pcard.n == 0:
                         continue
                     if hasattr(pcard, 'material_id'):
+                        # TODO: for BDFv PCOMP, material_id is a flat per-ply array
+                        # indexed by nlayer/ilayer rather than aligned 1-to-1 with
+                        # property_id; handle ilayer slicing here.
                         for pid, mid in zip(pcard.property_id, pcard.material_id):
                             mids = sorted({int(m) for m in np.atleast_1d(mid) if m > 0})
                             if len(mids) == 1:

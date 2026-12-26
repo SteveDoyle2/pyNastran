@@ -3,6 +3,7 @@ import unittest
 from pyNastran.bdfv.cards.test.test_vector_aero import *
 from pyNastran.bdfv.cards.test.test_vector_bolt import *
 from pyNastran.bdfv.cards.test.test_vector_bars import *
+from pyNastran.bdfv.cards.test.test_vector_bush import *
 from pyNastran.bdfv.cards.test.test_vector_comments import *
 from pyNastran.bdfv.cards.test.test_vector_beams import *
 from pyNastran.bdfv.cards.test.test_vector_coords import *
@@ -21,7 +22,10 @@ from pyNastran.bdfv.cards.test.test_vector_rigid import *
 from pyNastran.bdfv.cards.test.test_vector_rods import *
 from pyNastran.bdfv.cards.test.test_vector_sets import *
 from pyNastran.bdfv.cards.test.test_vector_shells import *
+from pyNastran.bdfv.cards.test.test_vector_shell_coords import *
+from pyNastran.bdfv.cards.test.test_vector_shell_properties import *
 from pyNastran.bdfv.cards.test.test_vector_solids import *
+from pyNastran.bdfv.cards.test.test_vector_solid_coords import *
 from pyNastran.bdfv.cards.test.test_vector_springs import *
 from pyNastran.bdfv.cards.test.test_vector_superelements import *
 from pyNastran.bdfv.cards.test.test_vector_thermal import *

@@ -175,6 +175,8 @@ class CBUSH(Element):
             property_id[icard] = pid
             nodes[icard, :] = nodesi
             if g0i is None:
+                # TODO: g0 stays -1 when x is given, so write_file_8 / write_file
+                # treat g0 == -1 as blank rather than writing x (only g0 == 0 writes x).
                 x[icard, :] = xi
             else:
                 g0[icard] = g0i
@@ -486,6 +488,7 @@ class CBUSH(Element):
         return [prop for prop in [self.model.pbush]
                 if prop.n > 0]
 
+    # TODO: PBUSH1D.mass() method is shadowed by the self.mass ndarray attribute set in clear()/_save().
     def mass(self) -> np.ndarray:
         mass = get_mass_from_property(self.property_id, self.allowed_properties)
         return mass
@@ -936,6 +939,7 @@ class PBUSH(Property):
     #     assert len(materials) > 0, f'{self.type}: all_allowed_materials={all_materials}\nall_materials={self.model.material_cards}'
     #     return materials
 
+    # TODO: PBUSH1D.mass() method is shadowed by the self.mass ndarray attribute set in clear()/_save().
     def mass(self) -> np.ndarray:
         mass = self._mass
         return mass
@@ -1531,6 +1535,8 @@ class PBUSH1D(Property):
             se = np.hstack([self.se, se])
             mass = np.hstack([self.mass, mass])
             spring_type = np.hstack([self.spring_type, spring_type])
+            # TODO: 2D arrays (spring_table, ..., gener_equation) use np.hstack
+            # instead of np.vstack when appending to an existing PBUSH1D card.
             spring_table = np.hstack([self.spring_table, spring_table])
             spring_equation = np.hstack([self.spring_equation, spring_equation])
             damper_type = np.hstack([self.damper_type, damper_type])
@@ -1662,6 +1668,7 @@ class PBUSH1D(Property):
     #     assert len(materials) > 0, f'{self.type}: all_allowed_materials={all_materials}\nall_materials={self.model.material_cards}'
     #     return materials
 
+    # TODO: PBUSH1D.mass() method is shadowed by the self.mass ndarray attribute set in clear()/_save().
     def mass(self) -> np.ndarray:
         mass = self.mass
         return mass
@@ -1758,6 +1765,7 @@ def read_pbush1d_shock(model: BDF, card: BDFCard, istart: int) -> tuple[int,
         shock_idecs = integer_or_blank(card, istart + 10,
                                        'shockIDECS', default=shock_idets)
         shock_idetsd = integer(card, istart + 11, 'shockIDETSD')
+        # TODO: shockIDECSD should be read from field istart + 12 (not istart + 11).
         shock_idecsd = integer_or_blank(card, istart + 11,
                                         'shockIDECSD', default=shock_idetsd)
         #def DEquation(self):

@@ -206,5 +206,131 @@ class TestShellThicknessGui(unittest.TestCase):
         self._verify_format('nastranv')
 
 
+class TestShellThicknessEdgeCases(unittest.TestCase):
+    """Edge-case and validation tests for shell_thickness.py."""
+
+    def test_validation_and_extrude_edge_cases(self) -> None:
+        import types
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkUnstructuredGrid, VTK_QUAD, VTK_TRIANGLE
+        from vtkmodules.vtkRenderingCore import vtkActor, vtkDataSetMapper
+        from pyNastran.gui.utils.vtk.shell_thickness import (
+            _normalize_shell_array,
+            _get_corner_values,
+            _source_grid_and_actor,
+        )
+
+        # _normalize_shell_array errors
+        with self.assertRaises(ValueError):
+            _normalize_shell_array(np.ones(2), 3, 'thickness')
+        with self.assertRaises(ValueError):
+            _normalize_shell_array(np.ones((2, 2)), 2, 'thickness')
+        with self.assertRaises(ValueError):
+            _normalize_shell_array(np.ones((2, 2, 2)), 2, 'thickness')
+
+        # _get_corner_values with None
+        zeros = _get_corner_values(None, np.array([0, 1]), 4)
+        np.testing.assert_array_equal(zeros, np.zeros((2, 4)))
+
+        # extrude_shells_to_3d: scale <= 0, empty grid, zero-thickness shells (no extra_xyz_list),
+        # explicit normals, degenerate quad/tri normals
+        empty_grid = vtkUnstructuredGrid()
+        data1 = ShellThicknessData(thickness=np.array([0.1]))
+        with self.assertRaises(ValueError):
+            extrude_shells_to_3d(empty_grid, data1, scale=0.0)
+        out_empty = extrude_shells_to_3d(empty_grid, data1)
+        self.assertEqual(out_empty.GetNumberOfCells(), 0)
+
+        # Build a 2-quad + 2-tri grid: 1 valid quad, 1 degenerate quad (zero normal), 1 valid tri, 1 degenerate tri
+        pts = vtkPoints()
+        for p in [(0., 0., 0.), (1., 0., 0.), (1., 1., 0.), (0., 1., 0.), (2., 0., 0.)]:
+            pts.InsertNextPoint(*p)
+        ugrid = vtkUnstructuredGrid()
+        ugrid.SetPoints(pts)
+        ugrid.InsertNextCell(VTK_QUAD, 4, [0, 1, 2, 3])
+        ugrid.InsertNextCell(VTK_QUAD, 4, [0, 0, 0, 0])  # degenerate normal
+        ugrid.InsertNextCell(VTK_TRIANGLE, 3, [1, 4, 2])
+        ugrid.InsertNextCell(VTK_TRIANGLE, 3, [0, 0, 0])  # degenerate normal
+
+        # Zero thickness -> returns ShallowCopy without extrusion
+        out_zero = extrude_shells_to_3d(ugrid, ShellThicknessData(thickness=np.zeros(4)))
+        self.assertEqual(out_zero.GetNumberOfCells(), 4)
+        self.assertEqual(out_zero.GetCellType(0), VTK_QUAD)
+
+        # Explicit normals with 1 bad quad normal and 1 bad tri normal
+        normals = np.array([[0., 0., 1.], [0., 0., 0.], [0., 0., 1.], [0., 0., 0.]])
+        out_n = extrude_shells_to_3d(
+            ugrid, ShellThicknessData(thickness=np.full(4, 0.2), normals=normals))
+        self.assertEqual(out_n.GetCellType(0), VTK_HEXAHEDRON)
+        self.assertEqual(out_n.GetCellType(1), VTK_QUAD)
+        self.assertEqual(out_n.GetCellType(2), VTK_WEDGE)
+        self.assertEqual(out_n.GetCellType(3), VTK_TRIANGLE)
+
+        # _source_grid_and_actor error branches
+        gui = types.SimpleNamespace(
+            grid=None, geom_actor=None, alt_grids={}, geometry_actors={},
+            shell_thickness_data={}, shell_thickness_grids={}, geometry_properties={},
+            rendered=0,
+        )
+        gui.Render = lambda: setattr(gui, 'rendered', gui.rendered + 1)
+
+        with self.assertRaises(ValueError):
+            _source_grid_and_actor(gui, 'main')
+        gui.grid = ugrid
+        with self.assertRaises(ValueError):
+            _source_grid_and_actor(gui, 'main')
+        with self.assertRaises(ValueError):
+            _source_grid_and_actor(gui, 'alt1')
+        gui.alt_grids['alt1'] = ugrid
+        with self.assertRaises(ValueError):
+            _source_grid_and_actor(gui, 'alt1')
+
+        # register_shell_thickness error paths
+        with self.assertRaises(ValueError):
+            register_shell_thickness(gui, 'main', thickness=None, provider=None)
+        with self.assertRaises(ValueError):
+            register_shell_thickness(gui, 'main', thickness=np.ones((2, 2, 2)))
+        with self.assertRaises(ValueError):
+            register_shell_thickness(gui, 'main', thickness=np.ones(4), normals=np.ones((2, 3)))
+        with self.assertRaises(ValueError):
+            register_shell_thickness(gui, 'main', thickness=np.ones(4), cell_indices=np.arange(2))
+
+        # set_shell_thickness with actor, provider returning None, missing data, scale<=0, scale=None, render=True, and re-register while shown
+        actor = vtkActor()
+        mapper = vtkDataSetMapper()
+        mapper.SetInputData(ugrid)
+        actor.SetMapper(mapper)
+        gui.geometry_actors['main'] = actor
+        gui.geometry_properties['main'] = types.SimpleNamespace(
+            has_shell_thickness=False, show_shell_thickness=False, shell_scale=2.0)
+
+        # No registered data -> ValueError
+        with self.assertRaises(ValueError):
+            set_shell_thickness(gui, 'main', show=True)
+
+        # Provider returning None clears entry and returns None
+        register_shell_thickness(gui, 'main', provider=lambda: None)
+        self.assertIsNone(set_shell_thickness(gui, 'main', show=True))
+        self.assertNotIn('main', gui.shell_thickness_data)
+
+        # Valid registration + scale <= 0 error + scale=None default + render=True
+        register_shell_thickness(
+            gui, 'main', thickness=np.full(4, 0.2),
+            normals=normals, cell_indices=np.arange(4))
+        with self.assertRaises(ValueError):
+            set_shell_thickness(gui, 'main', show=True, scale=-1.0)
+        u3d = set_shell_thickness(gui, 'main', show=True, scale=None, render=True)
+        self.assertIsNotNone(u3d)
+        self.assertEqual(gui.rendered, 1)
+
+        # Re-registering while already shown rebuilds immediately
+        register_shell_thickness(gui, 'main', thickness=np.full(4, 0.4))
+        self.assertTrue(gui.geometry_properties['main'].show_shell_thickness)
+
+        # Toggle off with render=True
+        self.assertIsNone(set_shell_thickness(gui, 'main', show=False, render=True))
+        self.assertEqual(gui.rendered, 2)
+
+
 if __name__ == '__main__':
     unittest.main()
