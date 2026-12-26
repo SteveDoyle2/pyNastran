@@ -2104,8 +2104,15 @@ class PBEAML(IntegratedLineProperty):
         return i2
 
     def I12(self):
-        #i12 = integrate_unit_line(self.xxb,self.i12)
-        i12 = None
+        i12_list = []
+        for dim in self.dim:
+            i12 = A_I1_I2_I12(self, self.beam_type, dim)[3]
+            i12_list.append(i12)
+        try:
+            i12 = integrate_unit_line(self.xxb, i12_list)
+        except:
+            print(i12_list)
+            raise
         return i12
 
     def raw_fields(self):

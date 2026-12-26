@@ -17,7 +17,8 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank # , lax_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default # init_x_g0,
 from pyNastran.bdf.cards.properties.bars import (
-    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
+    _bar_areaL, _bar_areaL_vectorized, to_fields, get_beam_sections,
+    parse_pbrsect_options, section_torsion_constant, section_torsion_constant_vectorized)
 
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
@@ -1901,37 +1902,53 @@ class PBARL(Property):
         breakdown = np.column_stack([rho, area, nsm, mass_per_length])
         return breakdown
 
+    def _iter_type_dims(self):
+        """Yield ``(beam_type, mask_or_slice, dims_2d)`` grouped by unique ``beam_type``."""
+        nprop = len(self.property_id)
+        if nprop == 0:
+            return
+        unique_types = np.unique(self.Type)
+        if len(unique_types) == 1:
+            beam_type = str(unique_types[0])
+            ndim = int(self.ndim[0])
+            yield beam_type, slice(None), self.dims.reshape(nprop, ndim)
+            return
+        idim0 = self.idim[:, 0]
+        for btype_raw in unique_types:
+            beam_type = str(btype_raw)
+            mask = (self.Type == btype_raw)
+            starts = idim0[mask]
+            ndim = int(self.ndim[mask][0])
+            idx = starts[:, None] + np.arange(ndim, dtype=starts.dtype)[None, :]
+            yield beam_type, mask, self.dims[idx]
+
     def area(self) -> np.ndarray:
         nproperties = len(self.property_id)
         area = np.zeros(nproperties, dtype='float64')
-        for i, beam_type, idim in zip(count(), self.Type, self.idim):
-            idim0, idim1 = idim
-            dim = self.dims[idim0:idim1]
-            # prop = pbarl(self.property_id[i], self.material_id[i], beam_type, dim)
-            # A, I1, I2, I12 = A_I1_I2_I12(prop, beam_type, dim)
-            A = _bar_areaL('PBARL', beam_type, dim, self)[0]
-            area[i] = A
+        for beam_type, sel, dims_2d in self._iter_type_dims():
+            area[sel] = _bar_areaL_vectorized(beam_type, dims_2d)[0]
         return area
 
     def inertia(self) -> np.ndarray:
         inertia = self.area_inertia()[:, 1:]
         return inertia
 
-    def area_inertia(self) -> np.ndarray:
+    def area_inertia(self, include_j: bool=True) -> np.ndarray:
         """A, I1, I2, I12, J"""
         nprop = len(self.property_id)
         area_inertia = np.full((nprop, 5), np.nan, dtype='float64')
-        for i, pid, beam_type, idim in zip(count(), self.property_id,
-                                           self.Type, self.idim):
-            idim0, idim1 = idim
-            dim = self.dims[idim0:idim1].tolist()
-            # from pyNastran.bdf.cards.properties.bars import A_I1_I2_I12
-            area_inertia[i, :-1] = _bar_areaL('PBARL', beam_type, dim, self)
-            try:
-                # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
-                area_inertia[i, -1] = section_torsion_constant(beam_type, dim)
-            except NotImplementedError:
-                pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
+        for beam_type, sel, dims_2d in self._iter_type_dims():
+            A, I1, I2, I12 = _bar_areaL_vectorized(beam_type, dims_2d)
+            area_inertia[sel, 0] = A
+            area_inertia[sel, 1] = I1
+            area_inertia[sel, 2] = I2
+            area_inertia[sel, 3] = I12
+            if include_j:
+                try:
+                    # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
+                    area_inertia[sel, 4] = section_torsion_constant_vectorized(beam_type, dims_2d)
+                except NotImplementedError:
+                    pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
         return area_inertia
 
     def e_g_nu(self) -> np.ndarray:
@@ -1943,16 +1960,13 @@ class PBARL(Property):
         return self.area_inertia()
 
     def i1(self) -> np.ndarray:
-        i1 = self.I()[:, 1]
-        return i1
+        return self.area_inertia(include_j=False)[:, 1]
 
     def i2(self) -> np.ndarray:
-        i1 = self.I()[:, 2]
-        return i1
+        return self.area_inertia(include_j=False)[:, 2]
 
     def i12(self) -> np.ndarray:
-        i12 = self.I()[:, 3]
-        return i12
+        return self.area_inertia(include_j=False)[:, 3]
 
 
 class PBRSECT(Property):

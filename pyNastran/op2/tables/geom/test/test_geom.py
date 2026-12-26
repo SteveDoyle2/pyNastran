@@ -304,5 +304,59 @@ class TestOP2GeomUnit(unittest.TestCase):
             with self.assertRaises(KeyError):
                 _map_offt(bad_fe)
 
+    def test_casecc_lcc_and_tail(self):
+        """Tests CASECC LCC=600/1000/1200 without warning and SET/PARAM tail parsing (32/64-bit)."""
+        from types import SimpleNamespace
+        from pyNastran.op2.tables.geom.subcase import set_casecc
+
+        warnings: list[str] = []
+        dummy = SimpleNamespace(log=SimpleNamespace(warning=warnings.append))
+
+        # 32-bit MSC LCC=1000 with SET (including THRU and internal >= 1e8) and PARA (char, int, float32, float64)
+        header = np.zeros(1000, dtype='<i4')
+        header[0] = 7        # subcase_id
+        header[165] = 1000   # LCC = nwords_to_lsem
+        # SET 2 (len 3: 1009, -1011, 1019) + internal SET 100000001 (len 2)
+        tail_parts = [
+            struct.pack('<5i', 2, 3, 1009, -1011, 1019),
+            struct.pack('<2i', 100000001, 2) + b'MATK    ',
+            # PARA char: PARAM,AUTOMSET,YES
+            b'PARA' + struct.pack('<2i', 8, 3) + b'PARAM   AUTOMSETYES     ' + struct.pack('<i', -1),
+            # PARA int: PARAM,POST,-1
+            b'PARA' + struct.pack('<2i', 8, 2) + b'PARAM   POST    ' + struct.pack('<3i', -1, -1, -1),
+            # PARA float32: PARAM,WTMASS,0.5
+            b'PARA' + struct.pack('<2i', 8, 2) + b'PARAM   WTMASS  ' + struct.pack('<ifi', -2, 0.5, -1),
+            # PARA float64 (parlen=9): PARAM,GRDPNT,2.25
+            b'PARA' + struct.pack('<2i', 9, 2) + b'PARAM   GRDPNT  ' + struct.pack('<idi', -4, 2.25, -1),
+        ]
+        data32 = header.tobytes() + b''.join(tail_parts)
+        sc = set_casecc(dummy, data32, np.dtype('<i4'), np.dtype('<f4'), size=4, nastran_format='msc')
+        self.assertEqual(warnings, [])
+        self.assertEqual(sc.id, 7)
+        self.assertEqual(sc.params['SET 2'][0], [1009, 1010, 1011, 1019])
+        self.assertNotIn('SET 100000001', sc.params)
+        self.assertEqual(sc.params['PARAM,AUTOMSET'][0], 'PARAM,AUTOMSET,YES')
+        self.assertEqual(sc.params['PARAM,POST'][0], 'PARAM,POST,-1')
+        self.assertEqual(sc.params['PARAM,WTMASS'][0], 'PARAM,WTMASS,0.5')
+        self.assertEqual(sc.params['PARAM,GRDPNT'][0], 'PARAM,GRDPNT,2.25')
+
+        # 64-bit NX LCC=1200 with SET + PARA int (INT64_MAX terminator)
+        header64 = np.zeros(1200, dtype='<i8')
+        header64[0] = 3
+        header64[165] = 1200
+        tail64 = (
+            struct.pack('<4q', 10, 2, 5, -7)
+            + b'PARA    '
+            + struct.pack('<2q', 8, 2)
+            + b'PARA    M       POST            '
+            + struct.pack('<3q', -1, 1, 9223372036854775807)
+        )
+        data64 = header64.tobytes() + tail64
+        sc64 = set_casecc(dummy, data64, np.dtype('<i8'), np.dtype('<f8'), size=8, nastran_format='nx')
+        self.assertEqual(warnings, [])
+        self.assertEqual(sc64.id, 3)
+        self.assertEqual(sc64.params['SET 10'][0], [5, 6, 7])
+        self.assertEqual(sc64.params['PARAM,POST'][0], 'PARAM,POST,1')
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

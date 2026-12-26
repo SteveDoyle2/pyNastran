@@ -679,7 +679,8 @@ def set_casecc(self, data: bytes, idtype: str, fdtype: str, size: int=4,
      saccel_set, saccel_media, saccel_format,
      nonlinear, partn, cyclic, random, nlparm, fmethod,
      nwords_to_lsem) = ints[150:166]
-    if nwords_to_lsem // 4 not in {150, 300}:
+    # LCC (word 166): 600 (legacy MSC/NX/OptiStruct), 1000 (MSC 2017+), 1200 (NX/Simcenter)
+    if nwords_to_lsem not in {600, 1000, 1200}:
         self.log.warning(f'nwords_to_lsem={nwords_to_lsem} nwords_to_lsem//4={nwords_to_lsem//4}')
 
     #assert nwords_to_lsem == 4 * 150, f'nwords_to_lsem={nwords_to_lsem} size={size} nwords_to_lsem//size={nwords_to_lsem//size}'
@@ -1021,4 +1022,108 @@ def set_casecc(self, data: bytes, idtype: str, fdtype: str, size: int=4,
             options.append(f'THRESH={ede_thresh}')
 
         subcase.add(key, value_set, options, 'STRESS-type')
+
+    if len(ints) > nwords_to_lsem > 0:
+        _read_casecc_tail(
+            self, subcase, data, ints, floats,
+            int(nwords_to_lsem), int(symflag), idtype, size)
     return subcase
+
+
+def _decode_casecc_str(raw: bytes, size: int) -> str:
+    if size == 8:
+        raw = reshape_bytes_block(raw)
+    return raw.decode('latin1').strip()
+
+
+def _read_casecc_tail(self, subcase: Subcase, data: bytes,
+                      ints: np.ndarray, floats: np.ndarray,
+                      nwords_to_lsem: int, symflag: int,
+                      idtype: str, size: int) -> None:
+    """
+    Parses the variable-length CASECC tail starting at word ``LCC``
+    (``nwords_to_lsem``): optional ``LSEM`` symmetry coefficients,
+    Case Control ``SET`` definitions, and ``PARA`` (``PARAM``) cards.
+    """
+    nwords = len(ints)
+    i = nwords_to_lsem
+
+    if symflag != 0 and i < nwords:
+        lsem = int(ints[i])
+        i += 1
+        if 0 < lsem <= nwords - i:
+            i += lsem
+        elif lsem < 0 or lsem > nwords - i:
+            self.log.warning(f'CASECC tail: invalid lsem={lsem} at word {i - 1} (nwords={nwords})')
+            return
+
+    para_word = b'PARA' if size == 4 else b'PARA    '
+    byteorder = np.dtype(idtype).byteorder
+    dtype_f8 = f'{byteorder}f8' if byteorder in ('<', '>') else 'f8'
+
+    while i < nwords:
+        if data[i * size:(i + 1) * size] == para_word:
+            if i + 2 > nwords:
+                break
+            parlen = int(ints[i + 1])
+            if parlen < 6 or i + 2 + parlen > nwords:
+                self.log.warning(f'CASECC tail: invalid parlen={parlen} at word {i} (nwords={nwords})')
+                break
+            chtype = int(ints[i + 2])
+            pname = _decode_casecc_str(data[(i + 5) * size:(i + 7) * size], size)
+            val: int | float | complex | str | None = None
+            if chtype == 3 and parlen >= 8:
+                val = _decode_casecc_str(data[(i + 7) * size:(i + 9) * size], size)
+            elif chtype == 2 and parlen >= 8:
+                vtype = int(ints[i + 7])
+                if vtype == -1:
+                    val = int(ints[i + 8])
+                elif vtype == -2:
+                    if parlen == 10 and int(ints[i + 9]) == -2:
+                        val = complex(float(floats[i + 8]), float(floats[i + 10]))
+                    else:
+                        val = float(floats[i + 8])
+                elif vtype == -4:
+                    if size == 8:
+                        if parlen == 10 and int(ints[i + 9]) == -4:
+                            val = complex(float(floats[i + 8]), float(floats[i + 10]))
+                        else:
+                            val = float(floats[i + 8])
+                    else:
+                        rval = float(np.frombuffer(data[(i + 8) * 4:(i + 10) * 4], dtype=dtype_f8)[0])
+                        if parlen == 12 and int(ints[i + 10]) == -4:
+                            ival = float(np.frombuffer(data[(i + 11) * 4:(i + 13) * 4], dtype=dtype_f8)[0])
+                            val = complex(rval, ival)
+                        else:
+                            val = rval
+            if pname and val is not None:
+                subcase.add(f'PARAM,{pname}', f'PARAM,{pname},{val}', [], 'KEY-type')
+            i += 2 + parlen
+        else:
+            if i + 2 > nwords:
+                break
+            set_id = int(ints[i])
+            set_len = int(ints[i + 1])
+            if set_id <= 0 or set_len < 0 or i + 2 + set_len > nwords:
+                self.log.warning(
+                    f'CASECC tail: unexpected word at {i}: set_id={set_id}, '
+                    f'set_len={set_len} (nwords={nwords})')
+                break
+            members = ints[i + 2:i + 2 + set_len]
+            i += 2 + set_len
+            if set_id >= 100000000:
+                # internal Nastran string/matrix set (e.g. NK2GG, NP2G, NTFL)
+                continue
+            values: list[int] = []
+            for raw_val in members:
+                ival = int(raw_val)
+                if ival < 0 and values:
+                    start = values[-1]
+                    end = -ival
+                    if end >= start:
+                        values.extend(range(start + 1, end + 1))
+                    else:
+                        values.append(ival)
+                else:
+                    values.append(ival)
+            subcase.add_set_from_values(set_id, values)
