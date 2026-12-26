@@ -1668,12 +1668,10 @@ class PCOMP(CompositeProperty):
             for pid, (i0, i1), thetai in zip(property_id, ilayer_, theta):
                 thetas = self.theta[i0:i1]
                 if ilayer is None:
-                    # TODO: should check len(thetai), not len(thicknessi) (unbound when thickness is None).
-                    assert len(thetas) == len(thicknessi), (thetas, thicknessi)
+                    assert len(thetas) == len(thetai), (thetas, thetai)
                     thetas[:] = thetai
                 else:
-                    # TODO: should check len(thetai), not len(thicknessi) (unbound when thickness is None).
-                    assert len(ilayer) == len(thicknessi), (ilayer, thicknessi)
+                    assert len(ilayer) == len(thetai), (ilayer, thetai)
                     thetas[ilayer] = thetai
 
     def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
@@ -2164,9 +2162,7 @@ class PCOMPG(CompositeProperty):
         self._save(property_id, nsm, shear_bonding, failure_theory, tref, ge, lam, z0,
                    nlayer, global_ply_id, material_id, thickness, sout, theta,
                    ifile=ifile, comment=comment)
-        # TODO: when appending via _save(), mids_list only holds the new batch while
-        # self.nlayer.sum() includes previously saved layers; should compare len(self.material_id).
-        assert len(mids_list) == self.nlayer.sum()
+        assert len(self.material_id) == self.nlayer.sum()
         self.sort()
         self.cards = []
 
@@ -2274,8 +2270,7 @@ class PCOMPG(CompositeProperty):
         trefs = array_default_float(self.tref, default=0., size=size, is_double=False)
         ges = array_default_float(self.ge, default=0., size=size, is_double=False)
         print_float = print_field_8
-        # TODO: ge and tref are swapped relative to (trefs, ges) in zip_longest below.
-        for pid, nsm, sb, failure_theory, ge, tref, lam, z0, \
+        for pid, nsm, sb, failure_theory, tref, ge, lam, z0, \
             ilayer in zip_longest(property_id, nsms, shear_bondings,
                                   self.failure_theory, trefs, ges, self.lam, self.z0,
                                   self.ilayer):

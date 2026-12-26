@@ -174,10 +174,11 @@ class CBUSH(Element):
             element_id[icard] = eid
             property_id[icard] = pid
             nodes[icard, :] = nodesi
-            if g0i is None:
-                # TODO: g0 stays -1 when x is given, so write_file_8 / write_file
-                # treat g0 == -1 as blank rather than writing x (only g0 == 0 writes x).
-                x[icard, :] = xi
+            if g0i is None or g0i <= 0:
+                if xi is not None:
+                    x[icard, :] = xi
+                    if not np.all(np.isnan(x[icard, :])):
+                        g0[icard] = 0
             else:
                 g0[icard] = g0i
         self._save(element_id, property_id, nodes, x, g0,
@@ -280,11 +281,11 @@ class CBUSH(Element):
 
     @property
     def is_x(self) -> np.ndarray:
-        return self.g0 == -1
+        return self.g0 == 0
 
     @property
     def is_g0(self) -> np.ndarray:
-        return ~self.is_x
+        return self.g0 > 0
 
     @property
     def si(self) -> np.ndarray:
@@ -488,7 +489,6 @@ class CBUSH(Element):
         return [prop for prop in [self.model.pbush]
                 if prop.n > 0]
 
-    # TODO: PBUSH1D.mass() method is shadowed by the self.mass ndarray attribute set in clear()/_save().
     def mass(self) -> np.ndarray:
         mass = get_mass_from_property(self.property_id, self.allowed_properties)
         return mass
@@ -1325,7 +1325,7 @@ class PBUSH1D(Property):
         self.c = np.array([], dtype='float64')
         self.sa = np.array([], dtype='float64')
         self.se = np.array([], dtype='float64')
-        self.mass = np.array([], dtype='float64')
+        self._mass = np.array([], dtype='float64')
 
         self.spring_type = np.array([], dtype='|U8')
         self.spring_table = np.zeros((0, 4), dtype='int32')
@@ -1533,26 +1533,24 @@ class PBUSH1D(Property):
             c = np.hstack([self.c, c])
             sa = np.hstack([self.sa, sa])
             se = np.hstack([self.se, se])
-            mass = np.hstack([self.mass, mass])
+            mass = np.hstack([self._mass, mass])
             spring_type = np.hstack([self.spring_type, spring_type])
-            # TODO: 2D arrays (spring_table, ..., gener_equation) use np.hstack
-            # instead of np.vstack when appending to an existing PBUSH1D card.
-            spring_table = np.hstack([self.spring_table, spring_table])
-            spring_equation = np.hstack([self.spring_equation, spring_equation])
+            spring_table = np.vstack([self.spring_table, spring_table])
+            spring_equation = np.vstack([self.spring_equation, spring_equation])
             damper_type = np.hstack([self.damper_type, damper_type])
-            damper_table = np.hstack([self.damper_table, damper_table])
-            damper_equation = np.hstack([self.damper_equation, damper_equation])
+            damper_table = np.vstack([self.damper_table, damper_table])
+            damper_equation = np.vstack([self.damper_equation, damper_equation])
             shock_type = np.hstack([self.shock_type, shock_type])
-            shock_table = np.hstack([self.shock_table, shock_table])
-            shock_equation = np.hstack([self.shock_equation, shock_equation])
-            gener_equation = np.hstack([self.gener_equation, gener_equation])
+            shock_table = np.vstack([self.shock_table, shock_table])
+            shock_equation = np.vstack([self.shock_equation, shock_equation])
+            gener_equation = np.vstack([self.gener_equation, gener_equation])
         save_ifile_comment(self, ifile, comment)
         self.property_id = property_id
         self.k = k
         self.c = c
         self.sa = sa
         self.se = se
-        self.mass = mass
+        self._mass = mass
 
         self.spring_type = spring_type
         self.spring_table = spring_table
@@ -1584,7 +1582,7 @@ class PBUSH1D(Property):
         prop.c = self.c[i]
         prop.sa = self.sa[i]
         prop.se = self.se[i]
-        prop.mass = self.mass[i]
+        prop._mass = self._mass[i]
 
         prop.spring_type = self.spring_type[i]
         prop.spring_table = self.spring_table[i, :]
@@ -1633,7 +1631,7 @@ class PBUSH1D(Property):
         sas = array_float_nan(self.sa, size=size, is_double=False)
         ses = array_float_nan(self.se, size=size, is_double=False)
         for pid, k, c, mass, sa, se in zip(property_id, self.k, self.c,
-                                           self.mass, sas, ses):
+                                           self._mass, sas, ses):
             list_fields = ['PBUSH1D', pid, k, c, mass, None,
                            sa, se, None]
             self_vars = {}
@@ -1668,10 +1666,8 @@ class PBUSH1D(Property):
     #     assert len(materials) > 0, f'{self.type}: all_allowed_materials={all_materials}\nall_materials={self.model.material_cards}'
     #     return materials
 
-    # TODO: PBUSH1D.mass() method is shadowed by the self.mass ndarray attribute set in clear()/_save().
     def mass(self) -> np.ndarray:
-        mass = self.mass
-        return mass
+        return self._mass
 
 def read_pbush1d_spring(card: BDFCard, istart: int) -> tuple[str, int, int, int, int]:
     """
@@ -1765,8 +1761,7 @@ def read_pbush1d_shock(model: BDF, card: BDFCard, istart: int) -> tuple[int,
         shock_idecs = integer_or_blank(card, istart + 10,
                                        'shockIDECS', default=shock_idets)
         shock_idetsd = integer(card, istart + 11, 'shockIDETSD')
-        # TODO: shockIDECSD should be read from field istart + 12 (not istart + 11).
-        shock_idecsd = integer_or_blank(card, istart + 11,
+        shock_idecsd = integer_or_blank(card, istart + 12,
                                         'shockIDECSD', default=shock_idetsd)
         #def DEquation(self):
             #if isinstance(self.dequation, int):

@@ -193,7 +193,7 @@ def point_centroid(model, nodes: np.ndarray) -> np.ndarray:
     for i in range(nnodes):
         exist = exists[:, i]
         inodei = inode[exist, i]
-        centroid[exist, :] = xyz[inodei, :]
+        centroid[exist, :] += xyz[inodei, :]
         node_count[exist] += 1
 
     inode_count = (node_count > 0)

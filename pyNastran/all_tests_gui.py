@@ -7,6 +7,12 @@ except ModuleNotFoundError:
     IS_MATPLOTLIB = False
 
 try:
+    import scipy  # type: ignore
+    IS_SCIPY = True
+except ModuleNotFoundError:
+    IS_SCIPY = False
+
+try:
     # missing-imports
     from pyNastran.utils import h5_tables  # type: ignore
     IS_TABLES = True
@@ -35,6 +41,10 @@ import pyNastran.gui.gui_common
     #from pyNastran.gui.menus.test_groups import *
 from pyNastran.converters.test_gui_formats import *
 from pyNastran.gui.test.all_tests_gui import *
+if IS_SCIPY:
+    from pyNastran.bdfv.gui_plugins.test_gui_plugins_gui import *
+from pyNastran.bdfv.gui_plugins.test_loads_plugin import *
+from pyNastran.bdfv.gui_plugins.test_mass_plugin import *
 
 if IS_TABLES:
     from pyNastran.dev.h5.test.test_h5 import *

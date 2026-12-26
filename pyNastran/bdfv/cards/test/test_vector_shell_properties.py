@@ -114,6 +114,12 @@ class TestVectorShellProperties(unittest.TestCase):
         np.testing.assert_allclose(pcomp.thickness[0], 0.3)
         np.testing.assert_allclose(pcomp.theta[0], 30.)
 
+        # theta-only update (thickness=None) for all layers and subset ilayer
+        pcomp.update_layers(1, theta=[45., 75.])
+        np.testing.assert_allclose(pcomp.theta[:2], [45., 75.])
+        pcomp.update_layers(1, theta=[10.], ilayer=np.array([0]))
+        np.testing.assert_allclose(pcomp.theta[0], 10.)
+
         with self.assertRaises(RuntimeError):
             pcomp.update_layers(1, thickness=[0.1, 0.2, 0.3])
 
@@ -137,17 +143,14 @@ class TestVectorShellProperties(unittest.TestCase):
         self.assertEqual(pcompg.n, 1)
         self.assertEqual(pcompg.max_id, 20)
 
-        # Append via _save directly (see TODO in PCOMPG.parse_cards about append assert)
-        pcompg._save(
-            np.array([2], dtype='int32'), np.array([0.]), np.array([0.]),
-            np.array([''], dtype='|U8'), np.array([0.]), np.array([0.]),
-            np.array([''], dtype='|U5'), np.array([-0.1]),
-            np.array([1], dtype='int32'), np.array([100], dtype='int32'),
-            np.array([1], dtype='int32'), np.array([0.2]),
-            np.array(['YES'], dtype='|U4'), np.array([45.]),
-        )
-        pcompg.n = len(pcompg.property_id)
+        # Append via add_card + parse_cards when already populated
+        model.add_card([
+            'PCOMPG', '2', '-0.1', '0.', '0.', '', '0.', '0.', '',
+            '100', '1', '0.2', '45.', 'YES', '', '', '',
+        ], 'PCOMPG')
+        pcompg.parse_cards()
         self.assertEqual(pcompg.n, 2)
+        self.assertEqual(len(pcompg.material_id), 3)
 
         used = {'material_id': []}
         pcompg.set_used(used)
@@ -159,6 +162,16 @@ class TestVectorShellProperties(unittest.TestCase):
 
         out = pcompg.write(size=8)
         self.assertIn('PCOMPG', out)
+        # Verify tref and ge are not swapped when written (tref=20*2=40., ge=0.01)
+        model_rt = BDF(debug=False)
+        model_rt.add_mat1(1, 1e7, None, 0.3, rho=0.1)
+        for line_block in out.split('PCOMPG')[1:]:
+            lines = ('PCOMPG' + line_block).strip().splitlines()
+            card_fields = model_rt._process_card(lines)
+            model_rt.add_card(card_fields, 'PCOMPG')
+        model_rt.setup(run_geom_check=False)
+        np.testing.assert_allclose(model_rt.pcompg.tref[0], 40.0)
+        np.testing.assert_allclose(model_rt.pcompg.ge[0], 0.01)
 
     def test_plplane_pshln1_pshln2_and_plate_transform(self):
         """Tests PLPLANE, PSHLN1, PSHLN2 uncovered methods and get_2d_plate_transform."""

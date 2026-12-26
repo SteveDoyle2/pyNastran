@@ -64,6 +64,19 @@ class TestVectorBush(unittest.TestCase):
         self.assertEqual(cbush.max_id, 10)
         self.assertTrue(np.any(cbush.is_x))
         self.assertTrue(np.any(cbush.is_g0))
+        # Verify g0 convention: 0 for x-defined, >0 for g0-defined, -1 for blank/cid-only
+        self.assertEqual(cbush.g0[0], 0)   # eid 1: x=[0,1,0]
+        self.assertEqual(cbush.g0[1], 3)   # eid 2: g0=3
+        self.assertEqual(cbush.g0[7], -1)  # eid 8: blank x1_g0, cid=1
+        self.assertTrue(cbush.is_x[0] and not cbush.is_g0[0])
+        self.assertTrue(cbush.is_g0[1] and not cbush.is_x[1])
+        self.assertTrue(not cbush.is_x[7] and not cbush.is_g0[7])
+
+        # Verify x vector is written (not dropped as blank) in both size=8 and size=16
+        out8 = cbush.slice_card_by_id([1]).write(size=8)
+        out16 = cbush.slice_card_by_id([1]).write(size=16)
+        self.assertIn('1.', out8)
+        self.assertIn('1.', out16)
 
         # si property getter/setter
         si_orig = cbush.si.copy()
@@ -351,6 +364,14 @@ class TestVectorBush(unittest.TestCase):
         pb1d = model_pb.pbush1d
         self.assertEqual(pb1d.n, 3)
         self.assertEqual(pb1d.max_id, 401)
+        np.testing.assert_allclose(pb1d.mass(), [1.0, 2.0, 3.0])
+
+        # Append to existing PBUSH1D via _save (tests np.vstack on 2D arrays)
+        pb1d.add(13, k=400., c=20., m=4.0, sa=0.1, se=0.2)
+        pb1d.parse_cards()
+        self.assertEqual(pb1d.n, 4)
+        np.testing.assert_allclose(pb1d.mass(), [1.0, 2.0, 3.0, 4.0])
+
         self.assertEqual(pb1d.slice_card_by_id([10, 12]).n, 2)
         pb1d.geom_check({})
         pb1d.set_used({})
@@ -366,6 +387,8 @@ class TestVectorBush(unittest.TestCase):
             9,
         )
         self.assertEqual(shock_eq[0], 'EQUAT')
+        self.assertEqual(shock_eq[-2], 503)  # shockIDETSD (istart + 11)
+        self.assertEqual(shock_eq[-1], 504)  # shockIDECSD (istart + 12)
         self.assertEqual(istart, 17)
 
         with self.assertRaises(RuntimeError):

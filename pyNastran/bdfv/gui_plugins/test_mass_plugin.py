@@ -227,38 +227,21 @@ class TestMassPlugin(unittest.TestCase):
         mass_all_ref, cg_all_ref, inertia_all_ref = mass_properties_bdf(self.model_bdf)
         mass_nsm_ref, cg_nsm_ref, inertia_nsm_ref = mass_properties_nsm_bdf(self.model_bdf, nsm_id=7)
 
-        # TODO: BDFv 2-node CMASS2 CG currently differs from BDF ([1.0, 0.5, 0.0] vs
-        # [2.0, 0.5, 0.0] for nodes at (2,0,0) and (2,1,0)); once fixed in bdfv,
-        # cross-check full-model CG and inertia directly against BDF.
-        # Cross-check BDF vs BDFv on plates + CONROD + CONM2 (excluding 2-node CMASS2)
-        sub_eids = np.array([1, 2, 3, 4, 5, 100])
-        m_b, cg_b, i_b, n_b = get_mass_summary(self.model_bdf, element_ids=sub_eids)
-        m_v, cg_v, i_v, n_v = get_mass_summary(self.model_bdfv, element_ids=sub_eids)
-        self.assertEqual(n_b, n_v)
-        np.testing.assert_allclose(m_v, m_b, rtol=1e-10)
-        np.testing.assert_allclose(cg_v, cg_b, rtol=1e-10)
-        np.testing.assert_allclose(i_v, i_b, rtol=1e-10, atol=1e-12)
-
+        # Cross-check full-model mass, CG, and inertia directly between BDF and BDFv (including 2-node CMASS2)
         for name, model in [('bdf', self.model_bdf), ('bdfv', self.model_bdfv)]:
             with self.subTest(model=name):
                 # All elements
                 mass, cg, inertia, nelems = get_mass_summary(model)
                 np.testing.assert_allclose(mass, mass_all_ref, rtol=1e-10)
-                if name == 'bdf':
-                    np.testing.assert_allclose(cg, cg_all_ref, rtol=1e-10)
-                    np.testing.assert_allclose(inertia, inertia_all_ref, rtol=1e-10, atol=1e-12)
-                else:
-                    eids_v, m_arr, cg_arr, i_arr = mass_properties_bdfv(model, inertia_reference='cg')
-                    np.testing.assert_allclose(cg, (m_arr[:, None] * cg_arr).sum(axis=0) / m_arr.sum(), rtol=1e-10)
-                    np.testing.assert_allclose(inertia, i_arr.sum(axis=0), rtol=1e-10, atol=1e-12)
+                np.testing.assert_allclose(cg, cg_all_ref, rtol=1e-10)
+                np.testing.assert_allclose(inertia, inertia_all_ref, rtol=1e-10, atol=1e-12)
                 self.assertGreater(nelems, 0)
 
                 # With NSM set 7
                 mass_n, cg_n, inertia_n, _ = get_mass_summary(model, nsm_id=7)
                 np.testing.assert_allclose(mass_n, mass_nsm_ref, rtol=1e-10)
-                if name == 'bdf':
-                    np.testing.assert_allclose(cg_n, cg_nsm_ref, rtol=1e-10)
-                    np.testing.assert_allclose(inertia_n, inertia_nsm_ref, rtol=1e-10, atol=1e-12)
+                np.testing.assert_allclose(cg_n, cg_nsm_ref, rtol=1e-10)
+                np.testing.assert_allclose(inertia_n, inertia_nsm_ref, rtol=1e-10, atol=1e-12)
 
                 # Empty element_ids -> 0 mass, NaN CG, 0 elements
                 m0, cg0, i0, n0 = get_mass_summary(model, element_ids=np.array([], dtype='int64'))
@@ -322,7 +305,9 @@ class TestMassPlugin(unittest.TestCase):
                 self.assertIn('MID 1/2', mid_labels)
                 self.assertIn('CONM2 (no MID)', mid_labels)
 
-                # Property (PID) mode checks no-PID elements (CONM2, CONROD)
+                # Verify PCOMP PID 2 alone maps to 'MID 1/2' (multi-ply ilayer slicing)
+                pcomp_rows = get_mass_breakdown(model, mode='Material (MID)', element_ids=np.array([2]))
+                self.assertEqual([r['label'] for r in pcomp_rows], ['MID 1/2'])
                 pid_labels = {r['label'] for r in get_mass_breakdown(model, mode='Property (PID)')}
                 self.assertIn('CONM2 (no PID)', pid_labels)
                 self.assertIn('CONROD (no PID)', pid_labels)

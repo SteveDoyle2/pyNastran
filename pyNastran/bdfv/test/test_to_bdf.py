@@ -184,6 +184,23 @@ class TestToBDF(unittest.TestCase):
         self.assertIn((1, 1), model.radmtx)
         self.assertIn(1, model.radlsts)
 
+    def test_initial_superelement_models_roundtrip(self):
+        """Tests _copy_common converts initial_superelement_models without infinite recursion."""
+        parent = BDF(debug=False)
+        parent.add_grid(1, [0., 0., 0.])
+        child = BDF(debug=False)
+        child.add_grid(10, [1., 2., 3.])
+        parent.initial_superelement_models.append(child)
+
+        parent_v = bdf_to_bdf_vectorized(parent, clean_parent=False)
+        self.assertEqual(len(parent_v.initial_superelement_models), 1)
+        self.assertEqual(len(parent.initial_superelement_models), 1)
+        np.testing.assert_array_equal(parent_v.initial_superelement_models[0].grid.node_id, [10])
+
+        parent_back = bdf_vectorized_to_bdf(parent_v, clean_parent=False)
+        self.assertEqual(len(parent_back.initial_superelement_models), 1)
+        self.assertIn(10, parent_back.initial_superelement_models[0].nodes)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

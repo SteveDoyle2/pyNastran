@@ -63,11 +63,13 @@ MOMENT,1,6,0,4.,0.,0.,1.
 MOMENT,1,6,1,3.,0.,0.,1.
 MOMENT1,1,5,2.,1,2
 PLOAD4,3,1,2.0
-PLOAD2,4,5.0,1
+PLOAD2,4,5.0,1,2
 PLOAD1,5,3,FY,FR,0.0,10.0,1.0,10.0
 PLOAD1,5,3,MY,FR,0.0,5.0,1.0,5.0
 GRAV,6,0,9.81,0.,0.,-1.
 GRAV,7,1,2.0,1.,0.,0.
+GRAV,8,0,9.81,0.,0.,-1.
+GRAV,8,0,2.0,1.,0.,0.
 TEMP,99,1,100.0
 LOAD,10,1.0,2.0,1,3.0,3,1.0,6
 ENDDATA
@@ -219,15 +221,20 @@ class TestLoadsPlugin(unittest.TestCase):
 
                 p4 = get_pressure_fringe(model, 4, np.array([1, 2, 3]))
                 np.testing.assert_allclose(p4[0], 5.0)
-                self.assertTrue(np.isnan(p4[1]))
+                np.testing.assert_allclose(p4[1], 5.0)
+                self.assertTrue(np.isnan(p4[2]))
 
-                # Resultant: default p0, shifted p0, include_grav=True
+                # Resultant: default p0, shifted p0, include_grav=True (single and multi-GRAV)
                 res0 = get_load_resultant(model, 1)
                 res_p0 = get_load_resultant(model, 1, p0=np.array([1., 0., 0.]))
                 self.assertEqual(res0.shape, (6,))
                 self.assertEqual(res_p0.shape, (6,))
                 res_g = get_load_resultant(model, 6, include_grav=True)
                 self.assertGreater(np.linalg.norm(res_g[:3]), 0.0)
+                res_g_multi = get_load_resultant(model, 8, include_grav=True)
+                self.assertGreater(res_g_multi[0], 0.0)
+                self.assertLess(res_g_multi[2], 0.0)
+                np.testing.assert_allclose(res_g_multi[2], res_g[2], rtol=1e-6)
 
     def test_loads_window_and_plugin(self):
         """Tests LoadsWindow and LoadsPlugin UI logic, script methods, and error paths."""

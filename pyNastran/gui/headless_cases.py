@@ -8,8 +8,6 @@ from __future__ import annotations
 from typing import Any, Iterable, Optional, TYPE_CHECKING
 
 import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import breadth_first_order, connected_components
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 from pyNastran.bdf.patran_utils.colon_syntax import parse_patran_syntax
@@ -1354,6 +1352,9 @@ def shell_normal_check(gui: MainWindow,
     local[ishells] = np.arange(len(ishells))
     row = local[cell1]
     col = local[cell2]
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import breadth_first_order, connected_components
+
     nshells = len(ishells)
     graph = coo_matrix((np.ones(2 * len(row)), (np.concatenate([row, col]),
                                                  np.concatenate([col, row]))),

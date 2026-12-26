@@ -185,10 +185,8 @@ def sum_forces_moments(model: BDF,
                     continue
 
                 if load.type == 'GRAV':
-                    #if len(mass) == 1:
-                        #ma = (mass * load.N[:]).sum(axis=0)
-                    #else:
-                    ma = (mass[:, None] * load.N[None, :]).sum(axis=0)
+                    a = (load.scale[:, None] * load.N).sum(axis=0)
+                    ma = mass[:, None] * a[None, :]
                     force_sumi = np.hstack([ma, np.zeros(ma.shape, dtype='float64')])
                 elif load.type in grav_loads:
                     raise NotImplementedError(load.type)

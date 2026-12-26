@@ -1,5 +1,7 @@
 import unittest
 
+from pyNastran.bdfv.cards.test.test_jacobian_ratio import *
+from pyNastran.bdfv.cards.test.test_vector_acoustic import *
 from pyNastran.bdfv.cards.test.test_vector_aero import *
 from pyNastran.bdfv.cards.test.test_vector_bolt import *
 from pyNastran.bdfv.cards.test.test_vector_bars import *

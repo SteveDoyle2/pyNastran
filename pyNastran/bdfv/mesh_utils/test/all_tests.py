@@ -11,6 +11,7 @@ from pyNastran.bdfv.mesh_utils.test_aero_panel_geometry import *
 #from pyNastran.bdfv.mesh_utils.test.test_mesh_quality import *
 #from pyNastran.bdfv.mesh_utils.test.test_mesh_utils import *
 #from pyNastran.bdfv.mesh_utils.test.test_renumber import *
+from pyNastran.bdfv.mesh_utils.test.test_vector_mass_properties import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_remove_unused import *
 from pyNastran.bdfv.mesh_utils.test.test_vector_extract_subset import *
 #from pyNastran.bdfv.mesh_utils.test.test_sum_loads import *

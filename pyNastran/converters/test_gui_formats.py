@@ -1,6 +1,7 @@
 import unittest
 
 from pyNastran.converters.nastran.test_nastran_gui import *
+from pyNastran.converters.nastran.gui.test_beams3d import *
 from pyNastran.converters.nastran.gui.test_gui_utils import *
 from pyNastran.converters.avl.test_avl_gui import *
 from pyNastran.converters.abaqus.test_abaqus_gui import *

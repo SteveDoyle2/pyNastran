@@ -11,6 +11,7 @@ except ImportError:
     USE_VTK = False
 
 from pyNastran.bdfv.test.test_vector_models import *
+from pyNastran.bdfv.mesh.test_mesh import *
 from pyNastran.bdfv.mesh_utils.test.all_tests import *
 # the gui (headless_cases) uses scipy.sparse.csgraph
 if USE_VTK and IS_SCIPY:

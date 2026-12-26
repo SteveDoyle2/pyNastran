@@ -10,6 +10,11 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+try:
+    import scipy  # pylint: disable=unused-import
+    IS_SCIPY = True
+except ModuleNotFoundError:  # pragma: no cover
+    IS_SCIPY = False
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import (
     vtkCellArray, vtkUnstructuredGrid,
@@ -141,6 +146,7 @@ class TestShellThicknessVTK(unittest.TestCase):
         self.assertAlmostEqual(pts[5, 2], 0.15, places=12)
 
 
+@unittest.skipIf(not IS_SCIPY, 'No scipy')
 class TestShellThicknessGui(unittest.TestCase):
     def _verify_format(self, fmt: str) -> None:
         with tempfile.TemporaryDirectory() as dirname:

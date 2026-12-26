@@ -1311,12 +1311,10 @@ def _copy_common(model: BDF | BDFv,
     else:
         func_to_model = bdf_vectorized_to_bdf
 
-    # TODO: passes `model` instead of `modeli` and appends to `model` instead of `model_out`
-    # (infinite recursion if initial_superelement_models is non-empty).
     for modeli in model.initial_superelement_models:
         modelvi = func_to_model(
-            model, clean_parent=clean_parent)
-        model.initial_superelement_models.append(modelvi)
+            modeli, clean_parent=clean_parent)
+        model_out.initial_superelement_models.append(modelvi)
 
     if clean_parent:
         for key in COMMON:
