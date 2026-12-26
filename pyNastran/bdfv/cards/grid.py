@@ -818,71 +818,43 @@ class GRID(VectorizedBaseCard):
         if not self._is_sorted:
             self.sort()
         xyz_cid0 = self._xyz_cid0
-        #assert xyz_cid0.shape[0] > 0, xyz_cid0.shape
 
         xyz = self.xyz
-        #self.model.log.info(f'xyz = {xyz_cid0.shape}')
         assert xyz.shape == xyz_cid0.shape, f'xyz.shape={xyz.shape} xyz_cid0.shape={xyz_cid0.shape}'
-        #icp = (self.cp > 0)
-        #cps_to_transform = self.cp[icp]
-        # TODO: filter?
-        ucp = np.unique(self.cp)
 
-        coord = self.model.coord
-        coord_types = coord.coord_type
-        coord_ids = coord.coord_id
-        origins = coord.origin
-        iaxes = coord.i
-        jaxes = coord.j
-        kaxes = coord.k
-        for cp in ucp:
-            if cp == 0:
-                continue
-            icp = np.where(self.cp == cp)[0]
-            #nnodes = len(icp)
+        nonzero = self.cp != 0
+        if np.any(nonzero):
+            cp_nz = self.cp[nonzero]
+            coord = self.model.coord
+            coord_ids = coord.coord_id
+            ncoord = len(coord_ids)
+            if ncoord == 0:
+                raise AssertionError(f'Coord={cp_nz[0]} not found; referenced by CP field of GRID')
 
-            icid = np.where(coord_ids == cp)[0]
-            assert len(icid) == 1, f'Coord={cp} not found; referenced by CP field of GRID'
-            #coord_type = np.asscalar(coord_types[icid])  #deprecated in numpy 1.16
-            coord_type = coord_types[icid].item()
+            icid = np.searchsorted(coord_ids, cp_nz)
+            invalid = (icid >= ncoord) | (coord_ids[np.minimum(icid, ncoord - 1)] != cp_nz)
+            if np.any(invalid):
+                bad_cp = cp_nz[invalid][0]
+                raise AssertionError(f'Coord={bad_cp} not found; referenced by CP field of GRID')
 
-            #assert coord_type in {'R'}, coord_type
-            assert coord_type in {'R', 'C', 'S'}, coord_type  # output coord
-            origin = origins[icid, :]
-            iaxis = iaxes[icid, :]
-            jaxis = jaxes[icid, :]
-            kaxis = kaxes[icid, :]
-            beta = np.vstack([iaxis, jaxis, kaxis])
-            assert origin.shape == (1, 3), origin.shape
-            #print('--------------------------')
-            #print(f'cp = {cp}')
-            #print(f'beta = {beta}')
-            #print(f'origin = {origin}')
-            if 0:
-                xyz_cid = xyz[icp, :] @ beta + origin
-                if coord_type == 'R':
-                    xyz_cid0i = xyz_cid
-                elif coord_type == 'C':
-                    xyz_cid0i = cylindrical_to_rectangular(xyz_cid)
-                elif coord_type == 'S':
-                    xyz_cid0i = spherical_to_rectangular(xyz_cid)
-                else:
-                    raise NotImplementedError(coord_type)
-            else:
-                # transform node from CORD2C into a rectangular frame
-                # then transform it to the global
-                if coord_type == 'R':
-                    xyz_cidr = xyz[icp, :]
-                elif coord_type == 'C':
-                    xyz_cidr = cylindrical_to_rectangular(xyz[icp, :])
-                elif coord_type == 'S':
-                    xyz_cidr = spherical_to_rectangular(xyz[icp, :])
-                else:
-                    raise NotImplementedError(coord_type)
-                xyz_cid0i = xyz_cidr @ beta + origin
-            xyz_cid0[icp, :] = xyz_cid0i
+            types_nz = coord.coord_type[icid]
+            xyz_nz = xyz[nonzero]
+            is_r = types_nz == 'R'
+            if not np.all(is_r):
+                is_c = types_nz == 'C'
+                if np.any(is_c):
+                    xyz_nz[is_c] = cylindrical_to_rectangular(xyz_nz[is_c])
+                is_s = types_nz == 'S'
+                if np.any(is_s):
+                    xyz_nz[is_s] = spherical_to_rectangular(xyz_nz[is_s])
+                valid_type = is_r | is_c | is_s
+                if not np.all(valid_type):
+                    bad_type = types_nz[~valid_type][0]
+                    raise AssertionError(bad_type)
+
+            # coord.T[icid] has rows [i, j, k] for each node's CP coord
+            xyz_cid0[nonzero] = np.einsum('ni,nij->nj', xyz_nz, coord.T[icid]) + coord.origin[icid]
         assert not np.any(np.isnan(xyz_cid0))
-        #assert xyz_cid0.shape[0] > 0, xyz_cid0.shape
         return xyz_cid0
 
 

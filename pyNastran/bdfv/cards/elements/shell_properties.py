@@ -488,105 +488,112 @@ class PSHELL(Property):
     def total_thickness(self) -> np.ndarray:
         return self.t
 
-    def get_individual_ABD_matrices(
-            self, theta_offset: float=0.) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Gets the ABD matrix
-
-        Parameters
-        ----------
-        theta_offset : float
-            rotates the ABD matrix; measured in degrees
-
-        Understanding Classical Lamination Theory
-        """
-        #mids = self.get_material_ids()
-        thickness = self.total_thickness()
-
-        #z0 = self.z1
-        #z1 = self.z2
-        #zmean = (z0 + z1) / 2.
-        #dz = z1 - z0
-        #dzsquared = z1 ** 2 - z0 ** 2
-        #zcubed = z1 ** 3 - z0 ** 3
-        # A11 A12 A16
-        # A12 A22 A26
-        # A16 A26 A66
+    def _get_individual_ABD6(
+            self, theta_offset: float=0.,
+            degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D."""
         nprop = len(self.property_id)
-        A = np.zeros((nprop, 3, 3), dtype='float64')
-        B = np.zeros((nprop, 3, 3), dtype='float64')
-        D = np.zeros((nprop, 3, 3), dtype='float64') # TODO: 2x2 matrix?
+        A6 = np.zeros((nprop, 6), dtype='float64')
+        B6 = np.zeros((nprop, 6), dtype='float64')
+        D6 = np.zeros((nprop, 6), dtype='float64')
+        if nprop == 0:
+            return A6, B6, D6
 
-        theta = np.zeros(nprop, dtype='float64')
+        thickness = self.total_thickness()
+        theta = np.radians(theta_offset) if degrees else theta_offset
+
         z0 = self.z[:, 0]
         z1 = self.z[:, 1]
-
-        #if self.mid1_ref:
         mid1 = self.material_id[:, 0]
         mid2 = self.material_id[:, 1]
         mid4 = self.material_id[:, 3]
-        Qbar1 = self.get_Qbar_matrix(mid1, theta=theta)
-        A += Qbar1 * thickness
+        allowed_materials = self.allowed_materials
 
-        #if self.mid2_ref:
-        Qbar2 = self.get_Qbar_matrix(mid2, theta=theta)
-        D += Qbar2 * (z1 ** 3 - z0 ** 3) / 3. * self.twelveIt3
-        #Qbar3 = self.get_Qbar_matrix(self.mid3_ref, theta=0.)
-        #if self.mid4_ref:
-        Qbar4 = self.get_Qbar_matrix(mid4, theta=theta)
-        B += Qbar4 * (z1 ** 2 - z0 ** 2) / 2.
+        has_mid1 = (mid1 > 0) & (thickness != 0.0)
+        has_mid2 = (mid2 > 0) & (self.twelveIt3 != 0.0)
+        has_mid4 = mid4 > 0
 
-        unused_ts = self.tst * thickness
+        qbar1_full = None
+        if np.all(has_mid1):
+            q1, has_aniso1 = get_mat_q6(mid1, allowed_materials)
+            qbar1_full = rotate_q6(q1, theta, has_aniso=has_aniso1)
+            A6 = qbar1_full * thickness[:, np.newaxis]
+        elif np.any(has_mid1):
+            q1, has_aniso1 = get_mat_q6(mid1[has_mid1], allowed_materials)
+            th1 = theta[has_mid1] if isinstance(theta, np.ndarray) else theta
+            qbar1 = rotate_q6(q1, th1, has_aniso=has_aniso1)
+            A6[has_mid1] = qbar1 * thickness[has_mid1, np.newaxis]
 
-        # [N, M, Q].T =   [TG1, T^2 * G4, 0]              * [epsilon0]
-                        # [T^2 * G4, T^3/12 * G2, 0]        [xi]
-                        # [0, 0, Ts * G3]                   [gamma]
+        if np.any(has_mid2):
+            if qbar1_full is not None and np.array_equal(mid2, mid1):
+                if np.all(has_mid2):
+                    d_fac = ((z1 ** 3 - z0 ** 3) / 3.0) * self.twelveIt3
+                    D6 = qbar1_full * d_fac[:, np.newaxis]
+                else:
+                    d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                    D6[has_mid2] = qbar1_full[has_mid2] * d_fac[:, np.newaxis]
+            else:
+                q2, has_aniso2 = get_mat_q6(mid2[has_mid2], allowed_materials)
+                th2 = theta[has_mid2] if isinstance(theta, np.ndarray) else theta
+                qbar2 = rotate_q6(q2, th2, has_aniso=has_aniso2)
+                d_fac = ((z1[has_mid2] ** 3 - z0[has_mid2] ** 3) / 3.0) * self.twelveIt3[has_mid2]
+                D6[has_mid2] = qbar2 * d_fac[:, np.newaxis]
 
-        #B += Qbar * thickness * zmean
-        #D += Qbar * thickness * (z1i ** 3 - z0i ** 3)
-        #N += Qbar * alpha * thickness
-        #M += Qbar * alpha * thickness * zmean
-        #B /= 2.
-        #D /= 3.
-        #M /= 2.
-        #np.set_printoptions(linewidth=120, suppress=True)
-        #print(ABD)
-        return A, B, D
+        if np.any(has_mid4):
+            if qbar1_full is not None and np.array_equal(mid4, mid1):
+                b_fac = (z1 ** 2 - z0 ** 2) / 2.0
+                B6 = qbar1_full * b_fac[:, np.newaxis]
+            else:
+                q4, has_aniso4 = get_mat_q6(mid4[has_mid4], allowed_materials)
+                th4 = theta[has_mid4] if isinstance(theta, np.ndarray) else theta
+                qbar4 = rotate_q6(q4, th4, has_aniso=has_aniso4)
+                b_fac = (z1[has_mid4] ** 2 - z0[has_mid4] ** 2) / 2.0
+                B6[has_mid4] = qbar4 * b_fac[:, np.newaxis]
 
-    def get_Qbar_matrix(self, mid: int, theta: float=0.) -> np.ndarray:
-        """theta must be in radians"""
-        S2 = get_mat_s33(self.model, mid, self.allowed_materials)
-        T = get_2d_plate_transform(theta)
-        #Tt = np.transpose(T, axes=0)
-        #Tinv = np.linalg.inv(T)
-        #Qbar = np.linalg.multi_dot([Tinv, Q, Tinv.T])
-        #ST = np.einsum('ijk,ilm->ijm', S2, T)
-        #Sbarv = np.einsum('ijk,ilm->ikm', T, ST)
-        Sbar_list = [np.linalg.multi_dot([Ti.T, Si, Ti]) for Ti, Si in zip(T, S2)]
-        Qbar_list = [np.linalg.inv(Sbari) for Sbari in Sbar_list]
-        #Ti = T[0, :, :]
-        #Si = S2[0, :, :]
-        #Sbar_test = np.linalg.multi_dot([Ti.T, Si, Ti])
-        #Qbarv = np.linalg.inv(Sbarv)
-        Qbar = np.array(Qbar_list, dtype=S2.dtype)
-        return Qbar
+        return A6, B6, D6
 
-    def get_ABD_matrices(self, theta_offset=0.) -> np.ndarray:
+    def get_individual_ABD_matrices(
+            self, theta_offset: float=0.,
+            degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Gets the ABD matrix
 
         Parameters
         ----------
         theta_offset : float
-            rotates the ABD matrix; measured in degrees
+            rotates the ABD matrix; measured in degrees (unless degrees=False)
+        degrees : bool; default=True
+            True: theta_offset is measured in degrees
+            False: theta_offset is measured in radians
+
+        Understanding Classical Lamination Theory
+        """
+        A6, B6, D6 = self._get_individual_ABD6(theta_offset=theta_offset, degrees=degrees)
+        return _q6_to_33(A6), _q6_to_33(B6), _q6_to_33(D6)
+
+    def get_Qbar_matrix(self, mid: np.ndarray, theta: float | np.ndarray=0.) -> np.ndarray:
+        """theta must be in radians"""
+        mid_arr = np.atleast_1d(np.asarray(mid))
+        q6, has_aniso = get_mat_q6(mid_arr, self.allowed_materials)
+        qbar6 = rotate_q6(q6, theta, has_aniso=has_aniso)
+        return _q6_to_33(qbar6)
+
+    def get_ABD_matrices(self, theta_offset: float=0.,
+                         degrees: bool=True) -> np.ndarray:
+        """
+        Gets the ABD matrix
+
+        Parameters
+        ----------
+        theta_offset : float
+            rotates the ABD matrix; measured in degrees (unless degrees=False)
+        degrees : bool; default=True
+            True: theta_offset is measured in degrees
+            False: theta_offset is measured in radians
 
         """
-        A, B, D = self.get_individual_ABD_matrices(theta_offset=theta_offset)
-        ABD = np.block([
-            [A, B],
-            [B, D],
-        ])
-        return ABD
+        A6, B6, D6 = self._get_individual_ABD6(theta_offset=theta_offset, degrees=degrees)
+        return _abd6_to_66(A6, B6, D6)
 
     def get_Ainv_equivalent_pshell(self,
                                    imat_rotation_angle: float,
@@ -1064,6 +1071,199 @@ class CompositeProperty(Property):
 
         assert len(total_thickness) == nproperties
         return total_thickness
+
+    def _get_individual_ABD6(
+            self, theta_offset: float=0.,
+            degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Gets the 6 symmetric components [11, 12, 16, 22, 26, 66] of A, B, D."""
+        nprop = len(self.property_id)
+        A6 = np.zeros((nprop, 6), dtype='float64')
+        B6 = np.zeros((nprop, 6), dtype='float64')
+        D6 = np.zeros((nprop, 6), dtype='float64')
+        if nprop == 0 or len(self.material_id) == 0:
+            return A6, B6, D6
+
+        nlayer = self.nlayer
+        ilayers = self.ilayer
+        thickness = self.thickness
+
+        if degrees:
+            thetas = np.radians(self.theta + theta_offset) if theta_offset != 0.0 else np.radians(self.theta)
+        else:
+            thetas = np.radians(self.theta) + theta_offset
+
+        q6, has_aniso = get_mat_q6(self.material_id, self.allowed_materials)
+        qbar6 = rotate_q6(q6, thetas, has_aniso=has_aniso)
+
+        valid = nlayer > 0
+        all_valid = bool(np.all(valid))
+        if all_valid:
+            starts_v = ilayers[:, 0]
+            nlayer_v = nlayer
+            lam_v = self.lam
+            z0_raw_v = self.z0
+        else:
+            starts_v = ilayers[valid, 0]
+            nlayer_v = nlayer[valid]
+            lam_v = self.lam[valid]
+            z0_raw_v = self.z0[valid]
+
+        # Vectorized per-property ply z-coordinates
+        same_nlayer = bool(nlayer_v.min() == nlayer_v.max())
+        if same_nlayer:
+            k = int(nlayer_v[0])
+            t_2d = thickness.reshape(-1, k)
+            z_local1 = np.cumsum(t_2d, axis=1).ravel()
+            t_listed_v = t_2d.sum(axis=1)
+        else:
+            csum = np.cumsum(thickness)
+            prop_offset_v = np.zeros(len(starts_v), dtype='float64')
+            if len(starts_v) > 1:
+                prop_offset_v[1:] = csum[starts_v[1:] - 1]
+            z_local1 = csum - np.repeat(prop_offset_v, nlayer_v)
+            t_listed_v = np.add.reduceat(thickness, starts_v)
+        z_local0 = z_local1 - thickness
+
+        is_sym_v = lam_v == 'SYM'
+        has_sym = bool(np.any(is_sym_v))
+        t_tot_v = np.where(is_sym_v, 2.0 * t_listed_v, t_listed_v) if has_sym else t_listed_v
+        z0_prop_v = np.where(np.isnan(z0_raw_v), -0.5 * t_tot_v, z0_raw_v)
+
+        z0_ply = np.repeat(z0_prop_v, nlayer_v) + z_local0
+        z_mid = z0_ply + 0.5 * thickness
+        t2_12 = (thickness * thickness) * (1.0 / 12.0)
+
+        wA = thickness
+        wB = thickness * z_mid
+        wD = thickness * (z_mid * z_mid + t2_12)
+
+        if has_sym:
+            is_sym_ply = np.repeat(is_sym_v, nlayer_v)
+            zc_prop_v = z0_prop_v + t_listed_v
+            zc_ply = np.repeat(zc_prop_v, nlayer_v)
+            t_sym = thickness[is_sym_ply]
+            zc_sym = zc_ply[is_sym_ply]
+            u_mid = z_mid[is_sym_ply] - zc_sym
+            wA = wA.copy()
+            wA[is_sym_ply] = 2.0 * t_sym
+            wB[is_sym_ply] = 2.0 * t_sym * zc_sym
+            wD[is_sym_ply] = 2.0 * t_sym * (u_mid * u_mid + t2_12[is_sym_ply] + zc_sym * zc_sym)
+
+        if same_nlayer:
+            nprop_v = len(starts_v)
+            qbar_3d = qbar6.reshape(nprop_v, k, 6)
+            A6_v = np.einsum('ij,ijk->ik', wA.reshape(nprop_v, k), qbar_3d)
+            B6_v = np.einsum('ij,ijk->ik', wB.reshape(nprop_v, k), qbar_3d)
+            D6_v = np.einsum('ij,ijk->ik', wD.reshape(nprop_v, k), qbar_3d)
+        else:
+            A6_v = np.add.reduceat(qbar6 * wA[:, np.newaxis], starts_v, axis=0)
+            B6_v = np.add.reduceat(qbar6 * wB[:, np.newaxis], starts_v, axis=0)
+            D6_v = np.add.reduceat(qbar6 * wD[:, np.newaxis], starts_v, axis=0)
+
+        # Handle special LAM flags: MEM, BEND, SMEAR, SMCORE
+        special = (lam_v != '') & (~is_sym_v)
+        if np.any(special):
+            is_mem = lam_v == 'MEM'
+            if np.any(is_mem):
+                B6_v[is_mem] = 0.0
+                D6_v[is_mem] = 0.0
+
+            is_bend = lam_v == 'BEND'
+            if np.any(is_bend):
+                D6_v[is_bend] = ((t_tot_v[is_bend] ** 2) * (1.0 / 12.0))[:, np.newaxis] * A6_v[is_bend]
+                A6_v[is_bend] = 0.0
+                B6_v[is_bend] = 0.0
+
+            is_smear = lam_v == 'SMEAR'
+            if np.any(is_smear):
+                D6_v[is_smear] = ((t_tot_v[is_smear] ** 2) * (1.0 / 12.0))[:, np.newaxis] * A6_v[is_smear]
+                B6_v[is_smear] = 0.0
+
+            is_smcore = lam_v == 'SMCORE'
+            if np.any(is_smcore):
+                ends_v = ilayers[:, 1] if all_valid else ilayers[valid, 1]
+                for idx in np.flatnonzero(is_smcore):
+                    B6_v[idx] = 0.0
+                    if nlayer_v[idx] >= 2:
+                        icore = ends_v[idx] - 1
+                        t_c = thickness[icore]
+                        A6_v[idx] -= t_c * qbar6[icore]
+                        t_f = t_tot_v[idx] - t_c
+                        if t_f > 0.0:
+                            d_fac = (t_tot_v[idx] ** 3 - t_c ** 3) / (12.0 * t_f)
+                            D6_v[idx] = d_fac * A6_v[idx]
+                        else:
+                            D6_v[idx] = 0.0
+                    else:
+                        D6_v[idx] = ((t_tot_v[idx] ** 2) * (1.0 / 12.0)) * A6_v[idx]
+
+        if all_valid:
+            return A6_v, B6_v, D6_v
+        A6[valid] = A6_v
+        B6[valid] = B6_v
+        D6[valid] = D6_v
+        return A6, B6, D6
+
+    def get_individual_ABD_matrices(
+            self, theta_offset: float=0.,
+            degrees: bool=True) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """
+        Gets the ABD matrix
+
+        Parameters
+        ----------
+        theta_offset : float
+            rotates the ABD matrix; measured in degrees (unless degrees=False)
+        degrees : bool; default=True
+            True: theta_offset is measured in degrees
+            False: theta_offset is measured in radians
+
+        Understanding Classical Lamination Theory
+        """
+        A6, B6, D6 = self._get_individual_ABD6(theta_offset=theta_offset, degrees=degrees)
+        return _q6_to_33(A6), _q6_to_33(B6), _q6_to_33(D6)
+
+    def get_Qbar_matrix(self, mid, theta: float | np.ndarray=0.) -> np.ndarray:
+        """theta must be in radians"""
+        mid_arr = np.atleast_1d(np.asarray(mid))
+        q6, has_aniso = get_mat_q6(mid_arr, self.allowed_materials)
+        qbar6 = rotate_q6(q6, theta, has_aniso=has_aniso)
+        return _q6_to_33(qbar6)
+
+    def get_ABD_matrices(self, theta_offset: float=0.,
+                         degrees: bool=True) -> np.ndarray:
+        """
+        Gets the ABD matrix
+
+        Parameters
+        ----------
+        theta_offset : float
+            rotates the ABD matrix; measured in degrees (unless degrees=False)
+        degrees : bool; default=True
+            True: theta_offset is measured in degrees
+            False: theta_offset is measured in radians
+
+        """
+        A6, B6, D6 = self._get_individual_ABD6(theta_offset=theta_offset, degrees=degrees)
+        return _abd6_to_66(A6, B6, D6)
+
+    def get_Ainv_equivalent_pshell(self,
+                                   imat_rotation_angle: float,
+                                   thickness: float) -> tuple[float, float, float, float]:
+        """imat_rotation_angle is in degrees...but is specified in radians and unused"""
+        ABD = self.get_ABD_matrices(imat_rotation_angle)
+        A = ABD[:, :3, :3]
+        Ainv = np.linalg.inv(A)
+
+        # equivalent compliance matrix
+        S = thickness * Ainv
+
+        # these are on the main diagonal
+        Ex = 1. / S[0, 0]
+        Ey = 1. / S[1, 1]
+        Gxy = 1. / S[2, 2]
+        nu_xy = -S[0, 1] / Ex
+        return Ex, Ey, Gxy, nu_xy
 
 
 class PCOMP(CompositeProperty):
@@ -1773,134 +1973,6 @@ class PCOMP(CompositeProperty):
                 raise NotImplementedError(lam)
         return z_locations
 
-    def get_individual_ABD_matrices(
-            self, theta_offset: float=0.) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Gets the ABD matrix
-
-        Parameters
-        ----------
-        theta_offset : float
-            rotates the ABD matrix; measured in degrees
-
-        Understanding Classical Lamination Theory
-        """
-        #mids = self.get_material_ids()
-        thickness = self.total_thickness()
-
-        #z0 = self.z1
-        #z1 = self.z2
-        #zmean = (z0 + z1) / 2.
-        #dz = z1 - z0
-        #dzsquared = z1 ** 2 - z0 ** 2
-        #zcubed = z1 ** 3 - z0 ** 3
-        # A11 A12 A16
-        # A12 A22 A26
-        # A16 A26 A66
-        nprop = len(self.property_id)
-        A = np.zeros((nprop, 3, 3), dtype='float64')
-        B = np.zeros((nprop, 3, 3), dtype='float64')
-        D = np.zeros((nprop, 3, 3), dtype='float64') # TODO: 2x2 matrix?
-
-        #theta = np.zeros(nprop, dtype='float64')
-        #z0 = self.z0
-        #z1 = self.z[:, 1]
-        #mean = (z0 + z1) / 2.
-        #thicknesses = self.get_thicknesses()
-        #if self.mid1_ref:
-        #if self.is_symmetrical:
-            #mids_ref = copy.deepcopy(self.mids_ref)
-            #mids_ref += mids_ref[::-1]
-
-        #assert len(mids) == len(mids_ref), f'mids={mids} ({len(mids)}) mids_ref:\n{mids_ref}; {len(mids_ref)}'
-        for lam, z0, (ilayer0, ilayer1) in zip(self.lam, self.z0, self.ilayer):
-            mids = self.material_id[ilayer0:ilayer1]
-            thetas = np.radians(self.theta[ilayer0:ilayer1])
-            thicknesses = self.thickness[ilayer0:ilayer1]
-            csum = np.cumsum(thicknesses)
-            z0 = z0 + np.hstack([0., csum[:-1]])
-            z1 = z0 + thicknesses
-            zmeans = (z0 + z1) / 2
-
-            Qbar = self.get_Qbar_matrix(mids, thetas)
-            for Qbari, thickness, zmean, z0i, z1i in zip(Qbar, thicknesses, zmeans, z0, z1):
-                A += Qbari * thickness
-                #B += Qbar * thickness * zmean
-                #D += Qbar * thickness * (z1i ** 3 - z0i ** 3)
-                B += Qbari * (z1i ** 2 - z0i ** 2)
-                D += Qbari * (z1i ** 3 - z0i ** 3)
-
-            # [N, M, Q].T =   [TG1, T^2 * G4, 0]              * [epsilon0]
-                            # [T^2 * G4, T^3/12 * G2, 0]        [xi]
-                            # [0, 0, Ts * G3]                   [gamma]
-
-            #B += Qbar * thickness * zmean
-            #D += Qbar * thickness * (z1i ** 3 - z0i ** 3)
-            #N += Qbar * alpha * thickness
-            #M += Qbar * alpha * thickness * zmean
-            B /= 2.
-            D /= 3.
-        #M /= 2.
-        #np.set_printoptions(linewidth=120, suppress=True)
-        #print(ABD)
-        return A, B, D
-
-    def get_Qbar_matrix(self, mid, theta: float=0.):
-        """theta must be in radians"""
-        S2 = get_mat_s33(self.model, mid, self.allowed_materials)
-        T = get_2d_plate_transform(theta)
-        #Tt = np.transpose(T, axes=0)
-        #Tinv = np.linalg.inv(T)
-        #Qbar = np.linalg.multi_dot([Tinv, Q, Tinv.T])
-        #ST = np.einsum('ijk,ilm->ijm', S2, T)
-        #Sbarv = np.einsum('ijk,ilm->ikm', T, ST)
-        Sbar = [np.linalg.multi_dot([Ti.T, Si, Ti]) for Ti, Si in zip(T, S2)]
-        Qbar = [np.linalg.inv(Sbari) for Sbari in Sbar]
-        #Ti = T[0, :, :]
-        #Si = S2[0, :, :]
-        #Sbar_test = np.linalg.multi_dot([Ti.T, Si, Ti])
-        #Qbarv = np.linalg.inv(Sbarv)
-        Qbarv = np.array(Qbar, dtype=S2.dtype)
-        return Qbarv
-
-    def get_ABD_matrices(self, theta_offset: float=0.) -> np.ndarray:
-        """
-        Gets the ABD matrix
-
-        Parameters
-        ----------
-        theta_offset : float
-            rotates the ABD matrix; measured in degrees
-
-        """
-        A, B, D = self.get_individual_ABD_matrices(theta_offset=theta_offset)
-        ABD = np.block([
-            [A, B],
-            [B, D],
-        ])
-        return ABD
-
-    def get_Ainv_equivalent_pshell(self,
-                                   imat_rotation_angle: float,
-                                   thickness: float) -> tuple[float, float, float, float]:
-        """imat_rotation_angle is in degrees...but is specified in radians and unused"""
-        ABD = self.get_ABD_matrices(imat_rotation_angle)
-        A = ABD[:, :3, :3]
-        Ainv = np.linalg.inv(A)
-
-        # equivalent compliance matrix
-        S = thickness * Ainv
-        #print(S[0, 0], S[1, 1], S[2, 2])
-
-        # these are on the main diagonal
-        Ex = 1. / S[0, 0]
-        Ey = 1. / S[1, 1]
-        Gxy = 1. / S[2, 2]
-        #S12 = -nu12 / E1 = -nu21/E2
-        #nu12 = -S12 / E1
-        nu_xy = -S[0, 1] / Ex
-        return Ex, Ey, Gxy, nu_xy
-
 
 class PCOMPG(CompositeProperty):
     _skip_equality_check = True  # assume unequal
@@ -2238,6 +2310,168 @@ def get_mat_s33(model: BDF, material_id: np.ndarray, allowed_materials: list[Any
         s33i = mat.s33()
         s33[ilookup, :, :] = s33i[iall, :, :]
     return s33
+
+
+def get_mat_q6(material_id: np.ndarray,
+               allowed_materials: list[Any]) -> tuple[np.ndarray, bool]:
+    """
+    Gets the 6 symmetric plane-stress stiffness components
+    [Q11, Q12, Q16, Q22, Q26, Q66] for each material_id without matrix inversion.
+    """
+    nmaterial = len(material_id)
+    q6 = np.full((nmaterial, 6), np.nan, dtype='float64')
+    has_aniso = False
+    if nmaterial == 0:
+        return q6, has_aniso
+
+    for mat in allowed_materials:
+        ilookup, iall = searchsorted_filter(mat.material_id, material_id)
+        if len(iall) == 0:
+            continue
+        mtype = mat.type
+        nmat = len(mat.material_id)
+        qmat = np.zeros((nmat, 6), dtype='float64')
+        if mtype == 'MAT1':
+            E = mat.E
+            nu = mat.nu
+            q11 = E / (1.0 - nu * nu)
+            qmat[:, 0] = q11
+            qmat[:, 1] = nu * q11
+            qmat[:, 3] = q11
+            qmat[:, 5] = mat.G
+        elif mtype == 'MAT8':
+            E1 = mat.E11
+            E2 = mat.E22
+            nu12 = mat.nu12
+            nu21 = nu12 * (E2 / E1)
+            inv_denom = 1.0 / (1.0 - nu12 * nu21)
+            q22 = E2 * inv_denom
+            qmat[:, 0] = E1 * inv_denom
+            qmat[:, 1] = nu12 * q22
+            qmat[:, 3] = q22
+            qmat[:, 5] = mat.G12
+        elif mtype == 'MAT2':
+            qmat[:, 0] = mat.G11
+            qmat[:, 1] = mat.G12
+            qmat[:, 2] = mat.G13
+            qmat[:, 3] = mat.G22
+            qmat[:, 4] = mat.G23
+            qmat[:, 5] = mat.G33
+            if np.any(mat.G13[iall] != 0.0) or np.any(mat.G23[iall] != 0.0):
+                has_aniso = True
+        else:
+            q33 = np.linalg.inv(mat.s33())
+            qmat[:, 0] = q33[:, 0, 0]
+            qmat[:, 1] = q33[:, 0, 1]
+            qmat[:, 2] = q33[:, 0, 2]
+            qmat[:, 3] = q33[:, 1, 1]
+            qmat[:, 4] = q33[:, 1, 2]
+            qmat[:, 5] = q33[:, 2, 2]
+            if np.any(qmat[iall, 2] != 0.0) or np.any(qmat[iall, 4] != 0.0):
+                has_aniso = True
+        q6[ilookup] = qmat[iall]
+    return q6, has_aniso
+
+
+def rotate_q6(q6: np.ndarray,
+              theta: float | np.ndarray,
+              has_aniso: bool=False) -> np.ndarray:
+    """
+    Rotates (n, 6) symmetric plane-stress stiffness [Q11, Q12, Q16, Q22, Q26, Q66]
+    by angle theta (in radians) using the analytical Jones transformation:
+        Qbar = T^-1 @ Q @ T^-T
+    """
+    if np.ndim(theta) == 0:
+        if theta == 0.0:
+            return q6
+    elif not np.any(theta):
+        return q6
+
+    c = np.cos(theta)
+    s = np.sin(theta)
+    c2 = c * c
+    s2 = s * s
+    c4 = c2 * c2
+    s4 = s2 * s2
+    s2c2 = s2 * c2
+    cs = c * s
+    sc3 = cs * c2
+    s3c = cs * s2
+    s4_p_c4 = s4 + c4
+
+    q11 = q6[:, 0]
+    q12 = q6[:, 1]
+    q22 = q6[:, 3]
+    q66 = q6[:, 5]
+
+    q12_p_2q66 = q12 + 2.0 * q66
+    q11_m_q12_m_2q66 = q11 - q12_p_2q66
+    q12_m_q22_p_2q66 = q12_p_2q66 - q22
+    two_term = 2.0 * q12_p_2q66 * s2c2
+
+    qbar6 = np.empty_like(q6)
+    qbar6[:, 0] = q11 * c4 + two_term + q22 * s4
+    qbar6[:, 1] = (q11 + q22 - 4.0 * q66) * s2c2 + q12 * s4_p_c4
+    qbar6[:, 2] = q11_m_q12_m_2q66 * sc3 + q12_m_q22_p_2q66 * s3c
+    qbar6[:, 3] = q11 * s4 + two_term + q22 * c4
+    qbar6[:, 4] = q11_m_q12_m_2q66 * s3c + q12_m_q22_p_2q66 * sc3
+    qbar6[:, 5] = (q11 + q22 - 2.0 * q12 - 2.0 * q66) * s2c2 + q66 * s4_p_c4
+
+    if has_aniso:
+        q16 = q6[:, 2]
+        q26 = q6[:, 4]
+        sc3_m_s3c = sc3 - s3c
+        c4_m_3s2c2 = c4 - 3.0 * s2c2
+        three_s2c2_m_s4 = 3.0 * s2c2 - s4
+        dq12_66 = 2.0 * (q16 - q26) * sc3_m_s3c
+        qbar6[:, 0] -= 4.0 * (q16 * sc3 + q26 * s3c)
+        qbar6[:, 1] += dq12_66
+        qbar6[:, 2] += q16 * c4_m_3s2c2 + q26 * three_s2c2_m_s4
+        qbar6[:, 3] += 4.0 * (q16 * s3c + q26 * sc3)
+        qbar6[:, 4] += q16 * three_s2c2_m_s4 + q26 * c4_m_3s2c2
+        qbar6[:, 5] += dq12_66
+
+    return qbar6
+
+
+def _q6_to_33(q6: np.ndarray) -> np.ndarray:
+    """Expands (n, 6) symmetric [11, 12, 16, 22, 26, 66] to (n, 3, 3)."""
+    out = np.empty((len(q6), 3, 3), dtype='float64')
+    out[:, 0, 0] = q6[:, 0]
+    out[:, 0, 1] = out[:, 1, 0] = q6[:, 1]
+    out[:, 0, 2] = out[:, 2, 0] = q6[:, 2]
+    out[:, 1, 1] = q6[:, 3]
+    out[:, 1, 2] = out[:, 2, 1] = q6[:, 4]
+    out[:, 2, 2] = q6[:, 5]
+    return out
+
+
+def _abd6_to_66(A6: np.ndarray, B6: np.ndarray, D6: np.ndarray) -> np.ndarray:
+    """Assembles (n, 6, 6) ABD matrices directly from (n, 6) symmetric A, B, D."""
+    n = len(A6)
+    ABD = np.empty((n, 6, 6), dtype='float64')
+    # A -> [:3, :3]
+    ABD[:, 0, 0] = A6[:, 0]
+    ABD[:, 0, 1] = ABD[:, 1, 0] = A6[:, 1]
+    ABD[:, 0, 2] = ABD[:, 2, 0] = A6[:, 2]
+    ABD[:, 1, 1] = A6[:, 3]
+    ABD[:, 1, 2] = ABD[:, 2, 1] = A6[:, 4]
+    ABD[:, 2, 2] = A6[:, 5]
+    # B -> [:3, 3:] and [3:, :3]
+    ABD[:, 0, 3] = ABD[:, 3, 0] = B6[:, 0]
+    ABD[:, 0, 4] = ABD[:, 1, 3] = ABD[:, 4, 0] = ABD[:, 3, 1] = B6[:, 1]
+    ABD[:, 0, 5] = ABD[:, 2, 3] = ABD[:, 5, 0] = ABD[:, 3, 2] = B6[:, 2]
+    ABD[:, 1, 4] = ABD[:, 4, 1] = B6[:, 3]
+    ABD[:, 1, 5] = ABD[:, 2, 4] = ABD[:, 5, 1] = ABD[:, 4, 2] = B6[:, 4]
+    ABD[:, 2, 5] = ABD[:, 5, 2] = B6[:, 5]
+    # D -> [3:, 3:]
+    ABD[:, 3, 3] = D6[:, 0]
+    ABD[:, 3, 4] = ABD[:, 4, 3] = D6[:, 1]
+    ABD[:, 3, 5] = ABD[:, 5, 3] = D6[:, 2]
+    ABD[:, 4, 4] = D6[:, 3]
+    ABD[:, 4, 5] = ABD[:, 5, 4] = D6[:, 4]
+    ABD[:, 5, 5] = D6[:, 5]
+    return ABD
 
 
 class PLPLANE(Property):

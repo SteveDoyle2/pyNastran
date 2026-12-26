@@ -1791,6 +1791,150 @@ class TestShellsV3(unittest.TestCase):
             assert np.allclose(0., B.sum()), B
             assert np.allclose(ABD2, ABD3), ABD2
 
+    def test_abd_pshell_multi_and_parity(self):
+        """Tests vectorized PSHELL ABD matrices (multi-prop, MAT1/MAT2/MAT8, theta_offset, undefined mid)."""
+        from pyNastran.bdf.bdf import BDF as BDF_old
+        log = get_logger(level='warning')
+        mv = BDF(log=log)
+        mo = BDF_old(log=log)
+
+        mv.add_mat1(1, 70000., None, 0.33)
+        mo.add_mat1(1, 70000., None, 0.33)
+        mv.add_mat8(2, 179000., 8110., 0.317, g12=4140.)
+        mo.add_mat8(2, 179000., 8110., 0.317, g12=4140.)
+        # Anisotropic MAT2 (with nonzero G13, G23)
+        mv.add_mat2(3, 100000., 25000., 5000., 60000., -3000., 20000.)
+
+        # pid 10: homogeneous MAT1, no mid4
+        mv.add_pshell(10, mid1=1, t=2.0, mid2=1, twelveIt3=1.0)
+        mo.add_pshell(10, mid1=1, t=2.0, mid2=1, twelveIt3=1.0)
+        # pid 20: MAT8 membrane, MAT1 bending with custom 12I/t^3, MAT8 coupling with asymmetric z1/z2
+        mv.add_pshell(20, mid1=2, t=1.5, mid2=1, twelveIt3=0.8, z1=-0.5, z2=1.0, mid4=2)
+        mo.add_pshell(20, mid1=2, t=1.5, mid2=1, twelveIt3=0.8, z1=-0.5, z2=1.0, mid4=2)
+        # pid 30: membrane-only MAT8 (no mid2, no mid4)
+        mv.add_pshell(30, mid1=2, t=0.5, mid2=-1)
+        mo.add_pshell(30, mid1=2, t=0.5, mid2=None)
+
+        mv.setup()
+        mo.cross_reference()
+
+        for theta_deg in (0.0, 30.0, -45.0):
+            abd_v = mv.pshell.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            abd_v_rad = mv.pshell.get_ABD_matrices(theta_offset=np.radians(theta_deg), degrees=False)
+            assert np.allclose(abd_v, abd_v_rad, rtol=1e-13, atol=1e-12)
+            assert abd_v.shape == (3, 6, 6)
+            for i, pid in enumerate(mv.pshell.property_id):
+                abd_o = mo.properties[pid].get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+                assert np.allclose(abd_v[i], abd_o, rtol=1e-12, atol=1e-10), (pid, theta_deg)
+
+        # Verify MAT2 rotation against explicit Tinv @ Q @ Tinv.T
+        mv2 = BDF(log=log)
+        mv2.add_mat2(3, 100000., 25000., 5000., 60000., -3000., 20000.)
+        mv2.add_pshell(40, mid1=3, t=1.2, mid2=3)
+        mv2.setup()
+        theta_deg = 27.5
+        theta_rad = np.radians(theta_deg)
+        c, s = np.cos(theta_rad), np.sin(theta_rad)
+        Tinv = np.array([
+            [c * c, s * s, -2 * c * s],
+            [s * s, c * c, 2 * c * s],
+            [c * s, -c * s, c * c - s * s],
+        ])
+        Q_mat2 = np.array([
+            [100000., 25000., 5000.],
+            [25000., 60000., -3000.],
+            [5000., -3000., 20000.],
+        ])
+        Qbar_ref = Tinv @ Q_mat2 @ Tinv.T
+        A, B, D = mv2.pshell.get_individual_ABD_matrices(theta_offset=theta_deg)
+        assert np.allclose(A[0], 1.2 * Qbar_ref, rtol=1e-12, atol=1e-10)
+        assert np.allclose(B[0], 0.0, atol=1e-12)
+        assert np.allclose(D[0], (1.2 ** 3 / 12.0) * Qbar_ref, rtol=1e-12, atol=1e-10)
+
+        # Undefined material id returns nan
+        mv_nan = BDF(log=log)
+        mv_nan.add_mat1(1, 70000., None, 0.33)
+        mv_nan.add_pshell(50, mid1=999, t=1.0, mid2=1)
+        mv_nan.setup()
+        A_nan, B_nan, D_nan = mv_nan.pshell.get_individual_ABD_matrices()
+        assert np.all(np.isnan(A_nan[0]))
+        assert np.all(np.isfinite(D_nan[0]))
+
+    def test_abd_pcomp_pcompg_multi_and_lam(self):
+        """Tests vectorized PCOMP/PCOMPG ABD (multi-prop, variable nlayer, SYM/MEM/BEND/SMEAR/SMCORE, theta_offset)."""
+        from pyNastran.bdf.bdf import BDF as BDF_old
+        log = get_logger(level='warning')
+        mv = BDF(log=log)
+        mo = BDF_old(log=log)
+
+        mv.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mo.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mv.add_mat1(2, 70000., None, 0.33)
+        mo.add_mat1(2, 70000., None, 0.33)
+
+        # Variable nlayer across properties:
+        # pid 1: asymmetric 3-ply (general)
+        mv.add_pcomp(1, [1, 2, 1], [0.2, 0.5, 0.1], thetas=[0., 45., 90.], z0=None)
+        mo.add_pcomp(1, [1, 2, 1], [0.2, 0.5, 0.1], thetas=[0., 45., 90.], z0=None)
+        # pid 2: SYM 4-ply (8 total), default z0=None -> B == 0
+        th_half = [45., 90., -45., 0.]
+        t_half = [0.185] * 4
+        mv.add_pcomp(2, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+        mo.add_pcomp(2, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+        # pid 3: explicit mirrored laminate matching pid 2
+        mv.add_pcomp(3, [1] * 8, t_half + t_half[::-1], thetas=th_half + th_half[::-1], z0=None)
+        mo.add_pcomp(3, [1] * 8, t_half + t_half[::-1], thetas=th_half + th_half[::-1], z0=None)
+        # pid 4: SYM with non-default z0 != -t/2 -> nonzero B
+        mv.add_pcomp(4, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=-0.2)
+        mo.add_pcomp(4, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=-0.2)
+
+        # Also PCOMPG matching pid 2
+        mv.add_pcompg(10, [101, 102, 103, 104], [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+
+        mv.setup()
+        mo.cross_reference()
+
+        for theta_deg in (0.0, 22.5):
+            abd_v = mv.pcomp.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            abd_v_rad = mv.pcomp.get_ABD_matrices(theta_offset=np.radians(theta_deg), degrees=False)
+            assert np.allclose(abd_v, abd_v_rad, rtol=1e-13, atol=1e-11)
+            assert abd_v.shape == (4, 6, 6)
+            for i, pid in enumerate(mv.pcomp.property_id):
+                abd_o = mo.properties[pid].get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+                assert np.allclose(abd_v[i], abd_o, rtol=1e-12, atol=1e-9), (pid, theta_deg)
+            # pid 2 (SYM) == pid 3 (explicit mirror), and B == 0
+            assert np.allclose(abd_v[1], abd_v[2], rtol=1e-13, atol=1e-10)
+            assert np.allclose(abd_v[1, :3, 3:], 0.0, atol=1e-10)
+            # PCOMPG matches PCOMP pid 2
+            abd_g = mv.pcompg.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            assert np.allclose(abd_g[0], abd_v[1], rtol=1e-13, atol=1e-10)
+
+        # Special LAM flags: MEM, BEND, SMEAR, SMCORE
+        mv_lam = BDF(log=log)
+        mv_lam.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mv_lam.add_mat1(2, 1000., None, 0.3)
+        mv_lam.add_pcomp(1, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='MEM')
+        mv_lam.add_pcomp(2, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='BEND')
+        mv_lam.add_pcomp(3, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='SMEAR')
+        mv_lam.add_pcomp(4, [1, 1, 2], [0.2, 0.2, 1.0], thetas=[0., 90., 0.], lam='SMCORE')
+        mv_lam.setup()
+
+        A, B, D = mv_lam.pcomp.get_individual_ABD_matrices()
+        # MEM: B=0, D=0
+        assert np.allclose(B[0], 0.0) and np.allclose(D[0], 0.0)
+        # BEND: A=0, B=0, D = t^2/12 * A_mem
+        assert np.allclose(A[1], 0.0) and np.allclose(B[1], 0.0)
+        assert np.allclose(D[1], (0.4 ** 2 / 12.0) * A[0], rtol=1e-13)
+        # SMEAR: A=A_mem, B=0, D = t^2/12 * A_mem
+        assert np.allclose(A[2], A[0], rtol=1e-13)
+        assert np.allclose(B[2], 0.0)
+        assert np.allclose(D[2], D[1], rtol=1e-13)
+        # SMCORE: A=A_facesheets, B=0, D = (t_tot^3 - t_c^3)/(12 * t_f) * A_facesheets
+        assert np.allclose(A[3], A[0], rtol=1e-13)
+        assert np.allclose(B[3], 0.0)
+        d_fac_expected = (1.4 ** 3 - 1.0 ** 3) / (12.0 * 0.4)
+        assert np.allclose(D[3], d_fac_expected * A[0], rtol=1e-13)
+
     #def test_lax(self):
         #"""tests adding cards in a lax way"""
         #card = ['CTRIA3', '301471', '301003', '301466', '301468', '30071', '0', '0']

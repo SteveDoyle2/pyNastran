@@ -1403,31 +1403,12 @@ class COORD(VectorizedBaseCard):
         else:
             raise NotImplementedError(coord_type)
 
-        xyz_cid0 = xyz_cid.copy()
-
-        ## TODO: vectorize this
-        for i, xyzi in enumerate(xyz_cidr):
-            #print(xyzi.shape, beta.shape)
-            xyzi @ beta
-            xyz_cid0[i, :] = xyzi @ beta
-            #xyz_cid0 = xyz_cidr @ beta + origin
-
-        xyz_cid0 += origin
-        #nnodes = xyz_cidr.shape[0]
-
-        xyz_cid0_new = xyz_cidr @ beta + origin
-        for xyz, xyz_new in zip(xyz_cid0, xyz_cid0_new):
-            assert np.allclose(xyz, xyz_new)
-        #if nnodes > 1:
-            ## why is this shape wrong?
-            #xyz_cid0_new = np.einsum('ij,ijk->ik', xyz_cidr, beta[np.newaxis, :, :])
-            #asdf
+        xyz_cid0 = xyz_cidr @ beta + origin
         return xyz_cid0
 
     def transform_global_xyz_to_local_coord_id(self, xyz_cid0: np.ndarray, local_coord_id: int) -> np.ndarray:
         xyz_cid0 = np.atleast_2d(xyz_cid0)
 
-        xyz_cid = np.full(xyz_cid0.shape, np.nan, dtype=xyz_cid0.dtype)
         Ti = self.xyz_to_global_transform[local_coord_id]
         assert Ti.shape == (3, 3), Ti.shape
         T = Ti.T
@@ -1437,10 +1418,8 @@ class COORD(VectorizedBaseCard):
         origin = self.origin[icid, :]
 
         xyz_local = xyz_cid0 - origin # [np.newaxis, :]
-        assert xyz_local.shape == xyz_cid.shape
-        for i, xyzr in enumerate(xyz_local):
-            xyzi_cid = xyzr @ T # reversed?
-            xyz_cid[i, :] = xyzi_cid
+        assert xyz_local.shape == xyz_cid0.shape
+        xyz_cid = xyz_local @ T
 
         coord_type = self.coord_type[icid]
         if coord_type == 'R':
