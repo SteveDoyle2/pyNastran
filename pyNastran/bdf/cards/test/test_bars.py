@@ -746,6 +746,64 @@ class TestBars(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             pbarl.J()
 
+    def test_section_inertia_t_l(self):
+        """
+        PBARL/PBEAML T and L inertias vs the parallel axis theorem on the two
+        rectangles of the section (y up, z right; I1=int(y^2 dA),
+        I2=int(z^2 dA), I12=int(y z dA) about the centroid)
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        t_l_sections = [
+            ('T', [6., 5., 0.4, 0.3]),
+            ('T', [4., 8., 0.5, 0.5]),
+            ('L', [4., 5., 0.4, 0.3]),
+            ('L', [5., 5., 0.5, 0.5]),
+        ]
+        for pid, (beam_type, dim) in enumerate(t_l_sections, start=1):
+            b, h, t1, t2 = dim
+            if beam_type == 'T':  # flange on top
+                rects = [(h - t1, h, -b/2, b/2), (0., h - t1, -t2/2, t2/2)]
+            else:  # horizontal leg on the bottom, vertical leg on the left
+                rects = [(0., t1, 0., b), (t1, h, 0., t2)]
+            y0, y1, z0, z1 = np.array(rects).T
+            area = (y1 - y0) * (z1 - z0)
+            y = (y0 + y1) / 2.
+            z = (z0 + z1) / 2.
+            y -= (area * y).sum() / area.sum()
+            z -= (area * z).sum() / area.sum()
+            expected = [
+                (area * ((y1 - y0)**2 / 12. + y**2)).sum(),
+                (area * ((z1 - z0)**2 / 12. + z**2)).sum(),
+                (area * y * z).sum(),
+            ]
+
+            pbarl = model.add_pbarl(pid, 1, beam_type, dim)
+            pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
+            actual = [pbarl.I1(), pbarl.I2(), pbarl.I12()]
+            assert np.allclose(actual, expected), (beam_type, dim, actual, expected)
+            actual = [pbeaml.I11(), pbeaml.I22()]
+            assert np.allclose(actual, expected[:2]), (beam_type, dim, actual, expected)
+
+        # equivalent PBARs from NX (message 4379 in
+        # aero/examples/nlfltr/case3/fict_mass.f06)
+        nx_t_sections = [
+            ([0.03, 0.03, 0.004, 0.004], [1.8554e-8, 9.1387e-9]),
+            ([0.01, 0.01, 0.002, 0.002], [3.1422e-10, 1.7200e-10]),
+        ]
+        for pid, (dim, expected) in enumerate(nx_t_sections, start=301):
+            pbarl = model.add_pbarl(pid, 1, 'T', dim)
+            actual = [pbarl.I1(), pbarl.I2()]
+            assert np.allclose(actual, expected, rtol=1e-4, atol=0.), (dim, actual, expected)
+
+        # sections with a known answer
+        bar = model.add_pbarl(201, 1, 'BAR', [1., 2.])
+        for pid, beam_type in [(202, 'T'), (203, 'L')]:
+            pbarl = model.add_pbarl(pid, 1, beam_type, [1., 2., 1., 1.])
+            assert np.allclose([pbarl.I1(), pbarl.I2()], [bar.I1(), bar.I2()]), beam_type
+        equal_legs = model.add_pbarl(204, 1, 'L', [5., 5., 0.5, 0.5])
+        assert np.allclose(equal_legs.I1(), equal_legs.I2())
+
     def test_section_shear_center_vs_nx(self):
         """
         PBARL/PBEAML shear_center() (shear center minus centroid, element y/z)
