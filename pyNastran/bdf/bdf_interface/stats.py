@@ -85,7 +85,7 @@ def get_stats_groups():
         'se_sets', 'se_usets', 'release',
 
         # ???
-        'dscreen', 'dti', 'nxstrats', 'radcavs', 'radmtx',
+        'dscreen', 'dti', 'nxstrats', 'radcavs', 'radlsts', 'radmtx',
         'tempds', 'spcoffs',
         'mpcs',
 

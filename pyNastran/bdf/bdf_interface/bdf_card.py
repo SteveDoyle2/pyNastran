@@ -7,6 +7,8 @@ from pyNastran.bdf.cards.utils import wipe_empty_fields
 
 class BDFCard:
     """A BDFCard is a list that has a default value of None for fields out of range."""
+    __slots__ = ('card', 'nfields')
+
     def __init__(self, card: list[str], has_none: bool=True) -> None:
         """
         Parameters
@@ -170,8 +172,11 @@ class BDFCard:
         #if i < self.nfields and self.card[i] is not None and self.card[i] != '':
         #    return self.card[i]
         #return default
+        fields = self.card
+        if i >= len(fields):
+            return default
         try:
-            cardi = self.card[i]
+            cardi = fields[i]
             if cardi is not None and cardi != '':
                 return cardi
         except IndexError:

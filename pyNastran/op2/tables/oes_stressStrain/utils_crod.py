@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.tables.oes_stressStrain.utils import obj_set_element
 from pyNastran.op2.tables.oes_stressStrain.real.oes_rods import RealRodStressArray, RealRodStrainArray
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_rods import ComplexRodStressArray, ComplexRodStrainArray
@@ -78,6 +78,17 @@ def oes_crod(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, :] = floats[:, 1:].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 5, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 5)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CROD real SORT%s' % op2.sort_method)
@@ -112,6 +123,18 @@ def oes_crod(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 5, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 5)
+            real_imag = apply_mag_phase(floats, is_magnitude_phase, [1, 3], [2, 4])
+            obj.data[itime0:itime1, ielem, :] = real_imag
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CROD imag SORT%s' % op2.sort_method)

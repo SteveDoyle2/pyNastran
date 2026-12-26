@@ -26,20 +26,20 @@ import vtkmodules
 #from cpylog import SimpleLogger
 from pyNastran.op2.op2 import read_op2
 from pyNastran.gui.testing_methods import FakeGUIMethods
-from pyNastran.bdfv.nastran_io3 import Nastran3
+from pyNastran.bdfv.nastran_io3 import NastranV
 from pyNastran.converters.nastran.test_nastran_gui import (
     WINGBOX_BDF_FILENAME, check_wingbox_groups)
 
-class NastranGUI(Nastran3, FakeGUIMethods):
+class NastranGUI(NastranV, FakeGUIMethods):
     def __init__(self, debug: Optional[bool], inputs=None):
         if inputs is None:
             inputs = {'debug': debug}
         else:
             inputs['debug'] = debug
         FakeGUIMethods.__init__(self, inputs=inputs)
-        Nastran3.__init__(self, self)
+        NastranV.__init__(self, self)
         #self.stop_on_failure = True
-        self.build_fmts(['nastran3'], stop_on_failure=True)
+        self.build_fmts(['nastranv'], stop_on_failure=True)
 
 def run_nastran_gui(filename: PathLike,
                     debug: Optional[bool],
@@ -48,9 +48,9 @@ def run_nastran_gui(filename: PathLike,
     filename = str(filename)
     test = NastranGUI(debug=debug)
     test.stop_on_failure = True
-    test.load_nastran3_geometry(filename)
+    test.load_nastranv_geometry(filename)
     if filename.lower().endswith(('.op2', '.h5')) and load_results:
-        test.load_nastran3_results(filename)
+        test.load_nastranv_results(filename)
     test.cycle_results()
     test.on_rcycle_results()
 
@@ -61,8 +61,8 @@ def run_nastran_gui_results(input_filename: PathLike,
     input_filename = str(input_filename)
     output_filename = str(output_filename)
     test = NastranGUI(debug=False)
-    test.load_nastran3_geometry(input_filename)
-    test.load_nastran3_results(output_filename)
+    test.load_nastranv_geometry(input_filename)
+    test.load_nastranv_results(output_filename)
     test.cycle_results()
     test.on_rcycle_results()
 
@@ -75,7 +75,7 @@ class TestGuiModels(unittest.TestCase):
         """
         test = NastranGUI(debug=False)
         test.stop_on_failure = True
-        test.load_nastran3_geometry(str(WINGBOX_BDF_FILENAME))
+        test.load_nastranv_geometry(str(WINGBOX_BDF_FILENAME))
         check_wingbox_groups(test.groups)
 
     def test_h5_freq(self):
@@ -423,8 +423,8 @@ class TestGuiModels(unittest.TestCase):
     def test_reload_bdf_object(self):
         """
         Tests (exact unless noted):
-         - the real (offscreen) GUI loads a BDFv3 object with 'nastran3'
-           (add_* cards + setup, no file); headless.load_model picks 'nastran3'
+         - the real (offscreen) GUI loads a BDFv3 object with 'nastranv'
+           (add_* cards + setup, no file); headless.load_model picks 'nastranv'
            for it
          - gui.element_ids is in vtk cell order (CBARs first: card order, not
            id order); the main Group used to sort it in place
@@ -465,8 +465,8 @@ class TestGuiModels(unittest.TestCase):
         gui.stop_on_failure = True
         # Area/quality results follow the (saved) user setting
         gui.settings.nastran_settings.is_element_quality = True
-        # headless.load_model picks 'nastran3' for a BDFv3 object
-        self.assertEqual(load_model(gui, model), 'nastran3')
+        # headless.load_model picks 'nastranv' for a BDFv3 object
+        self.assertEqual(load_model(gui, model), 'nastranv')
         eids = [10, 11, 1, 2, 3]
         np.testing.assert_array_equal(gui.element_ids, eids)
         self.assertEqual([gui.grid.GetCellType(i) for i in range(5)], [3, 3, 9, 9, 9])
@@ -499,7 +499,7 @@ class TestGuiModels(unittest.TestCase):
 
         ncases = gui.ncases
         keys = sorted(gui.result_cases)
-        self.assertFalse(gui.on_load_geometry(model, geometry_format='nastran3',
+        self.assertFalse(gui.on_load_geometry(model, geometry_format='nastranv',
                                               stop_on_failure=True))
         self.assertEqual(gui.ncases, ncases)
         self.assertEqual(sorted(gui.result_cases), keys)
@@ -508,7 +508,7 @@ class TestGuiModels(unittest.TestCase):
     def test_stress_beam_plate(self):
         """
         Tests (rtol=1e-6, float32 op2 data):
-         - loading static_solid_shell_bar.op2 with 'nastran3' creates the
+         - loading static_solid_shell_bar.op2 with 'nastranv' creates the
            stress cases (it used to crash on CBEAM: no ``result.element``)
          - CBEAM: σmax/σmin = max smax / min smin over the element's stations
          - CQUAD4 (corner output): σxx/σyy/𝜏xy = max of the z1/z2 centroid rows
@@ -521,7 +521,7 @@ class TestGuiModels(unittest.TestCase):
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
         gui = create_headless_gui(default_settings=True)
-        load_model(gui, f'{base}.bdf', f'{base}.op2', input_format='nastran3')
+        load_model(gui, f'{base}.bdf', f'{base}.op2', input_format='nastranv')
         eids = np.asarray(gui.element_ids)
         stress = {}
         for res, (i, name) in gui.result_cases.values():

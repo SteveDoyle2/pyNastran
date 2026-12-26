@@ -219,7 +219,7 @@ class MarkActions:
 
         eids = np.unique(eids)
         unused_neids = len(eids)
-        # element_ids may be unsorted (e.g., nastran3)
+        # element_ids may be unsorted (e.g., nastranv)
         ieids = index_of(self.gui.element_ids, eids, name='element')
         #print('ieids = ', ieids)
 

@@ -1441,6 +1441,8 @@ class GuiQtCommon(GuiAttributes):
         if explicit and show_msg:
             self.log_command(f'self.cycle_results(case={self.icase:d})')
         assert self.icase is not False, self.icase
+        for module in getattr(self, 'modules', {}).values():
+            module.on_cycle_results(self.icase)
         return self.icase
 
     def set_normal_result(self, icase: int, name: str, unused_subcase_id: int) -> None:
@@ -2158,6 +2160,7 @@ class GuiQtCommon(GuiAttributes):
                                   visible_in_geometry_properties: bool=True,
                                   point_value: str='',
                                   merge_name: str='',
+                                  has_shell_thickness: bool=False,
                                   ) -> None:
         """
         Creates an AltGeometry object
@@ -2217,6 +2220,7 @@ class GuiQtCommon(GuiAttributes):
                 is_visible=is_visible, is_pickable=is_pickable,
                 visible_in_geometry_properties=visible_in_geometry_properties,
                 point_value=point_value, merge_name=merge_name,
+                has_shell_thickness=has_shell_thickness,
             )
         if follower_nodes is not None:
             self.follower_nodes[name] = follower_nodes
@@ -2276,6 +2280,10 @@ class GuiQtCommon(GuiAttributes):
         array.SetName('alt_grid_scalars')
         grid.GetCellData().SetScalars(array)
         grid.Modified()
+        if name in self.shell_thickness_grids:
+            grid_3d = self.shell_thickness_grids[name]
+            grid_3d.GetCellData().SetScalars(array)
+            grid_3d.Modified()
 
         color_function = fill_color_function(
             vtkColorTransferFunction(), min_value, max_value, ncolors, colormap=colormap)
@@ -2299,6 +2307,29 @@ class GuiQtCommon(GuiAttributes):
         actor = self.geometry_actors[name]
         actor.GetMapper().ScalarVisibilityOff()
         self.alt_grid_lookup_tables.pop(name, None)
+
+    def register_shell_thickness(self, name: str,
+                                 thickness: Optional[np.ndarray]=None,
+                                 offset: Optional[np.ndarray]=None,
+                                 normals: Optional[np.ndarray]=None,
+                                 cell_indices: Optional[np.ndarray]=None,
+                                 provider: Optional[Callable]=None):
+        """Register shell thickness and optional normal offset for an actor."""
+        from pyNastran.gui.utils.vtk.shell_thickness import register_shell_thickness
+        return register_shell_thickness(
+            self, name, thickness=thickness, offset=offset, normals=normals,
+            cell_indices=cell_indices, provider=provider)
+
+    def set_shell_thickness(self, name: str,
+                            show: bool=True,
+                            scale: Optional[float]=None,
+                            use_offset: bool=True,
+                            render: bool=True):
+        """Toggle 3D shell extrusion on or off for a registered actor."""
+        from pyNastran.gui.utils.vtk.shell_thickness import set_shell_thickness
+        return set_shell_thickness(
+            self, name, show=show, scale=scale,
+            use_offset=use_offset, render=render)
 
     def duplicate_alternate_vtk_grid(self, name: str, name_duplicate_from: str,
                                      color: Optional[ColorInt]=None,

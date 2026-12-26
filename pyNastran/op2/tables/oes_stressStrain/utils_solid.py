@@ -5,7 +5,7 @@ from typing import Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_solids import RealSolidStrainArray, RealSolidStressArray, SOLID_PRINCIPAL_METHOD
@@ -196,6 +196,38 @@ def oes_csolid(oes: OES,
             obj.itotal = itotal2
             obj.ielement = itotali
             #obj.check_stress(obj.itime)
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_expected
+            row1 = row0 + nnodes_expected
+            set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+            if itime0 == 0:
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
+                cid = ints1[0, 1]
+                nids = ints1[0, 4:].reshape(nnodes_expected, 21)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+                obj.element_cid[ielem, 0] = dt
+                obj.element_cid[ielem, 1] = cid
+
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_real)[:, 4:].reshape(nelements, nnodes_expected, 21)
+            if SOLID_PRINCIPAL_METHOD == 'og':
+                max_mid_min = np.stack([
+                    floats1[:, :, 3],
+                    floats1[:, :, 11],
+                    floats1[:, :, 17],
+                ], axis=2)
+                max_mid_min.sort(axis=2)
+                obj.data[itime0:itime1, row0:row1, 6:9] = max_mid_min[:, :, [2, 1, 0]]
+            else:  # pragma: no cover
+                raise RuntimeError(SOLID_PRINCIPAL_METHOD)
+            obj.data[itime0:itime1, row0:row1, :6] = floats1[:, :, [1, 9, 15, 2, 10, 16]]
+            obj.data[itime0:itime1, row0:row1, 9] = floats1[:, :, 8]
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize CSolid real SORT{sort_method} from {op2.table_name}')
@@ -255,6 +287,29 @@ def oes_csolid(oes: OES,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_expected
+            row1 = row0 + nnodes_expected
+            set_sort2_times(op2, obj, data, nelements, numwide_imag, itime0, itime1)
+            if itime0 == 0:
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_imag)
+                cid = ints1[0, 1]
+                nids = ints1[0, 4:].reshape(nnodes_expected, 13)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+                obj.element_cid[ielem, 0] = dt
+                obj.element_cid[ielem, 1] = cid
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_imag)[:, 4:].reshape(nelements * nnodes_expected, 13).copy()
+            isave1 = [1, 2, 3, 4, 5, 6]
+            isave2 = [7, 8, 9, 10, 11, 12]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, nnodes_expected, 6)
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug(f'vectorize CSolid imag SORT{op2.sort_method}')
@@ -274,68 +329,31 @@ def oes_csolid(oes: OES,
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
-            n = nelements * 4 * op2.num_wide * op2.factor
-            itotal = obj.ielement
-            itotali = obj.itotal + nelements
-            itotal2 = obj.itotal + nelements * nnodes_expected
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
+            n = nelements * ntotal
+            ielement = obj.ielement
+            ielement2 = ielement + nelements
+            itotal = obj.itotal
+            itotal2 = itotal + nelements * nnodes_expected
             obj._times[obj.itime] = dt
             if obj.itime == 0:
                 # (eid_device, cid, abcd, nnodes)
-                ints = np.frombuffer(data, dtype=op2.idtype8).copy()
-                try:
-                    ints1 = ints.reshape(nelements, numwide_real)
-                except ValueError:
-                    msg = 'ints.shape=%s; size=%s ' % (str(ints.shape), ints.size)
-                    msg += 'nelements=%s numwide_real=%s nelements*numwide=%s' % (
-                        nelements, numwide_real, nelements * numwide_real)
-                    raise ValueError(msg)
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random)
                 eids = ints1[:, 0] // 10
                 cids = ints1[:, 1]
-                # nids = ints1[:, 4]
                 assert eids.min() > 0, eids.min()
                 obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes_expected)
-                ints2 = ints1[:, 4:].reshape(nelements * nnodes_expected, 21)
-                grid_device = ints2[:, 0]  # .reshape(nelements, nnodes_expected)
+                grid_device = ints1[:, 4:].reshape(nelements * nnodes_expected, 7)[:, 0]
+                obj.element_node[itotal:itotal2, 1] = grid_device
+                obj.element_cid[ielement:ielement2, 0] = eids
+                obj.element_cid[ielement:ielement2, 1] = cids
 
-                # print('%s-grid_device=%s' % (op2.element_name, grid_device))
-                unused_grid_device2 = np.repeat(grid_device, nnodes_expected)
-                try:
-                    obj.element_node[itotal:itotal2, 1] = grid_device
-                except ValueError:
-                    msg = '%s; nnodes=%s\n' % (op2.element_name, nnodes_expected)
-                    msg += 'itotal=%s itotal2=%s\n' % (itotal, itotal2)
-                    msg += 'grid_device.shape=%s; size=%s\n' % (str(grid_device.shape), grid_device.size)
-                    # msg += 'nids=%s' % nids
-                    raise ValueError(msg)
-                obj.element_cid[itotal:itotali, 0] = eids
-                obj.element_cid[itotal:itotali, 1] = cids
-
-            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)[:, 4:]
-            # 1     9    15   2    10   16  3   11  17   8
-            # [oxx, oyy, ozz, txy, tyz, txz, o1, o2, o3, ovm]
-            # isave = [1, 9, 15, 2, 10, 16, 3, 11, 17, 8]
-            # (grid_device,
-            # sxx, sxy, s1, a1, a2, a3, pressure, svm,
-            # syy, syz, s2, b1, b2, b3,
-            # szz, sxz, s3, c1, c2, c3)
-            floats1 = floats.reshape(nelements * nnodes_expected, 21)  # [:, 1:] # drop grid_device
-
-            # o1/o2/o3 is not max/mid/min.  They are not consistently ordered, so we force it.
-            max_mid_min = np.vstack([
-                floats1[:, 3],
-                floats1[:, 11],
-                floats1[:, 17],
-            ]).T
-            max_mid_min.sort(axis=1)
-            assert max_mid_min.shape == (nelements * nnodes_expected, 3), max_mid_min.shape
-            obj.data[obj.itime, itotal:itotal2, 6:9] = max_mid_min[:, [2, 1, 0]]
-
-            # obj.data[obj.itime, itotal:itotal2, :] = floats1[:, isave]
-            obj.data[obj.itime, itotal:itotal2, :6] = floats1[:, [1, 9, 15, 2, 10, 16]]
-            obj.data[obj.itime, itotal:itotal2, 9] = floats1[:, 8]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_random)[:, 4:]
+            # (grid_device, sxx, syy, szz, txy, tyz, txz)
+            floats1 = floats.reshape(nelements * nnodes_expected, 7)[:, 1:]
+            obj.data[obj.itime, itotal:itotal2, :] = floats1.copy()
             obj.itotal = itotal2
-            obj.ielement = itotali
+            obj.ielement = ielement2
         else:
             if is_vectorized and op2.use_vector and obj.itime == 0:  # pragma: no cover
                 log.debug(f'vectorize CSolid random SORT{op2.sort_method}')
@@ -460,6 +478,30 @@ def oes_csolid(oes: OES,
             obj.data[obj.itime, itotal:itotal2, :-1] = real_imag
             obj.itotal = itotal2
             obj.ielement = itotali
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_expected
+            row1 = row0 + nnodes_expected
+            set_sort2_times(op2, obj, data, nelements, numwide_random2_vm, itime0, itime1)
+            if itime0 == 0:
+                ints1 = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_random2_vm)
+                cid = ints1[0, 1]
+                nids = ints1[0, 4:].reshape(nnodes_expected, 14)[:, 0]
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+                obj.element_cid[ielem, 0] = dt
+                obj.element_cid[ielem, 1] = cid
+            floats1 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_random2_vm)[:, 4:].reshape(nelements * nnodes_expected, 14)
+            isave1 = [1, 2, 3, 4, 5, 6]
+            isave2 = [7, 8, 9, 10, 11, 12]
+            real_imag = apply_mag_phase(floats1, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, row0:row1, :-1] = real_imag.reshape(nelements, nnodes_expected, 6)
+            obj.data[itime0:itime1, row0:row1, -1] = floats1[:, -1].reshape(nelements, nnodes_expected)
+            obj.itotal = itime1
         else:
             if op2.size == 4:
                 struct1 = Struct(op2._endian + b'2i 4s i')

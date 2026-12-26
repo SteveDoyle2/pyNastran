@@ -200,7 +200,7 @@ class TestBdfVectorizedH5(unittest.TestCase):
 class TestBdfVectorized3(unittest.TestCase):
     def test_unvectorized_object_cards(self):
         """
-        BCPARA, BCTPARA, BGPARM, DAMPING, GROUP, SNORM, RCROSS, RCROSSC,
+        BCPARA, BCTPARA, BGPARM, DAMPING, GROUP, RCROSS, RCROSSC,
         RVDOF, RVDOF1 are stored as pyNastran.bdf objects in bdfv.
 
         Tests (exact; no float tolerance):
@@ -231,7 +231,7 @@ class TestBdfVectorized3(unittest.TestCase):
         assert list(model.bgparm) == [3]
         assert list(model.dampings) == [10]
         assert list(model.group) == [5]
-        assert list(model.normals) == [1]
+        assert len(model.snorm) == 1
         assert [card.type for card in model.rcrosses[7]] == ['RCROSS', 'RCROSSC']
         assert [card.type for card in model.rvdofs] == ['RVDOF', 'RVDOF1']
 
@@ -307,6 +307,49 @@ class TestBdfVectorized3(unittest.TestCase):
         assert np.allclose(mass_cquad4, 98307.632265389750), mass_cquad4
         modelv.write_bdf(bdf_filename_out, size=16)
         modelv.write_bdf(bdf_filename_out)
+
+    def test_save_saves_load_obj(self):
+        import pickle
+        import tempfile
+        from pathlib import Path
+        from pyNastran.bdfv.bdf import BDF, load_bdf_object
+
+        bdf = BDF(debug=False)
+        bdf.sol = 101
+        bdf.add_cord2r(100, origin=[0.1, -0.2, 0.05], zaxis=[0.1, -0.2, 1.05], xzplane=[0.9, 0.3, 0.05])
+        bdf.add_mat1(1, 1e7, None, 0.3)
+        bdf.add_pshell(1, mid1=1, t=0.2, mid2=1, mid3=1)
+        pts = [[0., 0., 0.], [1.1234567890123456, 0., 0.], [1., 1., 0.], [0., 1., 0.]]
+        for i, pt in enumerate(pts, 1):
+            bdf.add_grid(i, pt)
+        bdf.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=100)
+        bdf.add_load(10, 1.0, [1.0], [20])
+        bdf.setup(run_geom_check=False)
+
+        assert bdf.load_card.type == 'LOAD' and bdf.load_card.n == 1
+
+        # saves() + pickle.loads() restores log and _card_parser and preserves exact float64
+        b_s = pickle.loads(bdf.saves())
+        assert hasattr(b_s, 'log') and hasattr(b_s, '_card_parser')
+        assert b_s.grid.xyz[1, 0] == 1.1234567890123456
+        assert b_s.coord.slice_card_by_id(np.array([100])).n == 1
+        assert b_s.load_card.type == 'LOAD' and b_s.load_card.n == 1
+
+        # save() + load() + load_bdf_object()
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'model.obj'
+            bdf.save(p)
+            b2 = BDF(debug=False)
+            b2.load(p)
+            assert b2.grid.model is b2 and b2.coord.model is b2
+            assert b2.grid.xyz[1, 0] == 1.1234567890123456
+            assert b2.coord.slice_card_by_id(np.array([100])).n == 1
+            assert b2.load_card.type == 'LOAD' and b2.load_card.n == 1
+
+            b3 = load_bdf_object(str(p), debug=False)
+            assert b3.grid.xyz[1, 0] == 1.1234567890123456
+            assert b3.coord.slice_card_by_id(np.array([100])).n == 1
+            assert b3.load_card.type == 'LOAD' and b3.load_card.n == 1
 
 def get_compare_model_vectorized(model, modelv):
     area = defaultdict(list)

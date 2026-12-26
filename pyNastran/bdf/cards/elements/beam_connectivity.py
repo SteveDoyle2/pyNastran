@@ -1234,3 +1234,95 @@ def hat_faces(n1: NDArray3float, n2: NDArray3float, xform: NDArray33float,
         'HAT', points1, points2, dim1, dim2, origin=origin)
     points_array = _transform_points(n1, n2, points1, points2, xform)
     return faces, points_array
+
+
+def bend_faces(center: NDArray3float,
+               r_a: NDArray3float,
+               z_axis: NDArray3float,
+               radius_centroid: float,
+               theta_b: float,
+               rm: float,
+               t: float,
+               zc: float=0.0,
+               narc: int=17,
+               ntheta: int=17) -> tuple[Faces | np.ndarray, np.ndarray, int]:
+    """
+    Builds the 3D swept faces and points for a curved pipe CBEND/PBEND
+    (all pipe FSI=1-6 forms, hollow ``t > 0`` or solid ``t == 0``).
+
+    Parameters
+    ----------
+    center : (3,) float ndarray
+        center of curvature in the basic frame
+    r_a : (3,) float ndarray
+        unit radial vector at end A (from center to GA)
+    z_axis : (3,) float ndarray
+        unit element Z axis (arc normal)
+    radius_centroid : float
+        radius of the line of centroids (R + RC)
+    theta_b : float
+        arc angle (radians)
+    rm : float
+        mean cross-sectional radius of the curved pipe (PBEND RM)
+    t : float
+        wall thickness of the curved pipe (PBEND T; 0.0 -> solid circle of radius RM)
+    zc : float; default=0.0
+        out-of-plane centroid offset along +Z (PBEND ZC)
+    narc : int; default=17
+        number of cross-section rings along the arc (narc - 1 segments)
+    ntheta : int; default=17
+        number of points around each circular cross-section (matching ROD/TUBE)
+
+    Returns
+    -------
+    faces : list[list[int]] | (nfaces, 4) int ndarray
+        polyhedron face connectivity
+    points : (npoints, 3) float ndarray
+        vertex coordinates in the basic frame
+    npoints : int
+        number of points
+    """
+    t_a = np.cross(z_axis, r_a)
+    phi = np.linspace(0., theta_b, narc)
+    e_r = np.cos(phi)[:, np.newaxis] * r_a + np.sin(phi)[:, np.newaxis] * t_a  # (narc, 3)
+    ring_center = (center + zc * z_axis)[np.newaxis, :] + radius_centroid * e_r  # (narc, 3)
+
+    thetas = np.radians(np.linspace(0., 360., ntheta))
+    cos_t = np.cos(thetas)[np.newaxis, :, np.newaxis]  # (1, ntheta, 1)
+    sin_t = np.sin(thetas)[np.newaxis, :, np.newaxis]  # (1, ntheta, 1)
+    unit_circle = cos_t * e_r[:, np.newaxis, :] + sin_t * z_axis[np.newaxis, np.newaxis, :]
+
+    def _sweep_ring(radius_sec: float) -> np.ndarray:
+        pts = ring_center[:, np.newaxis, :] + radius_sec * unit_circle
+        return pts.reshape(narc * ntheta, 3)
+
+    is_hollow = t > 0.0 and (rm - t / 2.0) > 0.0
+    if is_hollow:
+        ro = rm + t / 2.0
+        ri = rm - t / 2.0
+        outer_pts = _sweep_ring(ro)
+        inner_pts = _sweep_ring(ri)
+        points = np.vstack([outer_pts, inner_pts])
+
+        nouter = narc * ntheta
+        faces_out = elements_from_quad(narc, ntheta)
+        faces_in = faces_out + nouter
+
+        j = np.arange(ntheta - 1, dtype='int32')
+        cap_a = np.column_stack([j, j + 1, nouter + j + 1, nouter + j])
+        off_b = (narc - 1) * ntheta
+        cap_b = np.column_stack([
+            off_b + j, off_b + j + 1, nouter + off_b + j + 1, nouter + off_b + j])
+        faces = np.vstack([faces_out, faces_in, cap_a, cap_b])
+    else:
+        ro = rm if t == 0.0 else rm + t / 2.0
+        points = _sweep_ring(ro)
+        faces_out = elements_from_quad(narc, ntheta)
+
+        k = np.arange(1, ntheta - 2, dtype='int32')
+        cap_a = np.column_stack([np.zeros_like(k), k, k + 1])
+        off_b = (narc - 1) * ntheta
+        cap_b = cap_a + off_b
+        faces = cap_a.tolist() + cap_b.tolist() + faces_out.tolist()
+
+    return faces, points, points.shape[0]

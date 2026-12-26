@@ -418,7 +418,7 @@ class TriShell(ShellElement):
         """
         dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
             normal=normal, xyz123=xyz123)
-        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2)
+        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2, centroid=centroid)
         return dxyz, centroid, imat, jmat, normal
 
     def element_coordinate_system(self,
@@ -1933,9 +1933,10 @@ class QuadShell(ShellElement):
 
     def material_coordinate_system(self,
                                    normal=None,
-                                   xyz1234=None) -> tuple[float,
-                                                          np.ndarray, np.ndarray,
-                                                          np.ndarray, np.ndarray]:
+                                   xyz1234=None,
+                                   stop_on_failure: bool = True) -> tuple[float,
+                                                                          np.ndarray, np.ndarray,
+                                                                          np.ndarray, np.ndarray]:
         """
         Determines the material coordinate system
 
@@ -1969,7 +1970,8 @@ class QuadShell(ShellElement):
         """
         dxyz, centroid, normal, xyz1, xyz2 = self._dxyz_centroid_normal_xyz1_xyz2(
             normal=normal, xyz1234=xyz1234)
-        imat, jmat = _material_coordinate_system(self, normal, xyz1, xyz2)
+        imat, jmat = _material_coordinate_system(
+            self, normal, xyz1, xyz2, centroid=centroid)
         return dxyz, centroid, imat, jmat, normal
 
     def element_coordinate_system(self,
@@ -2002,16 +2004,14 @@ class QuadShell(ShellElement):
 
         Notes
         -----
-        The element x-axis bisects the diagonals (Simcenter Nastran QRG,
-        CQUAD4, Figure 12-81: x is at alpha = (beta + gamma) / 2):
-          d1 = unit(G3 - G1), d2 = unit(G4 - G2)
-          i = unit(d1 - d2), j = n x i
+        The element x-axis bisects the diagonals in the mean plane (Simcenter
+        Nastran QRG, CQUAD4, Figure 12-81: x is at alpha = (beta + gamma) / 2):
+          d1 = unit(proj_n(G3 - G1)), d2 = unit(proj_n(G4 - G2))
+          i = unit(d1 - d2), j = unit(n x i), i = j x n
         This is not the G1->G2 edge; G1->G2 is the THETA=0 material
         reference (see ``material_coordinate_system``).  For a rectangle the
         two coincide, but they differ for skewed/trapezoidal quads.
-        Assumes a flat element.
-
-        TODO: warped quads are not handled (the mean plane is not used)
+        Warped quads are projected onto the mean plane perpendicular to ``normal``.
 
         """
         dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4 = self._dxyz_centroid_normal_xyz1234(
@@ -5254,26 +5254,62 @@ def transform_shell_material_coordinate_system(cids: list[int],
 def _material_coordinate_system(element: CQUAD4 | CTRIA3 | CTRIA6 | CQUAD8 | CQUADR,
                                 normal: np.ndarray,
                                 xyz1: np.ndarray,
-                                xyz2: np.ndarray) -> tuple[np.ndarray,
-                                                           np.ndarray]:
+                                xyz2: np.ndarray,
+                                centroid: Optional[np.ndarray] = None,
+                                stop_on_failure: bool = True) -> tuple[np.ndarray,
+                                                                       np.ndarray]:
     """helper function for material_coordinate_system"""
     if element.theta_mcid is None:
         raise NotImplementedError('theta_mcid=%r' % element.theta_mcid)
     if isinstance(element.theta_mcid, integer_types):
         assert element.theta_mcid_ref is not None, f'mcid={element.theta_mcid} not found for\n{element}'
-        i = element.theta_mcid_ref.i
+        out_dtype = np.result_type(normal.dtype, xyz1.dtype, xyz2.dtype)
+        nan3 = np.full(3, np.nan, dtype=out_dtype)
+        coord = element.theta_mcid_ref
+        ctype = coord.type
+        if ctype in ('CORD1C', 'CORD2C'):
+            c = element.Centroid() if centroid is None else centroid
+            dp = c - coord.origin
+            x_loc = np.dot(coord.i, dp)
+            y_loc = np.dot(coord.j, dp)
+            r = np.hypot(x_loc, y_loc)
+            if r < 1e-12:
+                if stop_on_failure:
+                    raise ValueError(
+                        f'Cannot project cylindrical MCID radial axis onto element plane '
+                        f'(centroid lies on cylindrical z-axis)\n{element}'
+                    )
+                return nan3.copy(), nan3.copy()
+            i = (x_loc / r) * coord.i + (y_loc / r) * coord.j
+        elif ctype in ('CORD1S', 'CORD2S'):
+            c = element.Centroid() if centroid is None else centroid
+            dp = c - coord.origin
+            R = np.linalg.norm(dp)
+            if R < 1e-12:
+                if stop_on_failure:
+                    raise ValueError(
+                        f'Cannot project spherical MCID radial axis onto element plane '
+                        f'(centroid lies at spherical origin)\n{element}'
+                    )
+                return nan3.copy(), nan3.copy()
+            i = dp / R
+        else:
+            i = coord.i
         jmat = np.cross(normal, i)  # k x i
-        try:
-            jmat /= np.linalg.norm(jmat)
-        except FloatingPointError:
-            raise ValueError(f'Cannot project i-axis onto element normal i={i} normal={normal}\n{element}')
+        jnorm = np.linalg.norm(jmat)
+        if jnorm < 1e-12:
+            if stop_on_failure:
+                raise ValueError(f'Cannot project i-axis onto element normal i={i} normal={normal}\n{element}')
+            return nan3.copy(), nan3.copy()
+        jmat = jmat / jnorm
         # we do an extra normalization here because
         # we had to project i onto the elemental plane
         # unlike in the next block
         imat = np.cross(jmat, normal)
     elif isinstance(element.theta_mcid, float):
         # rotate by the angle theta
-        imat, jmat = _element_coordinate_system(element, normal, xyz1, xyz2)
+        imat, jmat = _element_coordinate_system(
+            element, normal, xyz1, xyz2, stop_on_failure=stop_on_failure)
         if element.theta_mcid != 0.:
             imat, jmat = rotate_by_thetad(element.theta_mcid, imat, jmat, normal)
     else:
@@ -5286,55 +5322,88 @@ def _quad_element_coordinate_system(element,
                                     xyz1: np.ndarray,
                                     xyz2: np.ndarray,
                                     xyz3: np.ndarray,
-                                    xyz4: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                                    xyz4: np.ndarray,
+                                    stop_on_failure: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the in-plane axes of the quad element coordinate system
 
-    The x-axis bisects the diagonals (QRG CQUAD4, Figure 12-81):
-      d1 = unit(G3 - G1), d2 = unit(G4 - G2)
-      i = unit(d1 - d2), j = n x i
-
-    Notes
-    -----
-    (d1 - d2) . (d1 + d2) = |d1|^2 - |d2|^2 = 0, so for a flat quad
-    j = unit(d1 + d2) and (d1 - d2) x (d1 + d2) = 2 d1 x d2 is along the
-    normal.  j is built as n x i so the triad is orthonormal even if the
-    passed normal is slightly off.
-    TODO: warped quads (project onto the mean plane)
+    The x-axis bisects the diagonals projected onto the mean plane
+    perpendicular to ``normal`` (QRG CQUAD4, Figure 12-81):
+      d1 = unit(proj_n(G3 - G1)), d2 = unit(proj_n(G4 - G2))
+      i = unit(d1 - d2), j = unit(n x i), i = j x n
 
     """
-    d1 = xyz3 - xyz1
-    d2 = xyz4 - xyz2
-    d1 = d1 / np.linalg.norm(d1)
-    d2 = d2 / np.linalg.norm(d2)
+    out_dtype = np.result_type(normal.dtype, xyz1.dtype, xyz2.dtype, xyz3.dtype, xyz4.dtype)
+    nan3 = np.full(3, np.nan, dtype=out_dtype)
+    n = np.asarray(normal, dtype=np.float64)
+    d1 = np.asarray(xyz3, dtype=np.float64) - np.asarray(xyz1, dtype=np.float64)
+    d2 = np.asarray(xyz4, dtype=np.float64) - np.asarray(xyz2, dtype=np.float64)
+    # Project diagonals onto the mean plane perpendicular to normal (handles warped quads)
+    d1 = d1 - np.dot(d1, n) * n
+    d2 = d2 - np.dot(d2, n) * n
+    n1 = np.linalg.norm(d1)
+    n2 = np.linalg.norm(d2)
+    if n1 < 1e-12 or n2 < 1e-12:
+        if stop_on_failure:
+            raise ValueError(f'Degenerate quad diagonal(s) |d1|={n1}, |d2|={n2}\n{element}')
+        return nan3.copy(), nan3.copy()
+    d1 = d1 / n1
+    d2 = d2 / n2
     imat = d1 - d2
-    imat /= np.linalg.norm(imat)
-    jmat = np.cross(normal, imat)  # k x i
-    try:
-        jmat /= np.linalg.norm(jmat)
-    except FloatingPointError:
-        raise ValueError(f'Cannot project i-axis onto element normal i={imat} normal={normal}\n{element}')
+    inorm = np.linalg.norm(imat)
+    if inorm < 1e-12:
+        if stop_on_failure:
+            raise ValueError(f'Degenerate quad diagonal bisector |d1-d2|={inorm}\n{element}')
+        return nan3.copy(), nan3.copy()
+    imat = imat / inorm
+    jmat = np.cross(n, imat)  # k x i
+    jnorm = np.linalg.norm(jmat)
+    if jnorm < 1e-12:
+        if stop_on_failure:
+            raise ValueError(f'Cannot project i-axis onto element normal i={imat} normal={normal}\n{element}')
+        return nan3.copy(), nan3.copy()
+    jmat = jmat / jnorm
+    imat = np.cross(jmat, n)
+    if out_dtype != np.float64:
+        imat = imat.astype(out_dtype)
+        jmat = jmat.astype(out_dtype)
     return imat, jmat
 
 
 def _element_coordinate_system(element,
                                normal: np.ndarray,
                                xyz1: np.ndarray,
-                               xyz2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                               xyz2: np.ndarray,
+                               stop_on_failure: bool = True) -> tuple[np.ndarray, np.ndarray]:
     """
-    Gets the G1->G2 in-plane axes
+    Gets the G1->G2 in-plane axes (projected onto the plane perpendicular to ``normal``).
 
     This is the element coordinate system for triangles and the THETA=0
     material reference for both triangles and quads.  It is not the quad
     element coordinate system (see ``_quad_element_coordinate_system``).
     """
-    imat = xyz2 - xyz1
-    imat /= np.linalg.norm(imat)
-    jmat = np.cross(normal, imat)  # k x i
-    try:
-        jmat /= np.linalg.norm(jmat)
-    except FloatingPointError:
-        raise ValueError(f'Cannot project i-axis onto element normal i={imat} normal={normal}\n{element}')
+    out_dtype = np.result_type(normal.dtype, xyz1.dtype, xyz2.dtype)
+    nan3 = np.full(3, np.nan, dtype=out_dtype)
+    n = np.asarray(normal, dtype=np.float64)
+    imat = np.asarray(xyz2, dtype=np.float64) - np.asarray(xyz1, dtype=np.float64)
+    inorm = np.linalg.norm(imat)
+    if inorm < 1e-12:
+        if stop_on_failure:
+            raise ValueError(f'Degenerate G1->G2 edge |xyz2-xyz1|={inorm}\n{element}')
+        return nan3.copy(), nan3.copy()
+    imat = imat / inorm
+    jmat = np.cross(n, imat)  # k x i
+    jnorm = np.linalg.norm(jmat)
+    if jnorm < 1e-12:
+        if stop_on_failure:
+            raise ValueError(f'Cannot project i-axis onto element normal i={imat} normal={normal}\n{element}')
+        return nan3.copy(), nan3.copy()
+    jmat = jmat / jnorm
+    # Re-project imat into the plane orthogonal to normal (required for warped quads)
+    imat = np.cross(jmat, n)
+    if out_dtype != np.float64:
+        imat = imat.astype(out_dtype)
+        jmat = jmat.astype(out_dtype)
     return imat, jmat
 
 
@@ -5342,6 +5411,7 @@ def rotate_by_thetad(thetad: float,
                      imat: np.ndarray,
                      jmat: np.ndarray,
                      normal: np.ndarray):
+    out_dtype = np.result_type(imat.dtype, jmat.dtype, normal.dtype)
     theta = np.radians(thetad)
     cos = np.cos(theta)
     sin = np.sin(theta)
@@ -5352,8 +5422,15 @@ def rotate_by_thetad(thetad: float,
         [0., 0., 1.],
     ], dtype='float64')
 
-    element_axes = np.vstack([imat, jmat, normal])
+    element_axes = np.vstack([
+        np.asarray(imat, dtype=np.float64),
+        np.asarray(jmat, dtype=np.float64),
+        np.asarray(normal, dtype=np.float64),
+    ])
     rotated_axes = theta_rotation @ element_axes
     imat2 = rotated_axes[0, :]
     jmat2 = rotated_axes[1, :]
+    if out_dtype != np.float64:
+        imat2 = imat2.astype(out_dtype)
+        jmat2 = jmat2.astype(out_dtype)
     return imat2, jmat2

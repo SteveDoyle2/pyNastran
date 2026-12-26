@@ -4,7 +4,8 @@ from itertools import zip_longest
 from collections import Counter, defaultdict
 from typing import Callable, Optional, Any, TYPE_CHECKING
 import numpy as np
-from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8
+from pyNastran.bdf.field_writer_8 import (
+    set_blank_if_default, print_card_8, array_float_8_ascii)
 from pyNastran.bdf.field_writer_16 import print_scientific_16
 from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.cards.nodes import compress_xpoints
@@ -18,7 +19,7 @@ from pyNastran.bdf.bdf_interface.assign_type_force import (
 
 #from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_float, array_default_int)
+    array_str, array_float, array_default_int, array_int_8_ascii)
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check, sort_duplicates, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import get_print_card_size, update_field_size
@@ -644,25 +645,48 @@ class GRID(VectorizedBaseCard):
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
         coord_basic, extra_basic, is_basic = self._write_flags()
-        node_id_str = np.char.rjust(array_str(self.node_id, size=8), 8)
-        xyzs = array_float(self.xyz, size=8)
         has_comments = bool(self.comment)
+        n = len(self.node_id)
+        if n == 0:
+            return
+        if np.any(np.isnan(self.xyz)):
+            raise RuntimeError('nans found')
+
+        if not has_comments:
+            chunk = 65_536
+            width = 49 if is_basic else (57 if extra_basic else 73)
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'GRID', dtype=np.uint8)
+            line_buf[:, width - 1] = 10  # '\n'
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.node_id[i0:i1])
+                lb[:, 24:48] = array_float_8_ascii(self.xyz[i0:i1]).reshape(m, 24)
+                if not is_basic:
+                    lb[:, 16:24] = array_int_8_ascii(self.cp[i0:i1], default=0)
+                    lb[:, 48:56] = array_int_8_ascii(self.cd[i0:i1], default=0)
+                    if not extra_basic:
+                        lb[:, 56:64] = array_int_8_ascii(self.ps[i0:i1], default=0)
+                        lb[:, 64:72] = array_int_8_ascii(self.seid[i0:i1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        node_id_str = np.char.rjust(array_str(self.node_id, size=8), 8)
+        xyzs = array_float(self.xyz, size=8, nan_check=False)
 
         if is_basic:
             nid_list = node_id_str.tolist()
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, x, y, z in zip(nid_list, x_list, y_list, z_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}        {x}{y}{z}\n')
-            else:
-                lines = [f'GRID    {nid}        {x}{y}{z}\n'
-                         for nid, x, y, z in zip(nid_list, x_list, y_list, z_list)]
+            lines = []
+            for nid, x, y, z in zip(nid_list, x_list, y_list, z_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}        {x}{y}{z}\n')
             bdf_file.writelines(lines)
         elif extra_basic:  # cp=cd != 0, but seid=ps=0
             cps = np.char.rjust(array_default_int(self.cp, size=8, default=0), 8)
@@ -673,16 +697,12 @@ class GRID(VectorizedBaseCard):
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}\n')
-            else:
-                lines = [f'GRID    {nid}{cp}{x}{y}{z}{cd}\n'
-                         for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list)]
+            lines = []
+            for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}\n')
             bdf_file.writelines(lines)
         else:
             # ps=seid != 0
@@ -698,18 +718,13 @@ class GRID(VectorizedBaseCard):
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, cp, cd, x, y, z, ps, seid in zip(
-                        nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n')
-            else:
-                lines = [f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n'
-                         for nid, cp, cd, x, y, z, ps, seid in zip(
-                             nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list)]
+            lines = []
+            for nid, cp, cd, x, y, z, ps, seid in zip(
+                    nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n')
             bdf_file.writelines(lines)
         return
 

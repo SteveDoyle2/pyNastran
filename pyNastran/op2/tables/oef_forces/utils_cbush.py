@@ -4,7 +4,7 @@ from typing import Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_helper import polar_to_real_imag
 # from pyNastran.op2.op2_interface.utils import apply_mag_phase
 
@@ -91,6 +91,17 @@ def oef_cbush(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             # [fx, fy, fz, mx, my, mz]
             obj.data[obj.itime, istart:iend, :] = results[:, 1:].copy()
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            results = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
+            obj.data[itime0:itime1, ielem, :] = results[:, 1:].copy()
+            obj.itotal = itime1
         else:
             n = oef_cbush_real_7(op2, data, obj,
                                  nelements, ntotal, dt)
@@ -138,6 +149,19 @@ def oef_cbush(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 13, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 13)
+            real_imag = apply_mag_phase(floats, is_magnitude_phase,
+                                        slice(1, 7), slice(7, 13))
+            obj.data[itime0:itime1, ielem, :] = real_imag
+            obj.itotal = itime1
         else:
             n = oef_cbush_imag_13(op2, data, obj,
                                   nelements, ntotal,

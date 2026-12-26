@@ -163,7 +163,7 @@ class TestVectorLoads(unittest.TestCase):
             model.add_grid(nid, [0., 0., 0.])
 
         for card_lines in cards:
-            model.add_card(card_lines, '_ACCEL1', comment='',
+            model.add_card(card_lines, 'ACCEL1', comment='',
                            is_list=False, has_none=True)
 
         #for unused_key, loads in sorted(model.loads.items()):
@@ -201,7 +201,12 @@ class TestVectorLoads(unittest.TestCase):
         accel.write(size=8)
         accel.write(size=16)
         accel.write(size=16, is_double=True)
-        save_load_deck(model)
+        model2 = save_load_deck(model, run_convert=False)
+        assert np.allclose(model2.accel.locs, locs), (model2.accel.locs, locs)
+        assert np.allclose(model2.accel.vals, vals), (model2.accel.vals, vals)
+        model3 = save_load_deck(model, run_convert=True)
+        assert np.allclose(model3.accel.locs, 2.0 * np.array(locs)), model3.accel.locs
+        assert np.allclose(model3.accel.vals, 2.0 * np.array(vals)), model3.accel.vals
 
     def test_darea_01(self):
         """tests a DAREA"""
@@ -586,7 +591,7 @@ class TestVectorLoads(unittest.TestCase):
         bottom = [(21, 25), (25, 21), (22, 24), (24, 22),]
         # others are tri faces?
 
-        loads_dict = model.load.get_reduced_loads()
+        loads_dict = model.load_card.get_reduced_loads()
         assert len(loads_dict) > 0, loads_dict
 
         msg = ''
@@ -871,7 +876,7 @@ class TestVectorLoads(unittest.TestCase):
             #(24, 21), (24, 22), (24, 23),
         ]
 
-        loads_dict = model.load.get_reduced_loads()
+        loads_dict = model.load_card.get_reduced_loads()
         assert len(loads_dict) > 0, loads_dict
 
         for isubcase, subcase in sorted(model.subcases.items()):
@@ -1001,7 +1006,7 @@ class TestVectorLoads(unittest.TestCase):
         ]
         model.setup()
 
-        loads_dict = model.load.get_reduced_loads()
+        loads_dict = model.load_card.get_reduced_loads()
         assert len(loads_dict) > 0, loads_dict
 
         for isubcase, subcase in sorted(model.subcases.items()):
@@ -1531,7 +1536,7 @@ class TestVectorLoads(unittest.TestCase):
 
         model.add_load(sid=13, scale=1., scale_factors=[0.5, 0.1], load_ids=[11, 10])
         model.setup(run_geom_check=True)
-        load = model.load
+        load = model.load_card
         msg8 = load.write(size=8, is_double=False)
         load_expected = 'LOAD          13      1.      .5      11      .1      10'
         assert msg8.rstrip() == load_expected, '%r' % msg8
@@ -1540,7 +1545,7 @@ class TestVectorLoads(unittest.TestCase):
         model.add_load(sid=14, scale=1.,
                        scale_factors=[0.5, 0.1, 0.4], load_ids=[11, 10, 11])
         model.setup(run_geom_check=True)
-        load = model.load.slice_card_by_id(14)
+        load = model.load_card.slice_card_by_id(14)
         msg8 = load.write(size=8, is_double=False)
         assert msg8.rstrip() == load2_expected, '%r' % msg8
         model.validate()

@@ -28,6 +28,7 @@ from .dit_writer import write_dit
 from .contact_writer import write_contact
 from .trim_writer import write_trim_tables
 from .flutter_writer import write_ovg
+from .trmb_writer import write_trmbu, write_trmbd
 #from .dynamic_writer import write_dynamic
 from .h5_writer import get_h5_elemental_nodal, write_h5_results
 from pyNastran.utils import PathLike, PurePath
@@ -195,7 +196,7 @@ class OP2Writer(OP2_F06_Common):
             raise
         matrices = getattr(self, 'matrices', {})
         if matrices:
-            # TODO: write op2.matrices (OP2StreamWriter.write_matrix is 32-bit only)
+            # TODO: write op2.matrices via OP2StreamWriter.write_matrix
             self.log.warning(f'matrices are not written: {sorted(matrices)}')
         if total_case_count == 0:
             # a geometry/PARAM-only OP2 (e.g., a matrix-only or EXTSEOUT OP2)
@@ -208,12 +209,71 @@ class OP2Writer(OP2_F06_Common):
         # print(f'table_names = {table_names}')
         return total_case_count
 
+    def open_op2_writer(
+        self,
+        op2_out_filename: PathLike | BinaryIO,
+        post: int=-1,
+        endian: bytes=b'<',
+        nastran_format: Optional[str]=None,
+        nastran_revision: Optional[str]=None,
+        date: Optional[tuple[int, int, int]]=None,
+        size: int=4,
+        delete_on_error: bool=False,
+    ) -> Any:
+        """
+        Opens an ``OP2StreamWriter`` configured from this model's metadata.
+
+        Parameters
+        ----------
+        op2_out_filename : PathLike | BinaryIO
+            the OP2 file path or open binary file handle to write to
+        post : int; default=-1
+            the PARAM,POST flag (-1 or -2)
+        endian : bytes; default=b'<'
+            little endian is strongly recommended
+        nastran_format : str; default=None -> self._nastran_format
+            supported formats: ['msc', 'nx', 'optistruct']
+        nastran_revision : str; default=None -> self._nastran_revision
+            NX version string in the header ('' -> '8.5')
+        date : (month, day, year); default=None -> self.date
+            date written to the header and table headers
+        size : int; default=4
+            4: 32-bit OP2; 8: 64-bit NX OP2
+        delete_on_error : bool; default=False
+            if True and an exception exits the ``with`` block, remove the
+            incomplete output file
+
+        Returns
+        -------
+        stream : OP2StreamWriter
+            an open streaming OP2 writer (use as a context manager)
+
+        """
+        from pyNastran.op2.writer.op2_stream_writer import OP2StreamWriter
+        if nastran_format is None:
+            nastran_format = self._nastran_format
+        if nastran_revision is None:
+            nastran_revision = getattr(self, '_nastran_revision', '')
+        if date is None:
+            date = getattr(self, 'date', None)
+        return OP2StreamWriter(
+            op2_out_filename,
+            nastran_format=nastran_format,
+            nastran_revision=nastran_revision,
+            date=date,
+            post=post,
+            endian=endian,
+            size=size,
+            delete_on_error=delete_on_error,
+            log=self.log,
+        )
+
 
 #: op2_results that aren't written
 #: vg_vf_response: written by write_ovg
 #: TODO: cddata (CDDATA Campbell diagram) has no writer
 SKIP_RESULTS = {'gpdt', 'bgpdt', 'eqexin', 'psds', 'monitor1', 'monitor3', 'cstm',
-                'vg_vf_response', 'cddata'}
+                'vg_vf_response', 'cddata', 'trmbu', 'trmbd'}
 GEOM_TABLES = {'GEOM1', 'GEOM2', 'GEOM3', 'GEOM4', 'EPT', 'MPT', 'DYNAMIC',
                'EDT', 'EDOM', 'DIT'}
 
@@ -362,9 +422,23 @@ def _write_op2(op2_file, fop2_ascii, obj: OP2,
         if nflutter:
             aero_table_names = aero_table_names + ['OVG']
 
+    # NX SOL 401/402 material-to-basic axis-angle transforms (TRMBU, TRMBD)
+    ntrmb = 0
+    if hasattr(obj, 'op2_results'):
+        if 'trmbu' not in skips and obj.op2_results.trmbu:
+            n_u = write_trmbu(op2_file, fop2_ascii, obj.op2_results.trmbu, size=size)
+            if n_u:
+                ntrmb += n_u
+                aero_table_names = aero_table_names + ['TRMBU']
+        if 'trmbd' not in skips and obj.op2_results.trmbd:
+            n_d = write_trmbd(op2_file, fop2_ascii, obj.op2_results.trmbd, size=size)
+            if n_d:
+                ntrmb += n_d
+                aero_table_names = aero_table_names + ['TRMBD']
+
     case_count, table_names = _write_result_tables(
         obj, op2_file, fop2_ascii, struct_3i, endian, skips, size=size)
-    case_count += naero + nflutter
+    case_count += naero + nflutter + ntrmb
     table_names = aero_table_names + table_names
     return case_count, table_names
 
@@ -409,6 +483,118 @@ def write_geom(skips: set[str],
     if 'CONTACT' not in skips:  # BSURFS, AMLREG
         write_contact(op2_file, fop2_ascii, obj, **kwargs)
 
+PRETABLES = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', 'CLAMA']
+TABLE_ORDER = [
+    'OUGV1', 'OUGV2', 'BOUGV1',
+    'OUGF1', 'OUGF2', 'OUG1F', 'BOUGF1',
+    'TOUGV1', 'OTEMP1', 'OUG1S',
+
+    'OAG1', 'OVG1', 'OUG1', 'OUGV1PAT',
+
+    # eigenvectors, basic eigenvectors, basic fluid eigenvectors
+    'OPHIG', 'BOPHIG', 'BOPHIGF', 'BOPHIGS',
+    # eigenvectors in SOL 401 - NX
+    'OUXY1', 'OUXY2', 'OPHSA',
+
+    # spc/mpc forces
+    'OQG1', 'OQG2',
+    'OQGV1',
+    'OQP1',
+    'OQMG1', 'OQMG2',
+    # contact/glue forces
+    'OQGCF1', 'OQGGF1',
+    'OBC1',
+    # load vectors
+    'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1',
+
+    # ---------------
+    # random displacement-style tables
+    'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1',  # disp/vel/acc/eigenvector
+    'OUGATO2', 'OUGCRM2', 'OUGNO2', 'OUGPSD2', 'OUGRMS2',
+    'OUGPK1',  # NX peak (stored in rms.*)
+
+    'OVGATO1', 'OVGCRM1', 'OVGNO1', 'OVGPSD1', 'OVGRMS1',  # velocity
+    'OVGATO2', 'OVGCRM2', 'OVGNO2', 'OVGPSD2', 'OVGRMS2',
+
+    'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1',  # acceleration
+    'OAGATO2', 'OAGCRM2', 'OAGNO2', 'OAGPSD2', 'OAGRMS2',
+
+    'OQGATO1', 'OQGCRM1', 'OQGNO1', 'OQGPSD1', 'OQGRMS1',  # spc/mpc forces
+    'OQGATO2', 'OQGCRM2', 'OQGNO2', 'OQGPSD2', 'OQGRMS2',
+
+    'OQMATO1', 'OQMCRM1', 'OQMNO1', 'OQMPSD1', 'OQMRMS1',  # mpc forces
+    'OQMATO2', 'OQMCRM2', 'OQMNO2', 'OQMPSD2', 'OQMRMS2',
+
+    'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1',  # load vector
+    'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
+
+    'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1',  # pressure
+
+    # NX acoustic (pyNastran.op2.tables.acoustic)
+    'OACVELO1', 'OACVELO2', 'OACINT1', 'OACINT2',
+    'OACPWR2', 'OACPWRI2', 'OACPWRT2', 'OACTRLS2', 'OAPPSD2',
+    'OERP', 'OERPEL1', 'OERPEL2',
+    'OUGPC1', 'OUGPC2', 'OUGGC1', 'OUGGC2', 'OUGRC1', 'OUGRC2', 'OUGMC1',
+
+    'RADCONS', 'RADEATC', 'RADEFFM',
+
+    # ---------------
+    # force/heat flux
+    'HOEF1',
+    'OEF1', 'OEF1X', 'OEF2',
+    'OEF1XMC',
+    'OEFATO1', 'OEFCRM1', 'OEFNO1', 'OEFPSD1', 'OEFRMS1',
+    'OEFATO2', 'OEFCRM2', 'OEFNO2', 'OEFPSD2', 'OEFRMS2',
+    'OEFPK1',  # NX peak (stored in rms.*)
+
+    # ---------------
+    # stress
+    'OESNLXD', 'OESNLXR', 'OESNL1X',
+    'OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESVM1', 'OESVM1C',
+    'OES1XMC',
+    'OES1A',
+    'OES2', 'OES2C', 'OESVM2',
+    'OESCP',
+    'OESNL1',
+
+    'OCRPG', 'OCRUG',
+    'OESATO1', 'OESCRM1', 'OESNO1', 'OESPSD1', 'OESRMS1', 'OESXNO1', 'OESXRMS1',
+    'OESATO2', 'OESCRM2', 'OESNO2', 'OESPSD2', 'OESRMS2',
+
+    # ---------------
+    # strain
+    'OSTR1', 'OSTR1X', 'OSTR1C', 'OSTRVM1', 'OSTRVM1C',
+    'OSTR1EL', 'OSTR1ELC',
+    'OSTR1TH', 'OSTR1THC',
+    'OSTR1PL', 'OSTR1PLC',
+    'OSTR1CR', 'OSTR1CRC',
+    'OSTR2', 'OSTR2C',
+    'OESTRCP',
+
+    'OSTRATO1', 'OSTRCRM1', 'OSTRNO1', 'OSTRPSD1', 'OSTRRMS1',
+    'OSTRATO2', 'OSTRCRM2', 'OSTRNO2', 'OSTRPSD2', 'OSTRRMS2',
+    'OSTRVM2',
+    'OSTR1XMC',
+    # ---------------
+    # shock response spectra
+    'OUPV1',  # displacment
+    'DOEF1',  # force
+    'DOES1',  # stress
+
+    # ---------------
+    'OGPFB1',
+    'ONRGY', 'ONRGY1', 'ONRGY2', 'OEKE1',
+    'OGS1', 'OGSTR1',
+    'OEFIT', 'OESRT',
+    'OSPDS1', 'OSPDSI1',
+    'OSLIDE1', 'OSLIDEG1',
+    'OBOLT1',
+    'RAFCONS', 'RAFEATC',
+    'RAGCONS', 'RAGEATC',
+    'RANCONS', 'RANEATC',
+]
+
+
 def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
                          struct_3i,
                          endian, skips: set[str], size: int=4) -> tuple[int, list[str]]:
@@ -416,112 +602,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
     table_names_found = []
     date = obj.date
     log = obj.log
-    table_order = [
-        'OUGV1', 'OUGV2', 'BOUGV1',
-        'OUGF1', 'OUGF2', 'OUG1F', 'BOUGF1',
-        'TOUGV1', 'OTEMP1', 'OUG1S',
-
-        'OAG1', 'OVG1', 'OUG1', 'OUGV1PAT',
-
-        # eigenvectors, basic eigenvectors, basic fluid eigenvectors
-        'OPHIG', 'BOPHIG', 'BOPHIGF', 'BOPHIGS',
-        # eigenvectors in SOL 401 - NX
-        'OUXY1', 'OUXY2', 'OPHSA',
-
-        # spc/mpc forces
-        'OQG1', 'OQG2',
-        'OQGV1',
-        'OQP1',
-        'OQMG1', 'OQMG2',
-        # contact/glue forces
-        'OQGCF1', 'OQGGF1',
-        'OBC1',
-        # load vectors
-        'OPG1', 'OPG2', 'BOPG1', 'OPGV1', 'OPNL1',
-
-        # ---------------
-        # random displacement-style tables
-        'OUGATO1', 'OUGCRM1', 'OUGNO1', 'OUGPSD1', 'OUGRMS1',  # disp/vel/acc/eigenvector
-        'OUGATO2', 'OUGCRM2', 'OUGNO2', 'OUGPSD2', 'OUGRMS2',
-        'OUGPK1',  # NX peak (stored in rms.*)
-
-        'OVGATO1', 'OVGCRM1', 'OVGNO1', 'OVGPSD1', 'OVGRMS1',  # velocity
-        'OVGATO2', 'OVGCRM2', 'OVGNO2', 'OVGPSD2', 'OVGRMS2',
-
-        'OAGATO1', 'OAGCRM1', 'OAGNO1', 'OAGPSD1', 'OAGRMS1',  # acceleration
-        'OAGATO2', 'OAGCRM2', 'OAGNO2', 'OAGPSD2', 'OAGRMS2',
-
-        'OQGATO1', 'OQGCRM1', 'OQGNO1', 'OQGPSD1', 'OQGRMS1',  # spc/mpc forces
-        'OQGATO2', 'OQGCRM2', 'OQGNO2', 'OQGPSD2', 'OQGRMS2',
-
-        'OQMATO1', 'OQMCRM1', 'OQMNO1', 'OQMPSD1', 'OQMRMS1',  # mpc forces
-        'OQMATO2', 'OQMCRM2', 'OQMNO2', 'OQMPSD2', 'OQMRMS2',
-
-        'OPGATO1', 'OPGCRM1', 'OPGNO1', 'OPGPSD1', 'OPGRMS1',  # load vector
-        'OPGATO2', 'OPGCRM2', 'OPGNO2', 'OPGPSD2', 'OPGRMS2',
-
-        'OPRATO1', 'OPRCRM1', 'OPRNO1', 'OPRPSD1', 'OPRRMS1', # pressure
-
-        # NX acoustic (pyNastran.op2.tables.acoustic)
-        'OACVELO1', 'OACVELO2', 'OACINT1', 'OACINT2',
-        'OACPWR2', 'OACPWRI2', 'OACPWRT2', 'OACTRLS2', 'OAPPSD2',
-        'OERP', 'OERPEL1', 'OERPEL2',
-        'OUGPC1', 'OUGPC2', 'OUGGC1', 'OUGGC2', 'OUGRC1', 'OUGRC2', 'OUGMC1',
-
-        'RADCONS', 'RADEATC', 'RADEFFM',
-
-        # ---------------
-        # force/heat flux
-        'HOEF1',
-        'OEF1', 'OEF1X', 'OEF2',
-        'OEF1XMC',
-        'OEFATO1', 'OEFCRM1', 'OEFNO1', 'OEFPSD1', 'OEFRMS1',
-        'OEFATO2', 'OEFCRM2', 'OEFNO2', 'OEFPSD2', 'OEFRMS2',
-        'OEFPK1',  # NX peak (stored in rms.*)
-
-        # ---------------
-        # stress
-        'OESNLXD', 'OESNLXR', 'OESNL1X',
-        'OES1', 'OES1X', 'OES1X1', 'OES1C', 'OESVM1', 'OESVM1C',
-        'OES1XMC',
-        'OSTR1EL',
-        'OES1A',
-        'OES2', 'OESVM2',
-        'OESCP',
-        'OESNL1',
-
-        'OCRPG', 'OCRUG',
-        'OESATO1', 'OESCRM1', 'OESNO1', 'OESPSD1', 'OESRMS1', 'OESXNO1', 'OESXRMS1',
-        'OESATO2', 'OESCRM2', 'OESNO2', 'OESPSD2', 'OESRMS2',
-
-        # ---------------
-        #strain
-        'OSTR1', 'OSTR1X', 'OSTR1C', 'OSTRVM1', 'OSTRVM1C',
-        'OSTR2',
-        'OESTRCP',
-
-        'OSTRATO1', 'OSTRCRM1', 'OSTRNO1', 'OSTRPSD1', 'OSTRRMS1',
-        'OSTRATO2', 'OSTRCRM2', 'OSTRNO2', 'OSTRPSD2', 'OSTRRMS2',
-        'OSTRVM2',
-        'OSTR1XMC',
-        # ---------------
-        # shock response spectra
-        'OUPV1',  # displacment
-        'DOEF1',  # force
-        'DOES1',  # stress
-
-        # ---------------
-        'OGPFB1',
-        'ONRGY', 'ONRGY1', 'ONRGY2', 'OEKE1',
-        'OGS1', 'OGSTR1',
-        'OEFIT', 'OESRT',
-        'OSPDS1', 'OSPDSI1',
-        'OSLIDE1', 'OSLIDEG1',
-        'OBOLT1',
-        'RAFCONS', 'RAFEATC',
-        'RAGCONS', 'RAGEATC',
-        'RANCONS', 'RANEATC',
-    ]
+    table_order = TABLE_ORDER
 
     sort_subcases = True
     subcases_set = set([])
@@ -570,7 +651,7 @@ def _write_result_tables(obj: OP2, op2_file, fop2_ascii,
             log.warning(f'result tables not in the OP2 writer table order are not written: {unwritten}')
 
     total_case_count = 0
-    pretables = ['LAMA', 'LAMAS', 'LAMAF', 'BLAMA', 'CLAMA']
+    pretables = PRETABLES
     eigenvalues_list = ['eigenvalues', 'eigenvalues_fluid']
     # The eigenvalue tables (LAMA) have no subcase id when read from an op2
     # (isubcase is unset/None), so they're attached to the first subcase,

@@ -240,7 +240,7 @@ class _ScipyBackend(SolverBackend):
     def inv(self, A: np.ndarray) -> np.ndarray:
         from scipy.linalg import inv
 
-        return inv(A)
+        return inv(np.asarray(A))
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +293,7 @@ class _PardisoBackend(SolverBackend):
     def inv(self, A: np.ndarray) -> np.ndarray:
         from scipy.linalg import inv
 
-        return inv(A)
+        return inv(np.asarray(A))
 
 
 # ---------------------------------------------------------------------------

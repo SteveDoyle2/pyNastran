@@ -204,16 +204,18 @@ class RealRodArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-        self.build_data(self.ntimes, self.nelements, dtype, idtype, fdtype)
+        self.build_data(ntimes, nelements, dtype, idtype, fdtype)
 
     def build_data(self, ntimes, nelements, dtype, idtype, fdtype):
         """actually performs the build step"""
@@ -387,6 +389,14 @@ class RealRodArray(OES_Object):
         self.element[self.ielement] = eid
         self.data[self.itime, self.ielement, :] = [axial, SMa, torsion, SMt]
         self.ielement += 1
+
+    def add_sort2(self, dt, eid, axial, SMa, torsion, SMt):
+        assert self.is_sort2, self
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [axial, SMa, torsion, SMt]
+        self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

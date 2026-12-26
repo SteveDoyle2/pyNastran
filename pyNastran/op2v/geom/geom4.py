@@ -184,11 +184,11 @@ class GEOM4(GeomCommon):
 
     def _read_aset(self, data: bytes, n: int) -> int:
         """ASET(5561,76,215) - Record 1"""
-        return self._read_xset(data, n, 'ASET', ASET, self.op2._add_methods.add_aset_object)
+        return self._read_xset(data, n, 'ASET', self.op2.aset, None)
 
     def _read_qset(self, data: bytes, n: int) -> int:
         """QSET(610, 6, 316) - Record 21"""
-        return self._read_xset(data, n, 'QSET', QSET, self.op2._add_methods.add_qset_object)
+        return self._read_xset(data, n, 'QSET', self.op2.qset, None)
 
     def _read_aset1(self, data: bytes, n: int) -> int:
         """
@@ -198,30 +198,26 @@ class GEOM4(GeomCommon):
                12345, 0, 1, 2, 3, -1,
                12345, 0, 8, 9)
         """
-        return self._read_xset1(data, n, 'ASET1', ASET1, self.op2._add_methods.add_aset_object)
+        return self._read_xset1(data, n, 'ASET1', self.op2.aset, None)
 
-    def _read_xset(self, data, n, card_name, cls, add_method):
-        """common method for ASET, QSET; not USET
+    def _read_xset(self, data, n, card_name, card_obj, add_method):
+        """common method for ASET, QSET, BSET, CSET; not USET
 
         Word Name Type Description
         1 ID I Grid or scalar point identification number
         2  C I Component numbers
         """
         op2 = self.op2
-        struct_2i = Struct(op2._endian + b'2i')
-        #self.show_data(data, types='ifs')
-        ntotal = 8
+        ntotal = 8 * self.factor
         nelements = (len(data) - n) // ntotal
-        for unused_i in range(nelements):
-            edata = data[n:n + ntotal]
-            out = struct_2i.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  %s=%s\n' % (card_name, str(out)))
-            #(id, component) = out
-            set_obj = cls.add_op2_data(out)
-            add_method(set_obj)
-            n += ntotal
-            op2.increase_card_count(card_name, 1)
+        n, ints = get_ints(data, n, nelements, 2, size=op2.size, endian=op2._endian)
+        if op2.is_debug_file:
+            for out in ints.tolist():
+                op2.binary_debug.write('  %s=%s\n' % (card_name, str(tuple(out))))
+        node_id = ints[:, 0]
+        component = ints[:, 1].astype('int32', copy=False)
+        card_obj._save(node_id, component)
+        op2.increase_card_count(card_name, nelements)
         return n
 
     def _read_xset1(self, data, n, card_name, cls, add_method, debug=False):
@@ -281,11 +277,21 @@ class GEOM4(GeomCommon):
         nentries = 0
 
         packs = break_by_thru_type(out)
+        node_ids_list = []
+        comps_list = []
         for pack in packs:
-            card = cls.add_op2_data(pack)
-            add_method(card)
+            comp = int(pack[0])
+            thru_flag = int(pack[1])
+            if thru_flag == 1:
+                nids = np.arange(pack[2], pack[3] + 1, dtype=op2.idtype)
+            else:
+                nids = np.asarray(pack[2:], dtype=op2.idtype)
+            node_ids_list.append(nids)
+            comps_list.append(np.full(len(nids), comp, dtype='int32'))
             nentries += 1
 
+        if node_ids_list:
+            cls._save(np.hstack(node_ids_list), np.hstack(comps_list))
         op2.increase_card_count(card_name, nentries)
         return ndata
 
@@ -293,24 +299,23 @@ class GEOM4(GeomCommon):
         """helper method for ``_read_superxset1``"""
         op2 = self.op2
         #print('out =', out)
-        seid = out[0]
-        components = out[1]
-        thru_flag = out[2]
+        seid = int(out[0])
+        components = int(out[1])
+        thru_flag = int(out[2])
         if thru_flag == 0:
-            nids = out[3:]
+            nids = np.asarray(out[3:], dtype=op2.idtype)
             thru_check = False
         else:
-            nids = list(range(out[3], out[4]+1))
+            nids = np.arange(out[3], out[4] + 1, dtype=op2.idtype)
             thru_check = True
 
-        in_data = [seid, components, nids]
         assert -1 not in nids, (seid, components, nids.tolist())
-        card = cls.add_op2_data(in_data)
-        add_method(card)
+        seid_arr = np.array([seid], dtype='int32')
+        nnode_arr = np.array([len(nids)], dtype='int32')
+        comp_arr = np.full(len(nids), components, dtype='int32')
+        cls._save(seid_arr, nnode_arr, nids, comp_arr)
         op2.increase_card_count(card_name, 1)
         if thru_check and len(out) > 5:
-            card = out[5:]
-            #print('out[5:] =', out[5:])
             self._add_superset_card(cls, card_name, add_method, out[5:])
 
     def _read_superxset1(self, data, n, card_name, cls, add_method, debug=False):
@@ -365,16 +370,16 @@ class GEOM4(GeomCommon):
         return len(data)
 
     def _read_bset(self, data: bytes, n: int) -> int:
-        return self._read_xset(data, n, 'BSET', BSET, self.op2._add_methods.add_bset_object)
+        return self._read_xset(data, n, 'BSET', self.op2.bset, None)
 
     def _read_bset1(self, data: bytes, n: int) -> int:
-        return self._read_xset1(data, n, 'BSET1', BSET1, self.op2._add_methods.add_bset_object)
+        return self._read_xset1(data, n, 'BSET1', self.op2.bset, None)
 
     def _read_cset(self, data: bytes, n: int) -> int:
-        return self._read_xset(data, n, 'CSET', CSET, self.op2._add_methods.add_cset_object)
+        return self._read_xset(data, n, 'CSET', self.op2.cset, None)
 
     def _read_cset1(self, data: bytes, n: int) -> int:
-        return self._read_xset1(data, n, 'CSET1', CSET1, self.op2._add_methods.add_cset_object)
+        return self._read_xset1(data, n, 'CSET1', self.op2.cset, None)
 
     def _read_cyax(self, data: bytes, n: int) -> int:
         """CYAX(1510,15,328) - Record 8 """
@@ -468,11 +473,11 @@ class GEOM4(GeomCommon):
 
     def _read_omit1(self, data: bytes, n: int) -> int:
         """OMIT1(4951,63,92) - Record 19"""
-        return self._read_xset1(data, n, 'OMIT1', OMIT1, self.op2._add_methods.add_omit_object)
+        return self._read_xset1(data, n, 'OMIT1', self.op2.omit, None)
 
     def _read_qset1(self, data: bytes, n: int) -> int:
         """QSET1(610,6,316) - Record 22"""
-        return self._read_xset1(data, n, 'QSET1', QSET1, self.op2._add_methods.add_qset_object)
+        return self._read_xset1(data, n, 'QSET1', self.op2.qset, None)
 
     def _read_rbar(self, data: bytes, n: int) -> int:
         """RBAR(6601,66,292) - Record 22"""
@@ -894,7 +899,7 @@ class GEOM4(GeomCommon):
         """
         nbytes = self._read_superxset1(
             data, n,
-            'SEQSET1', SEQSET1, self.op2._add_methods.add_seqset_object,
+            'SEQSET1', self.op2.seqset, None,
             debug=True)
         #for seqset in self.se_qsets:
             #print(seqset)
@@ -1110,9 +1115,9 @@ class GEOM4(GeomCommon):
             return
         if max(nids) > 100000000:
             self._is_long_ids = True
-        in_data = [components, nids]
-        constraint = SPCOFF1.add_op2_data(in_data)
-        op2._add_methods.add_constraint_spcoff_object(constraint)
+        nids_arr = np.asarray(nids, dtype=op2.idtype)
+        comp_arr = np.full(len(nids_arr), int(components), dtype='int32')
+        op2.spcoff._save(nids_arr, comp_arr)
         op2.increase_card_count('SPCOFF1', 1)
         if thru_check and len(out) > 5:
             #card = out[5:]
@@ -1365,51 +1370,43 @@ class GEOM4(GeomCommon):
         op2 = self.op2
         ntotal = 8 * self.factor  # 2*4
         nentries = (len(data) - n) // ntotal
-
-        struct_2i = Struct(op2._endian + mapfmt(b'2i', self.size))
-        for unused_i in range(nentries):
-            out = list(struct_2i.unpack(data[n:n + ntotal]))
-            if op2.is_debug_file:
+        n, ints = get_ints(data, n, nentries, 2, size=op2.size, endian=op2._endian)
+        if op2.is_debug_file:
+            for out in ints.tolist():
                 op2.binary_debug.write('  SUPORT=%s\n' % str(out))
-                #op2.log.info(out)
-            nid, comp = out
-            suport = op2.add_suport(nid, comp)
-            #op2._add_methods.add_suport_object(suport) # extracts [sid, c]
-            n += ntotal
+        suport_id = np.zeros(nentries, dtype='int32')
+        node_id = ints[:, 0]
+        component = ints[:, 1].astype('int32', copy=False)
+        op2.suport._save(suport_id, node_id, component)
+        op2.increase_card_count('SUPORT', nentries)
         return n
 
     def _read_suport1(self, data: bytes, n: int) -> int:
         """SUPORT1(10100,101,472) - Record 60"""
         op2 = self.op2
-        nfields = (len(data) - n) // 4 - 2
-        out = unpack(op2._endian + b'%ii' % nfields, data[n:n+nfields*4])
+        ints = np.frombuffer(data, dtype=op2.idtype8, offset=n)
+        assert len(ints) >= 2 and ints[-1] == -1 and ints[-2] == -1, ints[-2:]
+        out = ints[:-2].tolist()
 
         i = 0
         nsuports = 0
         suport = []
-        #print('out =', out)
+        sids_list = []
+        nids_list = []
+        comps_list = []
         while i < len(out):
             if out[i] == -1:
                 assert out[i+1] == -1, out
-                #print(suport)
                 sid = suport[0]
                 assert len(suport) % 2 == 1, suport
-                nids = []
-                comps = []
-                for j in range(1, len(suport), 2):
-                    nid = suport[j]
-                    comp = suport[j+1]
-                    nids.append(nid)
-                    comps.append(str(comp))
-                #nid, comp = suport
-                #print(sid, nids, comps)
-                op2.add_suport1(sid, nids, comps)
-                #suporti = SUPORT1.add_op2_data(suport)
-                #op2.log.info(suporti)
-                #op2._add_methods.add_suport_object(suporti) # extracts [sid, nid, c]
+                nids = suport[1::2]
+                comps = suport[2::2]
+                sids_list.append(np.full(len(nids), sid, dtype='int32'))
+                nids_list.append(np.asarray(nids, dtype=op2.idtype))
+                comps_list.append(np.asarray(comps, dtype='int32'))
                 nsuports += 1
                 if op2.is_debug_file:
-                    op2.binary_debug.write('  SUPORT1=%s\n' % str(suport))
+                    op2.binary_debug.write(f'  SUPORT1={suport}\n')
                 suport = []
                 i += 2
                 continue
@@ -1425,14 +1422,15 @@ class GEOM4(GeomCommon):
         #print('***suport', suport)
         assert len(suport) >= 3 and len(suport) % 2 == 1, suport
         sid = suport[0]
-        nids = list(suport[1::2])
-        comps = [str(comp) for comp in suport[2::2]]
-        op2.add_suport1(sid, nids, comps)
-        #suporti = SUPORT1.add_op2_data(suport)
-        #op2._add_methods.add_suport_object(suporti) # extracts [sid, nid, c]
+        nids = suport[1::2]
+        comps = suport[2::2]
+        sids_list.append(np.full(len(nids), sid, dtype='int32'))
+        nids_list.append(np.asarray(nids, dtype=op2.idtype))
+        comps_list.append(np.asarray(comps, dtype='int32'))
         nsuports += 1
+
+        op2.suport._save(np.hstack(sids_list), np.hstack(nids_list), np.hstack(comps_list))
         op2.card_count['SUPORT1'] = nsuports
-        assert n+nfields*4+8 == len(data), 'a=%s b=%s' % (n+nfields*4+8, len(data))
         return len(data)
 
     def _read_tempbc(self, data: bytes, n: int) -> int:

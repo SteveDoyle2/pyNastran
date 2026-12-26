@@ -28,11 +28,29 @@ if IS_SCIPY:
     IS_NEW_SCIPY = (SCIPY_VERSION >= [1, 8])
     IS_OLD_SCIPY = not IS_NEW_SCIPY
 
-    coo_matrix = scipy.sparse.coo_matrix
-    csr_matrix = scipy.sparse.csr_matrix
-    csc_matrix = scipy.sparse.csc_matrix
-    sparse_types = (coo_matrix, csr_matrix, csc_matrix)
+    # SciPy 2.0 deprecated *_matrix (removal no earlier than v2.2) in favor of *_array
+    USE_SPARRAY_DEFAULT = (SCIPY_VERSION >= [2, 2])
+
+    coo_array = getattr(scipy.sparse, 'coo_array', None)
+    csr_array = getattr(scipy.sparse, 'csr_array', None)
+    csc_array = getattr(scipy.sparse, 'csc_array', None)
+
+    coo_matrix = getattr(scipy.sparse, 'coo_matrix', coo_array)
+    csr_matrix = getattr(scipy.sparse, 'csr_matrix', csr_array)
+    csc_matrix = getattr(scipy.sparse, 'csc_matrix', csc_array)
+
+    if coo_array is None:  # pragma: no cover
+        coo_array = coo_matrix
+        csr_array = csr_matrix
+        csc_array = csc_matrix
+
+    coo_types = (coo_matrix,) if coo_matrix is coo_array else (coo_matrix, coo_array)
+    sparse_types = tuple(dict.fromkeys((
+        coo_matrix, csr_matrix, csc_matrix,
+        coo_array, csr_array, csc_array,
+    )))
 else:
+    USE_SPARRAY_DEFAULT = False
     import numpy as np
     class coo_matrix:
         def __init__(self, data_my_indices, shape=None, dtype=None):
@@ -155,4 +173,35 @@ else:
             return msg
 
     csr_matrix = csc_matrix = coo_matrix
+    coo_array = csr_array = csc_array = coo_matrix
+    coo_types = (coo_matrix,)
     sparse_types = (coo_matrix, csr_matrix, csc_matrix)
+
+
+def get_coo_type(use_sparray: bool | None = None):
+    """Return ``coo_array`` or ``coo_matrix`` depending on ``use_sparray``."""
+    if use_sparray is None:
+        use_sparray = USE_SPARRAY_DEFAULT
+    return coo_array if use_sparray else coo_matrix
+
+
+def get_csr_type(use_sparray: bool | None = None):
+    """Return ``csr_array`` or ``csr_matrix`` depending on ``use_sparray``."""
+    if use_sparray is None:
+        use_sparray = USE_SPARRAY_DEFAULT
+    return csr_array if use_sparray else csr_matrix
+
+
+def get_csc_type(use_sparray: bool | None = None):
+    """Return ``csc_array`` or ``csc_matrix`` depending on ``use_sparray``."""
+    if use_sparray is None:
+        use_sparray = USE_SPARRAY_DEFAULT
+    return csc_array if use_sparray else csc_matrix
+
+
+def is_sparray(matrix) -> bool:
+    """Return True if ``matrix`` is a SciPy sparse array (``sparray``)."""
+    if not IS_SCIPY:
+        return False
+    sparray = getattr(scipy.sparse, 'sparray', None)
+    return sparray is not None and isinstance(matrix, sparray)

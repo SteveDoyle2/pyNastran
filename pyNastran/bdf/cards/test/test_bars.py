@@ -67,6 +67,10 @@ BAR_CD_FRAME_CASES = {
     15: ('CBEAM', 22, 23, 'GGG', _X, None, _WA, _WB),
     16: ('CBUSH', 11, 11, '', _X, None, None, None),
     17: ('CBUSH', 10, 10, '', _X, None, None, None),
+    18: ('CBAR', 11, 11, 1, _X, None, _WA, _WB),
+    19: ('CBAR', 11, 11, 0, _X, None, _WA, _WB),
+    20: ('CBAR', 11, 11, 100, _X, None, _WA, _WB),
+    21: ('CBEAM', 11, 11, 1, _X, None, _WA, _WB),
 }
 _V_RECT = [0.611700366297, 0.531499857663, 0.56862163446]
 _V_CYL = [-0.00611243074156, 0.771604190018, 0.620152894162]
@@ -103,6 +107,11 @@ BAR_CD_FRAME_EXPECTED = {
          [-0.586893239655, 0.0287122390632, -0.0687890440032]),
     16: (_V_CYL, None, None),
     17: (_V_RECT, None, None),
+    # Integer OFFT is accepted by NX Nastran 2412 and behaves identically to 'GGG'
+    18: (_V_CYL, _WA_CYL, _WB_CYL),
+    19: (_V_CYL, _WA_CYL, _WB_CYL),
+    20: (_V_CYL, _WA_CYL, _WB_CYL),
+    21: (_V_CYL, _WA_CYL, _WB_CYL),
 }
 
 
@@ -773,8 +782,8 @@ class TestBars(unittest.TestCase):
             pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
             actual = [pbarl.I1(), pbarl.I2(), pbarl.I12()]
             assert np.allclose(actual, expected), (beam_type, dim, actual, expected)
-            actual = [pbeaml.I11(), pbeaml.I22()]
-            assert np.allclose(actual, expected[:2]), (beam_type, dim, actual, expected)
+            actual = [pbeaml.I11(), pbeaml.I22(), pbeaml.I12()]
+            assert np.allclose(actual, expected), (beam_type, dim, actual, expected)
 
         # equivalent PBARs from NX (message 4379 in
         # aero/examples/nlfltr/case3/fict_mass.f06)
@@ -794,6 +803,136 @@ class TestBars(unittest.TestCase):
             assert np.allclose([pbarl.I1(), pbarl.I2()], [bar.I1(), bar.I2()]), beam_type
         equal_legs = model.add_pbarl(204, 1, 'L', [5., 5., 0.5, 0.5])
         assert np.allclose(equal_legs.I1(), equal_legs.I2())
+
+    def test_section_inertia_all_sections(self):
+        """
+        Verify PBARL/PBEAML (A, I1, I2, I12) for all 22 standard section types
+        against exact centroidal integration (and cross-checks between equivalent
+        parameterizations such as CHAN/CHAN1, T/T2, BOX/BOX1, I/I1, TUBE/TUBE2).
+        """
+        from pyNastran.bdf.cards.properties.bars import _section_rectangles_walls
+
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+
+        # All 12 asymmetric sections tiled by _section_rectangles_walls
+        rect_sections = [
+            ('I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02]),
+            ('I', [10.0, 2.0, 1.0, 0.5, 0.4, 0.8]),
+            ('BOX1', [0.1, 0.2, 0.01, 0.012, 0.014, 0.016]),
+            ('CHAN', [0.1, 0.2, 0.01, 0.015]),
+            ('CHAN1', [0.09, 0.01, 0.17, 0.2]),
+            ('CHAN2', [0.01, 0.012, 0.2, 0.1]),
+            ('T', [0.1, 0.2, 0.015, 0.01]),
+            ('T1', [0.2, 0.1, 0.01, 0.015]),
+            ('T2', [0.1, 0.2, 0.015, 0.01]),
+            ('L', [0.1, 0.2, 0.01, 0.012]),
+            ('HAT', [0.1, 0.01, 0.1, 0.03]),
+            ('HAT1', [0.2, 0.1, 0.1, 0.01, 0.012]),
+            ('DBOX', [0.2, 0.1, 0.08, 0.01, 0.012, 0.014, 0.008, 0.009, 0.011, 0.013]),
+            ('DBOX', [2.0, 1.0, 1.0, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]),
+        ]
+        for pid, (beam_type, dim) in enumerate(rect_sections, start=1):
+            rects, _walls = _section_rectangles_walls(beam_type, dim)
+            y0, y1, z0, z1 = np.array(rects, dtype=float).T
+            area = (y1 - y0) * (z1 - z0)
+            y = 0.5 * (y0 + y1)
+            z = 0.5 * (z0 + z1)
+            y -= (area * y).sum() / area.sum()
+            z -= (area * z).sum() / area.sum()
+            expected = [
+                area.sum(),
+                (area * ((y1 - y0) ** 2 / 12. + y ** 2)).sum(),
+                (area * ((z1 - z0) ** 2 / 12. + z ** 2)).sum(),
+                (area * y * z).sum(),
+            ]
+            pbarl = model.add_pbarl(pid, 1, beam_type, dim)
+            pbeaml = model.add_pbeaml(100 + pid, 1, beam_type, [0.], [dim])
+            actual = [pbarl.Area(), pbarl.I1(), pbarl.I2(), pbarl.I12()]
+            assert np.allclose(actual, expected, rtol=1e-12, atol=1e-15), (beam_type, dim, actual, expected)
+            actual_beam = [pbeaml.Area(), pbeaml.I11(), pbeaml.I22(), pbeaml.I12()]
+            assert np.allclose(actual_beam, expected, rtol=1e-12, atol=1e-15), (beam_type, dim, actual_beam, expected)
+
+        # Degenerate I-section -> solid 2x10 BAR (catches h*tb**3 vs b*tb**3)
+        bar = model.add_pbarl(201, 1, 'BAR', [2.0, 10.0])
+        i_deg = model.add_pbarl(202, 1, 'I', [10.0, 2.0, 2.0, 2.0, 3.0, 4.0])
+        assert np.allclose([i_deg.Area(), i_deg.I1(), i_deg.I2(), i_deg.I12()],
+                           [bar.Area(), bar.I1(), bar.I2(), bar.I12()])
+
+        # Equivalent parameterizations: CHAN==CHAN1, T==T2, BOX==BOX1, I==I1, H==rotated I1
+        chan = model.add_pbarl(203, 1, 'CHAN', [0.1, 0.2, 0.01, 0.015])
+        chan1 = model.add_pbarl(204, 1, 'CHAN1', [0.09, 0.01, 0.17, 0.2])
+        assert np.allclose([chan.Area(), chan.I1(), chan.I2(), chan.I12()],
+                           [chan1.Area(), chan1.I1(), chan1.I2(), chan1.I12()])
+        t_sec = model.add_pbarl(205, 1, 'T', [0.1, 0.2, 0.015, 0.01])
+        t2_sec = model.add_pbarl(206, 1, 'T2', [0.1, 0.2, 0.015, 0.01])
+        assert np.allclose([t_sec.Area(), t_sec.I1(), t_sec.I2(), t_sec.I12()],
+                           [t2_sec.Area(), t2_sec.I1(), t2_sec.I2(), t2_sec.I12()])
+        box = model.add_pbarl(207, 1, 'BOX', [4.0, 6.0, 0.5, 0.4])
+        box1 = model.add_pbarl(208, 1, 'BOX1', [4.0, 6.0, 0.5, 0.5, 0.4, 0.4])
+        assert np.allclose([box.Area(), box.I1(), box.I2(), box.I12()],
+                           [box1.Area(), box1.I1(), box1.I2(), box1.I12()])
+        i_sym = model.add_pbarl(209, 1, 'I', [0.2, 0.055, 0.055, 0.01, 0.015, 0.015])
+        i1_sym = model.add_pbarl(210, 1, 'I1', [0.045, 0.01, 0.17, 0.2])
+        assert np.allclose([i_sym.Area(), i_sym.I1(), i_sym.I2(), i_sym.I12()],
+                           [i1_sym.Area(), i1_sym.I1(), i1_sym.I2(), i1_sym.I12()])
+        # H is I1 rotated 90 deg (I1 <-> I2)
+        h_sec = model.add_pbarl(211, 1, 'H', [0.17, 0.03, 0.055, 0.01])
+        assert np.allclose([h_sec.Area(), h_sec.I1(), h_sec.I2(), h_sec.I12()],
+                           [i1_sym.Area(), i1_sym.I2(), i1_sym.I1(), 0.0])
+
+        # CROSS: exact formula
+        cross = model.add_pbarl(212, 1, 'CROSS', [0.1, 0.02, 0.2, 0.03])
+        assert np.allclose(
+            [cross.Area(), cross.I1(), cross.I2(), cross.I12()],
+            [0.02 * 0.2 + 0.1 * 0.03,
+             (0.02 * 0.2 ** 3 + 0.1 * 0.03 ** 3) / 12.0,
+             (0.2 * 0.02 ** 3 + 0.03 * (0.12 ** 3 - 0.02 ** 3)) / 12.0,
+             0.0],
+        )
+
+        # Z: I1 matches I1-section of same dims, I12 is negative
+        z_sec = model.add_pbarl(213, 1, 'Z', [0.045, 0.01, 0.17, 0.2])
+        z_beam = model.add_pbeaml(214, 1, 'Z', [0.], [[0.045, 0.01, 0.17, 0.2]])
+        tf_z = 0.015
+        i12_z = -2.0 * (0.045 * tf_z) * (0.1 - 0.5 * tf_z) * (0.005 + 0.0225)
+        assert np.allclose([z_sec.Area(), z_sec.I1(), z_sec.I12()],
+                           [i1_sym.Area(), i1_sym.I1(), i12_z])
+        assert np.allclose([z_beam.Area(), z_beam.I11(), z_beam.I22(), z_beam.I12()],
+                           [z_sec.Area(), z_sec.I1(), z_sec.I2(), z_sec.I12()])
+
+        # HEXA: exact formula + degenerate limit wtri -> 0 matches BAR
+        hexa = model.add_pbarl(215, 1, 'HEXA', [0.02, 0.1, 0.06])
+        wbox, wtri, h = 0.06, 0.02, 0.06
+        assert np.allclose(
+            [hexa.Area(), hexa.I1(), hexa.I2(), hexa.I12()],
+            [h * (wbox + wtri),
+             (2.0 * wbox + wtri) * h ** 3 / 24.0,
+             h * wbox ** 3 / 12.0 + 2.0 * (
+                 h * wtri ** 3 / 36.0 + 0.5 * h * wtri * (0.5 * wbox + wtri / 3.0) ** 2
+             ),
+             0.0],
+        )
+
+        # Symmetric DBOX has I12 == 0
+        dbox_sym = model.add_pbarl(216, 1, 'DBOX', [2.0, 1.0, 1.0, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])
+        assert np.isclose(dbox_sym.I12(), 0.0, atol=1e-15)
+
+        # Analytic sections: ROD, TUBE, TUBE2, BAR, BOX
+        rod = model.add_pbarl(301, 1, 'ROD', [2.0])
+        assert np.allclose([rod.Area(), rod.I1(), rod.I2(), rod.I12()],
+                           [4.0 * np.pi, 4.0 * np.pi, 4.0 * np.pi, 0.0])
+        tube = model.add_pbarl(302, 1, 'TUBE', [2.0, 1.5])
+        tube2 = model.add_pbarl(303, 1, 'TUBE2', [2.0, 0.5])
+        assert np.allclose([tube.Area(), tube.I1(), tube.I2(), tube.I12()],
+                           [tube2.Area(), tube2.I1(), tube2.I2(), tube2.I12()])
+        assert np.allclose(
+            [box.Area(), box.I1(), box.I2(), box.I12()],
+            [4.0 * 6.0 - 3.2 * 5.0,
+             (4.0 * 6.0 ** 3 - 3.2 * 5.0 ** 3) / 12.0,
+             (6.0 * 4.0 ** 3 - 5.0 * 3.2 ** 3) / 12.0,
+             0.0],
+        )
 
     def test_section_shear_center_vs_nx(self):
         """

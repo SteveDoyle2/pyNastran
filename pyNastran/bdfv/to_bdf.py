@@ -1,3 +1,4 @@
+import numpy as np
 from pyNastran.bdf.bdf import BDF, BDFCard
 from pyNastran.bdfv.bdf import BDF as BDFv
 from pyNastran.utils import object_attributes, object_methods
@@ -15,12 +16,35 @@ OBJ_NAME_DICTS = [
     'aefacts', 'aelists', 'aeparams',
     'aestats', 'aesurf', 'aesurfs',
     'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5', 'MATT8', 'MATT9', 'MATT11',
-    'MATS1', 'MATS3', 'MATS8',
+    'MATS1', 'MATS3', 'MATS8', 'MATDMG',
     'nlparms', 'nlpcis', 'normals', 'plotels',
     'aecomps',
     'desvars', 'dvprels', 'dvmrels', 'dvtrels',
     'pbusht', 'pdampt', 'pelast',
     'sets',
+    # contact
+    'bcbodys', 'bconp', 'bcparas', 'bcrparas',
+    'bctadds', 'bctparas', 'bctparms', 'bctsets',
+    'bgadds', 'bgsets',
+    'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bcprop',
+    # other
+    'ao_element_flags',
+    'creep_materials', 'hyperelastic_materials',
+    'csuper', 'csupext', 'cyjoin', 'dmncon',
+    'epoints', 'points', 'spoints',
+    'release', 'rotors', 'rotorgs', 'topvar',
+    # thermal
+    'tempds', 'thermal_materials', 'convection_properties', 'phbdys',
+    'radcavs', 'radmtx', 'radlsts', 'view3ds', 'views',
+    # dynamic
+    'dareas', 'delays', 'dphases', 'tics',
+    # optimization
+    'dscreen', 'dvcrels', 'ddvals', 'dlinks', 'uxvec',
+    # superelement
+    'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel',
+    'seload', 'seloc', 'sempln', 'senqset', 'setree',
+    # geometry / fluid
+    'elists', 'feedge', 'feface', 'gmcurv', 'gmsurf', 'pset', 'pval',
 ]
 OBJ_NAME_DICT_LISTS = [
     'loads', 'load_combinations',
@@ -29,11 +53,11 @@ OBJ_NAME_DICT_LISTS = [
     'spcs', 'mpcs',
     'spcadds', 'mpcadds',
     'dresps', 'dconstrs',
-    'bctadds', 'bctparas',
-    'bgadds', 'bgsets', 'bgparm',
     'dconadds',
     'aelinks',
     'se_sets', 'se_usets', 'spcoffs',
+    'bcs', 'matcid', 'transfer_functions', 'usets', 'dvgrids',
+    'nolins', 'mfluids',
 ]
 OBJ_NAME_LISTS = [
     'asets', 'bsets', 'csets', 'omits', 'qsets',
@@ -42,9 +66,16 @@ OBJ_NAME_LISTS = [
     'suport',
     'units',
     'mkaeros',
+    'aedw', 'aeforce', 'aepress',
+]
+OBJ_NAME_SINGLETONS = [
+    'modtrak', 'radset', 'cyax', 'seqgp',
 ]
 
-COMMON_SINGLETON_CARDS = ['aero', 'aeros', 'dtable',]
+COMMON_SINGLETON_CARDS = [
+    'aero', 'aeros', 'dtable',
+    'baror', 'beamor', 'grdset', 'mdlprm', 'doptprm',
+]
 # acoustic cards that are pyNastran.bdf objects in both BDF and BDFv
 # (ACMODL, AMLREG and MICPNT are vectorized in BDFv)
 ACOUSTIC_OBJECTS = [
@@ -60,6 +91,13 @@ COMMON_CARDS = [
     'tables_m',
     'tables_sdamping',
     'methods', 'cMethods',
+    'bgparm', 'group',
+    'nxstrats', 'tsteps', 'tstepnls',
+    'random_tables', 'frequencies', 'dequations',
+    'dampings', 'rcrosses',
+]
+COMMON_LIST_CARDS = [
+    'rvdofs',
 ]
 COMMON_KEYS = [
     'superelement_models', 'log',
@@ -69,6 +107,7 @@ COMMON_KEYS = [
     'punch', 'dumplines',
     'reject_cards', 'reject_lines',
     'active_filenames',
+    'model_groups',
     # bool
     'echo', 'debug', 'read_includes',
     # str
@@ -76,7 +115,7 @@ COMMON_KEYS = [
 ]
 
 REMOVE_PARAMS = [
-    'card_count',
+    'card_count', 'reject_count',
     'active_filename',
     'allow_duplicate_element_rbe_mass',
     'writer', 'xref_obj', 'zaero', #'zona',
@@ -92,9 +131,6 @@ REMOVE_PARAMS = [
 #    'suport1',
 #]
 SKIP_FINAL = [
-    # TODO: remove these
-    'aedw', 'aeforce', 'aepress',
-    'feedge', 'feface', 'gmcurv', 'gmsurf', 'pset', 'pval',
     'sol', 'sol_iline',
 
     # parameters
@@ -110,15 +146,34 @@ SKIP_FINAL = [
     'case_control_lines',
     'special_cards',
     'include_filenames',
+    'use_sparray',
     # ?
     'app',
-    # TODO: not supported in bdf_vectorized3 (NOLIN1-4, MFLUID, ELIST);
-    #       RVDOF/1, RCROSS, DAMPING are read by bdfv, but not transferred here
-    'rvdofs', 'nolins', 'rcrosses', 'mfluids', 'elists', 'dampings',
 ]
 SKIP = [
-    'MATDMG', 'ao_element_flags',
-    'baror', 'bcbodys', 'bconp', 'bcparas', 'bcrparas', 'bcs', 'bctparms', 'bctsets', 'beamor', 'bfric', 'blseg', 'bolt', 'boltfor', 'boltfrc', 'boltld', 'boltseq', 'bcprop', 'convection_properties', 'creep_materials', 'csuper', 'csupext', 'cyax', 'cyjoin', 'dareas', 'ddvals', 'delays', 'dequations', 'dlinks', 'dmncon', 'doptprm', 'dphases', 'dscreen', 'dvcrels', 'dvgrids', 'epoints', 'frequencies', 'grdset', 'group', 'hyperelastic_materials', 'matcid', 'mdlprm', 'model_groups', 'modtrak', 'nxstrats', 'phbdys', 'points', 'radcavs', 'radmtx', 'radset', 'random_tables', 'reject_count', 'release', 'rotors', 'rotorgs', 'sebndry', 'sebulk', 'seconct', 'seelt', 'seexcld', 'selabel', 'seload', 'seloc', 'sempln', 'senqset', 'seqgp', 'setree', 'sol_method', 'spoints', 'tempds', 'thermal_materials', 'tics', 'topvar', 'transfer_functions', 'tstepnls', 'tsteps', 'type_slot_str',  'usets', 'uxvec', 'view3ds', 'views', ]
+    'sol_method', 'type_slot_str',
+]
+
+
+def _add_card_to_bdfv(modelv: BDFv, elem) -> None:
+    """Adds a single non-vectorized BDF card object to a vectorized BDF."""
+    elem_type = elem.type
+    if elem_type == 'TIC':
+        for nid, comp, u0, v0 in zip(elem.nodes, elem.components, elem.u0, elem.v0):
+            modelv.tic.add_card(BDFCard(['TIC', elem.sid, nid, comp, u0, v0]), ifile=0)
+        return
+    fields = elem.raw_fields()
+    if fields and isinstance(fields[0], list):
+        field_list = fields
+    else:
+        field_list = [fields]
+    objv = getattr(modelv, elem_type.lower(), None)
+    for fieldsi in field_list:
+        card = BDFCard(fieldsi)
+        if objv is not None and hasattr(objv, 'add_card') and not hasattr(objv, 'add_set_card'):
+            objv.add_card(card, ifile=0)
+        else:
+            modelv.add_card(card, elem_type)
 
 def bdf_to_bdf_vectorized(model: BDF,
                           clean_parent: bool=True) -> BDFv:
@@ -164,7 +219,8 @@ def bdf_to_bdf_vectorized(model: BDF,
             modelv.add_pshell(
                 pid, mid1=prop.mid1, t=prop.t,
                 mid2=prop.mid2, twelveIt3=prop.twelveIt3,
-                mid3=prop.mid3, mid4=prop.mid4, tst=prop.tst)
+                mid3=prop.mid3, tst=prop.tst, nsm=prop.nsm,
+                z1=prop.z1, z2=prop.z2, mid4=prop.mid4)
         else:
             fields = prop.raw_fields()
             card = BDFCard(fields)
@@ -203,11 +259,7 @@ def bdf_to_bdf_vectorized(model: BDF,
         obj_dict = getattr(model, obj_name)
         assert isinstance(obj_dict, dict), (obj_name, obj_dict)
         for eid, elem in obj_dict.items():
-            elem_type = elem.type
-            objv = getattr(modelv, elem_type.lower())
-            fields = elem.raw_fields()
-            card = BDFCard(fields)
-            objv.add_card(card, ifile=0)
+            _add_card_to_bdfv(modelv, elem)
 
     for obj_name in OBJ_NAME_DICT_LISTS:
         loads_dict = getattr(model, obj_name)
@@ -215,21 +267,18 @@ def bdf_to_bdf_vectorized(model: BDF,
         for sid, loads in loads_dict.items():
             assert isinstance(loads, list), (obj_name, loads)
             for load in loads:
-                load_type = load.type
-                objv = getattr(modelv, load_type.lower())
-                fields = load.raw_fields()
-                card = BDFCard(fields)
-                objv.add_card(card, ifile=0)
+                _add_card_to_bdfv(modelv, load)
 
     for obj_name in OBJ_NAME_LISTS:
         lst = getattr(model, obj_name)
         assert isinstance(lst, list), (obj_name, lst)
         for obj in lst:
-            obj_type = obj.type
-            objv = getattr(modelv, obj_type.lower())
-            fields = obj.raw_fields()
-            card = BDFCard(fields)
-            objv.add_card(card, ifile=0)
+            _add_card_to_bdfv(modelv, obj)
+
+    for obj_name in OBJ_NAME_SINGLETONS:
+        obj = getattr(model, obj_name)
+        if obj is not None:
+            _add_card_to_bdfv(modelv, obj)
 
     _copy_common(model, modelv, clean_parent=clean_parent)
 
@@ -245,6 +294,8 @@ def bdf_to_bdf_vectorized(model: BDF,
         for obj_name in OBJ_NAME_DICT_LISTS:
             delattr(model, obj_name)
         for obj_name in OBJ_NAME_LISTS:
+            delattr(model, obj_name)
+        for obj_name in OBJ_NAME_SINGLETONS:
             delattr(model, obj_name)
         del model.matf10c, model.bsurf, model.bsurfs
         del model.acmodl, model.amlreg, model.micpnt
@@ -373,8 +424,11 @@ IGNORE_ATTRSV = [
 OBJ_NAME_DICTSV = [
     'dmig', 'dmi', 'dmij', 'dmik', 'dmiji', 'dti', 'dmiax',
     'nlparms', 'nlpcis',
-    'tsteps', 'tstepnls', 'nxstrats',
-    'random_tables', 'frequencies', 'dequations',
+]
+RENAMED_DICTSV = [
+    ('bcpara', 'bcparas'),
+    ('bctpara', 'bctparas'),
+    ('bctparm', 'bctparms'),
 ]
 OBJ_NAME_LISTSV = ['mkaeros',]
 
@@ -445,34 +499,208 @@ def _v2b_grid(modelv: BDFv, model: BDF) -> None:
         model.add_card(fields, card_name)
     return ['grid', 'coord']
 
-def _v2b_prop(modelv: BDFv, model: BDF) -> None:
-    return []
+def _v2b_prop(modelv: BDFv, model: BDF) -> list[str]:
+    pshell = modelv.pshell
+    if len(pshell):
+        for pid, mids, t, twelveIt3, tst, nsm, z in zip(
+            pshell.property_id.tolist(),
+            pshell.material_id.tolist(),
+            pshell.t.tolist(),
+            pshell.twelveIt3.tolist(),
+            pshell.tst.tolist(),
+            pshell.nsm.tolist(),
+            pshell.z.tolist(),
+        ):
+            mid1 = None if mids[0] == -1 else mids[0]
+            mid2 = None if mids[1] == -1 else mids[1]
+            mid3 = None if mids[2] == -1 else mids[2]
+            mid4 = None if mids[3] == -1 else mids[3]
+            t = None if np.isnan(t) else t
+            twelveIt3 = 1.0 if np.isnan(twelveIt3) else twelveIt3
+            tst = 0.833333 if np.isnan(tst) else tst
+            nsm = 0.0 if np.isnan(nsm) else nsm
+            z1 = None if np.isnan(z[0]) else z[0]
+            z2 = None if np.isnan(z[1]) else z[1]
+            model.add_pshell(
+                pid, mid1=mid1, t=t, mid2=mid2,
+                twelveIt3=twelveIt3, mid3=mid3, tst=tst, nsm=nsm,
+                z1=z1, z2=z2, mid4=mid4, comment='')
+        model.card_count['PSHELL'] = len(pshell)
+
     pcomp = modelv.pcomp
     if len(pcomp):
-        for pid, nsm, sb, ft, ge, tref, lam, z0, \
-            nlayer, ilayer in zip(
+        for pid, nsm, sb, ft, tref, ge, lam, z0, \
+            ilayer in zip(
                 pcomp.property_id.tolist(),
                 pcomp.nsm.tolist(),
                 pcomp.shear_bonding.tolist(),
                 pcomp.failure_theory.tolist(),
                 pcomp.tref.tolist(), pcomp.ge.tolist(),
                 pcomp.lam.tolist(), pcomp.z0.tolist(),
-                pcomp.nlayer, pcomp.ilayer):
-
+                pcomp.ilayer):
             ilayer0, ilayer1 = ilayer
-            material_ids = pcomp.material_id[ilayer0 : ilayer1].tolist()
-            thetas = pcomp.theta[ilayer0 : ilayer1].tolist()
-            thicknesses = pcomp.thickness[ilayer0 : ilayer1].tolist()
-            souts = pcomp.sout[ilayer0 : ilayer1].tolist()
+            material_ids = pcomp.material_id[ilayer0:ilayer1].tolist()
+            thetas = pcomp.theta[ilayer0:ilayer1].tolist()
+            thicknesses = pcomp.thickness[ilayer0:ilayer1].tolist()
+            souts = pcomp.sout[ilayer0:ilayer1].tolist()
             ft = ft if ft != '' else None
             lam = lam if lam != '' else None
+            total_t = 2.0 * sum(thicknesses) if lam == 'SYM' else sum(thicknesses)
+            if np.isnan(z0) or np.isclose(z0, -0.5 * total_t):
+                z0 = None
             model.add_pcomp(
-                pid, mids=material_ids, thetas=thetas, thicknesses=thicknesses,
-                souts=souts,
+                pid, mids=material_ids, thicknesses=thicknesses,
+                thetas=thetas, souts=souts,
                 nsm=nsm, sb=sb, ft=ft,
-                ge=ge, tref=tref, lam=lam, z0=z0, comment='')
+                tref=tref, ge=ge, lam=lam, z0=z0, comment='')
         model.card_count['PCOMP'] = len(pcomp)
-    return ['pcomp']
+
+    pcompg = modelv.pcompg
+    if len(pcompg):
+        for pid, nsm, sb, ft, tref, ge, lam, z0, \
+            ilayer in zip(
+                pcompg.property_id.tolist(),
+                pcompg.nsm.tolist(),
+                pcompg.shear_bonding.tolist(),
+                pcompg.failure_theory.tolist(),
+                pcompg.tref.tolist(), pcompg.ge.tolist(),
+                pcompg.lam.tolist(), pcompg.z0.tolist(),
+                pcompg.ilayer):
+            ilayer0, ilayer1 = ilayer
+            global_ply_ids = pcompg.global_ply_id[ilayer0:ilayer1].tolist()
+            material_ids = pcompg.material_id[ilayer0:ilayer1].tolist()
+            thetas = pcompg.theta[ilayer0:ilayer1].tolist()
+            thicknesses = pcompg.thickness[ilayer0:ilayer1].tolist()
+            souts = pcompg.sout[ilayer0:ilayer1].tolist()
+            ft = ft if ft != '' else None
+            lam = lam if lam != '' else None
+            total_t = 2.0 * sum(thicknesses) if lam == 'SYM' else sum(thicknesses)
+            if np.isnan(z0) or np.isclose(z0, -0.5 * total_t):
+                z0 = None
+            model.add_pcompg(
+                pid, global_ply_ids=global_ply_ids,
+                mids=material_ids, thicknesses=thicknesses,
+                thetas=thetas, souts=souts,
+                nsm=nsm, sb=sb, ft=ft,
+                tref=tref, ge=ge, lam=lam, z0=z0, comment='')
+        model.card_count['PCOMPG'] = len(pcompg)
+
+    return ['pshell', 'pcomp', 'pcompg']
+
+
+def _v2b_solid(modelv: BDFv, model: BDF) -> list[str]:
+    solid_specs = [
+        ('ctetra', 'CTETRA', 4, model.add_ctetra),
+        ('chexa', 'CHEXA', 8, model.add_chexa),
+        ('cpenta', 'CPENTA', 6, model.add_cpenta),
+        ('cpyram', 'CPYRAM', 5, model.add_cpyram),
+    ]
+    for attr, card_name, nbase, add_fn in solid_specs:
+        elem = getattr(modelv, attr)
+        if not len(elem):
+            continue
+        has_mid = elem.midside_nodes.shape[1] > 0
+        if not has_mid:
+            for eid, pid, nids in zip(
+                elem.element_id.tolist(),
+                elem.property_id.tolist(),
+                elem.base_nodes.tolist(),
+            ):
+                add_fn(eid, pid, nids, comment='')
+        else:
+            for eid, pid, nids in zip(
+                elem.element_id.tolist(),
+                elem.property_id.tolist(),
+                elem.nodes.tolist(),
+            ):
+                mid = [None if n == 0 else n for n in nids[nbase:]]
+                if all(n is None for n in mid):
+                    add_fn(eid, pid, nids[:nbase], comment='')
+                else:
+                    add_fn(eid, pid, nids[:nbase] + mid, comment='')
+        model.card_count[card_name] = len(elem)
+    return ['ctetra', 'chexa', 'cpenta', 'cpyram']
+
+
+def _v2b_shell(modelv: BDFv, model: BDF) -> list[str]:
+    tria_specs = [
+        ('ctria3', 'CTRIA3', 3, model.add_ctria3),
+        ('ctria6', 'CTRIA6', 6, model.add_ctria6),
+        ('ctriar', 'CTRIAR', 3, model.add_ctriar),
+    ]
+    for attr, card_name, nnodes, add_fn in tria_specs:
+        elem = getattr(modelv, attr)
+        if not len(elem):
+            continue
+        is_mid = (nnodes == 6)
+        for eid, pid, nids, mcid, theta, zoffset, tflag, T in zip(
+            elem.element_id.tolist(),
+            elem.property_id.tolist(),
+            elem.nodes.tolist(),
+            elem.mcid.tolist(),
+            elem.theta.tolist(),
+            elem.zoffset.tolist(),
+            elem.tflag.tolist(),
+            elem.T.tolist(),
+        ):
+            if is_mid:
+                nids = [None if n == 0 else n for n in nids]
+            theta_mcid = mcid if mcid != -1 else theta
+            zoffset = 0.0 if np.isnan(zoffset) else zoffset
+            T1 = None if np.isnan(T[0]) else T[0]
+            T2 = None if np.isnan(T[1]) else T[1]
+            T3 = None if np.isnan(T[2]) else T[2]
+            add_fn(
+                eid, pid, nids,
+                theta_mcid=theta_mcid, zoffset=zoffset, tflag=tflag,
+                T1=T1, T2=T2, T3=T3, comment='')
+        model.card_count[card_name] = len(elem)
+
+    quad_specs = [
+        ('cquad4', 'CQUAD4', 4, model.add_cquad4),
+        ('cquad8', 'CQUAD8', 8, model.add_cquad8),
+        ('cquadr', 'CQUADR', 4, model.add_cquadr),
+    ]
+    for attr, card_name, nnodes, add_fn in quad_specs:
+        elem = getattr(modelv, attr)
+        if not len(elem):
+            continue
+        is_mid = (nnodes == 8)
+        for eid, pid, nids, mcid, theta, zoffset, tflag, T in zip(
+            elem.element_id.tolist(),
+            elem.property_id.tolist(),
+            elem.nodes.tolist(),
+            elem.mcid.tolist(),
+            elem.theta.tolist(),
+            elem.zoffset.tolist(),
+            elem.tflag.tolist(),
+            elem.T.tolist(),
+        ):
+            if is_mid:
+                nids = [None if n == 0 else n for n in nids]
+            theta_mcid = mcid if mcid != -1 else theta
+            zoffset = 0.0 if np.isnan(zoffset) else zoffset
+            T1 = None if np.isnan(T[0]) else T[0]
+            T2 = None if np.isnan(T[1]) else T[1]
+            T3 = None if np.isnan(T[2]) else T[2]
+            T4 = None if np.isnan(T[3]) else T[3]
+            add_fn(
+                eid, pid, nids,
+                theta_mcid=theta_mcid, zoffset=zoffset, tflag=tflag,
+                T1=T1, T2=T2, T3=T3, T4=T4, comment='')
+        model.card_count[card_name] = len(elem)
+
+    cshear = modelv.cshear
+    if len(cshear):
+        for eid, pid, nids in zip(
+            cshear.element_id.tolist(),
+            cshear.property_id.tolist(),
+            cshear.nodes.tolist(),
+        ):
+            model.add_cshear(eid, pid, nids, comment='')
+        model.card_count['CSHEAR'] = len(cshear)
+
+    return ['ctria3', 'ctria6', 'ctriar', 'cquad4', 'cquad8', 'cquadr', 'cshear']
 
 def _v2b_mat(modelv: BDFv, model: BDF) -> None:
     mat1 = modelv.mat1
@@ -482,7 +710,7 @@ def _v2b_mat(modelv: BDFv, model: BDF) -> None:
             mat1.alpha, mat1.tref,
             mat1.St, mat1.Sc, mat1.Ss, mat1.mcsid):
             mat1i = model.add_mat1(
-                mid, e, g, nu, rho=rho, a=alpha, tref=tref,
+                mid, e, g, nu, rho=rho, alpha=alpha, tref=tref,
                 St=st, Sc=sc, Ss=ss, mcsid=mcsid,
                 comment='')
         model.card_count['MAT1'] = len(mat1)
@@ -512,7 +740,311 @@ def _v2b_rigid(modelv: BDFv, model: BDF) -> None:
                            # the GRIDs may not be converted (include_grid=False)
                            validate=False)
         model.card_count['RBE2'] = len(rbe2)
-    return ['rbe2']
+
+    rbe3 = modelv.rbe3
+    if len(rbe3):
+        iweight0_for_grids = 0
+        igrid0 = 0
+        for eid, ref_grid, refc, nweight, iweight, idependent, alpha, tref in zip(
+            rbe3.element_id.tolist(),
+            rbe3.ref_grid.tolist(),
+            rbe3.ref_component.tolist(),
+            rbe3.nweight.tolist(),
+            rbe3.iweight,
+            rbe3.idependent,
+            rbe3.alpha.tolist(),
+            rbe3.tref.tolist(),
+        ):
+            iweight0, iweight1 = iweight
+            weights = rbe3.weight[iweight0:iweight1].tolist()
+            comps = [str(c) for c in rbe3.independent_dofs[iweight0:iweight1].tolist()]
+            Gijs = []
+            for i in range(nweight):
+                ngrid = int(rbe3.ngrid_per_weight[iweight0_for_grids + i])
+                igrid1 = igrid0 + ngrid
+                Gijs.append(rbe3.independent_nodes[igrid0:igrid1].tolist())
+                igrid0 = igrid1
+            iweight0_for_grids += nweight
+
+            idep0, idep1 = idependent
+            Gmi = rbe3.dependent_nodes[idep0:idep1].tolist()
+            Cmi = [str(c) for c in rbe3.dependent_dofs[idep0:idep1].tolist()]
+            model.add_rbe3(
+                eid, ref_grid, str(refc), weights, comps, Gijs,
+                Gmi=Gmi if Gmi else None,
+                Cmi=Cmi if Cmi else None,
+                alpha=alpha, tref=tref, comment='')
+        model.card_count['RBE3'] = len(rbe3)
+
+    return ['rbe2', 'rbe3']
+
+
+def _v2b_thermal(modelv: BDFv, model: BDF) -> list[str]:
+    chbdye = modelv.chbdye
+    if len(chbdye):
+        for eid, eid2, side, iview, rad_mid in zip(
+            chbdye.element_id[:, 0].tolist(),
+            chbdye.element_id[:, 1].tolist(),
+            chbdye.side.tolist(),
+            chbdye.iview.tolist(),
+            chbdye.rad_mid.tolist(),
+        ):
+            model.add_chbdye(
+                eid, eid2, side,
+                iview_front=iview[0], iview_back=iview[1],
+                rad_mid_front=rad_mid[0], rad_mid_back=rad_mid[1], comment='')
+        model.card_count['CHBDYE'] = len(chbdye)
+
+    chbdyg = modelv.chbdyg
+    if len(chbdyg):
+        for eid, (inode0, inode1), surface_type, iview, rad_mid in zip(
+            chbdyg.element_id.tolist(),
+            chbdyg.igrid,
+            chbdyg.surface_type.tolist(),
+            chbdyg.iview.tolist(),
+            chbdyg.rad_mid.tolist(),
+        ):
+            nodes = chbdyg.grid[inode0:inode1].tolist()
+            model.add_chbdyg(
+                eid, surface_type, nodes,
+                iview_front=iview[0], iview_back=iview[1],
+                rad_mid_front=rad_mid[0], rad_mid_back=rad_mid[1], comment='')
+        model.card_count['CHBDYG'] = len(chbdyg)
+
+    chbdyp = modelv.chbdyp
+    if len(chbdyp):
+        for eid, pid, surface_type, nodes, g0, iview, rad_mid, ce, orient in zip(
+            chbdyp.element_id.tolist(),
+            chbdyp.property_id.tolist(),
+            chbdyp.surface_type.tolist(),
+            chbdyp.nodes.tolist(),
+            chbdyp.g0.tolist(),
+            chbdyp.iview.tolist(),
+            chbdyp.rad_mid.tolist(),
+            chbdyp.ce.tolist(),
+            chbdyp.ce_orientation.tolist(),
+        ):
+            g1, g2, gmid = nodes
+            gmid = None if gmid == 0 else gmid
+            e1 = None if np.isnan(orient[0]) else orient[0]
+            e2 = None if np.isnan(orient[1]) else orient[1]
+            e3 = None if np.isnan(orient[2]) else orient[2]
+            model.add_chbdyp(
+                eid, pid, surface_type, g1, g2, g0=g0, gmid=gmid, ce=ce,
+                iview_front=iview[0], iview_back=iview[1],
+                rad_mid_front=rad_mid[0], rad_mid_back=rad_mid[1],
+                e1=e1, e2=e2, e3=e3, comment='')
+        model.card_count['CHBDYP'] = len(chbdyp)
+
+    temp = modelv.temp
+    if len(temp):
+        for sid, (inode0, inode1) in zip(temp.load_id.tolist(), temp.inode):
+            nodes = temp.node_id[inode0:inode1].tolist()
+            temps = temp.temperature[inode0:inode1].tolist()
+            model.add_temp(sid, dict(zip(nodes, temps)), comment='')
+        model.card_count['TEMP'] = len(temp)
+
+    qbdy1 = modelv.qbdy1
+    if len(qbdy1):
+        for sid, qflux, (ieid0, ieid1) in zip(
+            qbdy1.load_id.tolist(), qbdy1.qflux.tolist(), qbdy1.ielement,
+        ):
+            eids = qbdy1.elements[ieid0:ieid1].tolist()
+            model.add_qbdy1(sid, qflux, eids, comment='')
+        model.card_count['QBDY1'] = len(qbdy1)
+
+    qbdy2 = modelv.qbdy2
+    if len(qbdy2):
+        for sid, eid, (iflux0, iflux1) in zip(
+            qbdy2.load_id.tolist(), qbdy2.element_id.tolist(), qbdy2.iflux,
+        ):
+            qfluxs = qbdy2.qflux[iflux0:iflux1].tolist()
+            model.add_qbdy2(sid, eid, qfluxs, comment='')
+        model.card_count['QBDY2'] = len(qbdy2)
+
+    qbdy3 = modelv.qbdy3
+    if len(qbdy3):
+        for sid, q0, control_node, (ieid0, ieid1) in zip(
+            qbdy3.load_id.tolist(), qbdy3.q0.tolist(),
+            qbdy3.control_node.tolist(), qbdy3.ielement,
+        ):
+            eids = qbdy3.elements[ieid0:ieid1].tolist()
+            model.add_qbdy3(sid, q0, eids, control_node=control_node, comment='')
+        model.card_count['QBDY3'] = len(qbdy3)
+
+    qhbdy = modelv.qhbdy
+    if len(qhbdy):
+        for sid, flag, q0, af, (inid0, inid1) in zip(
+            qhbdy.load_id.tolist(), qhbdy.flag.tolist(), qhbdy.q0.tolist(),
+            qhbdy.area_factor.tolist(), qhbdy.inode,
+        ):
+            grids = qhbdy.grids[inid0:inid1].tolist()
+            af = None if np.isnan(af) else af
+            model.add_qhbdy(sid, flag, q0, grids, af=af, comment='')
+        model.card_count['QHBDY'] = len(qhbdy)
+
+    qvol = modelv.qvol
+    if len(qvol):
+        for sid, qvoli, control_node, (ieid0, ieid1) in zip(
+            qvol.load_id.tolist(), qvol.qvol.tolist(),
+            qvol.control_node.tolist(), qvol.ielement,
+        ):
+            eids = qvol.elements[ieid0:ieid1].tolist()
+            model.add_qvol(sid, qvoli, control_node, eids, comment='')
+        model.card_count['QVOL'] = len(qvol)
+
+    conv = modelv.conv
+    if len(conv):
+        for eid, pconid, film_node, control_node, tas in zip(
+            conv.element_id.tolist(), conv.pconv_id.tolist(),
+            conv.film_node.tolist(), conv.control_node.tolist(),
+            conv.temp_ambient.tolist(),
+        ):
+            ta = [t for t in tas if t != 0]
+            model.add_conv(
+                eid, pconid, ta,
+                film_node=film_node, control_node=control_node, comment='')
+        model.card_count['CONV'] = len(conv)
+
+    convm = modelv.convm
+    if len(convm):
+        for eid, pconvm_id, film_node, cntmdot, tas, mdot in zip(
+            convm.element_id.tolist(), convm.pconvm_id.tolist(),
+            convm.film_node.tolist(), convm.control_node_mdot.tolist(),
+            convm.temp_ambient.tolist(), convm.mdot.tolist(),
+        ):
+            ta1 = tas[0]
+            ta2 = None if tas[1] == 0 else tas[1]
+            model.add_convm(
+                eid, pconvm_id, ta1, film_node=film_node,
+                cntmdot=cntmdot, ta2=ta2, mdot=mdot, comment='')
+        model.card_count['CONVM'] = len(convm)
+
+    radbc = modelv.radbc
+    if len(radbc):
+        for nid, famb, control_node, (ieid0, ieid1) in zip(
+            radbc.node_id.tolist(), radbc.factor_ambient.tolist(),
+            radbc.control_node.tolist(), radbc.ielement,
+        ):
+            eids = radbc.elements[ieid0:ieid1].tolist()
+            model.add_radbc(nid, famb, control_node, eids, comment='')
+        model.card_count['RADBC'] = len(radbc)
+
+    radmtx = modelv.radmtx
+    if len(radmtx):
+        for icavity, index, (iex0, iex1) in zip(
+            radmtx.icavity.tolist(), radmtx.index.tolist(),
+            radmtx.iexchange_factor,
+        ):
+            factors = radmtx.exchange_factors[iex0:iex1].tolist()
+            model.add_radmtx(icavity, index, factors, comment='')
+        model.card_count['RADMTX'] = len(radmtx)
+
+    radlst = modelv.radlst
+    if len(radlst):
+        for icavity, matrix_type, (ieid0, ieid1) in zip(
+            radlst.icavity.tolist(), radlst.matrix_type.tolist(),
+            radlst.ielement,
+        ):
+            eids = radlst.element_ids[ieid0:ieid1].tolist()
+            model.add_radlst(icavity, eids, matrix_type=matrix_type, comment='')
+        model.card_count['RADLST'] = len(radlst)
+
+    return [
+        'chbdye', 'chbdyg', 'chbdyp',
+        'temp', 'qbdy1', 'qbdy2', 'qbdy3', 'qhbdy', 'qvol',
+        'conv', 'convm', 'radbc', 'radmtx', 'radlst',
+    ]
+
+
+def _v2b_load(modelv: BDFv, model: BDF) -> list[str]:
+    force = modelv.force
+    if len(force):
+        for sid, nid, cid, mag, xyz in zip(
+            force.load_id.tolist(), force.node_id.tolist(),
+            force.coord_id.tolist(), force.mag.tolist(), force.xyz,
+        ):
+            model.add_force(sid, nid, mag, xyz, cid=cid, comment='')
+        model.card_count['FORCE'] = len(force)
+
+    moment = modelv.moment
+    if len(moment):
+        for sid, nid, cid, mag, xyz in zip(
+            moment.load_id.tolist(), moment.node_id.tolist(),
+            moment.coord_id.tolist(), moment.mag.tolist(), moment.xyz,
+        ):
+            model.add_moment(sid, nid, mag, xyz, cid=cid, comment='')
+        model.card_count['MOMENT'] = len(moment)
+
+    pload2 = modelv.pload2
+    if len(pload2):
+        for sid, pressure, (idim0, idim1) in zip(
+            pload2.load_id.tolist(), pload2.pressure.tolist(), pload2.idim,
+        ):
+            eids = pload2.element_ids[idim0:idim1].tolist()
+            model.add_pload2(sid, pressure, eids, comment='')
+        model.card_count['PLOAD2'] = len(pload2)
+
+    pload4 = modelv.pload4
+    if len(pload4):
+        for sid, cid, pressures, g1_g34, nvector, surf_or_line, line_load_dir, (ieid0, ieid1) in zip(
+            pload4.load_id.tolist(),
+            pload4.coord_id.tolist(),
+            pload4.pressure.tolist(),
+            pload4.nodes_g1_g34.tolist(),
+            pload4.nvector,
+            pload4.surf_or_line.tolist(),
+            pload4.line_load_dir.tolist(),
+            pload4.ielement,
+        ):
+            eids = pload4.element_ids[ieid0:ieid1].tolist()
+            g1 = None if g1_g34[0] == 0 else g1_g34[0]
+            g34 = None if g1_g34[1] == 0 else g1_g34[1]
+            has_vec = (cid != -1 or np.abs(nvector).max() > 0.0)
+            cid_out = (0 if cid == -1 else cid) if has_vec else None
+            nvec = nvector if has_vec else None
+            model.add_pload4(
+                sid, eids, pressures, g1=g1, g34=g34,
+                cid=cid_out, nvector=nvec,
+                surf_or_line=surf_or_line, line_load_dir=line_load_dir,
+                comment='')
+        model.card_count['PLOAD4'] = len(pload4)
+
+    return ['force', 'moment', 'pload2', 'pload4']
+
+
+def _v2b_spc(modelv: BDFv, model: BDF) -> list[str]:
+    spc = modelv.spc
+    if len(spc):
+        for sid, nid, comp, enforced in zip(
+            spc.spc_id.tolist(), spc.node_id.tolist(),
+            spc.components.tolist(), spc.enforced.tolist(),
+        ):
+            comp_str = '' if comp == 0 else str(comp)
+            model.add_spc(sid, [nid], [comp_str], [enforced], comment='')
+        model.card_count['SPC'] = len(spc)
+
+    spc1 = modelv.spc1
+    if len(spc1):
+        for sid, comp, (inode0, inode1) in zip(
+            spc1.spc_id.tolist(), spc1.components.tolist(), spc1.inode,
+        ):
+            comp_str = '' if comp == 0 else str(comp)
+            nodes = spc1.node_id[inode0:inode1].tolist()
+            model.add_spc1(sid, comp_str, nodes, comment='')
+        model.card_count['SPC1'] = len(spc1)
+
+    spcd = modelv.spcd
+    if len(spcd):
+        for sid, nid, comp, enforced in zip(
+            spcd.load_id.tolist(), spcd.nodes.tolist(),
+            spcd.components.tolist(), spcd.enforced.tolist(),
+        ):
+            comp_str = '' if comp == 0 else str(comp)
+            model.add_spcd(sid, [nid], [comp_str], [enforced], comment='')
+        model.card_count['SPCD'] = len(spcd)
+
+    return ['spc', 'spc1', 'spcd']
 
 def _v2b_aero(modelv: BDFv, model: BDF) -> None:
     monpnt1 = modelv.monpnt1
@@ -540,17 +1072,17 @@ def _v2b_acoustic(modelv: BDFv, model: BDF) -> list[str]:
     """
     acmodl = modelv.acmodl
     for i in range(acmodl.n):
-        fset = int(acmodl.fset[i]) if acmodl.fset[i] != 0 else None
-        sset = int(acmodl.sset[i]) if acmodl.sset[i] != 0 else None
+        fset = acmodl.fset[i] if acmodl.fset[i] != 0 else None
+        sset = acmodl.sset[i] if acmodl.sset[i] != 0 else None
         model.add_acmodl(
-            str(acmodl.infor[i]), fset, sset,
+            acmodl.infor[i], fset, sset,
             normal=float(acmodl.normal[i]), olvpang=float(acmodl.olvpang[i]),
             search_unit=str(acmodl.search_unit[i]), intol=float(acmodl.intol[i]),
-            area_op=int(acmodl.area_op[i]), ctype=str(acmodl.ctype[i]),
-            method=str(acmodl.method[i]), sk_neps=float(acmodl.sk_neps[i]),
-            dsk_neps=float(acmodl.dsk_neps[i]), all_set=str(acmodl.all_set[i]),
-            inter=str(acmodl.inter[i]), nastran_version=str(acmodl.version[i]),
-            comment=acmodl.comment.get(int(acmodl.acmodl_id[i]), ''))
+            area_op=int(acmodl.area_op[i]), ctype=acmodl.ctype[i],
+            method=acmodl.method[i], sk_neps=float(acmodl.sk_neps[i]),
+            dsk_neps=float(acmodl.dsk_neps[i]), all_set=acmodl.all_set[i],
+            inter=acmodl.inter[i], nastran_version=acmodl.version[i],
+            comment=acmodl.comment.get(acmodl.acmodl_id[i], ''))
     if acmodl.n:
         model.card_count['ACMODL'] = acmodl.n
 
@@ -605,8 +1137,13 @@ def bdf_vectorized_to_bdf(modelv: BDFv,
     else:
         skipped_attrs += ['grid', 'coord']
     EXPLICITV += _v2b_prop(modelv, model)
+    EXPLICITV += _v2b_solid(modelv, model)
+    EXPLICITV += _v2b_shell(modelv, model)
     EXPLICITV += _v2b_mat(modelv, model)
     EXPLICITV += _v2b_rigid(modelv, model)
+    EXPLICITV += _v2b_thermal(modelv, model)
+    EXPLICITV += _v2b_load(modelv, model)
+    EXPLICITV += _v2b_spc(modelv, model)
     EXPLICITV += _v2b_aero(modelv, model)
     EXPLICITV += _v2b_acoustic(modelv, model)
 
@@ -615,6 +1152,15 @@ def bdf_vectorized_to_bdf(modelv: BDFv,
         objv_dict = getattr(modelv, obj_name)
         assert isinstance(objv_dict, dict), (obj_name, objv_dict)
         obj_dict = getattr(model, obj_name)
+        for key, value in objv_dict.items():
+            obj_dict[key] = value
+            for card in (value if isinstance(value, list) else [value]):
+                model.card_count[card.type] = model.card_count.get(card.type, 0) + 1
+
+    for attrv, attr in RENAMED_DICTSV:
+        objv_dict = getattr(modelv, attrv)
+        assert isinstance(objv_dict, dict), (attrv, objv_dict)
+        obj_dict = getattr(model, attr)
         for key, value in objv_dict.items():
             obj_dict[key] = value
             for card in (value if isinstance(value, list) else [value]):
@@ -630,7 +1176,7 @@ def bdf_vectorized_to_bdf(modelv: BDFv,
     _copy_common(modelv, model, clean_parent=clean_parent)
 
     remove_attrs = (
-        IGNORE_ATTRSV + OBJ_NAME_DICTSV +
+        IGNORE_ATTRSV + OBJ_NAME_DICTSV + [attrv for attrv, _ in RENAMED_DICTSV] +
         REMOVE_ATTRSV + OBJ_NAME_LISTSV + EXPLICITV + skipped_attrs)
 
     # short & slow way of writing the cards
@@ -664,6 +1210,8 @@ def bdf_vectorized_to_bdf(modelv: BDFv,
             delattr(modelv, obj_name)
         for obj_name in OBJ_NAME_DICTSV:
             delattr(modelv, obj_name)
+        for attrv, _ in RENAMED_DICTSV:
+            delattr(modelv, attrv)
         for obj_name in REMOVE_ATTRSV:
             delattr(modelv, obj_name)
         for obj_name in OBJ_NAME_LISTSV:
@@ -715,7 +1263,10 @@ def _copy_common(model: BDF | BDFv,
                  model_out: BDF | BDFv,
                  clean_parent: bool=False) -> None:
     #model_out.case_control_deck = model.case_control_deck
-    COMMON = COMMON_KEYS+COMMON_SINGLETON_CARDS+COMMON_CARDS+ACOUSTIC_OBJECTS
+    COMMON = (
+        COMMON_KEYS + COMMON_SINGLETON_CARDS +
+        COMMON_CARDS + COMMON_LIST_CARDS + ACOUSTIC_OBJECTS
+    )
     for key in COMMON:
         obj = getattr(model, key)
         objv = getattr(model_out, key)
@@ -733,12 +1284,20 @@ def _copy_common(model: BDF | BDFv,
         elif key in COMMON_CARDS:
             assert isinstance(obj, dict), (key, obj)
             for idi, obji in obj.items():
-                assert hasattr(obji, 'type'), obji
-                cls_type = obji.type
-                if cls_type in model_out.card_count:
-                    model_out.card_count[cls_type] += 1
-                else:
-                    model_out.card_count[cls_type] = 1
+                cards = obji if isinstance(obji, list) else [obji]
+                for card in cards:
+                    assert hasattr(card, 'type'), card
+                    cls_type = card.type
+                    if cls_type in model_out.card_count:
+                        model_out.card_count[cls_type] += 1
+                    else:
+                        model_out.card_count[cls_type] = 1
+        elif key in COMMON_LIST_CARDS:
+            assert isinstance(obj, list), (key, obj)
+            for card in obj:
+                assert hasattr(card, 'type'), card
+                cls_type = card.type
+                model_out.card_count[cls_type] = model_out.card_count.get(cls_type, 0) + 1
         elif key in ACOUSTIC_OBJECTS and obj:
             _count_acoustic_objects(model_out.card_count, obj)
         #print(f'saving {key}')

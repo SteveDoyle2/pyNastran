@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
 from pyNastran.op2.tables.oef_forces.oef_force_objects import (
@@ -61,6 +61,21 @@ def oef_cbend(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, 6:] = floats[:, 9:]
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 15, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 15)
+                obj.element_node[ielem, 0] = dt
+                obj.element_node[ielem, 1] = ints[0, 1]
+                obj.element_node[ielem, 2] = ints[0, 8]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 15).copy()
+            obj.data[itime0:itime1, ielem, :6] = floats[:, 2:8]
+            obj.data[itime0:itime1, ielem, 6:] = floats[:, 9:]
+            obj.itotal = itime1
         else:
             n = oef_cbend_real_15(op2, data, obj, nelements, ntotal)
     elif op2.format_code in [2, 3] and op2.num_wide == 27:  # imag
@@ -117,6 +132,23 @@ def oef_cbend(op2: OP2, data, ndata, dt, is_magnitude_phase,
             #obj.data[obj.itime, itotal:itotal2, 6:] = floats[:, 7:]
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 27, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 27)
+                obj.element_node[ielem, 0] = dt
+                obj.element_node[ielem, 1] = ints[0, 1]
+                obj.element_node[ielem, 2] = ints[0, 14]
+            ireal = [2, 3, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20]
+            iimag = [8, 9, 10, 11, 12, 13, 21, 22, 23, 24, 25, 26]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 27).copy()
+            real_imag = apply_mag_phase(floats, is_magnitude_phase, ireal, iimag)
+            obj.data[itime0:itime1, ielem, :] = real_imag
+            obj.itotal = itime1
         else:
             n = oef_cbend_imag_27(op2, data, obj,
                                   nelements, ntotal, is_magnitude_phase)

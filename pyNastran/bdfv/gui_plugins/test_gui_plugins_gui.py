@@ -1,8 +1,9 @@
 """
-tests the nastran3 Show Loads and Mass Properties plugins on a headless GUI
+tests the Show Loads and Mass Properties plugins on a headless GUI
+for both ``nastran`` and ``nastranv`` formats.
 
 The totals are checked against the (non-vectorized) pyNastran
-``sum_forces_moments`` and ``mass_properties``.
+``sum_forces_moments``, ``mass_properties``, and ``mass_properties_nsm``.
 """
 import os
 import tempfile
@@ -12,14 +13,16 @@ import numpy as np
 
 from pyNastran.bdf.bdf import read_bdf
 from pyNastran.bdf.mesh_utils.loads import sum_forces_moments
-from pyNastran.bdf.mesh_utils.mass_properties import mass_properties
+from pyNastran.bdf.mesh_utils.mass_properties import (
+    mass_properties, mass_properties_nsm)
 from pyNastran.gui.headless import create_headless_gui
 from pyNastran.bdfv.gui_plugins.loads_plugin import (
     get_load_arrows, get_pressure_fringe)
-from pyNastran.bdfv.gui_plugins.mass_plugin import get_mass_summary
+from pyNastran.bdfv.gui_plugins.mass_plugin import (
+    get_mass_summary, get_mass_breakdown)
 
-#: 2 plates; FORCE in a rotated frame (cid=1), MOMENT in cid=1, PLOAD4;
-#: LOAD 10 = 2*(FORCE+MOMENT) + 3*PLOAD4
+#: 2 plates; FORCE in a rotated frame (cid=1), MOMENT in cid=1, PLOAD4, PLOAD2;
+#: LOAD 10 = 2*(FORCE+MOMENT) + 3*PLOAD4; NSM1 set 7 on PSHELL 1
 DECK = """SOL 101
 CEND
 SUBCASE 1
@@ -41,30 +44,38 @@ CONM2,100,6,,5.0
 PSHELL,1,1,0.1
 PSHELL,2,1,0.2
 MAT1,1,1.0e7,,0.3,0.1
+NSM1,7,PSHELL,0.05,1
 FORCE,1,3,1,10.,1.,0.,0.
 MOMENT,1,6,1,4.,0.,0.,1.
 PLOAD4,3,1,2.0
 PLOAD4,3,2,-1.0
+PLOAD2,4,5.0,1
 LOAD,10,1.0,2.0,1,3.0,3
 ENDDATA
 """
 
 
-class TestNastran3Plugins(unittest.TestCase):
+class TestNastranPlugins(unittest.TestCase):
     def test_loads_and_mass_plugins(self):
         """
-        Tests the Show Loads and Mass Properties dialogs (nastran3)
+        Tests the Show Loads and Mass Properties dialogs for both ``nastran``
+        and ``nastranv``.
 
         Loads:
          - the load sets and the subcases that use them
          - arrows: the FORCE (cid=1 rotated) and MOMENT vectors in the basic
-           frame times the LOAD scale (exact)
-         - the PLOAD4 fringe is the scaled pressure; NaN without a PLOAD4
-         - the total about the origin matches pyNastran's sum_forces_moments
-           (atol=1e-10); this checks the r x F of a FORCE in a rotated frame
-        Mass (rtol=1e-10 vs pyNastran's mass_properties):
+           frame times the LOAD scale (exact, atol=1e-12)
+         - the PLOAD4 and PLOAD2 pressure fringes; NaN without a pressure load
+         - the total about [0, 0, 0] and about [1, 0, 0] matches pyNastran's
+           sum_forces_moments (atol=1e-10)
+         - LoadsPlugin.show_loads script method
+        Mass (rtol=1e-10, atol=1e-12 vs pyNastran's mass_properties / mass_properties_nsm):
          - all elements (plates + CONM2), shown elements, and a group
-         - shown elements only has the drawn cells (the CONM2 isn't drawn)
+         - shown elements without and with 'Include nodal masses'
+         - NSM set 7 (NSM1 on PSHELL 1)
+         - target mass delta label
+         - mass/CG breakdown by Property (PID), Material (MID), and Element Type
+         - MassPlugin.mass_properties script method
          - an empty selection is 0 mass
         """
         with tempfile.TemporaryDirectory() as dirname:
@@ -73,69 +84,137 @@ class TestNastran3Plugins(unittest.TestCase):
                 bdf_file.write(DECK)
             model0 = read_bdf(bdf_filename, debug=None)
 
-            gui = create_headless_gui(400, 300, default_settings=True)
-            gui.on_load_geometry(bdf_filename, geometry_format='nastran3')
+            for geometry_format in ['nastran', 'nastranv']:
+                with self.subTest(geometry_format=geometry_format):
+                    gui = create_headless_gui(400, 300, default_settings=True)
+                    gui.on_load_geometry(bdf_filename, geometry_format=geometry_format)
 
-            # ---------------------------------------------------------------
-            # loads
-            window = gui.modules['show_loads'].set_menu()
-            self.assertEqual(window.load_sets, {1: [], 3: [2], 10: [1]})
-            window.set_load_id(10)
-            self.assertTrue(window.on_show())
+                    # -----------------------------------------------------------
+                    # loads
+                    window = gui.modules['show_loads'].set_menu()
+                    self.assertIsNotNone(window)
+                    self.assertEqual(window.load_sets, {1: [], 3: [2], 4: [], 10: [1]})
+                    window.set_load_id(10)
+                    self.assertTrue(window.on_show())
 
-            # cid=1: x1 = z, y1 = x, z1 = y (basic)
-            force_basic = 2.0 * 10. * np.array([0., 0., 1.])
-            moment_basic = 2.0 * 4. * np.array([0., 1., 0.])
-            arrows = get_load_arrows(window.model, 10)
-            self.assertEqual([arrow['kind'] for arrow in arrows], ['force', 'moment'])
-            np.testing.assert_allclose(arrows[0]['vector'], force_basic, atol=1e-12)
-            np.testing.assert_allclose(arrows[1]['vector'], moment_basic, atol=1e-12)
-            np.testing.assert_allclose(arrows[0]['xyz'], [1., 1., 0.])
+                    # cid=1: x1 = z, y1 = x, z1 = y (basic)
+                    force_basic = 2.0 * 10. * np.array([0., 0., 1.])
+                    moment_basic = 2.0 * 4. * np.array([0., 1., 0.])
+                    arrows = get_load_arrows(window.model, 10)
+                    self.assertEqual([arrow['kind'] for arrow in arrows], ['force', 'moment'])
+                    np.testing.assert_allclose(arrows[0]['vector'], force_basic, atol=1e-12)
+                    np.testing.assert_allclose(arrows[1]['vector'], moment_basic, atol=1e-12)
+                    np.testing.assert_allclose(arrows[0]['xyz'], [1., 1., 0.])
 
-            pressure = get_pressure_fringe(window.model, 10, np.array([1, 2, 100]))
-            np.testing.assert_allclose(pressure[:2], [6.0, -3.0])
-            self.assertTrue(np.isnan(pressure[2]))
-            self.assertIsNotNone(window.icase)
+                    pressure = get_pressure_fringe(window.model, 10, np.array([1, 2, 100]))
+                    np.testing.assert_allclose(pressure[:2], [6.0, -3.0])
+                    self.assertTrue(np.isnan(pressure[2]))
+                    self.assertIsNotNone(window.icase)
 
-            for load_id in [10, 1, 3]:
-                window.set_load_id(load_id)
-                window.on_show()
-                forces, moments = sum_forces_moments(model0, np.zeros(3), load_id)
-                np.testing.assert_allclose(window.resultant, np.hstack([forces, moments]),
-                                           atol=1e-10, err_msg=f'load_id={load_id}')
-            window.on_clear()
-            window.close()
+                    pressure2 = get_pressure_fringe(window.model, 4, np.array([1, 2]))
+                    np.testing.assert_allclose(pressure2[0], 5.0)
+                    self.assertTrue(np.isnan(pressure2[1]))
 
-            # ---------------------------------------------------------------
-            # mass
-            window = gui.modules['mass_properties'].set_menu()
-            mass0, cg0, inertia0 = mass_properties(model0)
-            mass, cg, inertia, nelements = window.on_calculate()
-            self.assertEqual(nelements, 3)
-            np.testing.assert_allclose(mass, mass0, rtol=1e-10)
-            np.testing.assert_allclose(cg, cg0, rtol=1e-10)
-            np.testing.assert_allclose(inertia, inertia0, rtol=1e-10, atol=1e-12)
+                    for load_id in [10, 1, 3, 4]:
+                        window.set_load_id(load_id)
+                        window.ref_point_edit.setText('0, 0, 0')
+                        window.on_show()
+                        forces, moments = sum_forces_moments(model0, np.zeros(3), load_id)
+                        np.testing.assert_allclose(
+                            window.resultant, np.hstack([forces, moments]),
+                            atol=1e-10, err_msg=f'{geometry_format} load_id={load_id}')
 
-            gui.visibility_actions.hide_elements([2])
-            window.scope_combo.setCurrentText('Shown Elements')
-            mass, cg, inertia, unused_nelements = window.on_calculate()
-            # the CONM2 isn't a cell, so it isn't shown
-            mass1, cg1, inertia1 = mass_properties(model0, element_ids=[1], mass_ids=[])
-            np.testing.assert_allclose([mass, *cg, *inertia], [mass1, *cg1, *inertia1],
-                                       rtol=1e-10, atol=1e-12)
-            gui.visibility_actions.show_all_elements()
+                    # Non-zero reference point
+                    p0 = np.array([1.0, 0.0, 0.0])
+                    window.set_load_id(10)
+                    window.ref_point_edit.setText('1.0, 0.0, 0.0')
+                    window.on_show()
+                    forces_p0, moments_p0 = sum_forces_moments(model0, p0, 10)
+                    np.testing.assert_allclose(
+                        window.resultant, np.hstack([forces_p0, moments_p0]), atol=1e-10)
 
-            gui.visibility_actions.create_group_from_elements(np.array([2]), name='plate2')
-            window.update_scopes()
-            window.scope_combo.setCurrentText('Group: plate2')
-            mass, cg, inertia, nelements = window.on_calculate()
-            mass2, cg2, inertia2 = mass_properties(model0, element_ids=[2], mass_ids=[])
-            self.assertEqual(nelements, 1)
-            np.testing.assert_allclose([mass, *cg, *inertia], [mass2, *cg2, *inertia2],
-                                       rtol=1e-10, atol=1e-12)
+                    # Script method
+                    script_res = gui.modules['show_loads'].show_loads(10, p0=[1.0, 0.0, 0.0])
+                    np.testing.assert_allclose(
+                        script_res['resultant'], np.hstack([forces_p0, moments_p0]), atol=1e-10)
+                    gui.modules['show_loads'].clear_loads()
+                    window.close()
 
-            self.assertEqual(get_mass_summary(window.model, np.array([], dtype='int64'))[0], 0.0)
-            window.close()
+                    # -----------------------------------------------------------
+                    # mass
+                    window = gui.modules['mass_properties'].set_menu()
+                    self.assertIsNotNone(window)
+                    mass0, cg0, inertia0 = mass_properties(model0)
+                    mass, cg, inertia, nelements = window.on_calculate()
+                    self.assertEqual(nelements, 3)
+                    np.testing.assert_allclose(mass, mass0, rtol=1e-10)
+                    np.testing.assert_allclose(cg, cg0, rtol=1e-10)
+                    np.testing.assert_allclose(inertia, inertia0, rtol=1e-10, atol=1e-12)
+
+                    # NSM set 7
+                    nsm_idx = window.nsm_combo.findData(7)
+                    self.assertGreaterEqual(nsm_idx, 0)
+                    window.nsm_combo.setCurrentIndex(nsm_idx)
+                    mass_n, cg_n, inertia_n, unused_n = window.on_calculate()
+                    mass0_n, cg0_n, inertia0_n = mass_properties_nsm(model0, nsm_id=7)
+                    np.testing.assert_allclose(mass_n, mass0_n, rtol=1e-10)
+                    np.testing.assert_allclose(cg_n, cg0_n, rtol=1e-10)
+                    np.testing.assert_allclose(inertia_n, inertia0_n, rtol=1e-10, atol=1e-12)
+                    window.nsm_combo.setCurrentIndex(0)
+
+                    # Target mass delta
+                    window.target_mass_edit.setText('5.0')
+                    window.on_calculate()
+                    self.assertIn('vs Target', window.target_label.text())
+                    window.target_mass_edit.setText('')
+
+                    # Breakdown by PID, MID, Element Type
+                    for mode in ['Property (PID)', 'Material (MID)', 'Element Type']:
+                        rows = get_mass_breakdown(window.model, mode=mode)
+                        self.assertGreater(len(rows), 0)
+                        np.testing.assert_allclose(
+                            sum(row['mass'] for row in rows), mass0, rtol=1e-10)
+                        np.testing.assert_allclose(
+                            sum(row['percent'] for row in rows), 100.0, rtol=1e-10)
+
+                    # Shown elements (hide plate 2 -> only plate 1 shown; CONM2 is on node 6 of plate 2)
+                    gui.visibility_actions.hide_elements([2])
+                    window.scope_combo.setCurrentText('Shown Elements')
+                    mass, cg, inertia, unused_nelements = window.on_calculate()
+                    mass1, cg1, inertia1 = mass_properties(model0, element_ids=[1], mass_ids=[])
+                    np.testing.assert_allclose([mass, *cg, *inertia], [mass1, *cg1, *inertia1],
+                                               rtol=1e-10, atol=1e-12)
+                    gui.visibility_actions.show_all_elements()
+
+                    # Group: plate2 (without and with Include nodal masses -> picks up CONM2 on node 6)
+                    gui.visibility_actions.create_group_from_elements(np.array([2]), name='plate2')
+                    window.update_scopes()
+                    window.scope_combo.setCurrentText('Group: plate2')
+                    mass, cg, inertia, nelements = window.on_calculate()
+                    mass2, cg2, inertia2 = mass_properties(model0, element_ids=[2], mass_ids=[])
+                    self.assertEqual(nelements, 1)
+                    np.testing.assert_allclose([mass, *cg, *inertia], [mass2, *cg2, *inertia2],
+                                               rtol=1e-10, atol=1e-12)
+
+                    window.nodal_mass_checkbox.setChecked(True)
+                    mass_wm, cg_wm, inertia_wm, nelements_wm = window.on_calculate()
+                    mass2_wm, cg2_wm, inertia2_wm = mass_properties(
+                        model0, element_ids=[2], mass_ids=[100])
+                    self.assertEqual(nelements_wm, 2)
+                    np.testing.assert_allclose(
+                        [mass_wm, *cg_wm, *inertia_wm], [mass2_wm, *cg2_wm, *inertia2_wm],
+                        rtol=1e-10, atol=1e-12)
+                    window.nodal_mass_checkbox.setChecked(False)
+
+                    # Script method
+                    script_mass = gui.modules['mass_properties'].mass_properties(
+                        scope='All Elements', breakdown_by='Element Type')
+                    np.testing.assert_allclose(script_mass['mass'], mass0, rtol=1e-10)
+                    self.assertIn('breakdown', script_mass)
+
+                    self.assertEqual(
+                        get_mass_summary(window.model, np.array([], dtype='int64'))[0], 0.0)
+                    window.close()
 
 
 if __name__ == '__main__':  # pragma: no cover

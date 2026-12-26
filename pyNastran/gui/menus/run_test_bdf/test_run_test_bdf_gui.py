@@ -163,7 +163,7 @@ class TestRunTestBdf(unittest.TestCase):
 
             gui.on_load_geometry(bdf_filename, geometry_format='nastran')
             plugin = gui.modules['run_test_bdf']
-            self.assertEqual(plugin.formats, ('nastran', 'nastran3'))
+            self.assertEqual(plugin.formats, ('nastran', 'nastranv'))
             self.assertIn('test_bdf', gui.actions)
             window = plugin.set_menu()
             self.assertEqual(window.bdf_edit.text(), os.path.abspath(bdf_filename))

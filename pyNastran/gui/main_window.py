@@ -215,7 +215,7 @@ class MainWindow(GuiCommon, NastranIO):
         fmt_order = [
             # no results unless specified
             'nastran', 'nastran_aero', # results
-            'nastran3', # ['h5nastran', 'nastran2']
+            'nastranv', # ['h5nastran', 'nastran2']
         ]
 
         fmt_order += [
@@ -289,42 +289,50 @@ class MainWindow(GuiCommon, NastranIO):
             is_gui = inputs['is_gui']
             assert isinstance(is_gui, bool), is_gui
         self.start_logging()
-        # needs the log, so it's after start_logging; setup_gui builds the
-        # formats after loading the enabled formats (so disabled formats aren't imported)
-        self.load_user_formats(self.user_formats_filename, update_formats=False)
-        self.disabled_plugins = read_disabled_plugins(self.disabled_plugins_filename, log=self.log)
-        self._load_plugins(plugin_name_to_path)
-        self._load_entry_point_plugins()
-        self._load_user_tool_modules()
-        self.setup_gui(is_gui)
-        self._add_plugin_menus()
-        self.setup_controls()
-        self.setup_post(inputs)
-        # the plugins are made before setup_gui loads the saved settings
-        self.update_plugin_preferences()
-        self.restore_plugin_states()
+        if self.html_logging:
+            self._startup_log_messages = []
+        try:
+            # needs the log, so it's after start_logging; setup_gui builds the
+            # formats after loading the enabled formats (so disabled formats aren't imported)
+            self.load_user_formats(self.user_formats_filename, update_formats=False)
+            self.disabled_plugins = read_disabled_plugins(self.disabled_plugins_filename, log=self.log)
+            self._load_plugins(plugin_name_to_path)
+            self._load_entry_point_plugins()
+            self._load_user_tool_modules()
+            self.setup_gui(is_gui)
+            self._add_plugin_menus()
+            self.setup_controls()
+            self.setup_post(inputs)
+            # the plugins are made before setup_gui loads the saved settings
+            self.update_plugin_preferences()
+            self.restore_plugin_states()
 
-        if 0:  # pragma: no cover
-            print(f'is_pynastrangui_exe = {is_pynastrangui_exe}')
-            if is_pynastrangui_exe:
-                print(f'os.environ = {os.environ}')
-                print('_PYIBoot_SPLASH', '_PYIBoot_SPLASH' in os.environ)
-                if '_PYIBoot_SPLASH' in os.environ:
-                    is_pysplash = importlib.util.find_spec("pyi_splash")
-                    print(f'is_pysplash', is_pysplash)
+            if 0:  # pragma: no cover
+                print(f'is_pynastrangui_exe = {is_pynastrangui_exe}')
+                if is_pynastrangui_exe:
+                    print(f'os.environ = {os.environ}')
+                    print('_PYIBoot_SPLASH', '_PYIBoot_SPLASH' in os.environ)
+                    if '_PYIBoot_SPLASH' in os.environ:
+                        is_pysplash = importlib.util.find_spec("pyi_splash")
+                        print(f'is_pysplash', is_pysplash)
 
-        if is_pynastrangui_exe: # and '_PYIBoot_SPLASH' in os.environ and importlib.util.find_spec("pyi_splash"):
-            import pyi_splash   # pip install py-splash
-            # Update the text on the splash screen
-            pyi_splash.update_text("PyInstaller is a great software!")
-            #pyi_splash.update_text("Second time's a charm!")
+            if is_pynastrangui_exe: # and '_PYIBoot_SPLASH' in os.environ and importlib.util.find_spec("pyi_splash"):
+                import pyi_splash   # pip install py-splash
+                # Update the text on the splash screen
+                pyi_splash.update_text("PyInstaller is a great software!")
+                #pyi_splash.update_text("Second time's a charm!")
 
-            # Close the splash screen. It does not matter when the call
-            # to this function is made, the splash screen remains open until
-            # this function is called or the Python program is terminated.
-            pyi_splash.close()
+                # Close the splash screen. It does not matter when the call
+                # to this function is made, the splash screen remains open until
+                # this function is called or the Python program is terminated.
+                pyi_splash.close()
 
-        self._check_for_latest_version()
+            self._check_for_latest_version()
+        except Exception:
+            self.dump_startup_log()
+            raise
+        finally:
+            self._startup_log_messages = None
 
     #def changeEvent(self, event):
         # trying to fix the maximize bug by updating the window...doesn't work
@@ -563,7 +571,7 @@ class MainWindow(GuiCommon, NastranIO):
     def _add_plugin_menus(self) -> None:
         """
         Builds the Tools menu (after the menus exist): the built-in format
-        tools (e.g., Shear, Moment, Torque for nastran/nastran3), one group
+        tools (e.g., Shear, Moment, Torque for nastran/nastranv), one group
         per plugin, then "Loaded Plugins...", "User Tools...", and "Reload Tools".
         """
         if not hasattr(self, 'menu_tools'):

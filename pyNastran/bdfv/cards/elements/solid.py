@@ -19,7 +19,7 @@ from pyNastran.bdfv.cards.base_card import (
     parse_check, save_ifile_comment) # searchsorted_filter,
 from pyNastran.bdfv.cards.write_utils import (
     array_str, array_default_str, array_default_int, array_float_nan,
-    get_print_card_size, )
+    array_int_8_ascii, get_print_card_size, )
 from .utils import get_density_from_material, get_density_from_property, basic_mass_material_id
 
 from .solid_quality import chexa_quality, tetra_quality, penta_quality, pyram_quality, Quality
@@ -169,7 +169,16 @@ class SolidElement(Element):
             ifile = np.hstack([self.ifile, ifile])
             element_id = np.hstack([self.element_id, element_id])
             property_id = np.hstack([self.property_id, property_id])
-            nodes = np.vstack([self.nodes, nodes])
+            nnode_old = self.nodes.shape[1]
+            nnode_new = nodes.shape[1]
+            if nnode_old == nnode_new:
+                nodes = np.vstack([self.nodes, nodes])
+            elif nnode_old > nnode_new:
+                pad = np.zeros((nodes.shape[0], nnode_old - nnode_new), dtype=nodes.dtype)
+                nodes = np.vstack([self.nodes, np.hstack([nodes, pad])])
+            else:
+                pad = np.zeros((self.nodes.shape[0], nnode_new - nnode_old), dtype=self.nodes.dtype)
+                nodes = np.vstack([np.hstack([self.nodes, pad]), nodes])
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id
@@ -206,43 +215,153 @@ class SolidElement(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
-        midside_nodes = self.midside_nodes
-        if midside_nodes.shape[1] != 0 or self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, is_double=False,
+        n = len(self.element_id)
+        if n == 0:
+            return
+        if self.max_id >= 100_000_000:
+            self.write_file(bdf_file, size=16, is_double=False,
                             write_card_header=write_card_header)
             return
 
-        card_name = f'{self.type:<8s}'
-        eids = np.char.rjust(array_str(self.element_id, size=8), 8)
-        pids = np.char.rjust(array_str(self.property_id, size=8), 8)
-        nodes_str = np.char.rjust(array_str(self.base_nodes, size=8), 8)
+        nodes = self.nodes
         nbase = self.nnode_base
+        ncols = nodes.shape[1]
+        assert nodes[:, :nbase].min() > 0, (nodes[:, :nbase].min(), nodes[:, :nbase].max())
 
-        if nbase <= 6:
-            # CTETRA(4), CPYRAM(5), CPENTA(6) — single line
-            eid_list = eids.tolist()
-            pid_list = pids.tolist()
-            node_cols = [nodes_str[:, j].tolist() for j in range(nbase)]
-            lines = []
-            for row in zip(eid_list, pid_list, *node_cols):
-                lines.append(card_name + ''.join(row) + '\n')
-            bdf_file.write(''.join(lines))
-        else:
-            # CHEXA(8) — continuation line for nodes 7-8
-            eid_list = eids.tolist()
-            pid_list = pids.tolist()
-            n1 = nodes_str[:, 0].tolist()
-            n2 = nodes_str[:, 1].tolist()
-            n3 = nodes_str[:, 2].tolist()
-            n4 = nodes_str[:, 3].tolist()
-            n5 = nodes_str[:, 4].tolist()
-            n6 = nodes_str[:, 5].tolist()
-            n7 = nodes_str[:, 6].tolist()
-            n8 = nodes_str[:, 7].tolist()
-            lines = [f'{card_name}{eid}{pid}{a}{b}{c}{d}{e}{f}\n        {g}{h}\n'
-                     for eid, pid, a, b, c, d, e, f, g, h in
-                     zip(eid_list, pid_list, n1, n2, n3, n4, n5, n6, n7, n8)]
-            bdf_file.write(''.join(lines))
+        card_prefix = np.frombuffer(f'{self.type:<8s}'.encode('ascii'), dtype=np.uint8)
+        chunk = 65_536
+        has_midside = (ncols > nbase) and bool(np.any(nodes[:, nbase:] > 0))
+
+        if not has_midside:
+            if nbase <= 6:
+                # CTETRA(4), CPYRAM(5), CPENTA(6) — single line
+                width = 25 + 8 * nbase
+                line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+                line_buf[:, 0:8] = card_prefix
+                line_buf[:, width - 1] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 24:24 + 8 * nbase] = array_int_8_ascii(
+                        nodes[i0:i1, :nbase].ravel()).reshape(m, 8 * nbase)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            else:
+                # CHEXA(8) — 2 lines (73 + 25 = 98 bytes)
+                line_buf = np.full((min(n, chunk), 98), 32, dtype=np.uint8)
+                line_buf[:, 0:8] = card_prefix
+                line_buf[:, 72] = 10
+                line_buf[:, 97] = 10
+                for i0 in range(0, n, chunk):
+                    i1 = min(i0 + chunk, n)
+                    m = i1 - i0
+                    lb = line_buf[:m]
+                    lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                    lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                    lb[:, 24:72] = array_int_8_ascii(nodes[i0:i1, :6].ravel()).reshape(m, 48)
+                    lb[:, 81:97] = array_int_8_ascii(nodes[i0:i1, 6:8].ravel()).reshape(m, 16)
+                    bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        # Quadratic / partial-midside / mixed solid elements (up to 3 lines)
+        n2 = min(ncols - 6, 8)
+        n3 = max(ncols - 14, 0)
+        w1 = 73
+        w2 = 9 + 8 * n2
+        w3 = (9 + 8 * n3) if n3 > 0 else 0
+
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            nc = nodes[i0:i1]
+
+            if n3 > 0:
+                need_l3 = np.any(nc[:, 14:] > 0, axis=1)
+                has_l2_nodes = np.any(nc[:, 6:14] > 0, axis=1)
+                need_l2 = need_l3 | has_l2_nodes
+                nlines = 1 + need_l2.astype(np.int8) + need_l3.astype(np.int8)
+            else:
+                need_l3 = None
+                need_l2 = np.any(nc[:, 6:] > 0, axis=1)
+                nlines = 1 + need_l2.astype(np.int8)
+
+            line1 = np.full((m, w1), 32, dtype=np.uint8)
+            line1[:, 0:8] = card_prefix
+            line1[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            line1[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            line1[:, 24:72] = array_int_8_ascii(nc[:, :6].ravel(), default=0).reshape(m, 48)
+            line1[:, 72] = 10
+
+            min_nl = int(nlines.min())
+            max_nl = int(nlines.max())
+            if min_nl == max_nl:
+                if min_nl == 1:
+                    bdf_file.write(line1.tobytes().decode('ascii'))
+                elif min_nl == 2:
+                    buf = np.full((m, w1 + w2), 32, dtype=np.uint8)
+                    buf[:, :w1] = line1
+                    buf[:, w1 + 8:w1 + w2 - 1] = array_int_8_ascii(
+                        nc[:, 6:6 + n2].ravel(), default=0).reshape(m, 8 * n2)
+                    buf[:, w1 + w2 - 1] = 10
+                    bdf_file.write(buf.tobytes().decode('ascii'))
+                else:
+                    buf = np.full((m, w1 + w2 + w3), 32, dtype=np.uint8)
+                    buf[:, :w1] = line1
+                    buf[:, w1 + 8:w1 + w2 - 1] = array_int_8_ascii(
+                        nc[:, 6:14].ravel(), default=0).reshape(m, 8 * n2)
+                    blank_l2 = ~has_l2_nodes
+                    if np.any(blank_l2):
+                        buf[blank_l2, w1] = 43  # '+'
+                    buf[:, w1 + w2 - 1] = 10
+                    buf[:, w1 + w2 + 8:w1 + w2 + w3 - 1] = array_int_8_ascii(
+                        nc[:, 14:].ravel(), default=0).reshape(m, 8 * n3)
+                    buf[:, w1 + w2 + w3 - 1] = 10
+                    bdf_file.write(buf.tobytes().decode('ascii'))
+            else:
+                # Mixed 1-/2-/3-line rows: format lines 2 & 3 only for rows that need them
+                line2 = np.full((m, w2), 32, dtype=np.uint8)
+                if np.any(need_l2):
+                    nl2 = int(np.count_nonzero(need_l2))
+                    line2[need_l2, 8:w2 - 1] = array_int_8_ascii(
+                        nc[need_l2, 6:6 + n2].ravel(), default=0).reshape(nl2, 8 * n2)
+                    if n3 > 0:
+                        blank_l2 = need_l3 & ~has_l2_nodes
+                        if np.any(blank_l2):
+                            line2[blank_l2, 0] = 43  # '+'
+                    line2[need_l2, w2 - 1] = 10
+
+                line3 = None
+                if n3 > 0 and np.any(need_l3):
+                    line3 = np.full((m, w3), 32, dtype=np.uint8)
+                    nl3 = int(np.count_nonzero(need_l3))
+                    line3[need_l3, 8:w3 - 1] = array_int_8_ascii(
+                        nc[need_l3, 14:].ravel(), default=0).reshape(nl3, 8 * n3)
+                    line3[need_l3, w3 - 1] = 10
+
+                splits = np.flatnonzero(nlines[1:] != nlines[:-1]) + 1
+                starts = np.concatenate(([0], splits))
+                ends = np.concatenate((splits, [m]))
+                parts = []
+                for s, e in zip(starts.tolist(), ends.tolist()):
+                    nl = int(nlines[s])
+                    if nl == 1:
+                        parts.append(line1[s:e].tobytes())
+                    elif nl == 2:
+                        k = e - s
+                        pair = np.empty((k, w1 + w2), dtype=np.uint8)
+                        pair[:, :w1] = line1[s:e]
+                        pair[:, w1:] = line2[s:e]
+                        parts.append(pair.tobytes())
+                    else:
+                        k = e - s
+                        trip = np.empty((k, w1 + w2 + w3), dtype=np.uint8)
+                        trip[:, :w1] = line1[s:e]
+                        trip[:, w1:w1 + w2] = line2[s:e]
+                        trip[:, w1 + w2:] = line3[s:e]
+                        parts.append(trip.tobytes())
+                bdf_file.write(b''.join(parts).decode('ascii'))
 
 
 class CTETRA(SolidElement):
@@ -304,6 +423,9 @@ class CTETRA(SolidElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
 
         base_nodes = self.base_nodes
         midside_nodes = self.midside_nodes
@@ -560,6 +682,9 @@ class SolidPenta(SolidElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
 
         base_nodes = self.base_nodes
         midside_nodes = self.midside_nodes
@@ -746,6 +871,9 @@ class CPYRAM(SolidElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
 
         base_nodes = self.base_nodes
         midside_nodes = self.midside_nodes
@@ -952,6 +1080,9 @@ class SolidHex(SolidElement):
                    size: int=8, is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
 
         base_nodes = self.base_nodes
         midside_nodes = self.midside_nodes

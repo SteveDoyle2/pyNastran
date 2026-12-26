@@ -1,5 +1,5 @@
 """
-tests the Contact / Glue display (nastran and nastran3)
+tests the Contact / Glue display (nastran and nastranv)
 """
 import os
 import tempfile
@@ -71,7 +71,7 @@ class TestContactDisplay(unittest.TestCase):
 
          - glue deck: BGSET 10 has 2 pairs (1->2, 1->3); BSURF 1 is 1 face,
            BCPROP 2 is the 2 PSHELL 2 shells, BSURFS 3 is the CHEXA top face
-           (nastran; nastran3 has no G1-G3, so all 6 faces)
+           (nastran; nastranv has no G1-G3, so all 6 faces)
          - Show All draws every face; Show Selected one pair; Clear removes them
          - NX contact deck: BCTSET 101 (BSURF shells -> BSURFS solid faces)
         """
@@ -80,7 +80,7 @@ class TestContactDisplay(unittest.TestCase):
             with open(bdf_filename, 'w') as bdf_file:
                 bdf_file.write(GLUE_DECK)
 
-            for geometry_format, nhexa_faces in [('nastran', 1), ('nastran3', 6)]:
+            for geometry_format, nhexa_faces in [('nastran', 1), ('nastranv', 6)]:
                 gui = create_headless_gui(400, 300, default_settings=True)
                 gui.on_load_geometry(bdf_filename, geometry_format=geometry_format)
                 contact = gui.contact_display_obj
@@ -107,7 +107,7 @@ class TestContactDisplay(unittest.TestCase):
                 self.assertNotIn(CONTACT_HIGHLIGHT_NAME, gui.mark_actions.highlights)
                 window.close()
 
-        for geometry_format in ['nastran', 'nastran3']:
+        for geometry_format in ['nastran', 'nastranv']:
             gui = create_headless_gui(400, 300, default_settings=True)
             gui.on_load_geometry(CONTACT_DECK, geometry_format=geometry_format)
             contact = gui.contact_display_obj

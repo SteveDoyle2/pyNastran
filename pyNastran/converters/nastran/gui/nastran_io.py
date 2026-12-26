@@ -904,6 +904,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         # set default representation
         self._set_caero_representation(has_control_surface)
         self._apply_mass_scaling()
+        self._register_shell_thickness(model)
 
         for grid_name in geometry_names:
             if grid_name in gui.geometry_actors:
@@ -950,6 +951,70 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                     raise
         else:
             gui._set_results([form], cases)
+
+    def _register_shell_thickness(self, model: BDF) -> None:
+        """Lazily register 2D structural shell thickness + ZOFFS on 'main'."""
+        gui = self.gui
+        gui.shell_thickness_data.pop('main', None)
+        gui.shell_thickness_grids.pop('main', None)
+        main_prop = gui.geometry_properties.get('main')
+        if main_prop is not None:
+            main_prop.has_shell_thickness = False
+            main_prop.show_shell_thickness = False
+
+        shell_types = ('CQUAD4', 'CTRIA3', 'CQUAD8', 'CTRIA6', 'CQUADR', 'CTRIAR')
+        if not any(model.card_count.get(t, 0) > 0 for t in shell_types):
+            return
+
+        def _extract():
+            from pyNastran.gui.utils.vtk.shell_thickness import ShellThicknessData
+            eids = np.asarray(gui.element_ids, dtype=np.int64)
+            cell_indices: list[int] = []
+            thickness_rows: list[list[float]] = []
+            offset_rows: list[float] = []
+            shell_set = set(shell_types)
+            for icell, eid in enumerate(eids):
+                elem = model.elements.get(int(eid))
+                if elem is None or elem.type not in shell_set:
+                    continue
+                try:
+                    t_nom = float(elem.Thickness())
+                except Exception:
+                    continue
+                if not np.isfinite(t_nom) or t_nom <= 0.0:
+                    continue
+                # Per-corner thickness overrides (T1..T4) if present
+                tflag = getattr(elem, 'Tflag', 0) or 0
+                raw_ts = [getattr(elem, f'T{k}', None) for k in (1, 2, 3, 4)]
+                if any(v is not None for v in raw_ts):
+                    corners = []
+                    for v in raw_ts:
+                        if v is None:
+                            corners.append(t_nom)
+                        elif tflag == 1:
+                            corners.append(float(v) * t_nom)
+                        else:
+                            corners.append(float(v))
+                else:
+                    corners = [t_nom, t_nom, t_nom, t_nom]
+                zoff = float(getattr(elem, 'zoffset', 0.0) or 0.0)
+                pid_ref = getattr(elem, 'pid_ref', None)
+                if pid_ref is not None and getattr(pid_ref, 'type', '') in ('PCOMP', 'PCOMPG'):
+                    z0 = getattr(pid_ref, 'z0', None)
+                    if z0 is not None and np.isfinite(z0):
+                        zoff += float(z0) + 0.5 * t_nom
+                cell_indices.append(icell)
+                thickness_rows.append(corners)
+                offset_rows.append(zoff)
+            if not cell_indices:
+                return None
+            return ShellThicknessData(
+                thickness=np.asarray(thickness_rows, dtype=np.float64),
+                offset=np.asarray(offset_rows, dtype=np.float64),
+                cell_indices=np.asarray(cell_indices, dtype=np.int64),
+            )
+
+        gui.register_shell_thickness('main', provider=_extract)
 
     def update_caeros(self, obj: BDF) -> None:
         """the update call for the ModifyMenu"""
@@ -1212,6 +1277,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
                     zfighting_offset=zfighting_offset, store_msg=True)
 
         if stored_msg:
+            # Warnings can be created here for missing spline nodes/boxes
+            # (including ZAERO negative mirrored half-span NIDs).
             log.warning('\n' + '\n'.join(stored_msg))
 
     def make_caeros(self, model: BDF) -> dict[str, Any]:
@@ -1819,11 +1886,11 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         """
         gui: MainWindow = self.gui
         include_rod = False
-        card_types = ['CBAR', 'CBEAM']
+        card_types = ['CBAR', 'CBEAM', 'CBEND']
         if include_rod:
             card_types.append('CROD')
         out = model.get_card_ids_by_card_types(card_types=card_types)
-        bar_beam_eids = out['CBAR'] + out['CBEAM']
+        bar_beam_eids = out['CBAR'] + out['CBEAM'] + out['CBEND']
         if include_rod:
             bar_beam_eids += out['CROD']
 
@@ -2020,12 +2087,12 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
             try:
                 unused_i = nid_map[nid]
             except KeyError:
-                missing_nodes.append(str(nid))
+                missing_nodes.append(nid)
                 continue
 
             if nid not in model.nodes:
                 # I think this hits for SPOINTs
-                missing_nodes.append(str(nid))
+                missing_nodes.append(nid)
                 continue
             # point = self.grid.GetPoint(i)
             # points.InsertPoint(j, *point)
@@ -2051,7 +2118,27 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         gui.follower_nodes[name] = follower_nids
         out_msg = ''
         if missing_nodes:
-            stored_msg = 'nids=[%s] do not exist%s' % (', '.join(missing_nodes), msg)
+            # Warning can be created here when referenced nodes are missing
+            # from the GUI mesh. In ZAERO models, negative NIDs (-nid) reference
+            # X-Z mirrored half-span structural grids on a full-span aero model,
+            # so split missing nodes into unmirrored (>0) and mirrored (<0).
+            if model.is_zaero:
+                missing_unmirrored = [str(nid) for nid in missing_nodes if nid >= 0]
+                missing_mirrored = [str(nid) for nid in missing_nodes if nid < 0]
+                parts = []
+                if missing_unmirrored:
+                    parts.append('unmirrored nids=[%s]' % ', '.join(missing_unmirrored))
+                if missing_mirrored:
+                    parts.append('mirrored nids=[%s]' % ', '.join(missing_mirrored))
+                stored_msg = (
+                    '%s do not exist%s '
+                    '(ZAERO model: negative NIDs are mirrored half-span nodes; '
+                    'positive NIDs are unmirrored nodes)' % (
+                        '; '.join(parts), msg)
+                )
+            else:
+                stored_msg = 'nids=[%s] do not exist%s' % (
+                    ', '.join(str(nid) for nid in missing_nodes), msg)
 
         # the main mesh is drawn in the display units (Preferences units), so
         # the raw model xyz must be scaled the same way or the points land in
@@ -2062,6 +2149,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
         alt_grid.SetPoints(points)
 
         if stored_msg:
+            # Emits or stores the missing-node warning constructed above.
             out_msg = store_warning(model.log, store_msg, stored_msg)
         return out_msg
 
@@ -3141,7 +3229,7 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
 
     def _load_nastran_results_str(self, results_filename: str,
                                   log: SimpleLogger) -> Optional[OP2]:
-        print("trying to read...%s" % results_filename)
+        log.info("trying to read...%s" % results_filename)
         ext = os.path.splitext(results_filename)[1].lower()
 
         gui: MainWindow = self.gui
@@ -3451,7 +3539,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
         is_visible = True
         tools = []
         if hasattr(self, 'shear_moment_torque_obj'):
-            # grid point forces come from nastran/nastran3 models
+            # grid point forces come from nastran/nastranv models
             tools.append(
                 # ('script', 'Run Python Script...', 'python48.png', None, 'Runs pyNastranGUI in batch mode', self.on_run_script),
                 ('shear_moment_torque', 'Shear, Moment, Torque...', 'python48.png', 'Ctrl+T',
@@ -3464,7 +3552,7 @@ class NastranIO(NastranIO_, NastranGeometryGroups):
              self.on_create_coord, is_visible))
         gui.add_tools_menu_group('nastran', tools,
                                  formats={'create_coord': ('nastran',)},
-                                 default_formats=('nastran', 'nastran3'))
+                                 default_formats=('nastran', 'nastranv'))
 
     def toggle_caero_panels(self):
         """

@@ -1,5 +1,5 @@
 """
-tests the Load Case Combination plugin (nastran and nastran3)
+tests the Load Case Combination plugin (nastran and nastranv)
 """
 import os
 import shutil
@@ -65,7 +65,7 @@ class TestLoadCombination(unittest.TestCase):
         disp0 = base.displacements[1].data
         stress0 = base.op2_results.stress.cquad4_stress[1].data
 
-        for geometry_format in ['nastran', 'nastran3']:
+        for geometry_format in ['nastran', 'nastranv']:
             gui = create_headless_gui(400, 300, default_settings=True)
             load_model(gui, BDF_FILENAME, OP2_FILENAME, input_format=geometry_format)
             model, subcases = read_static_subcases(OP2_FILENAME, gui.log)

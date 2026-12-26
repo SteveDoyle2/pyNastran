@@ -71,6 +71,7 @@ class VectorResultsCommon(GuiResultCommon):
                  is_variable_data_format: bool=False,
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
+                 linked_scale_factor: Optional[bool]=None,
                  #set_max_min: bool=False,
                  uname: str='VectorResults2'):
         GuiResultCommon.__init__(self)
@@ -85,11 +86,14 @@ class VectorResultsCommon(GuiResultCommon):
         else:
             self.case = case
 
-        self.linked_scale_factor = False
+        if linked_scale_factor is None:
+            analysis_code = getattr(case, 'analysis_code', None)
+            # 5=frequency, 6=transient, 10=nonlinear statics -> linked across steps;
+            # 2=real modes, 9=complex modes, 7/8=buckling, 1=statics -> independent
+            linked_scale_factor = analysis_code in {5, 6, 10}
+        self.linked_scale_factor = bool(linked_scale_factor)
         ntimes = case.data.shape[0]
-        nscale = ntimes
-        if self.linked_scale_factor:
-            nscale = 1
+        nscale = 1 if self.linked_scale_factor else ntimes
 
         def fscales() -> list[float]:
             return [np.nan] * nscale
@@ -121,6 +125,7 @@ class VectorResultsCommon(GuiResultCommon):
         self.title = [''] * ntitles
 
         self.data_format = data_format
+        self.data_format_default = data_format
         self.data_formats = [self.data_format]
         self.is_variable_data_format = is_variable_data_format
         self.headers = ['VectorResultsCommon'] * ntimes
@@ -129,6 +134,7 @@ class VectorResultsCommon(GuiResultCommon):
         self.labelsize = None
         self.ncolors = None
         self.colormap = colormap
+        self.colormap_default = colormap
 
         self.uname = uname
         self.location = ''
@@ -426,11 +432,11 @@ class VectorResultsCommon(GuiResultCommon):
     def set_data_format(self, itime: int, res_name: str, data_format: str) -> None:
         self.data_format = data_format
     def get_default_data_format(self, itime: int, res_name: str) -> str:
-        return self.data_format
+        return self.data_format_default
 
     def get_default_nlabels_labelsize_ncolors_colormap(self, itime: int, res_name: str,
                                                        ) -> tuple[None, None, None, str]:
-        return None, None, None, ''
+        return None, None, None, self.colormap_default
     def get_nlabels_labelsize_ncolors_colormap(self, i: int, res_name: str):
         return self.nlabels, self.labelsize, self.ncolors, self.colormap
     def set_nlabels_labelsize_ncolors_colormap(self, i: int, res_name: str,
@@ -460,6 +466,7 @@ class DispForceVectorResults(VectorResultsCommon):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
+                 linked_scale_factor: Optional[bool]=None,
                  uname: str='VectorResults2',
                  coords: Optional[dict[int, Any]]=None):
         # coordinate systems for the 'Transform' pulldown; the data is in
@@ -469,13 +476,17 @@ class DispForceVectorResults(VectorResultsCommon):
         self.transform = GLOBAL
         # cid -> (nnode_common, 3, 3) local axes at the common nodes
         self._coord_axes: dict[int, np.ndarray] = {}
-        ntitles = 1
+        if linked_scale_factor is None:
+            analysis_code = getattr(case, 'analysis_code', None)
+            linked_scale_factor = analysis_code in {5, 6, 10}
+        ntitles = 1 if linked_scale_factor else case.data.shape[0]
         VectorResultsCommon.__init__(
             self, subcase_id, title, case, ntitles,
             data_format=data_format,
             is_variable_data_format=is_variable_data_format,
             nlabels=nlabels, labelsize=labelsize, ncolors=ncolors,
-            colormap=colormap, uname=uname)
+            colormap=colormap, linked_scale_factor=linked_scale_factor,
+            uname=uname)
         assert isinstance(index_to_base_title_annotation, dict), index_to_base_title_annotation
         self.index_to_base_title_annotation = index_to_base_title_annotation
         self.component_indices: tuple[int, ...] = (0, )
@@ -635,7 +646,7 @@ class DispForceVectorResults(VectorResultsCommon):
         return annotation_label
 
     def get_legend_tuple(self, itime: int, res_name: str) -> int:
-        return 0
+        return 0 if self.linked_scale_factor else itime
     def get_default_legend_title(self, itime: int, res_name: str) -> str:
         #self.component_indices (0, 1, 2)
         # T_

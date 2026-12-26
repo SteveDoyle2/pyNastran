@@ -222,7 +222,10 @@ class TestLoads(unittest.TestCase):
         accel.write_card(size=8)
         accel.write_card(size=16)
         accel.write_card(size=16, is_double=True)
-        save_load_deck(model)
+        model2 = save_load_deck(model)
+        accel2 = model2.loads[sid][0]
+        assert np.allclose(accel2.locs, locs), (accel2.locs, locs)
+        assert np.allclose(accel2.vals, vals), (accel2.vals, vals)
 
     def test_darea_01(self):
         """tests a DAREA"""
@@ -270,7 +273,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
 
@@ -386,7 +389,7 @@ class TestLoads(unittest.TestCase):
         G = None
         nu = 0.3
         model.add_mat1(mid, E, G, nu,
-                       rho=0.0, a=0.0, tref=0.0, ge=0.0,
+                       rho=0.0, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0, comment='')
         model.add_cquadr(eid, pid, nids,
                          theta_mcid=0.0, zoffset=0., tflag=0,
@@ -987,7 +990,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
         eid = 6
@@ -1119,7 +1122,7 @@ class TestLoads(unittest.TestCase):
         E = 3.0e7
         G = None
         nu = 0.3
-        model.add_mat1(mid, E, G, nu, rho=0.2, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.2, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='')
 

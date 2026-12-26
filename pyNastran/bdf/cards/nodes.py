@@ -251,6 +251,9 @@ class XPoint(BaseCard):
                     lists_fields.append(list_fields)
         return lists_fields
 
+    def __repr__(self) -> str:
+        return self.write_card()
+
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         """
         The writer method used by BDF.write_card

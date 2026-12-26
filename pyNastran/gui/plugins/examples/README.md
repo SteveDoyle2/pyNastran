@@ -74,7 +74,7 @@ def on_toggle(self, is_checked: bool) -> None:
 
 ## Level 3: formats and hooks
 
-- `formats = ('nastran', 'nastran3')`: the entries are only shown while one of
+- `formats = ('nastran', 'nastranv')`: the entries are only shown while one of
   those formats is loaded.  `()` means always.
 - `@tool(..., formats=())`: overrides the class formats for one entry.
 - `post_load_geometry(self)`: called after every model load.

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
 from pyNastran.op2.tables.oef_forces.oef_force_objects import (
@@ -100,6 +100,24 @@ def oef_shells_nodal(op2: OP2, data, ndata, dt, is_magnitude_phase,
             results = floats[:, 2:].reshape(nlayers, 9)[:, 1:].copy()
             #[mx, my, mxy, bmx, bmy, bmxy, tx, ty]
             obj.data[obj.itime, istart:iend, :] = results
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_all
+            row1 = row0 + nnodes_all
+            set_sort2_times(op2, obj, data, nelements, numwide_real, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_real)
+                nids = ints[0, 2:].reshape(nnodes_all, 9)[:, 0].copy()
+                nids[0] = 0
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_real)
+            results = floats[:, 2:].reshape(nelements, nnodes_all, 9)[:, :, 1:].copy()
+            obj.data[itime0:itime1, row0:row1, :] = results
+            obj.itotal = itime1
         else:
             n = oef_cquad4_144_real_9(op2, data, obj,
                                       nelements, nnodes)
@@ -145,6 +163,28 @@ def oef_shells_nodal(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, :] = real_imag
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * nnodes_all
+            row1 = row0 + nnodes_all
+            set_sort2_times(op2, obj, data, nelements, numwide_imag, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_imag)
+                nids = ints[0, 2:].reshape(nnodes_all, 17)[:, 0].copy()
+                nids[0] = 0
+                obj.element[ielem] = dt
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = nids
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, numwide_imag)[:, 2:].reshape(nelements * nnodes_all, 17).copy()
+            isave1 = [1, 2, 3, 4, 5, 6, 7, 8]
+            isave2 = [9, 10, 11, 12, 13, 14, 15, 16]
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, row0:row1, :] = real_imag.reshape(nelements, nnodes_all, 8)
+            obj.itotal = itime1
         else:
             n = oef_cquad4_imag_17(op2, data, ndata, obj,
                                    nelements, nnodes,

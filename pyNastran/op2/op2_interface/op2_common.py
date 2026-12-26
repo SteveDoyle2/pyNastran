@@ -135,6 +135,7 @@ class OP2Common(Op2Codes, F06Writer):
         #: FEMAP is picky when loading results from versions that didn't have them,
         #: so we now store the version to help write op2s better
         self._nastran_revision = None
+        self._op2_subcase_cache: set = set()
 
         # sets the element mapper
         #self.get_element_type(33)
@@ -152,6 +153,13 @@ class OP2Common(Op2Codes, F06Writer):
                 self.subcase = self.case_control_deck.create_new_subcase(self.isubcase)
             else:
                 self.subcase = self.case_control_deck.subcases[self.isubcase]
+                key = (id(self.case_control_deck), self.isubcase, word,
+                       self.table_name, self.table_code, self.format_code,
+                       self.sort_code, self.device_code, self.data_code.get('s_code'),
+                       self.thermal, self.title, self.subtitle, self.label)
+                if key in self._op2_subcase_cache:
+                    return
+                self._op2_subcase_cache.add(key)
 
             # TODO: LOAD, RANDOM
             self.subcase.add_op2_data(self.data_code, word, self.log)
@@ -1319,7 +1327,9 @@ class OP2Common(Op2Codes, F06Writer):
             else:
                 assert analysis_code_fmt == b'f'
                 times = floats[:, 0]
-            obj._times = times
+            itotal = obj.itotal
+            itotal2 = itotal + len(times)
+            obj._times[itotal:itotal2] = times
 
     def _read_complex_table_sort1_mag(self, data, is_vectorized, nnodes, result_name, flag):
         if self.is_debug_file:
@@ -1586,15 +1596,18 @@ class OP2Common(Op2Codes, F06Writer):
                         msg += '%s\n' % str(self.obj)
                         msg += '\nIf this is not correct, check if the data code was applied on the object'
                         raise MultipleSolutionNotImplementedError(msg)
-                try:
-                    data_codei = copy.deepcopy(self.data_code)
-                except Exception:
-                    print("self.data_code =", self.data_code)
-                    raise
-                assert 'table_name' in data_codei
-                assert data_codei['table_name'] is not None, data_codei
-                self.obj.update_data_code(data_codei)
-                assert self.obj.table_name is not None, self.data_code
+                if (not self.obj.data_code or
+                        self.data_code['nonlinear_factor'] != self.obj.data_code['nonlinear_factor']):
+                    data_codei = self.data_code.copy()
+                    for _k in ('data_names', 'stress_bits', 'thermal_bits'):
+                        if _k in data_codei and isinstance(data_codei[_k], list):
+                            data_codei[_k] = data_codei[_k].copy()
+                    if 'sort_bits' in data_codei:
+                        data_codei['sort_bits'] = copy.copy(data_codei['sort_bits'])
+                    assert 'table_name' in data_codei
+                    assert data_codei['table_name'] is not None, data_codei
+                    self.obj.update_data_code(data_codei)
+                    assert self.obj.table_name is not None, self.data_code
             else:
                 #if 'element_name' in self.data_code:
                     #print('code not in object', self.data_code['element_name'])

@@ -377,7 +377,7 @@ def _get_collapsed_text(values: list[int]) -> str:
     -----
     ``collapse_colon_packs`` sorts its input in place, so it gets a sorted
     copy; otherwise ``main_group.element_ids = gui.element_ids`` would
-    reorder the GUI's element ids (nastran3 adds the cells by card type, not
+    reorder the GUI's element ids (nastranv adds the cells by card type, not
     by id), so they wouldn't match the vtk cells anymore.
     """
     singles, doubles = collapse_colon_packs(np.sort(values) if isinstance(values, np.ndarray)

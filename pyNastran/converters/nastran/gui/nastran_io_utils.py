@@ -786,33 +786,24 @@ def map_elements1_quality_helper(self,
 
         elif etype == 'CBEND':
             pid = element.Pid()
+            try:
+                areai = element.pid_ref.Area()
+            except AttributeError:
+                areai = -1.
             node_ids = element.node_ids
+            _set_nid_to_pid_map(nid_to_pid_map, pid, node_ids)
 
             # 2 points
             n1, n2 = np.searchsorted(nids, element.nodes)
             xyz1 = xyz_cid0[n1, :]
             xyz2 = xyz_cid0[n2, :]
-            # min_edge_lengthi = norm(element.nodes_ref[0].get_position() -
-            #                         element.nodes_ref[1].get_position())
-
-            g0 = element.g0  # vector
-            if not isinstance(g0, integer_types):
-                log.warning('removing\n%s' % (element))
-                log.warning('removing CBEND/g0 eid=%s; %s' % (eid, element.type))
-                del self.eid_map[eid]
-                continue
-                # msg = 'CBEND: g0 must be an integer; g0=%s x=%s\n%s' % (
-                #     g0, element.x, element)
-                # raise NotImplementedError(msg)
-
-            _set_nid_to_pid_map(nid_to_pid_map, pid, node_ids)
+            min_edge_lengthi = norm(xyz2 - xyz1)
             eid_to_nid_map[eid] = node_ids
-            # only supports g0 as an integer
-            elem = vtkQuadraticEdge()
+
+            elem = vtkLine()
             point_ids = elem.GetPointIds()
             point_ids.SetId(0, nid_map[node_ids[0]])
             point_ids.SetId(1, nid_map[node_ids[1]])
-            point_ids.SetId(2, nid_map[g0])
             grid.InsertNextCell(elem.GetCellType(), point_ids)
 
         elif etype == 'CHBDYG':
@@ -2731,13 +2722,8 @@ def build_normals_quality(settings: Settings,
             out = build_offset_normals_dims(model, eid_map, nelements,
                                                 xyz_cid0=xyz_cid0, nid_map=nid_map)
             normals, offset, xoffset, yoffset, zoffset, element_dim, nnodes_array = out
-        except KeyError as error:
-            exc_type, exc_value, exc_traceback = sys.exc_info()
-            print(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error(repr(traceback.format_exception(exc_type, exc_value, exc_traceback)))
-            log.error('\n' + ''.join(traceback.format_stack()))
-            #traceback.print_exc(file=self.log_error)
-            log.error(str(error))
+        except KeyError:
+            log.error(f'failed to build element normals/offsets:\n{traceback.format_exc()}')
             make_offset_normals_dim = False
 
     # if not a flat plate

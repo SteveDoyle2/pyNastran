@@ -17,7 +17,8 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank # , lax_double_or_blank
 from pyNastran.bdf.cards.elements.bars import set_blank_if_default # init_x_g0,
 from pyNastran.bdf.cards.properties.bars import (
-    _bar_areaL, to_fields, get_beam_sections, parse_pbrsect_options, section_torsion_constant)
+    _bar_areaL, _bar_areaL_vectorized, to_fields, get_beam_sections,
+    parse_pbrsect_options, section_torsion_constant, section_torsion_constant_vectorized)
 
 from pyNastran.bdf.cards.base_card import BaseCard
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check, stack_ids
@@ -157,16 +158,34 @@ def init_x_g0(card: BDFCard, eid: int):
     return x, g0
 
 
+def _is_int_offt(offt: str) -> bool:
+    """Return True if *offt* is an integer string (e.g. '1', '0', '-1', '100')."""
+    s = str(offt).strip()
+    if not s:
+        return False
+    if s[0] in '+-':
+        s = s[1:]
+    return s.isdigit()
+
+
 def split_offt_vector(offt: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     neids = len(offt)
     offt_vector = np.full(neids, '', dtype='|U1')
     offt_end_a = np.full(neids, '', dtype='|U1')
     offt_end_b = np.full(neids, '', dtype='|U1')
     # print(offt)
-    for i, (offt_vectori, offt_end_ai, offt_end_bi) in enumerate(offt):
-        offt_vector[i] = offt_vectori
-        offt_end_a[i] = offt_end_ai
-        offt_end_b[i] = offt_end_bi
+    for i, offti in enumerate(offt):
+        offt_str = str(offti).strip()
+        if _is_int_offt(offt_str):
+            # NX Nastran treats integer OFFT identically to 'GGG'.
+            offt_vector[i] = 'G'
+            offt_end_a[i] = 'G'
+            offt_end_b[i] = 'G'
+        else:
+            offt_vectori, offt_end_ai, offt_end_bi = offt_str
+            offt_vector[i] = offt_vectori
+            offt_end_a[i] = offt_end_ai
+            offt_end_b[i] = offt_end_bi
     return offt_vector, offt_end_a, offt_end_b
 
 
@@ -355,7 +374,8 @@ class CBAR(Element):
         element_id = np.zeros(ncards, dtype=idtype)
         property_id = np.zeros(ncards, dtype='int32')
         nodes = np.zeros((ncards, 2), dtype=idtype)
-        offt = np.full(ncards, '', dtype='|U3')
+        max_offt_len = max((len(str(c[5])) for c in self.cards), default=3)
+        offt = np.full(ncards, '', dtype=f'|U{max(3, max_offt_len)}')
         g0 = np.zeros(ncards, dtype=idtype)
         x = np.full((ncards, 3), np.nan, dtype='float64')
 
@@ -985,25 +1005,19 @@ def get_offset_end_points(elem: CBAR | CBEAM) -> tuple[np.ndarray, np.ndarray]:
     -----
     Nastran's element length (and so the mass, (rho A + nsm) L, and the
     mass location) is between the offset ends, not the grids.  The OFFT
-    flag and the grid CD frames are applied through ``elem.get_axes``,
-    which is only called for the elements that have an offset, so an
-    element with a bad orientation vector and no offsets still has a mass.
-    An OFFT that ``get_axes`` can't transform (the integer form, e.g. '1')
-    uses the offsets as given (basic), as the standard reader does.
+    flag (including integer OFFT, which NX Nastran treats as 'GGG') and
+    the grid CD frames are applied through ``elem.get_axes``, which is
+    only called for the elements that have an offset, so an element with
+    a bad orientation vector and no offsets still has a mass.
     """
     xyz1, xyz2 = elem.get_xyz()
     has_offset = np.any(elem.wa != 0., axis=1) | np.any(elem.wb != 0., axis=1)
     if not np.any(has_offset):
         return xyz1, xyz2
-    is_offt_string = np.array([len(str(offt)) == 3 for offt in elem.offt], dtype='bool')
     p1 = xyz1.copy()
     p2 = xyz2.copy()
 
-    ibasic = np.where(has_offset & ~is_offt_string)[0]
-    p1[ibasic, :] += elem.wa[ibasic, :]
-    p2[ibasic, :] += elem.wb[ibasic, :]
-
-    ioffset = np.where(has_offset & is_offt_string)[0]
+    ioffset = np.where(has_offset)[0]
     if len(ioffset):
         elem_offset = elem.slice_card_by_index(ioffset)
         wa, wb = elem_offset.get_axes(xyz1[ioffset, :], xyz2[ioffset, :])[4:]
@@ -1888,37 +1902,53 @@ class PBARL(Property):
         breakdown = np.column_stack([rho, area, nsm, mass_per_length])
         return breakdown
 
+    def _iter_type_dims(self):
+        """Yield ``(beam_type, mask_or_slice, dims_2d)`` grouped by unique ``beam_type``."""
+        nprop = len(self.property_id)
+        if nprop == 0:
+            return
+        unique_types = np.unique(self.Type)
+        if len(unique_types) == 1:
+            beam_type = str(unique_types[0])
+            ndim = int(self.ndim[0])
+            yield beam_type, slice(None), self.dims.reshape(nprop, ndim)
+            return
+        idim0 = self.idim[:, 0]
+        for btype_raw in unique_types:
+            beam_type = str(btype_raw)
+            mask = (self.Type == btype_raw)
+            starts = idim0[mask]
+            ndim = int(self.ndim[mask][0])
+            idx = starts[:, None] + np.arange(ndim, dtype=starts.dtype)[None, :]
+            yield beam_type, mask, self.dims[idx]
+
     def area(self) -> np.ndarray:
         nproperties = len(self.property_id)
         area = np.zeros(nproperties, dtype='float64')
-        for i, beam_type, idim in zip(count(), self.Type, self.idim):
-            idim0, idim1 = idim
-            dim = self.dims[idim0:idim1]
-            # prop = pbarl(self.property_id[i], self.material_id[i], beam_type, dim)
-            # A, I1, I2, I12 = A_I1_I2_I12(prop, beam_type, dim)
-            A = _bar_areaL('PBARL', beam_type, dim, self)[0]
-            area[i] = A
+        for beam_type, sel, dims_2d in self._iter_type_dims():
+            area[sel] = _bar_areaL_vectorized(beam_type, dims_2d)[0]
         return area
 
     def inertia(self) -> np.ndarray:
         inertia = self.area_inertia()[:, 1:]
         return inertia
 
-    def area_inertia(self) -> np.ndarray:
+    def area_inertia(self, include_j: bool=True) -> np.ndarray:
         """A, I1, I2, I12, J"""
         nprop = len(self.property_id)
         area_inertia = np.full((nprop, 5), np.nan, dtype='float64')
-        for i, pid, beam_type, idim in zip(count(), self.property_id,
-                                           self.Type, self.idim):
-            idim0, idim1 = idim
-            dim = self.dims[idim0:idim1].tolist()
-            # from pyNastran.bdf.cards.properties.bars import A_I1_I2_I12
-            area_inertia[i, :-1] = _bar_areaL('PBARL', beam_type, dim, self)
-            try:
-                # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
-                area_inertia[i, -1] = section_torsion_constant(beam_type, dim)
-            except NotImplementedError:
-                pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
+        for beam_type, sel, dims_2d in self._iter_type_dims():
+            A, I1, I2, I12 = _bar_areaL_vectorized(beam_type, dims_2d)
+            area_inertia[sel, 0] = A
+            area_inertia[sel, 1] = I1
+            area_inertia[sel, 2] = I2
+            area_inertia[sel, 3] = I12
+            if include_j:
+                try:
+                    # Saint-Venant J (NX 2412 beam library), not the polar I1 + I2
+                    area_inertia[sel, 4] = section_torsion_constant_vectorized(beam_type, dims_2d)
+                except NotImplementedError:
+                    pass  # HEXA/DBOX: J stays NaN (TODO in section_torsion_constant)
         return area_inertia
 
     def e_g_nu(self) -> np.ndarray:
@@ -1930,16 +1960,13 @@ class PBARL(Property):
         return self.area_inertia()
 
     def i1(self) -> np.ndarray:
-        i1 = self.I()[:, 1]
-        return i1
+        return self.area_inertia(include_j=False)[:, 1]
 
     def i2(self) -> np.ndarray:
-        i1 = self.I()[:, 2]
-        return i1
+        return self.area_inertia(include_j=False)[:, 2]
 
     def i12(self) -> np.ndarray:
-        i12 = self.I()[:, 3]
-        return i12
+        return self.area_inertia(include_j=False)[:, 3]
 
 
 class PBRSECT(Property):
@@ -2455,8 +2482,9 @@ def k_from_property_id(property_id: np.ndarray,
 
 def check_offt(etype: str, element_id: np.ndarray, offt: np.ndarray) -> None:
     bad_offt = defaultdict(list)
-    for eid, offt in zip(element_id, offt):
-        if len(offt) != 3:
-            bad_offt[str(offt)].append(int(eid))
+    for eid, offti in zip(element_id, offt):
+        offt_str = str(offti).strip()
+        if len(offt_str) != 3 and not _is_int_offt(offt_str):
+            bad_offt[offt_str].append(int(eid))
     if len(bad_offt):
         raise RuntimeError('Invalid OFFTs\n' + '\n'.join(f'offt={offt!r} bad_eids={eids}' for offt, eids in bad_offt.items()))

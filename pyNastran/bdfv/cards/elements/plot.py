@@ -435,7 +435,7 @@ class PLOTTET(PlotElement):
     @PlotElement.clear_check
     def clear(self) -> None:
         self.element_id = np.array([], dtype='int32')
-        self.nodes = np.zeros((0, 6), dtype='int32')
+        self.nodes = np.zeros((0, 4), dtype='int32')
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """adds a PLOTEL6"""
@@ -504,7 +504,7 @@ class PLOTPYR(PlotElement):
         idtype = self.model.idtype
         ifile = np.zeros(ncards, dtype='int32')
         element_id = np.zeros(ncards, dtype=idtype)
-        nodes = np.zeros((ncards, 6), dtype=idtype)
+        nodes = np.zeros((ncards, 5), dtype=idtype)
 
         for icard, card_comment in enumerate(self.cards):
             eid, nodesi, ifilei, comment = card_comment

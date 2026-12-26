@@ -482,7 +482,7 @@ def hdf5_load_materials(model: BDF, group, encoding: str) -> None:
             mcsid = _cast_array(sub_group['mcsid'])
             for midi, Ei, Gi, nui, rhoi, ai, trefi, gei, Sti, Sci, Ssi, mcsidi in zip(
                     mid, E, G, nu, rho, a, tref, ge, St, Sc, Ss, mcsid):
-                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, a=ai, tref=trefi,
+                model.add_mat1(midi, Ei, Gi, nui, rho=rhoi, alpha=ai, tref=trefi,
                                ge=gei, St=Sti, Sc=Sci, Ss=Ssi, mcsid=mcsidi, comment='')
 
         elif card_type == 'MAT2':
@@ -1321,7 +1321,8 @@ def hdf5_load_dresps(model: BDF, group, encoding: str):
 
                 atti = []
                 if 'atti' in drespi_group:
-                    atti = _cast_array(drespi_group['atti']).tolist()
+                    atti = [v.decode(encoding) if isinstance(v, bytes) else v
+                            for v in _cast_array(drespi_group['atti']).tolist()]
 
                 model.add_dresp1(dresp_idi, labeli, response_typei, property_typei,
                                  attai, attbi, atti, region=regioni, validate=False, comment='')
@@ -1510,7 +1511,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
     card_count = model.card_count
 
     # 'dmig', 'dmik', 'dmij', 'dmiji', 'dmi', 'dmiax'
-    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry']:
+    if cast_int_keys and name not in ['dscreen', 'dti', 'aecomps', 'seconct', 'sebndry', 'radmtx']:
         #print('keys =', keys, cast_int_keys, name)
         try:
             keys = [int(key) for key in keys]
@@ -1530,7 +1531,7 @@ def _put_keys_values_into_dict(model: BDF, name: str, keys, values,
             print('values = ', values)
             raise
 
-    tuple_integer_casts = ('seconct', 'sebndry')
+    tuple_integer_casts = ('seconct', 'sebndry', 'radmtx')
     if name in tuple_integer_casts:
         for key, value in zip(keys, values):
             key = tuple(key)

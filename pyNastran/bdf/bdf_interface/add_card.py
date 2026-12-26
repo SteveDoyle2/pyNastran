@@ -3348,7 +3348,7 @@ class AddRigidElements:
     def add_rbar(self, eid: int, nids: list[int],
                  cna, cnb, cma, cmb,
                  alpha: float=0.,
-                 tref: float | None=None,
+                 tref: float=0.0,
                  comment='') -> RBAR:
         """
         Creates a RBAR element
@@ -3365,7 +3365,7 @@ class AddRigidElements:
             dependent DOFs in '123456'
         alpha : float; default=0.0
             coefficient of thermal expansion
-        tref : float; default=None
+        tref : float; default=0.0
             reference temperature
         comment : str; default=''
             a comment for the card
@@ -3767,7 +3767,7 @@ class AddMaterial:
 
     def add_mat1(self, mid: int,
                  E: Optional[float], G: Optional[float], nu: Optional[float],
-                 rho: float=0.0, a: float=0.0, tref: float=0.0, ge: float=0.0,
+                 rho: float=0.0, alpha: float=0.0, tref: float=0.0, ge: float=0.0,
                  St: float=0.0, Sc: float=0.0, Ss: float=0.0,
                  mcsid: int=0, comment: str='') -> MAT1:
         """
@@ -3785,7 +3785,7 @@ class AddMaterial:
             Poisson's ratio
         rho : float; default=0.
             density
-        a : float; default=0.
+        alpha : float; default=0.
             coefficient of thermal expansion
         tref : float; default=0.
             reference temperature
@@ -3802,7 +3802,7 @@ class AddMaterial:
         If E, G, or nu is None (only 1), it will be calculated
 
         """
-        mat = MAT1(mid, E, G, nu, rho=rho, a=a, tref=tref, ge=ge, St=St,
+        mat = MAT1(mid, E, G, nu, rho=rho, a=alpha, tref=tref, ge=ge, St=St,
                    Sc=Sc, Ss=Ss, mcsid=mcsid, comment=comment)
         self._add_methods.add_structural_material_object(mat)
         return mat
@@ -5928,9 +5928,9 @@ class AddThermal:
 
     def add_radlst(self, icavity: int, eids: list[int],
                    matrix_type: int=1, comment: str='') -> RADLST:
-        """TODO"""
+        """adds a RADLST card"""
         radlst = RADLST(icavity, eids, matrix_type=matrix_type, comment=comment)
-        # self._add_methods.add_radlst_object(radlst)
+        self._add_methods.add_radlst_object(radlst)
         return radlst
 
     def add_radmtx(self, icavity: int, index: int,

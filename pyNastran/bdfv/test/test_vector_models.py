@@ -35,8 +35,8 @@ class TestModelsH5(unittest.TestCase):
         args = ['test_bdf', str(h5_filename), '--skip_nominal', '--quiet']
         test_bdf(args, show_args=False)
 
-        #args2 = ['test_op2', str(h5_filename), '-ctfo', '--quiet']
-        #test_op2(args2, show_args=False)
+        args2 = ['test_op2', str(h5_filename), '-gctf', '--quiet']
+        test_op2(args2, show_args=False)
 
     def test_h5_transient(self):
         h5_filename = MODEL_PATH / 'elements' / 'time_elements.h5'
@@ -53,10 +53,10 @@ class TestModelsH5(unittest.TestCase):
         h5_filename = MODEL_PATH / 'elements' / 'time_thermal_elements.h5'
 
         args = ['test_bdf', str(h5_filename), '--skip_nominal', '--quiet']
-        #test_bdf(args, show_args=False)
+        test_bdf(args, show_args=False)
 
-        args2 = ['test_op2', str(h5_filename), '-ctfo', '--quiet']
-        #test_op2(args2, show_args=False)
+        args2 = ['test_op2', str(h5_filename), '-gctf', '--quiet']
+        test_op2(args2, show_args=False)
 
     def test_h5_static(self):
         #bdf_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.bdf'
@@ -84,14 +84,14 @@ class TestModelsH5(unittest.TestCase):
         args2 = ['test_op2', str(h5_filename), '-gctf', '--quiet'] # o
         test_op2(args2, show_args=False)
 
-    def _test_h5_buckling(self):
+    def test_h5_buckling(self):
         h5_filename = MODEL_PATH / 'sol_101_elements' / 'buckling_solid_shell_bar.h5'
         args = ['test_bdf', str(h5_filename), '--skip_nominal', '--quiet']
         test_bdf(args, show_args=False)
         args2 = ['test_op2', str(h5_filename), '-gctf', '--quiet'] # o
         test_op2(args2, show_args=False)
 
-    def _test_h5_buckling2(self):
+    def test_h5_buckling2(self):
         h5_filename = MODEL_PATH / 'sol_101_elements' / 'buckling2_solid_shell_bar.h5'
         args = ['test_bdf', str(h5_filename), '--skip_nominal', '--quiet']
         test_bdf(args, show_args=False)

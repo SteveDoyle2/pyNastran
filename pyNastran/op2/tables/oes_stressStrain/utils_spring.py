@@ -7,7 +7,7 @@ from pyNastran.op2.op2_interface.op2_reader import mapfmt
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
 from pyNastran.op2.tables.oes_stressStrain.utils import obj_set_element
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_springs import (
     RealSpringStressArray, RealSpringStrainArray,
@@ -85,6 +85,17 @@ def oes_celas(op2: OP2, data, ndata, dt, is_magnitude_phase,
             obj.data[obj.itime, itotal:itotal2, 0] = floats[:, 1].copy()
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 2, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 2)
+            obj.data[itime0:itime1, ielem, 0] = floats[:, 1].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug('vectorize CELASx real SORT%s' % op2.sort_method)
@@ -125,6 +136,24 @@ def oes_celas(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 3, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 3).copy()
+            if is_magnitude_phase:
+                mag = floats[:, 1]
+                phase = floats[:, 2]
+                rtheta = np.radians(phase)
+                real_imag = mag * (np.cos(rtheta) + 1.j * np.sin(rtheta))
+            else:
+                real_imag = floats[:, 1] + 1.j * floats[:, 2]
+            obj.data[itime0:itime1, ielem, 0] = real_imag
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 log.debug('vectorize CELASx imag SORT%s' % op2.sort_method)

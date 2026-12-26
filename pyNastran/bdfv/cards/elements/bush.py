@@ -13,9 +13,11 @@ from pyNastran.bdf.bdf_interface.assign_type import (
 
 from pyNastran.bdfv.cards.base_card import (
     Element, Property, parse_check, save_ifile_comment)
+from pyNastran.bdf.field_writer_8 import array_float_8_ascii
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_str,
-    array_default_int, array_default_float, array_float_nan)
+    array_default_int, array_default_float, array_float_nan,
+    array_int_8_ascii)
 from .rod import line_length_nan, line_centroid, line_centroid_with_spoints
 from .bar import get_bar_vector, safe_normalize
 from .utils import get_mass_from_property
@@ -191,6 +193,17 @@ class CBUSH(Element):
         ncards = len(element_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
+        if len(self.element_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            element_id = np.hstack([self.element_id, element_id])
+            property_id = np.hstack([self.property_id, property_id])
+            nodes = np.vstack([self.nodes, nodes])
+            x = np.vstack([self.x, x])
+            g0 = np.hstack([self.g0, g0])
+            s = np.hstack([self.s, s])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            ocid = np.hstack([self.ocid, ocid])
+            ocid_offset = np.vstack([self.ocid_offset, ocid_offset])
         save_ifile_comment(self, ifile, comment)
         self.element_id = element_id
         self.property_id = property_id
@@ -286,35 +299,146 @@ class CBUSH(Element):
     @parse_check
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
+        n = len(self.element_id)
+        if n == 0:
+            return
         if self.max_id >= 100_000_000:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+            self.write_file(bdf_file, size=16, write_card_header=write_card_header)
+            return
+        if np.any(np.isnan(self.s)):
+            raise RuntimeError('nans found')
+
+        no_cid = bool(np.all(self.coord_id == -1))
+        no_ocid = bool(np.all(self.ocid == -1))
+        all_s_default = bool(np.all(self.s == 0.5))
+        no_si = bool(np.all(np.isnan(self.si)))
+        no_line2 = no_ocid and all_s_default and no_si
+
+        all_g0_none = bool(np.all(self.g0 == -1))
+        all_g0_pos = bool(np.all(self.g0 > 0))
+        chunk = 65_536
+        cbush_prefix = np.frombuffer(b'CBUSH', dtype=np.uint8)
+
+        if no_line2:
+            if not no_cid:
+                width = 73
+            elif all_g0_none:
+                width = 41
+            elif all_g0_pos:
+                width = 49
+            else:
+                width = 65
+
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:5] = cbush_prefix
+            line_buf[:, width - 1] = 10
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+                lb[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+                lb[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+                if not all_g0_none:
+                    g0_c = self.g0[i0:i1]
+                    if all_g0_pos:
+                        lb[:, 40:48] = array_int_8_ascii(g0_c)
+                    else:
+                        lb[:, 40:64] = 32
+                        pos_g0 = g0_c > 0
+                        use_x = (g0_c != -1) & ~pos_g0
+                        if np.any(pos_g0):
+                            lb[pos_g0, 40:48] = array_int_8_ascii(g0_c[pos_g0])
+                        if np.any(use_x):
+                            xc = self.x[i0:i1][use_x]
+                            assert not np.any(np.isnan(xc)), xc
+                            lb[use_x, 40:64] = array_float_8_ascii(xc).reshape(int(np.count_nonzero(use_x)), 24)
+                if not no_cid:
+                    lb[:, 64:72] = array_int_8_ascii(self.coord_id[i0:i1], default=-1)
+                bdf_file.write(lb.tobytes().decode('ascii'))
             return
 
-        all_g0 = np.all(self.g0 > 0)
-        no_cid = np.all(self.coord_id == -1)
-        no_ocid = np.all(self.ocid == -1)
-        all_s_default = np.allclose(self.s, 0.5)
-        is_basic = all_g0 and no_cid and no_ocid and all_s_default
+        # Multiline-capable path (some elements have s != 0.5, ocid != -1, or si)
+        for i0 in range(0, n, chunk):
+            i1 = min(i0 + chunk, n)
+            m = i1 - i0
+            g0_c = self.g0[i0:i1]
+            s_c = self.s[i0:i1]
+            ocid_c = self.ocid[i0:i1]
+            si_c = self.si[i0:i1]
+            has_si = ~np.all(np.isnan(si_c), axis=1)
+            has_line2 = (s_c != 0.5) | (ocid_c != -1) | has_si
 
-        if is_basic:
-            eids = np.char.rjust(array_str(self.element_id, size=8), 8).tolist()
-            pids = np.char.rjust(array_str(self.property_id, size=8), 8).tolist()
-            nodes_str = np.char.rjust(array_str(self.nodes, size=8), 8)
-            n1s = nodes_str[:, 0].tolist()
-            n2s = nodes_str[:, 1].tolist()
-            g0s = np.char.rjust(array_str(self.g0, size=8), 8).tolist()
-            lines = [f'CBUSH   {eid}{pid}{n1}{n2}{g0}\n'
-                     for eid, pid, n1, n2, g0
-                     in zip(eids, pids, n1s, n2s, g0s)]
-            bdf_file.write(''.join(lines))
-        else:
-            self.write_file(bdf_file, size=8, write_card_header=write_card_header)
+            line1 = np.full((m, 73), 32, dtype=np.uint8)
+            line1[:, 0:5] = cbush_prefix
+            line1[:, 8:16] = array_int_8_ascii(self.element_id[i0:i1])
+            line1[:, 16:24] = array_int_8_ascii(self.property_id[i0:i1])
+            line1[:, 24:40] = array_int_8_ascii(self.nodes[i0:i1].ravel()).reshape(m, 16)
+            if not all_g0_none:
+                if all_g0_pos:
+                    line1[:, 40:48] = array_int_8_ascii(g0_c)
+                else:
+                    pos_g0 = g0_c > 0
+                    use_x = (g0_c != -1) & ~pos_g0
+                    if np.any(pos_g0):
+                        line1[pos_g0, 40:48] = array_int_8_ascii(g0_c[pos_g0])
+                    if np.any(use_x):
+                        xc = self.x[i0:i1][use_x]
+                        assert not np.any(np.isnan(xc)), xc
+                        line1[use_x, 40:64] = array_float_8_ascii(xc).reshape(int(np.count_nonzero(use_x)), 24)
+            if not no_cid:
+                line1[:, 64:72] = array_int_8_ascii(self.coord_id[i0:i1], default=-1)
+            line1[:, 72] = 10
+
+            n_line2 = int(np.count_nonzero(has_line2))
+            if n_line2 == 0:
+                bdf_file.write(line1.tobytes().decode('ascii'))
+            else:
+                line2 = np.full((n_line2, 49), 32, dtype=np.uint8)
+                s_sub = s_c[has_line2]
+                s_nondef = (s_sub != 0.5)
+                if np.any(s_nondef):
+                    line2[s_nondef, 8:16] = array_float_8_ascii(s_sub[s_nondef])
+                line2[:, 16:24] = array_int_8_ascii(ocid_c[has_line2], default=-1)
+                si_sub = si_c[has_line2]
+                si_valid = ~np.isnan(si_sub)
+                if np.any(si_valid):
+                    si_buf = np.full((n_line2, 3, 8), 32, dtype=np.uint8)
+                    si_buf[si_valid] = array_float_8_ascii(si_sub[si_valid])
+                    line2[:, 24:48] = si_buf.reshape(n_line2, 24)
+                line2[:, 48] = 10
+
+                if n_line2 == m:
+                    buf2 = np.empty((m, 122), dtype=np.uint8)
+                    buf2[:, :73] = line1
+                    buf2[:, 73:] = line2
+                    bdf_file.write(buf2.tobytes().decode('ascii'))
+                else:
+                    splits = np.flatnonzero(has_line2[1:] != has_line2[:-1]) + 1
+                    starts = np.concatenate(([0], splits))
+                    ends = np.concatenate((splits, [m]))
+                    parts = []
+                    l2_pos = 0
+                    for s_i, e_i in zip(starts.tolist(), ends.tolist()):
+                        if has_line2[s_i]:
+                            k = e_i - s_i
+                            pair = np.empty((k, 122), dtype=np.uint8)
+                            pair[:, :73] = line1[s_i:e_i]
+                            pair[:, 73:] = line2[l2_pos:l2_pos + k]
+                            parts.append(pair.tobytes())
+                            l2_pos += k
+                        else:
+                            parts.append(line1[s_i:e_i].tobytes())
+                    bdf_file.write(b''.join(parts).decode('ascii'))
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
         print_card, size = get_print_card_size(size, self.max_id)
+        if size == 8:
+            self.write_file_8(bdf_file, write_card_header=write_card_header)
+            return
 
         element_ids = array_str(self.element_id, size=size)
         property_ids = array_str(self.property_id, size=size)
@@ -1103,6 +1227,7 @@ class CBUSH1D(Element):
         self.property_id = property_id
         self.nodes = nodes
         self.coord_id = coord_id
+        self.n = len(element_id)
 
     def __apply_slice__(self, elem: CBUSH1D, i: np.ndarray) -> None:
         self._slice_comment(elem, i)

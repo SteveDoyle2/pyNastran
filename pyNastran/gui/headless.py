@@ -38,7 +38,7 @@ envelopes, differences, tiles, gifs, probes -- goes in a JSON recipe, see
 
 In-memory models (no file) work too:
 
->>> load_model(gui, model)  # BDF -> 'nastran'; vectorized BDF -> 'nastran3'
+>>> load_model(gui, model)  # BDF -> 'nastran'; vectorized BDF -> 'nastranv'
 
 """
 from __future__ import annotations
@@ -83,7 +83,7 @@ from pyNastran.gui.headless_draw import (
     draw_boundary_conditions, draw_exploded, draw_free_edges, draw_labels,
     draw_load_arrows, draw_patches, draw_spheres, highlight_ids, label_region, mark_min_max,
     show_coords)
-from pyNastran.gui.headless_animation import _check_animation, _save_animation
+from pyNastran.gui.headless_animation import _animation_ext, _check_animation, _save_animation
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -217,7 +217,7 @@ def load_model(gui: MainWindow, input_filename: str | Any,
         str : the geometry file (e.g., a bdf)
         model : an in-memory model, so nothing is written to disk; e.g., a
             ``pyNastran.bdf.bdf.BDF`` (format 'nastran') or a vectorized
-            ``pyNastran.bdfv.bdf.BDF`` (format 'nastran3',
+            ``pyNastran.bdfv.bdf.BDF`` (format 'nastranv',
             call ``model.setup()`` first); other formats need input_format
     output_filename : str; default=None
         the results file (e.g., an op2)
@@ -225,7 +225,7 @@ def load_model(gui: MainWindow, input_filename: str | Any,
         the GUI format (nastran, cart3d, stl, ...)
         None : guess from the extensions like pyNastranGUI (.bdf/.op2 -> nastran,
                .h5 -> its format tag: nastran (pyNastran BDF/OP2), fluent, or
-               nastran3 (MSC h5); .obj -> obj); use 'nastran' for a pickled .obj
+               nastranv (MSC h5); .obj -> obj); use 'nastran' for a pickled .obj
 
     Returns
     -------
@@ -310,7 +310,7 @@ def _bdf_model(gui: MainWindow) -> BDF:
 
 def _model_format(model: Any) -> str:
     """
-    Gets the GUI format of an in-memory model ('nastran' or 'nastran3')
+    Gets the GUI format of an in-memory model ('nastran' or 'nastranv')
 
     Notes
     -----
@@ -320,7 +320,7 @@ def _model_format(model: Any) -> str:
     if isinstance(model, BDF):
         return 'nastran'
     if type(model).__module__.startswith('pyNastran.bdfv') and hasattr(model, 'grid'):
-        return 'nastran3'
+        return 'nastranv'
     raise ValueError(f'input_format is required for a {type(model).__name__} object')
 
 
@@ -623,12 +623,13 @@ def save_views(gui: MainWindow,
         the subcase whose SPC=/SUPORT1= sets are drawn (None: every set
         used in case control)
     animation : dict; default=None
-        write an animated .gif per view/group instead of an image (the
-        png_filename extension becomes .gif); the deflection is icase_disp
+        write an animated .gif, .mp4, or .webm per view/group instead of an
+        image (other extensions become .gif); the deflection is icase_disp
         (or icase, if it is a displacement) at deflection_scale (default: the
         case's).  Options (``ANIMATION_DEFAULTS``): profile, time, fps,
-        nrepeat, phase (complex), animate_fringe, and for time steps
-        icase_disp_end, icase_fringe_end, delta.  Needs imageio.
+        nrepeat (.gif only), phase (complex), animate_fringe, codec
+        (.mp4/.webm), and for time steps icase_disp_end, icase_fringe_end,
+        delta.  .gif needs imageio; .mp4/.webm need imageio-ffmpeg or ffmpeg.
     undeformed : bool or dict; default=False
         draw the undeformed shape (the 'main_copy' actor) behind a deflected
         one: True, or {'color': (r, g, b), 'opacity': float, 'wireframe':
@@ -670,7 +671,7 @@ def save_views(gui: MainWindow,
         False: perspective
     result_options : dict; default=None -> the result's defaults
         the results-sidebar options of icase (``headless_cases.result_options``):
-        {'transform': 5 or 'Coord 5'/'Global'/'Material',
+        {'transform': 5 or 'Coord 5'/'Global'/'Element'/'Material'/'Ply',
          'methods': ['Tx'] (components) or ['Top'] (plate layers),
          'layers': [1, 2, 3] (composite ply ids; missing plies are skipped),
          'derivation': 'Max', 'nodal_combine': 'Mean'};
@@ -750,7 +751,8 @@ def save_views(gui: MainWindow,
         raise ValueError(f'roll={roll} must be finite')
     animation_kwargs = None
     if animation is not None:
-        animation_kwargs = _check_animation(gui, animation, icase, icase_disp, deflection_scale)
+        animation_kwargs = _check_animation(gui, animation, icase, icase_disp,
+                                            deflection_scale, png_filename=png_filename)
     if label_ids is not None and label_ids not in AUTO_LABEL_MODES:
         raise ValueError(f'label_ids={label_ids!r} not in {AUTO_LABEL_MODES}')
     if boundary_conditions:
@@ -1176,7 +1178,7 @@ def _save_group_views(gui: MainWindow, png_filename: str,
     group_names: list[Optional[str]] = list(groups) if groups else [None]
     base, ext = os.path.splitext(png_filename)
     if animation_kwargs is not None:
-        ext = '.gif'
+        ext = _animation_ext(png_filename)
     elif not ext:
         ext = '.png'
     png_filenames = []
@@ -1771,6 +1773,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--case', type=_case_type, default=None,
                         help="result case to fringe: icase or text, e.g. 'von Mises; Subcase 2' "
                         '(default=geometry only)')
+    parser.add_argument('--transform', type=_case_type, default=None,
+                        help='coordinate transform for --case: coord id (0=Global), '
+                        "'Global', 'Coord N', 'Element', 'Material', or 'Ply'")
     parser.add_argument('--size', nargs=2, type=int, default=[1600, 1000],
                         metavar=('WIDTH', 'HEIGHT'), help='image size (default=1600 1000)')
     parser.add_argument('--list_cases', action='store_true',
@@ -1795,7 +1800,8 @@ def _check_args(args: argparse.Namespace) -> None:
     if args.input is None and args.recipe is None:
         raise ValueError('the input file is required (unless --recipe has one)')
     if args.recipe is not None:
-        used = [flag for flag, value in (('--case', args.case), ('--png', args.png))
+        used = [flag for flag, value in (('--case', args.case), ('--png', args.png),
+                                         ('--transform', args.transform))
                 if value is not None]
         if used or args.list_cases:
             raise ValueError(f'--recipe sets the pictures; remove {used or "--list_cases"}')
@@ -1882,8 +1888,9 @@ def _run_args(args: argparse.Namespace, cache: dict[str, MainWindow],
     png_filename = args.png
     if png_filename is None:
         png_filename = os.path.splitext(args.input)[0] + '.png'
+    options = {'transform': args.transform} if args.transform is not None else None
     filenames = save_views(gui, png_filename, views=views, icase=args.case,
-                           width=width, height=height)
+                           width=width, height=height, result_options=options)
     if not quiet:
         for fname in filenames:
             print(f'wrote {fname}')

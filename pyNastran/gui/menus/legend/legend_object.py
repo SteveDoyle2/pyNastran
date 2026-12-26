@@ -321,16 +321,14 @@ class LegendObject(BaseGui):
             data_format, default_format, default_title,
             _min_value, _max_value, _filter_value,
             default_min, default_max, default_filter_value) = out
-        if is_method_array and title == default_title:
-            title = ''
-
-        unused_nlabels, _labelsize, _ncolors, _colormap = scalar_bar
+        _nlabels, _labelsize, _ncolors, _colormap = scalar_bar
         default_nlabels, default_labelsize, default_ncolors, default_colormap = defaults_scalar_bar
         if use_fringe_internal:
             min_value = _min_value
             max_value = _max_value
             filter_value = _filter_value
-            unused_legend_title = _legend_title
+            title = _legend_title
+            nlabels = _nlabels
             labelsize = _labelsize
             ncolors = _ncolors
             colormap = _colormap
@@ -387,7 +385,8 @@ class LegendObject(BaseGui):
             default_scale, default_phase,
             default_arrow_scale,
             is_method_array=is_method_array,
-            font_size=self.settings.font_size)
+            font_size=self.settings.font_size,
+            external_call=external_call)
         #self.scalar_bar.set_visibility(self._legend_shown)
         #self.vtk_interactor.Render()
 

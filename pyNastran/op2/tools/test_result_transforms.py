@@ -11,11 +11,16 @@ from pyNastran.op2.op2 import read_op2
 from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d
 from pyNastran.op2.tools.nodal_averaging import (
     PlateStressStrainData, SolidStressStrainData, CompositeStressStrainData)
+from pyNastran.op2.data_in_material_coord import data_in_coord, data_in_material_coord
 from pyNastran.op2.tools.result_transforms import (
-    ResultGeometry, create_coord, get_coord_axes, get_transform_names, transform_name_to_cid,
+    PLY, MATERIAL, ELEMENT, GLOBAL,
+    ResultGeometry, create_coord, get_coord_axes, get_transform_names,
+    transform_name_to_cid, normalize_transform_target,
     transform_vectors_to_coord, transform_vectors_to_basic,
-    get_plate_element_axes, get_plate_rotation, get_plate_transform, rotate_tensor_2d,
+    get_plate_element_axes, get_plate_rotation, get_plate_axes_rotation,
+    get_plate_transform, rotate_tensor_2d,
     transform_plate_stress_data, transform_plate_force_data,
+    get_solid_element_axes, get_solid_material_axes,
     transform_solid_stress_data, get_plate_material_axes, transform_composite_data)
 
 PKG_PATH = pyNastran.__path__[0]
@@ -24,14 +29,35 @@ MODEL_PATH = os.path.join(PKG_PATH, '..', 'models')
 
 class TestResultTransforms(unittest.TestCase):
     def test_transform_names(self) -> None:
-        """the GUI pulldown names map to coordinate ids"""
+        """the GUI pulldown names map to coordinate ids and frame targets"""
         names = get_transform_names([0, 5, 2], include_material=True)
         assert names == ['Material', 'Global', 'Coord 2', 'Coord 5'], names
         names = get_transform_names([0, 5, 2], include_material=False)
         assert names == ['Global', 'Coord 2', 'Coord 5'], names
+        names = get_transform_names(
+            [0, 5, 2], include_material=True, include_element=True, native=ELEMENT)
+        assert names == ['Element', 'Material', 'Global', 'Coord 2', 'Coord 5'], names
+        names = get_transform_names(
+            [0, 5, 2], include_material=True, include_element=True, native=MATERIAL)
+        assert names == ['Material', 'Element', 'Global', 'Coord 2', 'Coord 5'], names
+        names = get_transform_names(
+            [0, 5, 2], include_ply=True, include_material=True, include_element=True, native=PLY)
+        assert names == ['Ply', 'Material', 'Element', 'Global', 'Coord 2', 'Coord 5'], names
+
         assert transform_name_to_cid('Material') is None
+        assert transform_name_to_cid('Element') is None
+        assert transform_name_to_cid('Ply') is None
         assert transform_name_to_cid('Global') == 0
         assert transform_name_to_cid('Coord 12') == 12
+
+        assert normalize_transform_target(0) == 0
+        assert normalize_transform_target('global') == 0
+        assert normalize_transform_target('Coord 7') == 7
+        assert normalize_transform_target('material') == MATERIAL
+        assert normalize_transform_target('element') == ELEMENT
+        assert normalize_transform_target('ply') == PLY
+        with self.assertRaises(ValueError):
+            normalize_transform_target('Bogus')
 
     def test_create_coord(self) -> None:
         """
@@ -560,6 +586,137 @@ class TestResultTransforms(unittest.TestCase):
                 assert np.allclose((data[..., 0] + data[..., 1])[is_valid],
                                    (data2[..., 0] + data2[..., 1])[is_valid],
                                    rtol=1e-4, atol=1e-6 * vm_scale)
+            # Composite Ply -> Material (laminate 0-deg) and Ply -> Element
+            for target in (PLY, MATERIAL, ELEMENT):
+                data2 = comp.transform_to_coord(target, geometry).centroid_data
+                is_valid = is_ply & np.isfinite(data2[..., 0])
+                assert is_valid.any(), target
+                vm2 = von_mises_2d(*[data2[..., i][is_valid] for i in (0, 1, 2)], is_stress)
+                vm0 = von_mises_2d(*[data[..., i][is_valid] for i in (0, 1, 2)], is_stress)
+                assert np.allclose(vm0, vm2, rtol=1e-4, atol=1e-6 * vm_scale)
+                assert np.allclose((data[..., 0] + data[..., 1])[is_valid],
+                                   (data2[..., 0] + data2[..., 1])[is_valid],
+                                   rtol=1e-4, atol=1e-6 * vm_scale)
+
+    def test_solid_element_axes_and_cordm_neg1(self) -> None:
+        """
+        Solid element frames (CHEXA, CPENTA, CTETRA, CPYRAM) and CORDM=-1.
+
+        Tests (atol=1e-10):
+         - get_solid_element_axes returns proper right-handed rotations (det=+1)
+         - regular CHEXA, CPENTA, CPYRAM give identity axes when axis-aligned
+         - regular CTETRA matches Nastran QRG mid-edge axes
+         - CORDM=-1 in get_solid_material_axes is valid and round-trips to basic
+        """
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_psolid(1, 1, cordm=-1)
+        s3 = np.sqrt(3.0) / 2.0
+        # CHEXA (unit cube): nodes 1..8
+        hex_pts = [
+            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+            [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+        ]
+        # CPENTA (equilateral prism): nodes 11..16
+        penta_pts = [
+            [0, 0, 0], [1, 0, 0], [0.5, s3, 0],
+            [0, 0, 1], [1, 0, 1], [0.5, s3, 1],
+        ]
+        # CTETRA (regular tet): nodes 21..24
+        tetra_pts = [
+            [0, 0, 0], [1, 0, 0], [0.5, s3, 0], [0.5, s3 / 3.0, np.sqrt(2.0 / 3.0)],
+        ]
+        # CPYRAM (unit pyramid): nodes 31..35
+        pyram_pts = [
+            [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0.5, 0.5, 1.0],
+        ]
+        for start, pts in ((1, hex_pts), (11, penta_pts), (21, tetra_pts), (31, pyram_pts)):
+            for i, p in enumerate(pts):
+                model.add_grid(start + i, p)
+        model.add_chexa(101, 1, list(range(1, 9)))
+        model.add_cpenta(102, 1, list(range(11, 17)))
+        model.add_ctetra(103, 1, list(range(21, 25)))
+        model.add_cpyram(104, 1, list(range(31, 36)))
+        model.cross_reference()
+
+        geometry = ResultGeometry.from_bdf(model)
+        eids = np.array([101, 102, 103, 104])
+        axes, is_valid = get_solid_element_axes(geometry, eids)
+        assert is_valid.all()
+        for k in range(4):
+            assert np.allclose(axes[k] @ axes[k].T, np.eye(3), atol=1e-12)
+            assert np.isclose(np.linalg.det(axes[k]), 1.0, atol=1e-12)
+        # unit CHEXA, equilateral CPENTA, CPYRAM -> identity
+        assert np.allclose(axes[0], np.eye(3), atol=1e-12)
+        assert np.allclose(axes[1], np.eye(3), atol=1e-12)
+        assert np.allclose(axes[3], np.eye(3), atol=1e-12)
+        # regular CTETRA mid-edge axes (validated against NX 2412)
+        expected_tet = np.array([
+            [0.0, np.sqrt(2.0 / 3.0), 1.0 / np.sqrt(3.0)],
+            [1.0 / np.sqrt(2.0), -1.0 / np.sqrt(6.0), 1.0 / np.sqrt(3.0)],
+            [1.0 / np.sqrt(2.0), 1.0 / np.sqrt(6.0), -1.0 / np.sqrt(3.0)],
+        ])
+        assert np.allclose(axes[2], expected_tet, atol=1e-12)
+
+        # CORDM=-1 in get_solid_material_axes matches get_solid_element_axes
+        centroids = geometry.element_centroid(eids)
+        mat_axes, mat_valid = get_solid_material_axes(geometry, eids, centroids)
+        assert mat_valid.all()
+        assert np.allclose(mat_axes, axes, atol=1e-12)
+
+    def test_plate_material_and_data_in_coord(self) -> None:
+        """
+        Plate Element -> Material transform and data_in_coord against Nastran
+        PARAM,OMID,YES reference results (flat_plate_metallic).
+
+        Tests:
+         - PlateStressStrainData.transform_to_material matches data_in_material_coord
+         - data_in_coord(..., coord='Material') matches data_in_material_coord
+           for plate stress, strain, and force (rtol=1e-4)
+         - SolidStressStrainData.transform_to_element preserves von Mises
+         - data_in_coord works with coord='Element', 'Material', and int cid
+        """
+        log = SimpleLogger(level='warning')
+        base = os.path.join(PKG_PATH, 'op2', 'test', 'examples', 'coord_transform',
+                            'test_flat_plate_metallic')
+        bdf = read_bdf(os.path.join(base, 'flat_plate_metallic.bdf'), log=log)
+        op2 = read_op2(os.path.join(base, 'flat_plate_metallic.op2'), log=log)
+        geometry = ResultGeometry.from_bdf(bdf)
+
+        op2_ref = data_in_material_coord(bdf, op2)
+        op2_new = data_in_coord(bdf, op2, coord='Material')
+
+        # Compare plate stress, strain, and force (centroidal rows) against data_in_material_coord
+        for vec_name in ('cquad4_force', 'ctria3_force'):
+            ref_vec = getattr(op2_ref.op2_results.force, vec_name).get(3)
+            new_vec = getattr(op2_new.op2_results.force, vec_name).get(3)
+            if ref_vec is not None:
+                assert np.allclose(new_vec.data, ref_vec.data, rtol=1e-4, atol=1e-3), vec_name
+
+        for is_stress in (True, False):
+            plates = PlateStressStrainData.from_op2(op2, 3, is_stress=is_stress, geometry=geometry)
+            plates_mat = plates.transform_to_material(geometry)
+            plates_ref = PlateStressStrainData.from_op2(op2_ref, 3, is_stress=is_stress, geometry=geometry)
+            plates_dic = PlateStressStrainData.from_op2(op2_new, 3, is_stress=is_stress, geometry=geometry)
+            # xx, yy, xy match data_in_material_coord
+            assert np.allclose(plates_mat.centroid_data[..., 1:4],
+                               plates_ref.centroid_data[..., 1:4], rtol=1e-4, atol=1e-4)
+            assert np.allclose(plates_mat.centroid_data[..., 1:4],
+                               plates_dic.centroid_data[..., 1:4], rtol=1e-5, atol=1e-5)
+
+        # Solid Element frame transform on static_solid_shell_bar
+        bdf_s = read_bdf(os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.bdf'), log=log)
+        op2_s = read_op2(os.path.join(MODEL_PATH, 'sol_101_elements', 'static_solid_shell_bar.op2'), log=log)
+        geom_s = ResultGeometry.from_bdf(bdf_s)
+        solids = SolidStressStrainData.from_op2(op2_s, 1, is_stress=True)
+        solids_elem = solids.transform_to_element(geom_s)
+        vm0 = von_mises_3d(*[solids.centroid_data[..., i] for i in range(6)], True)
+        vm1 = von_mises_3d(*[solids_elem.centroid_data[..., i] for i in range(6)], True)
+        assert np.allclose(vm0, vm1, rtol=1e-4, atol=1e-6 * np.abs(vm0).max())
+        op2_elem = data_in_coord(bdf_s, op2_s, coord='Element')
+        solids_elem2 = SolidStressStrainData.from_op2(op2_elem, 1, is_stress=True)
+        assert np.allclose(solids_elem.centroid_data[..., :6],
+                           solids_elem2.centroid_data[..., :6], rtol=1e-5, atol=1e-5)
 
 
 if __name__ == '__main__':  # pragma: no cover

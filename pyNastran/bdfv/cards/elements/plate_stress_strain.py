@@ -655,7 +655,13 @@ class PPLANE(Property):
         ncards = len(property_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
-        assert len(self.property_id) == 0
+        if len(self.property_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            property_id = np.hstack([self.property_id, property_id])
+            material_id = np.hstack([self.material_id, material_id])
+            thickness = np.hstack([self.thickness, thickness])
+            nsm = np.hstack([self.nsm, nsm])
+            formulation_option = np.hstack([self.formulation_option, formulation_option])
         save_ifile_comment(self, ifile, comment)
         self.property_id = property_id
         self.material_id = material_id

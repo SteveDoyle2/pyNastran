@@ -100,10 +100,10 @@ class TestFlutterPlotGui(unittest.TestCase):
             save_filename = self.json_filename
         gui = FlutterGui(save_filename=str(save_filename))
         # the gui logs at debug level; the subtests trigger expected errors
-        if pyNastran.IS_CI:
-            gui.log.disable()
-        else:
-            gui.log.level = LOG_LEVEL
+        # if pyNastran.IS_CI:
+        gui.log.disable()
+        # else:
+        #     gui.log.level = LOG_LEVEL
         self.guis.append(gui)
         return gui
 
@@ -327,4 +327,4 @@ class TestFlutterPlotGui(unittest.TestCase):
 
 
 if __name__ == '__main__':  # pragma: no cover
-    unittest.main()
+    unittest.main(verbosity=2)

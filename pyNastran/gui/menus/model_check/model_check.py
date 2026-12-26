@@ -28,7 +28,7 @@ defines:
 +--------------------------------------------------+
 
 The checks are format independent: they use the VTK cells of the main
-model.  The loader (e.g., nastran/nastran3) supplies what isn't in the cells
+model.  The loader (e.g., nastran/nastranv) supplies what isn't in the cells
 with ``ModelCheckObject.set_model``:
 
  - the node xyz in the basic frame
@@ -77,7 +77,7 @@ PARTS_HIGHLIGHT_NAME = 'model_check_parts'
 COINCIDENT_HIGHLIGHT_NAME = 'model_check_coincident'
 FREE_HIGHLIGHT_NAME = 'model_check_free'
 #: the formats that can be equivalenced (a Nastran deck)
-EQUIVALENCE_FORMATS = ('nastran', 'nastran3')
+EQUIVALENCE_FORMATS = ('nastran', 'nastranv')
 
 
 class PartInfo:
@@ -495,7 +495,7 @@ class ModelCheckObject:
         model = bdf_equivalence_nodes(bdf_filename, None, tol, node_set=node_set,
                                       neq_max=neq_max, log=gui.log, debug=False)
         # bdf_equivalence_nodes renumbers the merged GRID in place (2 GRIDs with the
-        # same id); the vectorized (nastran3) reader rejects that, so drop them
+        # same id); the vectorized (nastranv) reader rejects that, so drop them
         for nid in [nid for nid, node in model.nodes.items() if node.nid != nid]:
             del model.nodes[nid]
         model.write_bdf(bdf_filename_out)

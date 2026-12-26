@@ -506,8 +506,7 @@ class Writer:
         model.ctriar.write_file(bdf_file, size=size, is_double=is_double)
         model.cquadr.write_file(bdf_file, size=size, is_double=is_double)
         model.cquad.write_file(bdf_file, size=size, is_double=is_double)
-        for (unused_nid, snorm) in sorted(model.normals.items()):
-            bdf_file.write(snorm.write_card(size, is_double))
+        model.snorm.write_file(bdf_file, size=size, is_double=is_double)
 
         # axisymmetric shells
         model.ctriax.write_file(bdf_file, size=size, is_double=is_double)
@@ -566,17 +565,17 @@ class Writer:
         cardlines
 
         """
-        if size == 8:
-            print_func = print_card_8
-        else:
-            print_func = print_card_16
-
         model = self.model
         if model.reject_cards:
             bdf_file.write('$REJECT_CARDS\n')
             for reject_card in model.reject_cards:
                 try:
-                    bdf_file.write(print_func(reject_card))
+                    max_len = max((len(str(field)) for field in reject_card
+                                   if field is not None), default=0)
+                    if max_len <= 8:
+                        bdf_file.write(print_card_8(reject_card))
+                    else:
+                        bdf_file.write(print_card_16(reject_card))
                 except RuntimeError:
                     if len(reject_card) > 0:
                         line0 = reject_card[0].upper()
@@ -885,7 +884,7 @@ class Writer:
 
         model.radcav.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radlst.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
-        #model.radmtx.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
+        model.radmtx.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radbc.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radm.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radset.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
@@ -1015,7 +1014,7 @@ class Writer:
         if any(load.n for load in model.load_cards):
             bdf_file.write('$LOADS\n')
             model.cload.write_file(bdf_file, size=size, is_double=is_double)
-            model.load.write_file(bdf_file, size=size, is_double=is_double)
+            model.load_card.write_file(bdf_file, size=size, is_double=is_double)
             model.grav.write_file(bdf_file, size=size, is_double=is_double)
             model.accel.write_file(bdf_file, size=size, is_double=is_double)
             model.accel1.write_file(bdf_file, size=size, is_double=is_double)
@@ -1043,6 +1042,7 @@ class Writer:
             model.tempp1.write_file(bdf_file, size=size, is_double=is_double)
             model.temprb.write_file(bdf_file, size=size, is_double=is_double)
             model.tempb3.write_file(bdf_file, size=size, is_double=is_double)
+            model.tempax.write_file(bdf_file, size=size, is_double=is_double)
 
             # dynamic thermal loads
             #bdf_file.write(model.dtemp.write(size=size))  # has nodes
@@ -1076,6 +1076,10 @@ class Writer:
             model.rload1.write_file(bdf_file, size=size, is_double=is_double)
             model.rload2.write_file(bdf_file, size=size, is_double=is_double)
             #model.rloadex.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin1.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin2.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin3.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin4.write_file(bdf_file, size=size, is_double=is_double)
 
             # random loads
             model.randps.write_file(bdf_file, size=size, is_double=is_double)

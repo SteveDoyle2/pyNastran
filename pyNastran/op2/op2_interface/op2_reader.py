@@ -89,6 +89,10 @@ from pyNastran.op2.op2_interface.read_optimization import (
     read_dbcopt, read_descyc, read_destab, read_dscmcol,
     read_hisadd, read_r1tabrg)
 from pyNastran.op2.op2_interface.read_trmbu_trmbd import read_trmbu, read_trmbd
+from pyNastran.op2.op2_interface.read_superelement_tables import (
+    read_slist, read_emap, read_dnids, read_uset, read_maps,
+    read_xycdbdrs, read_data_recovery_table, read_tougv1_or_drm,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -162,30 +166,30 @@ class OP2Reader:
         fread_mef1 = partial(read_mef1, self)
         fread_matrix_matpool = partial(read_matrix_matpool, self)
         self.mapped_tables = {
-            b'RST': (self.read_rst, 'restart file?'),
+            b'RST': (self.read_rst, 'SOL 401/402 restart subcase and time step table'),
             b'GPL': (self.read_gpl, 'grid point list'),
             b'GPLS': (self.read_gpls, 'grid point list (superelement)'),
 
             # GPDT  - Grid point definition table
-            b'GPDT': (fread_gpdt, 'grid point locations'),
-            b'GPDTS': (fread_gpdt, 'grid point locations (superelement)'),
+            b'GPDT': (fread_gpdt, 'grid point definition table (locations in cp frame)'),
+            b'GPDTS': (fread_gpdt, 'grid point definition table (superelement)'),
 
             # BGPDT - Basic grid point definition table.
-            b'BGPDT': (fread_bgpdt, 'grid points in cid=0 frame'),
-            b'BGPDTS': (fread_bgpdt, 'grid points in cid=0 (superelement)'),
-            b'BGPDTOLD': (fread_bgpdt, 'grid points in cid=0 frame'),
-            b'BGPDTVU': (fread_bgpdt, 'VU grid points in cid=0 frame'),
+            b'BGPDT': (fread_bgpdt, 'basic grid point definition table (cid=0 frame)'),
+            b'BGPDTS': (fread_bgpdt, 'basic grid point definition table (cid=0, superelement)'),
+            b'BGPDTOLD': (fread_bgpdt, 'baseline/undeformed grid points in cid=0 frame'),
+            b'BGPDTVU': (fread_bgpdt, 'p-element VU grid points in cid=0 frame'),
 
             # optimization
-            b'DESCYC': (partial(read_descyc, self), 'design iteration'),
-            b'DBCOPT': (partial(read_dbcopt, self), 'design variable history table'),
-            b'DSCMCOL': (partial(read_dscmcol, self), 'creates op2_results.responses.dscmcol'),
-            b'DESTAB':  (partial(read_destab, self), 'creates op2_results.responses.desvars'),
+            b'DESCYC': (partial(read_descyc, self), 'design optimization cycle marker'),
+            b'DBCOPT': (partial(read_dbcopt, self), 'design optimization history table for postprocessing'),
+            b'DSCMCOL': (partial(read_dscmcol, self), 'design sensitivity parameters; creates op2_results.responses.dscmcol'),
+            b'DESTAB':  (partial(read_destab, self), 'design variable attributes; creates op2_results.responses.desvars'),
 
-            #b'MEFF': self.read_meff,
+            #b'MEFF': (self.read_meff, 'modal effective mass'),
 
             # flutter
-            b'OVG': (partial(read_ovg, self), 'aeroelastic velocity; creates op2_results.vg_vf_responses'),
+            b'OVG': (partial(read_ovg, self), 'aeroelastic V-g and V-f curve output; creates op2_results.vg_vf_responses'),
 
             # trim
             b'OAEROTV': (partial(read_oaerotv, self), 'trim variables'),
@@ -195,111 +199,223 @@ class OP2Reader:
             b'OAEROP': (partial(read_oaerop, self), 'aero pressures'),
             b'OAEROF': (partial(read_oaerof, self), 'aero forces'),
 
-            b'INTMOD': (self.read_intmod, '???'),
+            b'INTMOD': (self.read_intmod, 'internal/interface modes table?'),
             b'HISADD': (partial(read_hisadd, self), 'optimization history; op2_results.responses.convergence_data'),
-            #b'MEF1': (self.read_extdb, 'external superlelement matrix'),
-            b'EXTDB': (fread_extdb, 'external superlelements'),
-            b'OMM2': (self.read_omm2, 'max/min table'),
-            b'STDISP': (self.read_stdisp, 'aero-structural displacement?'),
-            b'TOL': (self.read_tol, 'time output list?'),
+            #b'MEF1': (self.read_extdb, 'external superelement element force OTM matrix'),
+            b'EXTDB': (fread_extdb, 'external superelement data block (EXTSEOUT DMIGOP2: geometry, DMIG, or OTM)'),
+            b'OMM2': (self.read_omm2, 'output max/min summary table'),
+            b'STDISP': (self.read_stdisp, 'structural displacement monitor point table (MONDSP1)'),
+            b'TOL': (self.read_tol, 'transient response time step output list'),
             b'PCOMPT': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry'),
             b'PCOMPTS': (self._read_pcompts, 'NX: LAM option input from the PCOMP bulk entry (superelement)'),
-            b'MONITOR': (self.read_monitor, 'MONITOR point output'),
-            b'AEMONPT': (self.read_aemonpt, 'aero matrix'),
-            b'FOL': (self.read_fol, 'frequency output list'),
+            b'MONITOR': (self.read_monitor, 'structural monitor point table (MONPNT1/MONPNT3)'),
+            b'AEMONPT': (self.read_aemonpt, 'aerodynamic monitor point table (COEF and HM)'),
+            b'FOL': (self.read_fol, 'frequency response frequency output list'),
             b'FRL': (self.read_frl, 'frequency response list'),
             b'SDF': (self.read_sdf, 'aero-structural displacement?'),
-            b'IBULK': (self.read_ibulk, 'explicit bulk data'),
-            b'ICASE': (self.read_icase, 'explicit case control'),
-            b'CASECC': (self.read_casecc, 'case control'),
-            b'XCASECC': (self.read_xcasecc, 'case control'),
+            b'IBULK': (self.read_ibulk, 'sorted bulk data entry images (XSORT)'),
+            b'ICASE': (self.read_icase, 'input case control entry images'),
+            b'CASECC': (self.read_casecc, 'case control command images table'),
+            b'XCASECC': (self.read_xcasecc, 'selected/extracted case control table (IFP1)'),
 
-            b'CDDATA': (self.read_cddata, 'Cambell diagram'),
-            b'CMODEXT': (partial(read_cmodext, self), 'Component mode synthesis - external'),
+            b'CDDATA': (self.read_cddata, 'Campbell diagram data table'),
+            b'CMODEXT': (partial(read_cmodext, self), 'external component modes (CMS / MNF)'),
 
             #MSC
             #msc / units_mass_spring_damper
-            b'UNITS': (self._read_units, 'units'),
+            b'UNITS': (self._read_units, 'model units table (DTI,UNITS / ADAMSMNF)'),
 
-            # element matrices
-            #b'KELM': self._read_element_matrix,
-            #b'MELM': self._read_element_matrix,
-            #b'BELM': self._read_element_matrix,
-            #b'KELMP': self._read_element_matrix,
-            #b'MELMP': self._read_element_matrix,
+            # element matrices (indexed by the corresponding *DICT tables)
+            #b'KELM': (self._read_element_matrix, 'element stiffness matrices (indexed by KDICT)'),
+            #b'MELM': (self._read_element_matrix, 'element mass matrices (indexed by MDICT)'),
+            #b'BELM': (self._read_element_matrix, 'element viscous damping matrices (indexed by BDICT)'),
+            #b'KELMP': (self._read_element_matrix, 'p-element stiffness matrices (indexed by KDICTP)'),
+            #b'MELMP': (self._read_element_matrix, 'p-element mass matrices (indexed by MDICTP)'),
 
-            # element dictionaries
-            b'KDICT': (self._read_dict, 'matrix'),
-            b'MDICT': (self._read_dict, 'matrix'),
-            b'BDICT': (self._read_dict, 'matrix'),
-            b'KDICTP': (self._read_dict, 'matrix'),
-            b'MDICTP': (self._read_dict, 'matrix'),
-            b'KDICTDS': (self._read_dict, 'matrix'),
-            b'KDICTX': (self._read_dict, 'matrix'),
-            b'KDICTC': (self._read_dict, 'matrix'),  # NX linear contact (PHASE1D EMC)
-            b'XDICT': (self._read_dict, 'matrix'),
-            b'XDICTB': (self._read_dict, 'matrix'),
-            b'XDICTDS': (self._read_dict, 'matrix'),
-            b'XDICTX': (self._read_dict, 'matrix'),
+            # element matrix dictionary tables (element connectivity & pointers into *ELM)
+            b'KDICT': (self._read_dict, 'element stiffness matrix dictionary (for KELM)'),
+            b'MDICT': (self._read_dict, 'element mass matrix dictionary (for MELM)'),
+            b'BDICT': (self._read_dict, 'element viscous damping matrix dictionary (for BELM)'),
+            b'KDICTP': (self._read_dict, 'p-element stiffness matrix dictionary (for KELMP)'),
+            b'MDICTP': (self._read_dict, 'p-element mass matrix dictionary (for MELMP)'),
+            b'KDICTDS': (self._read_dict, 'perturbed element stiffness matrix dictionary (design sensitivity, for KELMDS)'),
+            b'KDICTX': (self._read_dict, 'baseline/modified element stiffness matrix dictionary (design sensitivity or external SE QSET)'),
+            b'KDICTC': (self._read_dict, 'linear contact element stiffness matrix dictionary (NX PHASE1D EMC, for KELMC)'),
+            b'XDICT': (self._read_dict, 'generic element matrix dictionary (K/M/B/K4, for XELM)'),
+            b'XDICTB': (self._read_dict, 'generic element matrix dictionary (baseline/damping)'),
+            b'XDICTDS': (self._read_dict, 'perturbed generic element matrix dictionary (design sensitivity, for XELMDS)'),
+            b'XDICTX': (self._read_dict, 'baseline or backward-perturbed element matrix dictionary (design sensitivity, for XELMX)'),
 
             # coordinate system transformation matrices
-            b'CSTM': (self.read_cstm, 'coordinate transforms'),
-            b'CSTMS': (self.read_cstm, 'coordinate transforms (superelement)'),
+            b'CSTM': (self.read_cstm, 'coordinate system transformation matrices'),
+            b'CSTMS': (self.read_cstm, 'coordinate system transformation matrices (superelement)'),
             b'TRMBD': (partial(read_trmbd, self), 'euler angles for transforming from material to (deformed) basic csys'),
             b'TRMBU': (partial(read_trmbu, self), 'euler angles for transforming from material to (undeformed) basic csys'),
 
-            b'R1TABRG': (partial(read_r1tabrg, self), 'DRESP1 optimization table'),
-            # Qualifier info table???
-            b'QUALINFO': (self.read_qualinfo, 'Qualifier info table'),
+            b'R1TABRG': (partial(read_r1tabrg, self), 'retained DRESP1 design response attributes table'),
+            # Qualifier info table
+            b'QUALINFO': (self.read_qualinfo, 'MSC database qualifier info table'),
 
             # Equivalence between external and internal grid/scalar numbers
-            b'EQEXIN': (self.read_eqexin, 'internal/external ids'),
-            b'EQEXINS': (self.read_eqexin, 'internal/external ids (superelement)'),
+            b'EQEXIN': (self.read_eqexin, 'external/internal grid and scalar point ID equivalence'),
+            b'EQEXINS': (self.read_eqexin, 'external/internal grid and scalar point ID equivalence (superelement)'),
 
-            b'XSOP2DIR': (self.read_xsop2dir, 'list of external superelement matrices?'),
-            b'TUG1': (fread_tug1, 'table Displacement g-set sort 1'),
-            b'TEF1': (fread_tug1, 'table element forces sort 1'),
-            b'TES1': (fread_tug1, 'table stress sort 1'),
-            b'TEE1': (fread_tug1, 'table strain energy sort 1'),
-            b'TQMG1': (fread_tug1, 'table mpc forces sort 1'),
+            b'XSOP2DIR': (self.read_xsop2dir, 'external superelement OP2 directory / table of contents (EXTSEOUT DMIGOP2)'),
+            b'TUG1': (fread_tug1, 'external SE displacement OTM table (g-set, SORT1)'),
+            b'TEF1': (fread_tug1, 'external SE element force OTM table (SORT1)'),
+            b'TES1': (fread_tug1, 'external SE element stress OTM table (SORT1)'),
+            b'TEE1': (fread_tug1, 'external SE element strain OTM table (SORT1)'),
+            b'TQMG1': (fread_tug1, 'external SE MPC force OTM table (g-set, SORT1)'),
 
-            b'MEF1': (fread_mef1, 'external superelement'),
-            b'MES1': (fread_mef1, 'external superelement'),
-            b'MEE1': (fread_mef1, 'external superelement'),
-            b'MEE1O': (fread_mef1, 'external superelement'),
-            b'MES1O': (fread_mef1, 'external superelement'),
-            b'MEF1O': (fread_mef1, 'external superelement'),
-            b'MUG1B': (fread_mef1, 'external superelement'),
-            b'MUG1OB': (fread_mef1, 'external superelement'),
-            b'MKQG1': (fread_mef1, 'external superelement'),
+            # Superelement / CLA (NAS2CAM) tables and matrices
+            b'SLIST': (partial(read_slist, self), 'superelement tree table ([seid, downstream_seid])'),
+            b'EMAP': (partial(read_emap, self), 'superelement map and downstream boundary grid IDs'),
+            b'DNIDS': (partial(read_dnids, self), 'superelement downstream boundary grid IDs matrix'),
+            b'USET': (partial(read_uset, self), 'DOF-set bitmask table'),
+            b'USETTAB': (partial(read_uset, self), 'DOF-set bitmask table (NAS2CAM)'),
+            b'MAPS': (partial(read_maps, self), 'upstream-to-downstream A-set mapping matrix'),
+            b'SUPERID': (fread_mef1, 'superelement ID matrix (NAS2CAM)'),
 
-            b'MMQMG1': (fread_mef1, 'external superelement'),
-            b'MBQMG1': (fread_mef1, 'external superelement'),
-            b'MKQMG1': (fread_mef1, 'external superelement'),
-            b'MK4QMG1': (fread_mef1, 'external superelement'),
+            # Data recovery directory tables (PARAM,POST,-1 and DRM1/DRM2 DMAPs)
+            b'XYCDBDRS': (partial(read_xycdbdrs, self), 'DRM1/DRM2 data recovery request table'),
+            b'TUGD': (partial(read_data_recovery_table, self), 'displacement data recovery directory table'),
+            b'TUGF': (partial(read_data_recovery_table, self), 'fluid/modal displacement data recovery directory table'),
+            b'TEFD': (partial(read_data_recovery_table, self), 'element force data recovery directory table'),
+            b'TEFF': (partial(read_data_recovery_table, self), 'fluid/modal element force data recovery directory table'),
+            b'TESD': (partial(read_data_recovery_table, self), 'element stress data recovery directory table'),
+            b'TEED': (partial(read_data_recovery_table, self), 'element strain data recovery directory table'),
+            b'TQGD': (partial(read_data_recovery_table, self), 'SPC force data recovery directory table'),
+            b'TOUGV1': (partial(read_tougv1_or_drm, self), 'grid point temperature (OUG) or DRM2 displacement directory table'),
+            b'TOUGS1': (partial(read_data_recovery_table, self), 'DRM2 static displacement data recovery directory table'),
+            b'TOUGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic displacement data recovery directory table'),
+            b'TOQGS1': (partial(read_data_recovery_table, self), 'DRM2 static SPC force data recovery directory table'),
+            b'TOQGD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic SPC force data recovery directory table'),
+            b'TOEFS1': (partial(read_data_recovery_table, self), 'DRM2 static element force data recovery directory table'),
+            b'TOEFD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element force data recovery directory table'),
+            b'TOESS1': (partial(read_data_recovery_table, self), 'DRM2 static element stress data recovery directory table'),
+            b'TOESD1': (partial(read_data_recovery_table, self), 'DRM2 dynamic element stress data recovery directory table'),
 
-            b'MMQG1': (fread_mef1, 'external superelement'),
-            b'MBQG1': (fread_mef1, 'external superelement'),
-            b'MK4QG1': (fread_mef1, 'external superelement'),
+            b'MEF1': (fread_mef1, 'external SE element force OTM matrix'),
+            b'MES1': (fread_mef1, 'external SE element stress OTM matrix'),
+            b'MEE1': (fread_mef1, 'external SE element strain OTM matrix'),
+            b'MEE1O': (fread_mef1, 'external SE element strain OTM matrix (loaded interior DOF)'),
+            b'MES1O': (fread_mef1, 'external SE element stress OTM matrix (loaded interior DOF)'),
+            b'MEF1O': (fread_mef1, 'external SE element force OTM matrix (loaded interior DOF)'),
+            b'MUG1B': (fread_mef1, 'external SE displacement OTM matrix (basic frame)'),
+            b'MUG1OB': (fread_mef1, 'external SE displacement OTM matrix (basic frame, loaded interior DOF)'),
+            b'MKQG1': (fread_mef1, 'external SE SPC force OTM matrix (stiffness contribution)'),
 
-            b'MATPOOL': (fread_matrix_matpool, 'matrices'),
+            b'MMQMG1': (fread_mef1, 'external SE MPC force OTM matrix (mass contribution)'),
+            b'MBQMG1': (fread_mef1, 'external SE MPC force OTM matrix (viscous damping contribution)'),
+            b'MKQMG1': (fread_mef1, 'external SE MPC force OTM matrix (stiffness contribution)'),
+            b'MK4QMG1': (fread_mef1, 'external SE MPC force OTM matrix (structural damping contribution)'),
 
-            #b'OBC1': (self.read_obc1, 'Contact pressures and tractions at grid points'),
-            #b'OBG1': (self.read_obc1, 'Glue normal and tangential tractions at grid point in cid=0 frame'),
-            b'PTMIC': (self._read_ptmic, 'property of VATV microphone points'),
+            b'MMQG1': (fread_mef1, 'external SE SPC force OTM matrix (mass contribution)'),
+            b'MBQG1': (fread_mef1, 'external SE SPC force OTM matrix (viscous damping contribution)'),
+            b'MK4QG1': (fread_mef1, 'external SE SPC force OTM matrix (structural damping contribution)'),
+
+            b'MATPOOL': (fread_matrix_matpool, 'DMIG/DMIAX, virtual mass, hydroelastic, and radiation matrix pool table'),
+
+            #b'OBC1': (self.read_obc1, 'contact pressures and tractions at grid points (SORT1)'),
+            #b'OBG1': (self.read_obc1, 'glue normal and tangential tractions at grid points in cid=0 frame (SORT1)'),
+            b'PTMIC': (self._read_ptmic, 'ATV/VATV microphone grid point properties table'),
 
             # OVG: Table of aeroelastic x-y plot data for V-g or V-f curves
-            b'MKLIST': (self._read_mklist, 'M/K aero pairs'),
+            b'MKLIST': (self._read_mklist, 'aeroelastic Mach number and reduced frequency (M, k) pairs table'),
+
+            # ------------------------------------------------------------------
+            # Future / unregistered DMAP matrices & tables (not yet in
+            # MSC_MATRIX_TABLES / NX_MATRIX_TABLES or mapped_tables)
+            # ------------------------------------------------------------------
+            # Element matrix dictionaries (self._read_dict)
+            #b'KDDICT': (self._read_dict, 'element differential stiffness matrix dictionary (SOL 105, for KDELM)'),
+            #b'KDICTNL': (self._read_dict, 'material nonlinear element stiffness matrix dictionary'),
+            #b'X4DICT': (self._read_dict, 'element structural damping matrix dictionary (for X4ELM)'),
+            #b'XDICTP': (self._read_dict, 'generic p-element matrix dictionary (for XELMP)'),
+            #b'MDICTX': (self._read_dict, 'modified element mass matrix dictionary (external SE QSET)'),
+            #b'BDICTX': (self._read_dict, 'modified element viscous damping matrix dictionary (external SE QSET)'),
+
+            # Element matrices (self._read_element_matrix)
+            #b'KDELM': (self._read_element_matrix, 'element differential stiffness matrices (indexed by KDDICT)'),
+            #b'X4ELM': (self._read_element_matrix, 'element structural damping matrices (indexed by X4DICT)'),
+            #b'XELM': (self._read_element_matrix, 'generic element matrices (indexed by XDICT)'),
+            #b'XELMP': (self._read_element_matrix, 'generic p-element matrices (indexed by XDICTP)'),
+            #b'KELMDS': (self._read_element_matrix, 'perturbed element stiffness matrices (design sensitivity, indexed by KDICTDS)'),
+            #b'XELMDS': (self._read_element_matrix, 'perturbed generic element matrices (design sensitivity, indexed by XDICTDS)'),
+            #b'XELMX': (self._read_element_matrix, 'baseline or backward-perturbed element matrices (design sensitivity, indexed by XDICTX)'),
+
+            # Structural, dynamics, and buckling DMAP matrices (also register in *_MATRIX_TABLES)
+            #b'BGG': (fread_mef1, 'global g-set viscous damping matrix'),
+            #b'K4GG': (fread_mef1, 'global g-set structural (GE) damping matrix'),
+            #b'KDGG': (fread_mef1, 'global g-set differential stiffness matrix (SOL 105)'),
+            #b'KFF': (fread_mef1, 'f-set (free) stiffness matrix'),
+            #b'MNN': (fread_mef1, 'n-set (post-MPC) mass matrix'),
+            #b'MFF': (fread_mef1, 'f-set (free) mass matrix'),
+            #b'PHH': (fread_mef1, 'h-set (modal) eigenvectors'),
+            #b'UGV': (fread_mef1, 'g-set displacement solution vector'),
+            #b'CKDD': (fread_mef1, 'complex direct d-set stiffness matrix (SOL 108/146)'),
+            #b'CMDD': (fread_mef1, 'complex direct d-set mass matrix (SOL 108/146)'),
+            #b'PDFX': (fread_mef1, 'd-set frequency-response applied load matrix (SOL 108/146)'),
+
+            # Aeroelasticity DMAP matrices (SOL 144/145/146)
+            #b'AJJ': (fread_mef1, 'aerodynamic influence coefficient (AIC) matrix (j x j)'),
+            #b'AJJ0': (fread_mef1, 'current (M, k) AIC matrix (PFAERO)'),
+            #b'AJJL': (fread_mef1, 'stacked AIC matrix list across (M, k) pairs'),
+            #b'MIRR': (fread_mef1, 'rigid-body inertial relief / trim matrix (SOL 144 AESTATRS)'),
+            #b'QKX': (fread_mef1, 'aeroelastic k-set force per trim variable (x-set) matrix (SOL 144)'),
+            #b'QKK': (fread_mef1, 'aeroelastic k-set aerodynamic force matrix (includes q_inf)'),
+            #b'QKKS': (fread_mef1, 'steady aeroelastic k-set aerodynamic force matrix (includes q_inf)'),
+            #b'QQKV': (fread_mef1, 'aeroelastic k-set trim force vectors (SOL 144 AESTATRS)'),
+            #b'QQGV': (fread_mef1, 'aeroelastic g-set trim force vectors (SOL 144 AESTATRS)'),
+            #b'WKK': (fread_mef1, 'k-set aerodynamic force/moment weighting matrix'),
+            #b'WTFACT': (fread_mef1, 'aerodynamic weighting factor matrix'),
+            #b'W2GJ': (fread_mef1, 'j-set downwash correction (camber/twist) matrix'),
+            #b'FA2J': (fread_mef1, 'j-set aerodynamic force correction matrix'),
+
+            # Acoustics / fluid-structure DMAP matrices (SOL 108/111)
+            #b'AHH': (fread_mef1, 'modal fluid-structure coupling matrix (-Phf^T A^T Phs)'),
+            #b'A1PP': (fread_mef1, 'p-set fluid-structure coupling matrix (GMA)'),
+            #b'A1DD': (fread_mef1, 'd-set fluid-structure coupling matrix (GMA)'),
+            #b'A1DDT': (fread_mef1, 'transposed d-set fluid-structure coupling matrix (GMA)'),
+            #b'KJJ': (fread_mef1, 'g-set block-diagonal structure + fluid stiffness matrix (SEMG)'),
+            #b'MJJ': (fread_mef1, 'g-set block-diagonal structure + fluid mass matrix (SEMG)'),
+            #b'BJJ': (fread_mef1, 'g-set block-diagonal structure + fluid damping matrix (SEMG)'),
+            #b'K4JJ': (fread_mef1, 'g-set block-diagonal structure + fluid structural damping matrix (SEMG)'),
+            #b'CKDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural stiffness matrix (FREQDEP)'),
+            #b'CBDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural damping matrix (FREQDEP)'),
+            #b'CMDDF': (fread_mef1, 'frequency-dependent d-set acoustic/structural mass matrix (FREQDEP)'),
+
+            # NX SOL 101 linear contact DMAP matrices (PHASE1D; KGGC/ELAMDA/KTT/KELMC are in NX_MATRIX_TABLES)
+            #b'KLLCOM': (fread_mef1, 'l-set combined structure + contact stiffness matrix (factored in PHASE1D)'),
+            #b'KTTCOM': (fread_mef1, 't-set combined structure + contact stiffness matrix (PHASE1D)'),
+            #b'KFSC': (fread_mef1, 'f x s contact penalty stiffness partition (PHASE1D)'),
+            #b'KSSC': (fread_mef1, 's x s contact penalty stiffness partition (PHASE1D)'),
+            #b'CONFOR': (fread_mef1, 'g-set nodal contact force from accumulated multipliers (PHASE1D)'),
+            #b'CONFON': (fread_mef1, 'g-set converged nodal contact force from ELAMDA (PHASE1D FONOTR)'),
+            #b'PLCUR': (fread_mef1, 'l-set applied load vector for current contact subcase (PHASE1D)'),
+            #b'PSC': (fread_mef1, 's-set contact force vector (PHASE1D)'),
+            #b'UGC': (fread_mef1, 'g-set displacement vector inside contact force loop (PHASE1D)'),
+
+            # External superelement OTM tables & matrices (EXTSEOUT)
+            #b'TGPF': (fread_tug1, 'external SE grid point force balance OTM table'),
+            #b'TELAF1': (fread_tug1, 'external SE elastic element force OTM table'),
+            #b'TES1C': (fread_tug1, 'external SE composite ply stress OTM table'),
+            #b'TEE1C': (fread_tug1, 'external SE composite ply strain OTM table'),
+            #b'MGPF': (fread_mef1, 'external SE grid point force balance OTM matrix'),
+            #b'MGPFO': (fread_mef1, 'external SE grid point force balance OTM matrix (loaded interior DOF)'),
+            #b'MELAF1': (fread_mef1, 'external SE elastic element force OTM matrix'),
+            #b'MKQG1O': (fread_mef1, 'external SE SPC force stiffness OTM matrix (loaded interior DOF)'),
+            #b'MKQMG1O': (fread_mef1, 'external SE MPC force stiffness OTM matrix (loaded interior DOF)'),
+            #b'MATA': (fread_mef1, 'external SE partitioned acoustic coupling matrix'),
+            #b'MATGP': (fread_mef1, 'external SE aerodynamic transformation matrix for loads'),
+            #b'MATGD': (fread_mef1, 'external SE aerodynamic transformation matrix for displacements'),
         }
         desc_map = {
-            b'PERF': 'aero matrix',
-            b'META': 'string matrix',
-            b'TUG1': 'external superelement',
-            b'TQG1': 'external superelement',
-            b'MKQG1': 'external superelement',
-            b'MATRV': 'external superelement',
-            b'MUG1B': 'external superelement',
-            #b'MEF1': 'external superelement',
+            b'PERF': 'MONPNT1 external applied load frequency-response matrix',
+            b'META': 'user metadata string table/matrix (by superelement)',
+            b'TQG1': 'external SE SPC force OTM table (g-set, SORT1)',
+            b'MATRV': 'external SE residual vector partitioning vector',
+            #b'MEF1': 'external SE element force OTM matrix',
         }
         desc_map.update({key: values[1] for key, values in self.mapped_tables.items()})
         #desc_map = {key: values[1] for key, values in self.mapped_tables.items()}
@@ -689,7 +805,7 @@ class OP2Reader:
         fmt1 = mapfmt(self._endian + b'7i', self.size)
 
         idata = unpack(fmt1, data)
-        assert idata[0] == 101, idata
+        assert idata[0] >= 101, idata
         unused_nnodes = idata[1]
         assert idata[2] == 0, idata
         assert idata[3] == 0, idata
@@ -1127,6 +1243,12 @@ class OP2Reader:
                     print(op2.coords)
                 raise RuntimeError(msg)
 
+            # Populate op2_results.cstm consistently with the 2-block branch
+            cstm = CSTM()
+            zeros = np.zeros((ncstm, 2), dtype=floats.dtype)
+            cstm.data = np.concatenate([ints.astype(floats.dtype), zeros, floats], axis=1)
+            op2.op2_results.cstm = cstm
+
             if not is_geometry:
                 return
             for intsi, valuesi in zip(ints, floats):
@@ -1179,27 +1301,30 @@ class OP2Reader:
                 str(coord)
         elif nblocks == 2:
             # cstm style
-            #block4 - 4 values  - cid, type, int_index, double_index
-            #block5 - 12 values - ox, oy, oz, T11, T12, T13, T21, T22, T23, T31, T32, T33
+            # block4 - 4 ints per coord: cid, type, int_index, double_index (1-based)
+            # block5 - 12 doubles per entry: ox, oy, oz, T11..T33
             ints = np.frombuffer(blocks[0], dtype=self.op2.idtype8)
-            doubles = np.frombuffer(blocks[1], dtype='float64')
+            doubles = np.frombuffer(blocks[1], dtype=self._uendian + 'f8')
             nints = len(ints)
             ndoubles = len(doubles)
             ncoords = nints // 4
             ints = ints.reshape(ncoords, 4)
-            #doubles2 = doubles.reshape(ncoords, 12)
 
-            # origins = doubles[:, 3]
-            # zaxes = origins + doubles[:, 9:12]
-            # xzplanes = origins + doubles[:, 6:9]
-
-            #print('ints =', ints.tolist())
-            if ncoords == ndoubles // 12:
+            double_indices = ints[:, 3]
+            has_valid_offsets = (
+                ncoords > 0
+                and np.all(double_indices >= 1)
+                and np.all(double_indices - 1 + 12 <= ndoubles)
+            )
+            if has_valid_offsets:
+                values = np.empty((ncoords, 12), dtype=doubles.dtype)
+                for row_idx, start_1based in enumerate(double_indices):
+                    start = int(start_1based) - 1
+                    values[row_idx, :] = doubles[start : start + 12]
+            elif ncoords == ndoubles // 12:
                 values = doubles.reshape(ncoords, 12)
-                #print('doubles =', doubles.tolist())
             else:
-                values = np.frombuffer(blocks[1], dtype='float32').reshape(ncoords // 4, 12)
-                #print('floats =', floats.tolist())
+                values = np.frombuffer(blocks[1], dtype=self._uendian + 'f4').reshape(ncoords // 4, 12)
 
             cstm = CSTM()
             cstm.data = np.concatenate([ints, values], axis=1)

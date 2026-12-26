@@ -689,8 +689,12 @@ class NastranGuiResults(NastranGuiAttributes):
             'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CTUBE',
             'CONROD', 'CROD'])
         eids_off = eids_off[is_unexpected]
-        for eid, etype in zip(eids_off[:20].tolist(), etypes_off[is_unexpected][:20].tolist()):
-            print(f'{etype} eid={eid}')
+        if len(eids_off):
+            msgs = ['Elements are lacking results:']
+            for eid, etype in zip(eids_off[:20].tolist(), etypes_off[is_unexpected][:20].tolist()):
+                msgs.append(f' - {etype} eid={eid}')
+            log.warning('\n'.join(msgs))
+            del msgs
 
         if len(eids_off):
             log.error(f'force_eids_off = {eids_off.tolist()}; n={num_off}')

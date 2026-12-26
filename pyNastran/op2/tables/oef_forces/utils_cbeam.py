@@ -4,7 +4,7 @@ from typing import Any, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
 from pyNastran.op2.tables.oef_forces.oef_force_objects import (
@@ -120,6 +120,24 @@ def oef_cbeam(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bool,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 11
+            row1 = row0 + 11
+            set_sort2_times(op2, obj, data, nelements, 100, itime0, itime1)
+            if itime0 == 0:
+                ints2 = np.frombuffer(data, dtype=op2.idtype8).reshape(
+                    nelements, 100)[0, 1:].reshape(11, 9)
+                obj.element[row0:row1] = dt
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = ints2[:, 0]
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 100)[:, 1:].reshape(nelements, 11, 9)[:, :, 1:].copy()
+            obj.data[itime0:itime1, row0:row1, :] = floats2
+            obj.itotal = itime1
         else:
             n = oef_cbeam_real_100(op2, data, obj,
                                    nelements, ntotal, dt)
@@ -171,6 +189,26 @@ def oef_cbeam(op2: OP2, data: bytes, ndata: int, dt, is_magnitude_phase: bool,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            row0 = ielem * 11
+            row1 = row0 + 11
+            set_sort2_times(op2, obj, data, nelements, 177, itime0, itime1)
+            if itime0 == 0:
+                ints2 = np.frombuffer(data, dtype=op2.idtype8).reshape(
+                    nelements, 177)[0, 1:].reshape(11, 16)
+                obj.element[row0:row1] = dt
+                obj.element_node[row0:row1, 0] = dt
+                obj.element_node[row0:row1, 1] = ints2[:, 0]
+            floats2 = np.frombuffer(data, dtype=op2.fdtype8).reshape(
+                nelements, 177)[:, 1:].reshape(nelements * 11, 16)[:, 1:].copy()
+            real_imag = apply_mag_phase(floats2, is_magnitude_phase, slice(1, 8), slice(8, None))
+            obj.data[itime0:itime1, row0:row1, 0] = floats2[:, 0].reshape(nelements, 11)
+            obj.data[itime0:itime1, row0:row1, 1:] = real_imag.reshape(nelements, 11, 7)
+            obj.itotal = itime1
         else:
             if op2.is_debug_file:
                 op2.binary_debug.write('  [cap, element1, element2, ..., cap]\n')

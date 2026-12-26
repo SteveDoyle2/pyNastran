@@ -506,7 +506,7 @@ class BeamDiagramWindow(QDialog):
 
 class BeamDiagramPlugin(Module):
     """opens the Bar/Beam Force Diagrams dialog (made on first use)"""
-    formats = ('nastran', 'nastran3')
+    formats = ('nastran', 'nastranv')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)

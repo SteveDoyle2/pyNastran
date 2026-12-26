@@ -558,15 +558,15 @@ class DLINK(VectorizedBaseCard):
     +-------+------+-------+--------+-------+------+----+------+----+
     """
     _id_name = 'dlink_id'
+    @VectorizedBaseCard.clear_check
     def clear(self) -> None:
-        self.n = 0
         self.dlink_id = np.array([], dtype='int32')
-        self.label = np.array([], dtype='|U8')
-        self.xinit = np.array([], dtype='float64')
-        self.xlb = np.array([], dtype='float64')
-        self.xub = np.array([], dtype='float64')
-        self.delx = np.array([], dtype='float64')
-        self.ddval = np.array([], dtype='float64')
+        self.dependent_desvar = np.array([], dtype='int32')
+        self.c0 = np.array([], dtype='float64')
+        self.cmult = np.array([], dtype='float64')
+        self.nindependent_desvars = np.array([], dtype='int32')
+        self.independent_desvars = np.array([], dtype='int32')
+        self.coefficients = np.array([], dtype='float64')
 
     def add(self, dlink_id: int, dependent_desvar: int,
             independent_desvars: list[int],
@@ -667,10 +667,19 @@ class DLINK(VectorizedBaseCard):
         independent_desvars = np.array(all_independent_desvars, dtype='int32')
         self._save(dlink_id, dependent_desvar, c0, cmult,
                    nindependent_desvars, independent_desvars, coefficients)
+        self.cards = []
 
     def _save(self, dlink_id, dependent_desvar,
               c0, cmult,
               nindependent_desvars, independent_desvars, coefficients):
+        if len(self.dlink_id) != 0:
+            dlink_id = np.hstack([self.dlink_id, dlink_id])
+            dependent_desvar = np.hstack([self.dependent_desvar, dependent_desvar])
+            c0 = np.hstack([self.c0, c0])
+            cmult = np.hstack([self.cmult, cmult])
+            nindependent_desvars = np.hstack([self.nindependent_desvars, nindependent_desvars])
+            independent_desvars = np.hstack([self.independent_desvars, independent_desvars])
+            coefficients = np.hstack([self.coefficients, coefficients])
         self.dlink_id = dlink_id
         self.dependent_desvar = dependent_desvar
         self.c0 = c0
@@ -679,6 +688,7 @@ class DLINK(VectorizedBaseCard):
         self.nindependent_desvars = nindependent_desvars
         self.independent_desvars = independent_desvars
         self.coefficients = coefficients
+        self.n = len(dlink_id)
 
     def __apply_slice__(self, dlink: DLINK, i: np.ndarray) -> None:
         dlink.dlink_id = self.dlink_id[i]
@@ -707,20 +717,17 @@ class DLINK(VectorizedBaseCard):
         return max(self.dlink_id.max(), self.dependent_desvar.max(),
                    self.independent_desvars.max())
 
+    @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        if len(self.dlink_id) == 0:
-            return
-
         print_card, size = get_print_card_size(size, self.max_id)
         dlink_ids = array_str(self.dlink_id, size=size)
         dependent_desvar = array_str(self.dependent_desvar, size=size)
         c0s = array_default_float(self.c0, default=0.0, size=size, is_double=False)
-        cmults = array_default_float(self.c0, default=1.0, size=size, is_double=False)
-        for dlink_id, dep_desvar, (idesvar0, idesvar1), xinit, c0, cmult in zip_longest(
-            dlink_ids, dependent_desvar, self.idesvar,
-            self.xinit, c0s, cmults):
+        cmults = array_default_float(self.cmult, default=1.0, size=size, is_double=False)
+        for dlink_id, dep_desvar, (idesvar0, idesvar1), c0, cmult in zip_longest(
+            dlink_ids, dependent_desvar, self.idesvar, c0s, cmults):
             #c0 = set_blank_if_default(c0, 0.)
             #cmult = set_blank_if_default(cmult, 1.)
             independent_desvars = self.independent_desvars[idesvar0 : idesvar1]
@@ -2589,8 +2596,9 @@ class DVPREL2(VectorizedBaseCard):
 
     @property
     def max_id(self) -> int:
+        max_dv = self.desvar_ids.max() if len(self.desvar_ids) else 0
         return max(self.dvprel_id.max(), self.property_id.max(),
-                   self.desvar_ids.max())
+                   self.deqatn_id.max(), max_dv)
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
@@ -2600,19 +2608,20 @@ class DVPREL2(VectorizedBaseCard):
         dvprel_ids = array_str(self.dvprel_id, size=size)
         property_ids = array_str(self.property_id, size=size)
         desvar_ids = array_str(self.desvar_ids, size=size)
+        p_mins = array_float_nan(self.p_min, size=size)
+        p_maxs = array_default_float(self.p_max, default=1e20, size=size)
 
         for dvprel_id, pid, prop_type, \
             prop_name, field_num, deqatn_id, \
             p_min, p_max, idesvar, ilabel in zip_longest(dvprel_ids, property_ids, self.property_type,
                                                          self.property_name, self.field_num, self.deqatn_id,
-                                                         self.p_max, self.p_min, self.idesvar, self.ilabel):
+                                                         p_mins, p_maxs, self.idesvar, self.ilabel):
             idesvar0, idesvar1 = idesvar
             ilabel0, ilabel1 = ilabel
             desvars = desvar_ids[idesvar0:idesvar1]
             labels = self.labels[ilabel0:ilabel1]
             assert len(desvars) + len(labels) > 0, (desvars, labels)
             pname_fid = prop_name if prop_name else field_num
-            p_max = set_blank_if_default(p_max, 1e20)
 
             list_fields = ['DVPREL2', dvprel_id, prop_type, pid,
                            pname_fid, p_min, p_max, deqatn_id, None]
@@ -2793,7 +2802,16 @@ class DVMREL1(VectorizedBaseCard):
     def _save(self, dvmrel_id, material_id, material_type, material_name,
               mp_min, mp_max, c0, ndesvar, desvar_id, coefficients):
         if len(self.dvmrel_id) != 0:
-            assdf
+            dvmrel_id = np.hstack([self.dvmrel_id, dvmrel_id])
+            material_id = np.hstack([self.material_id, material_id])
+            material_type = np.hstack([self.material_type, material_type])
+            material_name = np.hstack([self.material_name, material_name])
+            mp_min = np.hstack([self.mp_min, mp_min])
+            mp_max = np.hstack([self.mp_max, mp_max])
+            c0 = np.hstack([self.c0, c0])
+            ndesvar = np.hstack([self.ndesvar, ndesvar])
+            desvar_id = np.hstack([self.desvar_id, desvar_id])
+            coefficients = np.hstack([self.coefficients, coefficients])
         self.dvmrel_id = dvmrel_id
         self.material_id = material_id
         self.material_type = material_type
@@ -2804,6 +2822,7 @@ class DVMREL1(VectorizedBaseCard):
         self.ndesvar = ndesvar
         self.desvar_id = desvar_id
         self.coefficients = coefficients
+        self.n = len(dvmrel_id)
 
     def __apply_slice__(self, opt: DVMREL1, i: np.ndarray) -> None:
         opt.dvmrel_id = self.dvmrel_id[i]
@@ -2862,7 +2881,7 @@ class DVMREL1(VectorizedBaseCard):
         for dvmrel_id, mid, mat_type, mp_name, \
             mp_min, mp_max, c0, idesvar in zip_longest(dvmrel_ids, material_ids, self.material_type,
                                                        self.material_name,
-                                                       mp_maxs, mp_mins, c0s, self.idesvar):
+                                                       mp_mins, mp_maxs, c0s, self.idesvar):
             idesvar0, idesvar1 = idesvar
             desvars = desvar_ids[idesvar0:idesvar1]
             coeffs = self.coefficients[idesvar0:idesvar1]
@@ -3074,7 +3093,7 @@ class DVMREL2(VectorizedBaseCard):
             if isinstance(desvar_idsi, integer_types):
                 desvar_idsi = [desvar_idsi]
             if isinstance(labelsi, str):
-                desvar_idsi = [labelsi]
+                labelsi = [labelsi]
 
             ndesvar[icard] = len(desvar_idsi)
             nlabel[icard] = len(labelsi)
@@ -3089,7 +3108,17 @@ class DVMREL2(VectorizedBaseCard):
     def _save(self, dvmrel_id, material_id, material_type, material_name,
               mp_min, mp_max, deqatn_id, ndesvar, desvar_ids, nlabel, labels):
         if len(self.dvmrel_id) != 0:
-            assdf
+            dvmrel_id = np.hstack([self.dvmrel_id, dvmrel_id])
+            material_id = np.hstack([self.material_id, material_id])
+            material_type = np.hstack([self.material_type, material_type])
+            material_name = np.hstack([self.material_name, material_name])
+            mp_min = np.hstack([self.mp_min, mp_min])
+            mp_max = np.hstack([self.mp_max, mp_max])
+            deqatn_id = np.hstack([self.deqatn_id, deqatn_id])
+            ndesvar = np.hstack([self.ndesvar, ndesvar])
+            desvar_ids = np.hstack([self.desvar_ids, desvar_ids])
+            nlabel = np.hstack([self.nlabel, nlabel])
+            labels = np.hstack([self.labels, labels])
         self.dvmrel_id = dvmrel_id
         self.material_id = material_id
         self.material_type = material_type
@@ -3101,6 +3130,7 @@ class DVMREL2(VectorizedBaseCard):
         self.desvar_ids = desvar_ids
         self.nlabel = nlabel
         self.labels = labels
+        self.n = len(dvmrel_id)
 
     def __apply_slice__(self, opt: DVMREL2, i: np.ndarray) -> None:
         opt.dvmrel_id = self.dvmrel_id[i]
@@ -3147,15 +3177,14 @@ class DVMREL2(VectorizedBaseCard):
 
     @property
     def max_id(self) -> int:
+        max_dv = self.desvar_ids.max() if len(self.desvar_ids) else 0
         return max(self.dvmrel_id.max(), self.material_id.max(),
-                   self.desvar_ids.max())
+                   self.deqatn_id.max(), max_dv)
 
+    @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        if len(self.dvmrel_id) == 0:
-            return
-
         print_card, size = get_print_card_size(size, self.max_id)
         dvmrel_ids = array_str(self.dvmrel_id, size=size)
         material_ids = array_str(self.material_id, size=size)
@@ -3169,7 +3198,7 @@ class DVMREL2(VectorizedBaseCard):
             mp_min, mp_max, deqatn_id, idim, ilabel in zip_longest(
                 dvmrel_ids, material_ids,
                 self.material_type, self.material_name,
-                mp_maxs, mp_mins,
+                mp_mins, mp_maxs,
                 deqatn_ids, self.idesvar, self.ilabel):
             idim0, idim1 = idim
             ilabel0, ilabel1 = ilabel
@@ -3352,7 +3381,16 @@ class DVCREL1(VectorizedBaseCard):
     def _save(self, dvcrel_id, element_id, element_type, cp_name,
               cp_min, cp_max, c0, ndesvar, desvar_id, coefficients):
         if len(self.dvcrel_id) != 0:
-            assdf
+            dvcrel_id = np.hstack([self.dvcrel_id, dvcrel_id])
+            element_id = np.hstack([self.element_id, element_id])
+            element_type = np.hstack([self.element_type, element_type])
+            cp_name = np.hstack([self.cp_name, cp_name])
+            cp_min = np.hstack([self.cp_min, cp_min])
+            cp_max = np.hstack([self.cp_max, cp_max])
+            c0 = np.hstack([self.c0, c0])
+            ndesvar = np.hstack([self.ndesvar, ndesvar])
+            desvar_id = np.hstack([self.desvar_id, desvar_id])
+            coefficients = np.hstack([self.coefficients, coefficients])
         self.dvcrel_id = dvcrel_id
         self.element_id = element_id
         self.element_type = element_type
@@ -3363,6 +3401,7 @@ class DVCREL1(VectorizedBaseCard):
         self.ndesvar = ndesvar
         self.desvar_id = desvar_id
         self.coefficients = coefficients
+        self.n = len(dvcrel_id)
 
     def __apply_slice__(self, opt: DVCREL1, i: np.ndarray) -> None:
         opt.dvcrel_id = self.dvcrel_id[i]
@@ -3422,7 +3461,7 @@ class DVCREL1(VectorizedBaseCard):
         for dvcrel_id, eid, element_type, cp_name, \
             cp_min, cp_max, c0, idesvar in zip_longest(dvcrel_ids, element_ids, self.element_type,
                                                     self.cp_name,
-                                                    cp_maxs, cp_mins, c0s, self.idesvar):
+                                                    cp_mins, cp_maxs, c0s, self.idesvar):
             idesvar0, idesvar1 = idesvar
             desvars = desvar_ids[idesvar0:idesvar1]
             coeffs = self.coefficients[idesvar0:idesvar1]
@@ -3627,7 +3666,7 @@ class DVCREL2(VectorizedBaseCard):
             if labelsi is None:
                 labelsi = []
             elif isinstance(labelsi, str):
-                desvar_idsi = [labelsi]
+                labelsi = [labelsi]
 
             ndesvar[icard] = len(desvar_idsi)
             nlabel[icard] = len(labelsi)
@@ -3642,7 +3681,17 @@ class DVCREL2(VectorizedBaseCard):
     def _save(self, dvcrel_id, element_id, element_type, cp_name,
               cp_min, cp_max, deqatn_id, ndesvar, desvar_id, nlabel, labels):
         if len(self.dvcrel_id) != 0:
-            assdf
+            dvcrel_id = np.hstack([self.dvcrel_id, dvcrel_id])
+            element_id = np.hstack([self.element_id, element_id])
+            element_type = np.hstack([self.element_type, element_type])
+            cp_name = np.hstack([self.cp_name, cp_name])
+            cp_min = np.hstack([self.cp_min, cp_min])
+            cp_max = np.hstack([self.cp_max, cp_max])
+            deqatn_id = np.hstack([self.deqatn_id, deqatn_id])
+            ndesvar = np.hstack([self.ndesvar, ndesvar])
+            desvar_id = np.hstack([self.desvar_ids, desvar_id])
+            nlabel = np.hstack([self.nlabel, nlabel])
+            labels = np.hstack([self.labels, labels])
         self.dvcrel_id = dvcrel_id
         self.element_id = element_id
         self.element_type = element_type
@@ -3654,6 +3703,7 @@ class DVCREL2(VectorizedBaseCard):
         self.desvar_ids = desvar_id
         self.nlabel = nlabel
         self.labels = labels
+        self.n = len(dvcrel_id)
 
     def __apply_slice__(self, opt: DVCREL2, i: np.ndarray) -> None:
         opt.dvcrel_id = self.dvcrel_id[i]
@@ -3700,15 +3750,14 @@ class DVCREL2(VectorizedBaseCard):
 
     @property
     def max_id(self) -> int:
+        max_dv = self.desvar_ids.max() if len(self.desvar_ids) else 0
         return max(self.dvcrel_id.max(), self.element_id.max(),
-                   self.desvar_ids.max())
+                   self.deqatn_id.max(), max_dv)
 
+    @parse_check
     def write_file(self, bdf_file: TextIOLike, size: int=8,
                    is_double: bool=False,
                    write_card_header: bool=False) -> None:
-        if len(self.dvcrel_id) == 0:
-            return
-
         print_card, size = get_print_card_size(size, self.max_id)
         dvcrel_ids = array_str(self.dvcrel_id, size=size)
         element_ids = array_str(self.element_id, size=size)
@@ -3721,7 +3770,7 @@ class DVCREL2(VectorizedBaseCard):
             cp_min, cp_max, deqatn_id, idim, ilabel in zip_longest(
                 dvcrel_ids, element_ids,
                 self.element_type, self.cp_name,
-                cp_maxs, cp_mins,
+                cp_mins, cp_maxs,
                 self.deqatn_id, self.idesvar, self.ilabel):
             idim0, idim1 = idim
             ilabel0, ilabel1 = ilabel

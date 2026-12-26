@@ -1,0 +1,146 @@
+.. _xref-pynastran_gui_headless:
+
+=======================================
+Headless GUI (Offscreen Batch Plotting)
+=======================================
+
+``pyNastranGUI_headless`` (also runnable as ``python -m pyNastran.gui.headless``)
+renders screenshots, tiled figures, animations (``.gif``, ``.mp4``, ``.webm``),
+and JSON numerical queries without opening a window. It runs the real
+``MainWindow`` on Qt's ``offscreen`` platform, so geometry, results, legends,
+clips, and overlays match the interactive GUI.
+
+Command Line
+============
+
+Quick single-case views and case listing::
+
+    pyNastranGUI_headless model.bdf -o geom.png --view=iso,+z,-y
+    pyNastranGUI_headless model.bdf model.op2 --list_cases
+    pyNastranGUI_headless model.bdf model.op2 --case "von Mises; Subcase 1" --size 1600 1000
+
+Batch recipes and watching for updated OP2 files::
+
+    pyNastranGUI_headless --recipe report.json
+    pyNastranGUI_headless rev_b.bdf rev_b.op2 --recipe report.json --output_dir rev_b
+    pyNastranGUI_headless --recipe report.json --watch
+
+Start from the Interactive GUI
+==============================
+
+To avoid hand-writing camera coordinates and legend settings, set up a view in
+``pyNastranGUI`` and choose **File -> Export Headless Recipe...** (or call
+``pyNastran.gui.headless_recipe.export_recipe(gui, 'report.json')``). The
+exported JSON captures the loaded files, window size, camera, active result and
+legend settings, visible group, display options, and clipping, and can be run
+directly with ``pyNastranGUI_headless --recipe report.json``.
+
+JSON Recipes
+============
+
+A recipe defines reusable ``groups``, derived ``cases`` (envelopes, calculator
+expressions, and two-run differences), image/animation ``shots``, and numerical
+``queries``. Paths are resolved relative to the recipe file's directory.
+
+.. code-block:: json
+
+    {
+      "input": "model.bdf",
+      "results": "model.op2",
+      "results_b": "rev_b.op2",
+      "custom_results": [
+        {"filename": "allowables.csv", "location": "centroid"}
+      ],
+      "size": [1600, 1000],
+      "output_dir": "pictures",
+      "groups": {
+        "skin": {"property_ids": [10, 11]},
+        "hotspot": {"element_ids": "100:110,120"}
+      },
+      "cases": {
+        "vm_env": {
+          "envelope": "absmax",
+          "cases": "von Mises; Plate Stress"
+        },
+        "ms": {
+          "calc": "allow / (1.5 * vm) - 1",
+          "title": "Margin of Safety",
+          "variables": {
+            "allow": "allowable",
+            "vm": "von Mises; Subcase 1"
+          }
+        },
+        "dz": {
+          "diff": "Displacement T_XYZ; Subcase 1",
+          "relative": false
+        }
+      },
+      "defaults": {
+        "views": ["iso"],
+        "colormap": "jet",
+        "lighting": "auto"
+      },
+      "shots": [
+        {"output": "geom.png", "icase": null, "views": ["iso", "+z"]},
+        {"output": "vm_skin.png", "icase": "vm_env", "groups": ["skin"], "show_min_max": true},
+        {"output": "vm_gov.png", "icase": "vm_env:controlling"},
+        {
+          "output": "ply1.png",
+          "icase": "Stress 11; Composite",
+          "result_options": {"layers": [1, 2], "derivation": "Max"}
+        },
+        {"output": "modes.png", "cases": "Eigenvector", "title": "{legend}; {label}"},
+        {
+          "output": "mode1.mp4",
+          "icase": "Eigenvector; Mode 1",
+          "animation": {"time": 2.0, "fps": 24}
+        },
+        {
+          "output": "compare.png",
+          "tiles": [
+            {"icase": "vm_env", "title": "Envelope"},
+            {"icase": "dz", "title": "Rev B - Rev A"}
+          ],
+          "ncols": 2
+        }
+      ],
+      "queries": [
+        {"output": "probe.json", "probe": {"icase": "vm_env", "group": "hotspot"}},
+        {"output": "stats.json", "stats": {"icase": "ms", "group": "skin", "clip": ["y>0"]}},
+        {"output": "governs.json", "envelope_summary": {"envelope": "vm_env"}},
+        {"output": "cases.json", "list_cases": {"contains": "Stress"}}
+      ]
+    }
+
+Animations (.gif, .mp4, .webm)
+==============================
+
+Pass ``animation`` in ``save_views`` or a recipe shot:
+
+- ``.gif`` uses ``imageio`` (supports ``nrepeat`` looping).
+- ``.mp4`` (default codec ``libx264``) and ``.webm`` (default codec
+  ``libvpx-vp9``) use ``imageio-ffmpeg`` (``pip install imageio-ffmpeg``) or
+  ``ffmpeg`` on ``PATH``. Odd frame dimensions are padded automatically to even
+  pixels for YUV420 encoding.
+- Any other output extension (for example ``.png``) defaults to ``.gif``.
+
+Python API
+==========
+
+Load once and generate as many views, derived cases, or queries as needed:
+
+.. code-block:: python
+
+    from pyNastran.gui.headless import create_headless_gui, load_model, save_views
+    from pyNastran.gui.headless_cases import find_case, case_stats
+    from pyNastran.gui.headless_recipe import run_recipe, export_recipe
+
+    gui = create_headless_gui(1600, 1000)
+    load_model(gui, 'model.bdf', 'model.op2')
+
+    icase = find_case(gui, 'von Mises; Subcase 1')
+    save_views(gui, 'vm.png', views=['iso', '+z'], icase=icase, show_min_max=True)
+    stats = case_stats(gui, icase, property_ids=[10, 11])
+
+    # Run a recipe against an already-loaded GUI without reloading the model
+    run_recipe('report.json', gui=gui, load=False)

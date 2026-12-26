@@ -24,7 +24,7 @@ from pyNastran.bdf.cards.properties.beam import pbeam_op2_data_to_init, pbeaml_o
 #from pyNastran.bdf.cards.thermal.thermal import PCONV, PHBDY, PCONVM
 # PCOMPG, PBUSH1D, PBEAML, PBEAM3
 from pyNastran.op2.op2_interface.op2_reader import (
-    mapfmt, reshape_bytes_block_size) # reshape_bytes_block,
+    mapfmt, reshape_bytes_block, reshape_bytes_block_size)
 from .utils import get_minus1_start_end, get_ints, get_ints_floats, get_ints_strings, get_ints_floats_strings
 from .geom2 import PID_CAP, MID_CAP, DoubleCardError
 if TYPE_CHECKING:  # pragma: no cover
@@ -190,19 +190,19 @@ class EPT:
         data = (1, 14, 'FACE CONTACT(1)                                         ')
         """
         op2 = self.op2
-        assert self.size == 4, 'DESC size={self.size} is not supported'
+        size = self.size
+        assert size in (4, 8), f'DESC size={size} is not supported'
         #op2.show_data(data[n:], types='ifs')
-        struct_2i = Struct(op2._endian + b'2i')
+        struct_2i = op2.struct_2i if size == 4 else op2.struct_2q
         while n < len(data):
-
-            datai = data[n:n+8]
+            datai = data[n:n + 2 * size]
             desc_id, nwords = struct_2i.unpack(datai)
-            #print(desc_id, nwords)
-            ndatai = 8 + nwords * 4
-            word_bytes = data[n+8:n+ndatai]
+            ndatai = (2 + nwords) * size
+            word_bytes = data[n + 2 * size:n + ndatai]
+            assert len(word_bytes) == nwords * size
+            if size == 8:
+                word_bytes = reshape_bytes_block(word_bytes)
             word = word_bytes.decode('ascii').rstrip()
-            assert len(word_bytes) == nwords * 4
-            #print('word_bytes =', word_bytes)
             op2.log.warning(f'geom skipping DESC={desc_id}: {word!r}')
             n += ndatai
         assert n == len(data), n
@@ -1059,20 +1059,21 @@ class EPT:
             #op2.log.debug(data1)
             #op2.log.debug(data2)
 
-            data_in = [data1, data2]
-            prop = model.add_pbcomp(data_in)
-            pid = data1[0]
-            if pid in op2.properties:
-                op2._type_to_id_map['PBEAM'].remove(pid)
-                del op2.properties[pid]
-
-            self._add_op2_property(prop)
+            (pid, mid, area, i1, i2, i12, j, nsm, k1, k2, m1, m2, n1, n2, unused_nsections) = data1
+            y = [yi for yi, zi, ci, midi in data2]
+            z = [zi for yi, zi, ci, midi in data2]
+            c = [ci for yi, zi, ci, midi in data2]
+            mids = [midi for yi, zi, ci, midi in data2]
+            symopt = 5
+            model.add_pbcomp(
+                pid, mid, y, z, c, mids,
+                area=area, i1=i1, i2=i2, i12=i12, j=j, nsm=nsm,
+                k1=k1, k2=k2, m1=m1, m2=m2, n1=n1, n2=n2,
+                symopt=symopt)
             nproperties += 1
         #print(f"n={n} ndata={ndata}")
         assert nproperties > 0, f'PBCOMP nproperties={nproperties:d}'
-        if len(op2._type_to_id_map['PBEAM']) == 0 and 'PBEAM' in op2.card_count:
-            del op2._type_to_id_map['PBEAM']
-            del op2.card_count['PBEAM']
+        op2.card_count['PBCOMP'] = nproperties
         op2.card_count['PBCOMP'] = nproperties
         return n
 
@@ -1231,7 +1232,8 @@ class EPT:
             op2.card_count['PBEAM'] = nproperties
         pbeam = model.pbeam
         pbeam.parse_cards()
-        pbeam.remove_duplicates()
+        if pbeam.n > 0:
+            pbeam.remove_duplicates()
         return n
 
     def _read_pbeaml(self, data: bytes, n: int) -> int:
@@ -1570,31 +1572,14 @@ class EPT:
         property_id = ints[:, 0]
         assert property_id.min() > 0, property_id
 
-        #(pid, k1, k2, k3, k4, k5, k6,
-        #      b1, b2, b3, b4, b5, b6,
-         #g1, g2, g3, g4, g5, g6, sa, st, ea, et) = out
-        k = floats[:, [1,  2,  3,  4,  5,  6]]
-        b = floats[:, [7,  8,  9,  10, 11, 12]]
-        g = floats[:, [13, 14, 15, 16, 17, 18]]
-        sa = floats[:, 14]
-        st = floats[:, 15]
-        ea = floats[:, 16]
-        et = floats[:, 17]
-        #prop.set_from_op2(property_id, k, b, g, sa, st)
-        op2.log.warning('Skipping PBUSH-92')
+        k_fields = floats[:, 1:7].astype('float64', copy=False)
+        b_fields = floats[:, 7:13].astype('float64', copy=False)
+        ge_fields = floats[:, 13:19].astype('float64', copy=False)
+        rcv_fields = floats[:, 19:23].astype('float64', copy=False)
+        op2.pbush._save(property_id, k_fields, b_fields, ge_fields, rcv_fields,
+                        None, None, None, None)
 
         props = []
-        #struct1 = Struct(mapfmt(op2._endian + b'i22f', self.size))
-        #for unused_i in range(nproperties):
-            #edata = data[n:n+ntotal]
-            #out = struct1.unpack(edata)
-            ##(pid, k1, k2, k3, k4, k5, k6, b1, b2, b3, b4, b5, b6,
-             ##g1, g2, g3, g4, g5, g6, sa, st, ea, et) = out
-            #pid = out[0]
-            #assert pid > 0, pid
-            #prop = PBUSH.add_op2_data(out)
-            #props.append(prop)
-            #n += ntotal
         return n, props
 
     def _read_pbush_msc_96(self, card_obj: PBUSH, data: bytes, n: int) -> tuple[int, list[PBUSH]]:
@@ -1604,29 +1589,24 @@ class EPT:
         """
         op2 = self.op2
         ntotal = 96 * self.factor # 24*4
-        struct1 = Struct(mapfmt(op2._endian + b'i22f f', self.size))
 
         ndata = len(data) - n
         nentries = ndata // ntotal
         assert nentries > 0, f'table={op2.table_name} len={ndata}'
         assert ndata % ntotal == 0, f'table={op2.table_name} leftover = {ndata} % {ntotal} = {ndata % ntotal}'
 
+        n, ints, floats = get_ints_floats(data, n, nentries, 24,
+                                          size=op2.size, endian=op2._endian)
+        property_id = ints[:, 0]
+        assert property_id.min() > 0, property_id
+        k_fields = floats[:, 1:7].astype('float64', copy=False)
+        b_fields = floats[:, 7:13].astype('float64', copy=False)
+        ge_fields = floats[:, 13:19].astype('float64', copy=False)
+        rcv_fields = floats[:, 19:23].astype('float64', copy=False)
+        mass = floats[:, 23].astype('float64', copy=False)
+        op2.pbush._save(property_id, k_fields, b_fields, ge_fields, rcv_fields,
+                        mass, None, None, None)
         props = []
-        for unused_i in range(nentries):
-            edata = data[n:n+ntotal]
-            out = struct1.unpack(edata)
-            (pid, k1, k2, k3, k4, k5, k6, b1, b2, b3, b4, b5, b6,
-             g1, g2, g3, g4, g5, g6, sa, st, ea, et, mass) = out
-            pid = out[0]
-            assert pid > 0, pid
-
-            k = [k1, k2, k3, k4, k5, k6]
-            b = [b1, b2, b3, b4, b5, b6]
-            ge = [g1, g2, g3, g4, g5, g6]
-            rcv = [sa, st, ea, et]
-            prop = model.add_pbush(pid, k, b, ge, rcv=rcv, mass=mass)
-            props.append(prop)
-            n += ntotal
         return n, props
 
     def _read_pbush_msc_108(self, card_obj: PBUSH, data: bytes, n: int) -> tuple[int, list[PBUSH]]:
@@ -1642,35 +1622,27 @@ class EPT:
         """
         op2 = self.op2
         ntotal = 108 * self.factor # 27*4
-        struct1 = Struct(mapfmt(op2._endian + b'i22f 4f', self.size))
-        #op2.show_data(data, types='ifs')
 
         ndata = len(data) - n
         nentries = ndata // ntotal
         assert nentries > 0, f'table={op2.table_name} len={ndata}'
         assert ndata % ntotal == 0, f'table={op2.table_name} leftover = {ndata} % {ntotal} = {ndata % ntotal}'
 
+        n, ints, floats = get_ints_floats(data, n, nentries, 27,
+                                          size=op2.size, endian=op2._endian)
+        property_id = ints[:, 0]
+        assert property_id.min() > 0, property_id
+        k_fields = floats[:, 1:7].astype('float64', copy=False)
+        b_fields = floats[:, 7:13].astype('float64', copy=False)
+        ge_fields = floats[:, 13:19].astype('float64', copy=False)
+        rcv_fields = floats[:, 19:23].astype('float64', copy=False)
+        mass = floats[:, 23].astype('float64', copy=False)
+        alpha = floats[:, 24].astype('float64', copy=False)
+        tref = floats[:, 25].astype('float64', copy=False)
+        coinl = floats[:, 26].astype('float64', copy=False)
+        op2.pbush._save(property_id, k_fields, b_fields, ge_fields, rcv_fields,
+                        mass, alpha, tref, coinl)
         props = []
-        model = op2 # .model
-        for unused_i in range(nentries):
-            edata = data[n:n+ntotal]
-            out = struct1.unpack(edata)
-
-            (pid, k1, k2, k3, k4, k5, k6, b1, b2, b3, b4, b5, b6,
-             g1, g2, g3, g4, g5, g6, sa, st, ea, et,
-             mass, alpha, tref, coinl) = out
-            #model.log.warning(f'skipping PBUSH pid={pid} alpha={alpha} tref={tref} coinl={coinl}')
-            pid = out[0]
-            assert pid > 0, pid
-            k = [k1, k2, k3, k4, k5, k6]
-            b = [b1, b2, b3, b4, b5, b6]
-            ge = [g1, g2, g3, g4, g5, g6]
-            rcv = [sa, st, ea, et]
-            prop = model.add_pbush(pid, k, b, ge, rcv=rcv, mass=mass,
-                                   alpha=alpha, tref=tref, coincident_length=coinl)
-            str(prop)
-            props.append(prop)
-            n += ntotal
         return n, props
 
     def _read_pbush1d(self, data: bytes, n: int) -> int:
@@ -2551,6 +2523,7 @@ class EPT:
             16 : self._read_pconv_nx_16,  # 16=4*4
             56 : self._read_pconv_msc_56, # 56=4*14
         }
+        n0 = card_obj.n
         try:
             n, elements = op2.reader_geom2._read_double_card_load(
                 card_name, card_obj,
@@ -2563,22 +2536,9 @@ class EPT:
                 nx_method, msc_method,
                 card_name, self._add_op2_property)
 
-        nelements = len(elements)
-        for prop in elements:
-            key = prop.pconid
-            if key in op2.convection_properties:
-                prop_old = op2.convection_properties[key]
-                if prop != prop_old:
-                    op2.log.warning(prop.raw_fields())
-                    op2.log.warning(prop_old.raw_fields())
-                    op2.log.warning(f'PCONV pconid={key}; old, new\n{prop_old}{prop}')
-                    # this will fail due to a duplicate id
-                    self._add_pconv(prop)
-                #else:
-                    # already exists
-            else:
-                self._add_pconv(prop)
-        op2.card_count['PCONV'] = nelements
+        nelements = len(elements) if elements else (card_obj.n - n0)
+        if nelements:
+            op2.increase_card_count('PCONV', nelements)
 
         return n
 
@@ -2619,20 +2579,23 @@ class EPT:
         """
         op2 = self.op2
         ntotal = 56 * self.factor  # 14*4
-        s = Struct(mapfmt(op2._endian + b'3if 4i fii 3f', self.size))
         nentries = (len(data) - n) // ntotal
         assert (len(data) - n) % ntotal == 0
+        n, ints, floats = get_ints_floats(data, n, nentries, 14,
+                                          size=op2.size, endian=op2._endian)
+        pconv_id = ints[:, 0]
+        material_id = ints[:, 1]
+        form = ints[:, 2]
+        expf = floats[:, 3]
+        ftype = ints[:, 4]
+        tid = ints[:, 5]
+        chlen = floats[:, 8]
+        gidin = ints[:, 9]
+        ce = ints[:, 10]
+        e = floats[:, 11:14]
+        op2.pconv._save(pconv_id, material_id, form, expf, ftype, tid,
+                        chlen, gidin, ce, e)
         props = []
-        for unused_i in range(nentries):
-            out = s.unpack(data[n:n+ntotal])
-            (pconid, mid, form, expf, ftype, tid, unused_undef1, unused_undef2, chlen,
-             gidin, ce, e1, e2, e3) = out
-            data_in = (pconid, mid, form, expf, ftype, tid, chlen,
-                       gidin, ce, e1, e2, e3)
-
-            prop = PCONV.add_op2_data(data_in)
-            props.append(prop)
-            n += ntotal
         return n, props
 
     def _read_pconvm(self, data: bytes, n: int) -> int:
@@ -2935,19 +2898,21 @@ class EPT:
         """
         op2 = self.op2
         ntotal = 44 * self.factor
-        struct_i10f = Struct(mapfmt(op2._endian + b'i10f', self.size))
         nproperties = (len(data) - n) // ntotal
-        for unused_i in range(nproperties):
-            edata = data[n:n+ntotal]
-            out = struct_i10f.unpack(edata)
-            if op2.is_debug_file:
-                op2.binary_debug.write('  PGAP=%s\n' % str(out))
-            (pid, u0, f0, ka, kb, kt, mu1, mu2, tmax, mar, trmin) = out
-            op2.add_pgap(pid, u0=u0, f0=f0, ka=ka, kb=kb, mu1=mu1, kt=kt, mu2=mu2,
-                         tmax=tmax, mar=mar, trmin=trmin, comment='')
-            #prop = PGAP.add_op2_data(out)
-            #self._add_op2_property(prop)
-            n += ntotal
+        n, ints, floats = get_ints_floats(data, n, nproperties, 11,
+                                          size=op2.size, endian=op2._endian)
+        property_id = ints[:, 0]
+        u0 = floats[:, 1]
+        f0 = floats[:, 2]
+        ka = floats[:, 3]
+        kb = floats[:, 4]
+        kt = floats[:, 5]
+        mu1 = floats[:, 6]
+        mu2 = floats[:, 7]
+        tmax = floats[:, 8]
+        mar = floats[:, 9]
+        trmin = floats[:, 10]
+        op2.pgap._save(property_id, u0, f0, ka, kb, kt, mu1, mu2, tmax, mar, trmin)
         op2.card_count['PGAP'] = nproperties
         return n
 
@@ -3177,23 +3142,21 @@ class EPT:
         """
         op2 = self.op2
         ntotal = 32 * self.factor # 8*4
-        struct1 = Struct(mapfmt(op2._endian + b'2i 2f 4i', self.size))
 
         ndatai = len(data) - n
         nentries = ndatai // ntotal
         assert ndatai % ntotal == 0
-        for unused_i in range(nentries):
-            out = struct1.unpack(data[n:n+ntotal])
-            pid, mid, t, nsm, foropt, csopt = out[:6]
-            #print(out)
-            assert csopt == 0, csopt
-            pplane = op2.add_pplane(pid, mid, t=t, nsm=nsm,
-                                     formulation_option=foropt)
-            #pplane.validate()
-            #print(pplane)
-            #str(pplane)
-            n += ntotal
-        op2.card_count['PLPLANE'] = nentries
+        n, ints, floats = get_ints_floats(data, n, nentries, 8,
+                                          size=op2.size, endian=op2._endian)
+        property_id = ints[:, 0]
+        material_id = ints[:, 1]
+        thickness = floats[:, 2]
+        nsm = floats[:, 3]
+        formulation_option = ints[:, 4]
+        csopt = ints[:, 5]
+        assert np.all(csopt == 0), csopt
+        op2.pplane._save(property_id, material_id, thickness, nsm, formulation_option)
+        op2.card_count['PPLANE'] = nentries
         return n
 
     def _read_plplane(self, data: bytes, n: int) -> int:
@@ -3228,7 +3191,7 @@ class EPT:
         for unused_i in range(nentries):
             out = s.unpack(data[n:n+ntotal])
             pid, mid, cid, location, unused_t, unused_csopt = out[:6]
-            location = location.decode('latin1')
+            location = location.decode('latin1').strip()
             #op2.show_data(data[n:n+ntotal], 'ifs')
             op2.add_plplane(pid, mid, cid=cid, stress_strain_output_location=location)
             n += ntotal
@@ -3262,7 +3225,7 @@ class EPT:
         for unused_i in range(nentries):
             out = struct1.unpack(data[n:n+ntotal])
             pid, mid, location, unused_csopt, unused_null_a, unused_null_b, unused_null_c = out
-            location = location.decode('latin1')
+            location = location.decode('latin1').strip()
             #op2.show_data(data[n:n+ntotal], 'ifs')
             op2.add_plsolid(pid, mid, stress_strain=location, ge=0.)
             n += ntotal
@@ -3336,10 +3299,21 @@ class EPT:
         PSHEAR(1002,10,42) - the marker for Record 50
         """
         op2 = self.op2
-        ntotal = 24 * self.factor
-        nproperties = (len(data) - n) // ntotal
+        ndatai = len(data) - n
+        ntotal_6 = 24 * self.factor
+        ntotal_8 = 32 * self.factor
+        if ndatai % ntotal_6 == 0:
+            ncols = 6
+            ntotal = ntotal_6
+        elif ndatai % ntotal_8 == 0:
+            ncols = 8
+            ntotal = ntotal_8
+        else:
+            ncols = 6
+            ntotal = ntotal_6
+        nproperties = ndatai // ntotal
 
-        n, ints, floats = get_ints_floats(data, n, nproperties, 6,
+        n, ints, floats = get_ints_floats(data, n, nproperties, ncols,
                                           size=op2.size, endian=op2._endian)
         prop = op2.pshear
         property_id = ints[:, 0]
@@ -3350,17 +3324,6 @@ class EPT:
         f2 = floats[:, 5]
         prop._save(property_id, material_id, t, nsm, f1, f2)
         prop.write()
-
-        #struct_2i4f = Struct(mapfmt(op2._endian + b'2i4f', self.size))
-        #for unused_i in range(nproperties):
-            #edata = data[n:n+ntotal]
-            #out = struct_2i4f.unpack(edata)
-            ##(pid, mid, t, nsm, f1, f2) = out
-            #if op2.is_debug_file:
-                #op2.binary_debug.write('  PSHEAR=%s\n' % str(out))
-            #prop = PSHEAR.add_op2_data(out)
-            #self._add_op2_property(prop)
-            #n += ntotal
         op2.card_count['PSHEAR'] = nproperties
         return n
 
@@ -3656,7 +3619,7 @@ class EPT:
     def _read_pvisc(self, data: bytes, n: int) -> int:
         """PVISC(1802,18,31) - the marker for Record 39"""
         op2 = self.op2
-        nproperties = (len(data) - n) // 12
+        nproperties = (len(data) - n) // (12 * self.factor)
 
         n, ints, floats = get_ints_floats(data, n, nproperties, 3,
                                           size=op2.size, endian=op2._endian)

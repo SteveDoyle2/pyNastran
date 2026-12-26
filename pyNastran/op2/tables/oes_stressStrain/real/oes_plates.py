@@ -1137,6 +1137,16 @@ class RealPlateArray(OES_Object):
             raise NotImplementedError(f'name={self.element_name} type={self.element_type}')
         return nnodes, is_bilinear
 
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OES2 for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>',
                   size: int=4):
@@ -1144,7 +1154,8 @@ class RealPlateArray(OES_Object):
         from struct import Struct
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
+        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
@@ -1223,9 +1234,11 @@ class RealPlateArray(OES_Object):
         is_centroid = self.element_type in [33, 74, 227, 228]
         is_nodes = self.element_type in [64, 70, 75, 82, 144]
         if is_centroid:
+            element_ids = eids[::2]
             eids_device2 = to_column_bytes([eids_device[::2]], idtype).view(fdtype)
             assert len(eids_device2) == nelements
         elif is_nodes:
+            element_ids = eids[::2*nnodes_per_element]
             if size == 4:
                 cen_word_array_temp = np.full((nelements, 1), cen_word_bytes)
                 cen_word_array = cen_word_array_temp.view(fdtype)
@@ -1240,24 +1253,26 @@ class RealPlateArray(OES_Object):
         struct_i = Struct('i')
         struct_13i = Struct('13i')
         op2_ascii.write(f'nelements={nelements:d}\n')
+        sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype) if is_op2_sort2 else None
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-            # record 4
-            #print('stress itable = %s' % itable)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            if size == 4:
-                op2_file.write(struct_13i.pack(*header))
-            else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                # record 4
+                #print('stress itable = %s' % itable)
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(struct_13i.pack(*header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             datai_ = self.data[itime, :, :]
             # 16 values
@@ -1279,6 +1294,9 @@ class RealPlateArray(OES_Object):
                 msg = f'element_name={self.element_name} element_type={self.element_type}'
                 raise NotImplementedError(msg)
             assert data_out.size == ntotal, f'data_out.shape={data_out.shape} size={data_out.size}; ntotal={ntotal}'
+            if is_op2_sort2:
+                sort2_data[itime] = data_out
+                continue
             op2_file.write(data_out)
 
             itable -= 1
@@ -1287,6 +1305,10 @@ class RealPlateArray(OES_Object):
             op2_file.write(struct_i.pack(*header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
+
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       element_ids, sort2_data, size=size)
         return itable
 
 

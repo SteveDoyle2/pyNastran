@@ -62,7 +62,7 @@ if TYPE_CHECKING:  # pragma: no cover
     SolidElement = CTETRA | CPENTA | CHEXA | CPYRAM
 
 
-class Nastran3:
+class NastranV:
     """doesn't have object bleedover like NastranIO"""
     def __init__(self, gui: MainWindow):
         self.gui = gui
@@ -94,15 +94,15 @@ class Nastran3:
         # dictionary of filename to boolean (???)
         self.card_index = {}
 
-    def get_nastran3_wildcard_geometry_results_functions(self) -> tuple:
+    def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
         gets the Nastran wildcard loader used in the file load menu
         """
         data = (
-            'Nastran3',
-            'Nastran3 (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastran3_geometry,
+            'NastranV',
+            'NastranV (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastranv_geometry,
             #'NastranV (*.h5)', self.load_h5_results,
-            'Nastran3 (*.op2)', self.load_op2_results,
+            'NastranV (*.op2)', self.load_op2_results,
         )
         return data
 
@@ -151,7 +151,7 @@ class Nastran3:
             name, plot)
         gui._finish_results_io2(name, form, cases)
 
-    def load_nastran3_geometry(self, bdf_filename: PathLike,
+    def load_nastranv_geometry(self, bdf_filename: PathLike,
                                name: str='main', plot: bool=True):
         """loads geometry from a bdf/op2/h5 file"""
         log = self.gui.log
@@ -177,10 +177,10 @@ class Nastran3:
         #log.info('xyz_cid0 exists...')
         return geo
 
-    def load_nastran3_results(self, results_filename: PathLike,
+    def load_nastranv_results(self, results_filename: PathLike,
                               name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads geometry from a op2/h5 file"""
-        #self.gui.log.info('load_nastran3_results')
+        #self.gui.log.info('load_nastranv_results')
         self.xyz_cid0
         results_filename = str(results_filename)
         results_filename_lower = results_filename.lower()
@@ -314,6 +314,7 @@ class Nastran3:
                                       name, plot)
         self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
 
     def load_bdf_geometry(self, bdf_filename: PathLike,
@@ -325,7 +326,67 @@ class Nastran3:
             model, name, plot)
         self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
+
+    def _register_shell_thickness(self, model: BDF, name: str='main') -> None:
+        """Lazily register vectorized 2D shell thickness + ZOFFS for nastranv."""
+        gui = self.gui
+        gui.shell_thickness_data.pop(name, None)
+        gui.shell_thickness_grids.pop(name, None)
+        geom_prop = gui.geometry_properties.get(name)
+        if geom_prop is not None:
+            geom_prop.has_shell_thickness = False
+            geom_prop.show_shell_thickness = False
+
+        if not any(card.n > 0 for card in model.shell_element_cards):
+            return
+
+        def _extract():
+            from pyNastran.gui.utils.vtk.shell_thickness import ShellThicknessData
+            eids_gui = np.asarray(gui.element_ids, dtype=np.int64)
+            if eids_gui.size == 0:
+                return None
+            isort = np.argsort(eids_gui)
+            eids_sorted = eids_gui[isort]
+
+            idx_parts: list[np.ndarray] = []
+            t_parts: list[np.ndarray] = []
+            off_parts: list[np.ndarray] = []
+            for card in model.shell_element_cards:
+                if card.n == 0:
+                    continue
+                try:
+                    t = np.asarray(card.total_thickness(), dtype=np.float64)
+                except Exception:
+                    continue
+                ceids = np.asarray(card.element_id, dtype=np.int64)
+                pos = np.searchsorted(eids_sorted, ceids)
+                in_bounds = pos < eids_sorted.size
+                pos_safe = np.minimum(pos, eids_sorted.size - 1)
+                matched = in_bounds & (eids_sorted[pos_safe] == ceids) & np.isfinite(t) & (t > 0.0)
+                if not np.any(matched):
+                    continue
+                cell_idx = isort[pos_safe[matched]]
+                zoff_raw = getattr(card, 'zoffset', None)
+                if zoff_raw is None:
+                    zoff = np.zeros(int(matched.sum()), dtype=np.float64)
+                else:
+                    zoff = np.asarray(zoff_raw[matched], dtype=np.float64)
+                    zoff = np.where(np.isfinite(zoff), zoff, 0.0)
+                idx_parts.append(cell_idx)
+                t_parts.append(t[matched])
+                off_parts.append(zoff)
+
+            if not idx_parts:
+                return None
+            return ShellThicknessData(
+                thickness=np.concatenate(t_parts),
+                offset=np.concatenate(off_parts),
+                cell_indices=np.concatenate(idx_parts),
+            )
+
+        gui.register_shell_thickness(name, provider=_extract)
 
     def _create_groups(self, model: BDF) -> None:
         """creates the property/material/'$ group:' groups from the loaded results"""
@@ -2140,8 +2201,8 @@ def get_property_index(property_id: np.ndarray) -> np.ndarray:
     return uproperty_id
 
 def load_nastran():  # pragma: no cover
-    m = Nastran3(None)
-    m.load_nastran3_geometry('spike.bdf')
+    m = NastranV(None)
+    m.load_nastranv_geometry('spike.bdf')
 
 if __name__ == '__main__':  # pragma: no cover
     load_nastran()

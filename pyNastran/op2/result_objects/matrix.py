@@ -7,7 +7,8 @@ import numpy as np
 from pyNastran.utils import object_attributes, object_methods, object_stats
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.utils.scipy_sparse_utils import (
-    coo_matrix, csr_matrix, csc_matrix, sparse_types)
+    coo_matrix, csr_matrix, csc_matrix, coo_types, sparse_types,
+    get_coo_type, get_csr_type, get_csc_type, is_sparray)
 
 from pyNastran.bdf.cards.dmig import DMI, dtype_to_tin_tout_str
 from pyNastran.bdf.field_writer import print_card_8, print_card_16, print_card_double
@@ -131,7 +132,7 @@ class Matrix:
 
         if isinstance(matrix, np.ndarray):
             data_frame = pd.DataFrame(data=matrix)
-        elif isinstance(matrix, coo_matrix):
+        elif isinstance(matrix, coo_types):
             data = {'row': matrix.row, 'col': matrix.col, 'data' : matrix.data}
             data_frame = pd.DataFrame(data=data).reindex(columns=['row', 'col', 'data'])
         else:
@@ -147,7 +148,7 @@ class Matrix:
             skip_msg = f'skipping {self.name!r} because data is None\n\n'
             mat.write(skip_msg.encode('ascii'))
             return
-        if isinstance(matrix, coo_matrix):
+        if isinstance(matrix, coo_types):
             if print_full:
                 for row, col, value in zip(matrix.row, matrix.col, matrix.data):
                     mat.write(f'({row:d}, {col:d}) {value}\n')
@@ -241,7 +242,7 @@ class Matrix:
             #real = data.real[i, j]
             #if is_complex:
                 #imag = data.imag[i, j]
-        elif isinstance(self.data, coo_matrix):
+        elif isinstance(self.data, coo_types):
             i = self.data.row
             j = self.data.col
             data = self.data.data
@@ -349,18 +350,19 @@ class Matrix:
     def is_dense(self) -> bool:
         return not self.is_sparse
 
-    def to_sparse(self, sparse_type: str='coo') -> None:
+    def to_sparse(self, sparse_type: str='coo',
+                  use_sparray: Optional[bool]=None) -> None:
         if isinstance(self.data, np.ndarray):
             dtype = self.data.dtype
             data_array, i, j = self.data_i_j()
             if sparse_type == 'coo':
-                data = coo_matrix(
+                data = get_coo_type(use_sparray)(
                     (data_array, (i, j)), shape=self.shape, dtype=dtype, copy=False)
             elif sparse_type == 'csr':
-                data = csr_matrix(
+                data = get_csr_type(use_sparray)(
                     (data_array, (i, j)), shape=self.shape, dtype=dtype, copy=False)
             elif sparse_type == 'csc':
-                data = csc_matrix(
+                data = get_csc_type(use_sparray)(
                     (data_array, (i, j)), shape=self.shape, dtype=dtype, copy=False)
             else:  # pragma: no cover
                 raise ValueError(f'sparse_type={sparse_type!r}; supports=[coo, csr, csc]')
@@ -471,7 +473,10 @@ def sparse_symmetric_to_rectangular(name: str, matrix: sparse_types,
 
     # extracts a [1, 2, 3, ..., n] off the diagonal of the matrix
     # and make it a diagonal matrix
-    diagi = scipy.sparse.diags(upper_tri.diagonal())
+    if is_sparray(matrix):
+        diagi = scipy.sparse.diags_array(upper_tri.diagonal())
+    else:
+        diagi = scipy.sparse.diags(upper_tri.diagonal())
 
     # Check to see which triangle is populated.
     # If they both are, make sure they're equal

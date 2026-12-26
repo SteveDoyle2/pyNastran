@@ -550,6 +550,112 @@ class TestOP2Matrix(unittest.TestCase):
         assert op2.total_effective_mass_matrix is op2.matrices['EFMFSMS']
         assert op2.modal_effective_mass_fraction is op2.matrices['EFMFACS']
 
+    @unittest.skipIf(not IS_SCIPY, 'scipy not installed')
+    def test_use_sparray(self) -> None:
+        """Tests use_sparray on BDF, OP2, OP4, and Matrix helpers."""
+        import io
+        import tempfile
+        from pyNastran.bdf.bdf import BDF
+        from pyNastran.op4.op4 import OP4, read_op4_fast
+        from pyNastran.utils.scipy_sparse_utils import (
+            USE_SPARRAY_DEFAULT, SCIPY_VERSION,
+            coo_array, coo_matrix, csr_array, csc_array,
+            get_coo_type, get_csr_type, get_csc_type, is_sparray,
+        )
+
+        # Default switches to sparray automatically on scipy >= 2.2
+        assert USE_SPARRAY_DEFAULT == (SCIPY_VERSION >= [2, 2])
+        assert get_coo_type(True) is coo_array
+        assert get_coo_type(False) is coo_matrix
+        assert get_csr_type(True) is csr_array
+        assert get_csc_type(True) is csc_array
+
+        # BDF: model = BDF(); model.use_sparray = True (before and after adding cards)
+        model = BDF(debug=False)
+        assert model.use_sparray == USE_SPARRAY_DEFAULT
+        model.use_sparray = True
+        dmig = model.add_dmig(
+            'KAAX', ifo=6, tin=2, ncols=2,
+            GCj=[(1, 1), (1, 2)], GCi=[(1, 1), (1, 2)],
+            Real=[10.0, 20.0])
+        dmi = model.add_dmi(
+            'TESTDMI', form=2, tin=2, nrows=2, ncols=2,
+            GCj=[1, 2], GCi=[1, 2], Real=[3.0, 4.0])
+        m_dmig, _, _ = dmig.get_matrix(is_sparse=True)
+        m_dmi, _, _ = dmi.get_matrix(is_sparse=True)
+        assert isinstance(m_dmig, coo_array), type(m_dmig)
+        assert isinstance(m_dmi, coo_array), type(m_dmi)
+        assert is_sparray(m_dmig)
+
+        # Flipping model.use_sparray updates existing cards too
+        model.use_sparray = False
+        m_dmig2, _, _ = dmig.get_matrix(is_sparse=True)
+        m_dmi2, _, _ = dmi.get_matrix(is_sparse=True)
+        assert isinstance(m_dmig2, coo_matrix), type(m_dmig2)
+        assert isinstance(m_dmi2, coo_matrix), type(m_dmi2)
+        assert not is_sparray(m_dmig2)
+
+        # Constructor kwarg
+        model_kw = BDF(debug=False, use_sparray=True)
+        assert model_kw.use_sparray is True
+
+        # OP2: op2 = OP2(); op2.use_sparray = True (standard matrix + MATPOOL)
+        op2_gpsc = PKG_PATH / 'op2' / 'test' / 'matrices' / 'gpsc1.op2'
+        op2 = OP2(debug=None)
+        assert op2.use_sparray == USE_SPARRAY_DEFAULT
+        op2.use_sparray = True
+        op2.read_op2(op2_gpsc)
+        assert isinstance(op2.matrices['DELTAK'].data, coo_array), type(op2.matrices['DELTAK'].data)
+        assert isinstance(op2.matrices['MRGG'].data, coo_array), type(op2.matrices['MRGG'].data)
+        buf = io.StringIO()
+        op2.matrices['DELTAK'].write(buf, print_full=True)
+        assert '(' in buf.getvalue()
+
+        op2_mat = OP2(debug=None, use_sparray=False)
+        op2_mat.read_op2(op2_gpsc)
+        assert isinstance(op2_mat.matrices['DELTAK'].data, coo_matrix), type(op2_mat.matrices['DELTAK'].data)
+        assert isinstance(op2_mat.matrices['MRGG'].data, coo_matrix), type(op2_mat.matrices['MRGG'].data)
+
+        # Matrix.to_sparse and sparse_symmetric_to_rectangular with sparray
+        log = SimpleLogger(level='error')
+        full = np.array([[4., 1., 2.],
+                         [1., 5., 3.],
+                         [2., 3., 6.]])
+        upper = np.triu(full)
+        mat = Matrix('KAA', form=6, data=upper.copy())
+        mat.to_sparse('coo', use_sparray=True)
+        assert isinstance(mat.data, coo_array), type(mat.data)
+        mat.symmetric_to_rectangular(log)
+        assert isinstance(mat.data, coo_array), type(mat.data)
+        assert np.array_equal(mat.data.toarray(), full)
+
+        # _cast_matrix_matpool with use_sparray=True
+        irow, jcol = np.where(upper != 0.)
+        values = upper[irow, jcol]
+        nids = np.ones(len(values), dtype='int32')
+        col_dofs = (jcol + 1).astype('int32')
+        row_dofs = (irow + 1).astype('int32')
+        mp = _cast_matrix_matpool(
+            'KAA', values, nids, col_dofs, nids, row_dofs,
+            6, 'float64', True, log, apply_symmetry=True, use_sparray=True)
+        assert isinstance(mp.data, coo_array), type(mp.data)
+        assert np.array_equal(mp.data.toarray(), full)
+
+        # OP4: write + read back with use_sparray=True (ASCII & binary)
+        a_sp = coo_array(([1.5, 2.5], ([0, 1], [0, 1])), shape=(2, 2))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for is_binary in (False, True):
+                op4_path = Path(tmpdir) / f'test_{is_binary}.op4'
+                op4 = OP4(debug=False)
+                op4.use_sparray = True
+                op4.write_op4(op4_path, {'A': Matrix('A', 2, data=a_sp)}, is_binary=is_binary)
+                mats = op4.read_op4(op4_path)
+                assert isinstance(mats['A'].data, coo_array), (is_binary, type(mats['A'].data))
+                assert np.allclose(mats['A'].data.toarray(), a_sp.toarray())
+                mats_fast = read_op4_fast(op4_path, use_sparray=True)
+                assert isinstance(mats_fast['A'].data, coo_array), (is_binary, type(mats_fast['A'].data))
+                assert np.allclose(mats_fast['A'].data.toarray(), a_sp.toarray())
+
 
 def compare_dmi_matrix_from_bdf_to_op2(bdf_model, op2_model, expected, actual, matrix_name):
     """compares two matrices"""

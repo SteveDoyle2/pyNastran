@@ -27,6 +27,7 @@ class DisplacementResults2(DispForceVectorResults):
                  nlabels=None, labelsize=None, ncolors=None,
                  colormap: str='',
                  set_max_min: bool=False,
+                 linked_scale_factor: Optional[bool]=None,
                  uname: str='DisplacementResults2',
                  coords: Optional[dict[int, Coord]]=None):
         """
@@ -82,6 +83,7 @@ class DisplacementResults2(DispForceVectorResults):
             nlabels=nlabels, labelsize=labelsize, ncolors=ncolors,
             colormap=colormap,
             set_max_min=set_max_min,
+            linked_scale_factor=linked_scale_factor,
             uname=uname,
             coords=coords)
 
@@ -141,11 +143,17 @@ class DisplacementResults2(DispForceVectorResults):
         self.min_max_method = min_max_method
 
     def _calculate_scale(self, itime: int, res_name: str) -> float:
-        fringe_data = self._get_fringe_data_sparse(itime, res_name)
-
-        # Fringe is typically a 'Magnitude' and therefore positive.
-        # if 'Value' is used, it can be negative.
-        abs_maximax = np.abs(fringe_data).max()
+        if self.linked_scale_factor:
+            ntimes = self.case.data.shape[0]
+            abs_maximax = max(
+                float(np.nanmax(np.abs(self._get_fringe_data_sparse(it, res_name))))
+                for it in range(ntimes)
+            )
+        else:
+            fringe_data = self._get_fringe_data_sparse(itime, res_name)
+            # Fringe is typically a 'Magnitude' and therefore positive.
+            # if 'Value' is used, it can be negative.
+            abs_maximax = float(np.nanmax(np.abs(fringe_data)))
         if abs_maximax > 0.0:
             scale = self.dim_max / abs_maximax * 0.10
         else:

@@ -149,7 +149,14 @@ def _vectorized_shell_normals(model: BDF, eid_map: dict[int, int],
         ieid = eid_map.get(eid, -1)
         if ieid == -1:
             continue
-        if etype in tri_types:
+        if etype == 'CTRIAX6':
+            # CTRIAX6 corner nodes are [G1, G3, G5]; [G2, G4, G6] are optional midside nodes
+            nids = elem.node_ids
+            tri_ieids.append(ieid)
+            tri_n1.append(nid_map[nids[0]])
+            tri_n2.append(nid_map[nids[2]])
+            tri_n3.append(nid_map[nids[4]])
+        elif etype in tri_types:
             nids = elem.node_ids
             tri_ieids.append(ieid)
             tri_n1.append(nid_map[nids[0]])

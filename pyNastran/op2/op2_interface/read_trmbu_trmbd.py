@@ -7,6 +7,69 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_interface.op2_reader import OP2Reader
     from pyNastran.op2.op2 import OP2
 
+TRMBU_ELEMENT_TYPE_TO_STR: dict[int, str] = {
+    300: 'CHEXA',
+    301: 'CPENTA',
+    302: 'CTETRA',
+    303: 'CPYRAM',
+    312: 'CTRAX3',
+    313: 'CQUADX4',
+    314: 'CTRAX6',
+    315: 'CQUADX8',
+    316: 'CPLSTN3',
+    317: 'CPLSTN4',
+    318: 'CPLSTN6',
+    319: 'CPLSTN8',
+    320: 'CPLSTS3',
+    321: 'CPLSTS4',
+    322: 'CPLSTS6',
+    323: 'CPLSTS8',
+    341: 'CTRIA3',
+    342: 'CQUAD4',
+    343: 'CTRIA6',
+    344: 'CQUAD8',
+    345: 'CTRIAR',
+    346: 'CQUADR',
+    347: 'CBAR',
+    348: 'CBEAM',
+    363: 'CROD',
+}
+
+TRMBD_ELEMENT_TYPE_TO_STR_NNODES: dict[int, tuple[str, int]] = {
+    300: ('CHEXA', 8),
+    301: ('CPENTA', 6),
+    302: ('CTETRA', 4),
+    303: ('CPYRAM', 5),
+    312: ('CTRAX3', 3),
+    313: ('CQUADX4', 4),
+    314: ('CTRAX6', 3),
+    315: ('CQUADX8', 4),
+    316: ('CPLSTN3', 3),
+    317: ('CPLSTN4', 4),
+    318: ('CPLSTN6', 3),
+    319: ('CPLSTN8', 4),
+    320: ('CPLSTS3', 3),
+    321: ('CPLSTS4', 4),
+    322: ('CPLSTS6', 3),
+    323: ('CPLSTS8', 4),
+    341: ('CTRIA3', 3),
+    342: ('CQUAD4', 4),
+    343: ('CTRIA6', 3),
+    344: ('CQUAD8', 4),
+    345: ('CTRIAR', 3),
+    346: ('CQUADR', 4),
+    347: ('CBAR', 2),
+    348: ('CBEAM', 2),
+    363: ('CROD', 2),
+}
+
+TRMBU_STR_TO_ELEMENT_TYPE: dict[str, int] = {
+    name: etype for etype, name in TRMBU_ELEMENT_TYPE_TO_STR.items()
+}
+TRMBD_STR_TO_ELEMENT_TYPE: dict[str, tuple[int, int]] = {
+    name: (etype, nnodes) for etype, (name, nnodes) in TRMBD_ELEMENT_TYPE_TO_STR_NNODES.items()
+}
+
 
 def read_trmbu(op2_reader: OP2Reader) -> None:
     """
@@ -117,63 +180,45 @@ def read_trmbu(op2_reader: OP2Reader) -> None:
 
     assert(nblocks % 2 == 0)  # Should be even, first block is IDENT, second block is DATA
 
-    # Get time steps per subcase
+    # Collect unique sorted time steps per subcase so multiple element types
+    # and multiple subcases map to the right time index.
+    subcase_times_set: dict[int, set[float]] = {}
+    for i in range(0, nblocks, 2):
+        block0 = blocks[i]
+        identifiers_int = np.frombuffer(block0, dtype=op2.idtype8)
+        identifiers_float = np.frombuffer(block0, dtype=op2.fdtype8)
+        isubcase = int(identifiers_int[3])
+        time_step = float(identifiers_float[4])
+        subcase_times_set.setdefault(isubcase, set()).add(time_step)
 
-    # Set because time step can be repeated
-    #time_steps_set = set([])  # {t1, t2, ...}
+    subcase_times: dict[int, np.ndarray] = {}
+    subcase_tmap: dict[int, dict[float, int]] = {}
+    for isubcase, tset in subcase_times_set.items():
+        tarr = np.array(sorted(tset), dtype=op2.fdtype8)
+        subcase_times[isubcase] = tarr
+        subcase_tmap[isubcase] = {float(t): idx for idx, t in enumerate(tarr)}
 
-    # Read data
-    element_type_to_str_map = {
-        300: 'CHEXA',
-        301: 'CPENTA',
-        302: 'CTETRA',
-        303: 'CPYRAM',
-
-        312: 'CTRAX3',
-        314: 'CTRAX6',
-
-        313: 'CQUADX4',
-        315: 'CQUADX8',
-
-        320: 'CPLSTS3',
-        322: 'CPLSTS6',
-
-        343: 'CTRIA6',
-        344: 'CQUAD8',
-
-        345: 'CTRIAR',
-        346: 'CQUADR',
-
-        347: 'CBAR',
-        348: 'CBEAM',
-
-        363: 'CROD',
-    }
     trmbus = op2.op2_results.trmbu
 
-    subcases_set = set([])
-
-    ntimes = nblocks // 2
     for i in range(0, nblocks, 2):
-        itime = i // 2
         block0 = blocks[i]
         identifiers_int = np.frombuffer(block0, dtype=op2.idtype8)
         identifiers_float = np.frombuffer(block0, dtype=op2.fdtype8)
 
-        #subcases_set.add(isubcase)
+        approach_code = int(identifiers_int[0])
+        tCode = int(identifiers_int[1])
+        element_type = int(identifiers_int[2])
+        isubcase = int(identifiers_int[3])
+        time_step = float(identifiers_float[4])
 
-        identifiers_int = np.frombuffer(block0, dtype=op2.idtype8)
-        identifiers_float = np.frombuffer(block0, dtype=op2.fdtype8)
-
-        approach_code = identifiers_int[0]
-        tCode = identifiers_int[1]
-        element_type = identifiers_int[2]
-        isubcase = identifiers_int[3]
-        time_step = identifiers_float[4]
-        subcases_set.add(isubcase)
+        tarr = subcase_times[isubcase]
+        ntimes = len(tarr)
+        itime = subcase_tmap[isubcase][time_step]
 
         op2.data_code = {}
         op2.subtable_name = ''
+        op2.is_table_1 = True
+        op2.is_table_2 = False
         int3 = element_type
         op2.element_type = element_type
         op2._set_approach_code(approach_code, tCode, int3, isubcase)
@@ -182,44 +227,21 @@ def read_trmbu(op2_reader: OP2Reader) -> None:
         if isubcase not in trmbus:
             op2._read_title_helper(block0)
             trmbus[isubcase] = TRMBU(ntimes, **op2.data_code)
-            time = np.zeros(ntimes, dtype=op2.fdtype8)
-            trmbus[isubcase].time = time
+            trmbus[isubcase].time = tarr.copy()
         trmbu = trmbus[isubcase]
-        trmbu.time[itime] = time_step
 
         eid_euler_data = blocks[i+1]
         int_data = np.frombuffer(eid_euler_data, dtype=op2.idtype8)
         float_data = np.frombuffer(eid_euler_data, dtype=op2.fdtype8)
         numwide = 4
-        if element_type in element_type_to_str_map:
-            element = element_type_to_str_map[element_type]
-
-        elif element_type == 316:
-            element = 'CPLSTN3'
-        #elif element_type == 316:
-            #numwide = 4
-            #element = 'CPLSTS3'
-        #elif element_type == 318:
-            #nnodes = 6
-            #element = 'CPLSTS6'
-        elif element_type == 317:
-            element = 'CPLSTN4'
-        elif element_type == 318:
-            element = 'CPLSTN6'
-        elif element_type == 319:
-            element = 'CPLSTN8'
-
-        elif element_type == 321:
-            element = 'CPLSTS4'
-        elif element_type == 323:
-            element = 'CPLSTS8'
+        if element_type in TRMBU_ELEMENT_TYPE_TO_STR:
+            element = TRMBU_ELEMENT_TYPE_TO_STR[element_type]
         else:
-            print(int_data[:10])
             op2.log.error(op2.code_information())
             raise NotImplementedError(f"Element type {element_type} is not implemented.\n")
 
         assert numwide == 4, numwide
-        nelements = int_data.shape[0] // numwide  # element_id + 3 euler angles
+        nelements = int_data.shape[0] // numwide  # element_id + 3 axis-angle components
         assert int_data.shape[0] % numwide == 0, 'failed eid+3 euler'
         int_data = int_data.reshape(nelements, numwide)
         float_data = float_data.reshape(nelements, numwide)
@@ -228,11 +250,10 @@ def read_trmbu(op2_reader: OP2Reader) -> None:
         eulers = float_data[:, 1:]
 
         if element not in trmbu.eulers:
-            trmbu.eulers[element] = np.empty([ntimes, nelements, 4])
+            trmbu.eulers[element] = np.zeros([ntimes, nelements, 4], dtype=np.float64)
 
         trmbu.eulers[element][itime, :, 0] = eids
         trmbu.eulers[element][itime, :, 1:] = eulers
-    assert len(subcases_set) == 1, subcases_set
     return
 
 def read_trmbd(op2_reader: OP2Reader) -> None:
@@ -372,62 +393,48 @@ def read_trmbd(op2_reader: OP2Reader) -> None:
     assert(nblocks % 2 == 0)
 
 
-    element_type_to_str_map = {
-        300: ('CHEXA', 8),
-        301: ('CPENTA', 6),
-        302: ('CTETRA', 4),
-        303: ('CPYRAM', 5),
+    # Collect unique sorted time steps per subcase so multiple element types
+    # and multiple subcases map to the right time index.
+    subcase_times_set: dict[int, set[float]] = {}
+    for i in range(0, nblocks, 2):
+        block0 = blocks[i]
+        identifiers_int = np.frombuffer(block0, dtype=op2.idtype8)
+        identifiers_float = np.frombuffer(block0, dtype=op2.fdtype8)
+        isubcase = int(identifiers_int[3])
+        time_step = float(identifiers_float[4])
+        subcase_times_set.setdefault(isubcase, set()).add(time_step)
 
-        312: ('CTRAX3', 3),
-        314: ('CTRAX6', 3),
+    subcase_times: dict[int, np.ndarray] = {}
+    subcase_tmap: dict[int, dict[float, int]] = {}
+    for isubcase, tset in subcase_times_set.items():
+        tarr = np.array(sorted(tset), dtype=op2.fdtype8)
+        subcase_times[isubcase] = tarr
+        subcase_tmap[isubcase] = {float(t): idx for idx, t in enumerate(tarr)}
 
-        313: ('CQUADX4', 4),
-        315: ('CQUADX8', 4),
-
-        320: ('CPLSTS3', 3),
-        322: ('PLSTS6', 3),
-
-        343: ('CTRIA6', 3),
-        344: ('CQUAD8', 4),
-
-        345: ('CTRIAR', 3),
-        346: ('CQUADR', 4),
-
-        347: ('CBAR', 2),
-        348: ('CBEAM', 2), # ???
-
-        363: ('CROD', 2),
-    }
-    # time step can be repeated.  We may drop the duplicated time in the future
-    # using a post-read slice
-    subcases_set = set([])
-
-    # Get time steps per subcase
-    ntimes = nblocks // 2
     trmbds = op2.op2_results.trmbd
 
     for i in range(0, nblocks, 2):
-        itime = i // 2
         block0 = blocks[i]
         identifiers_int = np.frombuffer(block0, dtype=op2.idtype8)
         identifiers_float = np.frombuffer(block0, dtype=op2.fdtype8)
 
-        approach_code = identifiers_int[0]
-        tCode = identifiers_int[1]
-        int3 = identifiers_int[2]
+        approach_code = int(identifiers_int[0])
+        tCode = int(identifiers_int[1])
+        element_type = int(identifiers_int[2])
+        isubcase = int(identifiers_int[3])
+        time_step = float(identifiers_float[4])
 
-        element_type = identifiers_int[2]
-        isubcase = identifiers_int[3]
-        time_step = identifiers_float[4]
-
-        subcases_set.add(isubcase)
-
+        tarr = subcase_times[isubcase]
+        ntimes = len(tarr)
+        itime = subcase_tmap[isubcase][time_step]
 
         #------------------------------------------------------------------------
         # Read data
 
         op2.data_code = {}
         op2.subtable_name = ''
+        op2.is_table_1 = True
+        op2.is_table_2 = False
         int3 = element_type
         op2.element_type = element_type
         op2._set_approach_code(approach_code, tCode, int3, isubcase)
@@ -435,42 +442,16 @@ def read_trmbd(op2_reader: OP2Reader) -> None:
         if isubcase not in trmbds:
             op2._read_title_helper(block0)
             trmbds[isubcase] = TRMBD(**op2.data_code)
-            trmbds[isubcase].time = np.zeros(ntimes, dtype=op2.fdtype8)
+            trmbds[isubcase].time = tarr.copy()
         trmbd = trmbds[isubcase]
-        trmbd.time[itime] = time_step
         #------------------------------------------------------------------------
         block1 = blocks[i+1]
         int_data = np.frombuffer(block1, dtype=op2.idtype8)
         float_data = np.frombuffer(block1, dtype=op2.fdtype8)
 
-        #grids = int_data[:, np.array([1, 5, 9, 13, 17, 21])]
-        if element_type in element_type_to_str_map:
-            element, nnodes = element_type_to_str_map[element_type]
-
-        elif element_type == 316:
-            nnodes = 3
-            element = 'CPLSTN3'
-        elif element_type == 317:
-            nnodes = 4
-            element = 'CPLSTN4'
-        elif element_type == 318:
-            nnodes = 3
-            element = 'CPLSTN6'
-        elif element_type == 319:
-            nnodes = 4
-            element = 'CPLSTN8'
-
-        #elif element_type == 323:
-            #nnodes = 6
-            #element = 'CPLSTS6'
-        elif element_type == 321:
-            nnodes = 4
-            element = 'CPLSTS4'
-        elif element_type == 323:
-            nnodes = 4
-            element = 'CPLSTS8'
+        if element_type in TRMBD_ELEMENT_TYPE_TO_STR_NNODES:
+            element, nnodes = TRMBD_ELEMENT_TYPE_TO_STR_NNODES[element_type]
         else:
-            #print(int_data[:20])
             op2.log.error(op2.code_information())
             raise NotImplementedError(f"Element type {element_type:d} is not implemented.\n")
         nelements, int_data, float_data = reshape_trmbd(
@@ -484,9 +465,9 @@ def read_trmbd(op2_reader: OP2Reader) -> None:
         eulers_z = float_data[:, index+3]
 
         if element not in trmbd.eulersx:
-            trmbd.eulersx[element] = np.empty([ntimes, nelements, eulers_x.shape[1]])
-            trmbd.eulersy[element] = np.empty([ntimes, nelements, eulers_y.shape[1]])
-            trmbd.eulersz[element] = np.empty([ntimes, nelements, eulers_z.shape[1]])
+            trmbd.eulersx[element] = np.zeros([ntimes, nelements, eulers_x.shape[1]], dtype=np.float64)
+            trmbd.eulersy[element] = np.zeros([ntimes, nelements, eulers_y.shape[1]], dtype=np.float64)
+            trmbd.eulersz[element] = np.zeros([ntimes, nelements, eulers_z.shape[1]], dtype=np.float64)
         if element not in trmbd.nodes:
             nodes = np.empty([nelements, grids.shape[1] + 1], dtype='int32')
             nodes[:, 0] = eids
@@ -496,7 +477,6 @@ def read_trmbd(op2_reader: OP2Reader) -> None:
         trmbd.eulersx[element][itime, :, :] = eulers_x
         trmbd.eulersy[element][itime, :, :] = eulers_y
         trmbd.eulersz[element][itime, :, :] = eulers_z
-    assert len(subcases_set) == 1, subcases_set
     return
 
 def reshape_trmbd(element_name: str, nnodes: int,
