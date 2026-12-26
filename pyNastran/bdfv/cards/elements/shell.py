@@ -31,9 +31,12 @@ from pyNastran.bdfv.cards.write_utils import (
 from .utils import expanded_mass_material_id
 
 from .shell_coords import (
+    _cross3 as _shell_cross3,
+    _norm3 as _shell_norm3,
     element_coordinate_system, quad_element_coordinate_system,
     material_coordinate_system,
 )
+from .solid_coords import _node_indices_T
 from .shell_utils import (
     tri_area, tri_area_centroid_normal, tri_centroid,
     quad_area, quad_area_centroid_normal, quad_centroid,
@@ -384,66 +387,77 @@ class ShellElement(Element):
     def _dxyz_centroid_normal_xyz1234(self) -> tuple[np.ndarray, np.ndarray, np.ndarray,
                                                      np.ndarray, np.ndarray,
                                                      np.ndarray, np.ndarray]:
-        neid = len(self.element_id)
-        normal = self.normal()  # k = kmat
-
         grid = self.model.grid
         xyz = grid.xyz_cid0()
         nid = grid.node_id
 
-        inids = np.searchsorted(nid, self.base_nodes[:, :4])
-        assert self.base_nodes.shape[1] == 4, inids.shape
-        xyz1 = xyz[inids[:, 0], :]
-        xyz2 = xyz[inids[:, 1], :]
-        xyz3 = xyz[inids[:, 2], :]
-        xyz4 = xyz[inids[:, 3], :]
-        centroid = (xyz1 + xyz2 + xyz3 + xyz4) / 4.
+        base_nodes = self.base_nodes
+        assert base_nodes.shape[1] == 4, base_nodes.shape
+        inode_T = _node_indices_T(nid, base_nodes)
+        b = np.take(xyz, inode_T, axis=0)  # (4, neid, 3) C-contiguous
+        xyz1, xyz2, xyz3, xyz4 = b[0], b[1], b[2], b[3]
 
-        # take the mean length to size the vectors in the GUI
-        dxyz21 = np.linalg.norm(xyz2 - xyz1, axis=1)
-        dxyz32 = np.linalg.norm(xyz3 - xyz2, axis=1)
-        dxyz43 = np.linalg.norm(xyz4 - xyz3, axis=1)
-        dxyz14 = np.linalg.norm(xyz1 - xyz4, axis=1)
-        assert dxyz14.shape == (neid,)
-        dxyz = np.mean([dxyz21, dxyz32, dxyz43, dxyz14], axis=0) / 2.
-        assert dxyz.shape == (neid,)
+        centroid = xyz1 + xyz2
+        centroid += xyz3
+        centroid += xyz4
+        centroid *= 0.25
+
+        normal = _shell_cross3(xyz3 - xyz1, xyz4 - xyz2)
+        norm = _shell_norm3(normal)
+        if np.all(norm > 0.):
+            normal *= np.reciprocal(norm)[:, np.newaxis]
+        else:
+            ipos = norm > 0.
+            unit_normal = np.full(normal.shape, np.nan, dtype=normal.dtype)
+            unit_normal[ipos] = normal[ipos] / norm[ipos, np.newaxis]
+            normal = unit_normal
+
+        # take the mean edge length / 2 to size the vectors in the GUI
+        dxyz = _shell_norm3(xyz2 - xyz1)
+        dxyz += _shell_norm3(xyz3 - xyz2)
+        dxyz += _shell_norm3(xyz4 - xyz3)
+        dxyz += _shell_norm3(xyz1 - xyz4)
+        dxyz *= 0.125
         return dxyz, centroid, normal, xyz1, xyz2, xyz3, xyz4
 
     def _dxyz_centroid_normal_xyz1_xyz2(self, ndim: int) -> tuple[np.ndarray, np.ndarray, np.ndarray,
                                                                   np.ndarray, np.ndarray]:
-        neid = len(self.element_id)
-        normal = self.normal()  # k = kmat
+        if ndim == 4:
+            dxyz, centroid, normal, xyz1, xyz2, _, _ = self._dxyz_centroid_normal_xyz1234()
+            return dxyz, centroid, normal, xyz1, xyz2
 
         grid = self.model.grid
         xyz = grid.xyz_cid0()
         nid = grid.node_id
 
-        inids = np.searchsorted(nid, self.base_nodes[:, :ndim])
-        assert self.base_nodes.shape[1] == ndim, inids.shape
-        xyz1 = xyz[inids[:, 0], :]
-        xyz2 = xyz[inids[:, 1], :]
-        xyz3 = xyz[inids[:, 2], :]
-        if ndim == 3:
-            centroid = (xyz1 + xyz2 + xyz3) / 3.
+        base_nodes = self.base_nodes
+        assert base_nodes.shape[1] == 3, base_nodes.shape
+        inode_T = _node_indices_T(nid, base_nodes)
+        b = np.take(xyz, inode_T, axis=0)  # (3, neid, 3) C-contiguous
+        xyz1, xyz2, xyz3 = b[0], b[1], b[2]
 
-            # take the mean edge length to size the vectors in the GUI
-            dxyz21 = np.linalg.norm(xyz2 - xyz1, axis=1)
-            dxyz32 = np.linalg.norm(xyz3 - xyz2, axis=1)
-            dxyz13 = np.linalg.norm(xyz1 - xyz3, axis=1)
-            assert dxyz13.shape == (neid, )
-            dxyz = np.mean([dxyz21, dxyz32, dxyz13], axis=0) / 2.
+        centroid = xyz1 + xyz2
+        centroid += xyz3
+        centroid *= (1.0 / 3.0)
+
+        a = xyz1 - xyz2
+        b_edge = xyz1 - xyz3
+        normal = _shell_cross3(a, b_edge)
+        norm = _shell_norm3(normal)
+        if np.all(norm > 0.):
+            normal *= np.reciprocal(norm)[:, np.newaxis]
         else:
-            xyz4 = xyz[inids[:, 3], :]
-            centroid = (xyz1 + xyz2 + xyz3 + xyz4) / 4.
+            ipos = norm > 0.
+            unit_normal = np.full(normal.shape, np.nan, dtype=normal.dtype)
+            unit_normal[ipos] = normal[ipos] / norm[ipos, np.newaxis]
+            normal = unit_normal
 
-            # take the mean length to size the vectors in the GUI
-            dxyz21 = np.linalg.norm(xyz2 - xyz1, axis=1)
-            dxyz32 = np.linalg.norm(xyz3 - xyz2, axis=1)
-            dxyz43 = np.linalg.norm(xyz4 - xyz3, axis=1)
-            dxyz14 = np.linalg.norm(xyz1 - xyz4, axis=1)
-            assert dxyz14.shape == (neid,)
-            dxyz = np.mean([dxyz21, dxyz32, dxyz43, dxyz14], axis=0) / 2.
-        assert dxyz.shape == (neid,)
+        # take the mean edge length / 2 to size the vectors in the GUI
+        # reuse a = xyz1 - xyz2 and b_edge = xyz1 - xyz3
+        dxyz = _shell_norm3(a)
+        dxyz += _shell_norm3(b_edge)
+        dxyz += _shell_norm3(xyz3 - xyz2)
+        dxyz *= (1.0 / 6.0)
         return dxyz, centroid, normal, xyz1, xyz2
 
     @abstractmethod

@@ -4,9 +4,11 @@ from typing import Callable, TYPE_CHECKING
 import numpy as np
 
 from pyNastran.gui.menus.groups_modify.groups_modify import Group
-from pyNastran.gui.utils.vtk.vtk_utils import get_cell_point_ids
+from pyNastran.gui.utils.vtk.vtk_utils import (
+    vtk_to_numpy, get_cell_point_ids, get_cell_point_ids_from_arrays)
 from pyNastran.converters.nastran.gui.element_groups import (
-    get_element_groups, get_model_group_element_groups, is_material_result_name,
+    get_element_groups, get_element_groups_and_categories,
+    get_model_group_element_groups, is_material_result_name,
     get_model_browser_categories)
 if TYPE_CHECKING:
     from pyNastran.bdf.bdf_interface.model_group import ModelGroup
@@ -97,7 +99,9 @@ class GroupActions:
             return 0
 
         result = gui.find_result_by_name(name, restype='fringe')
-        ures = np.unique(result)
+        order = np.argsort(result, kind='mergesort')
+        sorted_res = result[order]
+        ures, splits = np.unique(sorted_res, return_index=True)
         ngroups = len(ures)
         if ngroups > nlimit:
             gui.log.error(f'not creating result; {ngroups:d} new groups would be created; '
@@ -105,10 +109,14 @@ class GroupActions:
             return 0
 
         node_ids = np.asarray(gui.node_ids)
-        for uresi in ures:
-            ids = np.where(uresi == result)[0]
+        cells = gui.grid.GetCells()
+        offsets = vtk_to_numpy(cells.GetOffsetsArray())
+        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
+        ends = np.append(splits[1:], len(sorted_res))
+        for uresi, s, e in zip(ures, splits.tolist(), ends.tolist()):
+            ids = order[s:e]
             eidsi = eids[ids]
-            nidsi = node_ids[get_cell_point_ids(gui.grid, ids)]
+            nidsi = node_ids[get_cell_point_ids_from_arrays(offsets, connectivity, ids)]
 
             name = f'{prefix} {uresi}'
             element_str = ''
@@ -178,12 +186,12 @@ class GroupActions:
         if reset:
             gui.groups = {'main': main_group}
         element_ids, pids, mids = self._get_element_property_material_ids()
-        groups = get_element_groups(element_ids, pids, mids,
-                                    property_names, material_names, model_groups, gui.log)
+        groups, categories = get_element_groups_and_categories(
+            element_ids, pids, mids,
+            property_names, material_names, model_groups, gui.log)
         ngroups = self._add_element_groups(groups)
         gui.log_info(f'created {ngroups:d} property/material/model groups')
-        gui.model_browser_obj.set_categories(get_model_browser_categories(
-            element_ids, pids, mids, property_names, material_names, model_groups, gui.log))
+        gui.model_browser_obj.set_categories(categories)
         return ngroups
 
     def _get_element_property_material_ids(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -234,6 +242,9 @@ class GroupActions:
         main_group = gui.groups['main']
         element_ids = np.asarray(gui.element_ids)
         node_ids = np.asarray(gui.node_ids)
+        cells = gui.grid.GetCells()
+        offsets = vtk_to_numpy(cells.GetOffsetsArray())
+        connectivity = vtk_to_numpy(cells.GetConnectivityArray())
         for name, ielements in groups.items():
             group = Group(
                 name,
@@ -241,6 +252,6 @@ class GroupActions:
                 '', main_group.nodes_pound,
                 editable=True)
             group.element_ids = element_ids[ielements]
-            group.node_ids = node_ids[get_cell_point_ids(gui.grid, ielements)]
+            group.node_ids = node_ids[get_cell_point_ids_from_arrays(offsets, connectivity, ielements)]
             gui.groups[name] = group
         return len(groups)

@@ -551,7 +551,7 @@ class NastranV:
         msg = model.get_bdf_stats(return_type='string')
         #print(msg)
         self.gui.log_debug(msg)
-        msg = model.get_bdf_stats(return_type='list')
+        #msg = model.get_bdf_stats(return_type='list')
 
 
         gui.isubcase_name_map = {1: ['Nastran', '']}
@@ -579,6 +579,7 @@ class NastranV:
                 icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeCd', node_cd)
 
         if nelements:
+            eid_lookup = _presort_ids(element_id)
             icase = _add_integer_centroid_gui_result(
                 icase, cases, geometry_form, subcase_id, 'PropertyID', property_id, mask_value=0)
 
@@ -589,13 +590,17 @@ class NastranV:
             mean_edge_length, icase, quality_form = _set_quality(
                 icase, cases, nastran_settings,
                 model, subcase_id, self.gui_elements,
-                element_id, nelements, self.gui_elements)
+                element_id, nelements, self.gui_elements,
+                eid_lookup=eid_lookup)
             self.mean_edge_length = mean_edge_length
 
             icase = _add_element_checks(
                 icase, cases, geometry_form, subcase_id, model, element_id,
-                nastran_settings.is_element_quality)
-            icase = _add_bar_types(icase, cases, geometry_form, subcase_id, model, element_id)
+                nastran_settings.is_element_quality,
+                eid_lookup=eid_lookup)
+            icase = _add_bar_types(
+                icase, cases, geometry_form, subcase_id, model, element_id,
+                eid_lookup=eid_lookup)
 
             try:
                 # material_id[***ieid, :ilayer***] = material_id_rect
@@ -1046,6 +1051,13 @@ def gui_material_ids(model: BDF,
     for (base_flag, is_pid, element_cards, property_cards) in cards:
         element_cards2 = [card for card in element_cards if card.n > 0]
         property_cards2 = [card for card in property_cards if card.n > 0]
+        if not element_cards2 or not property_cards2:
+            continue
+        prop_lookups = [
+            (card_, _presort_ids(card_.property_id),
+             card_.total_thickness() if card_.type == 'PSHELL' else None)
+            for card_ in property_cards2
+        ]
 
         for card in element_cards2:
             flag = base_flag
@@ -1078,28 +1090,21 @@ def gui_material_ids(model: BDF,
                     material_dicti = {
                         'mid': material_id,
                     }
-            for card_ in property_cards2:
-                card_pids = card_.property_id
-                index_pid = np.array([(i, pid) for i, pid in enumerate(pids)
-                                      if pid in card_pids])
-                if index_pid.shape[0] == 0:
+            for card_, prop_lookup, pshell_thickness in prop_lookups:
+                jprop, is_match = _lookup_ids(card_.property_id, pids, prop_lookup)
+                if len(jprop) == 0:
                     continue
-                # index_pid[:, 0] counts from the card's first GUI row (i0)
-                index = i0 + index_pid[:, 0]
-                pidsi = index_pid[:, 1]
-                cardi = card_.slice_card_by_id(pidsi)
+                # is_match counts from the card's first GUI row (i0)
+                index = i0 + np.flatnonzero(is_match)
                 ptype = card_.type
                 if flag in {'Rod'}:
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
+                    material_id[index] = card_.material_id[jprop]
                 elif flag == 'Solid' and ptype in {'PSOLID', 'PLSOLID'}:
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
+                    material_id[index] = card_.material_id[jprop]
 
                 elif ptype in {'PCOMP', 'PCOMPG', 'PCOMPS'}:
-                    upids = np.unique(cardi.property_id)
-                    ucard = card_.slice_card_by_id(upids)
-                    #nlayer = ucard.nlayer.max()
+                    ujprop, inv = np.unique(jprop, return_inverse=True)
+                    u_nlayer = card_.nlayer[ujprop]
                     nlayer = card_.nlayer.max()
                     #print('nlayer =', nlayer)
                     if ptype in {'PCOMP', 'PCOMPG'}:
@@ -1113,9 +1118,9 @@ def gui_material_ids(model: BDF,
                         material_dicti = materials_dict[flag]
                     else:
                         # hack...
-                        material_id = np.full((neid, nlayer), -1, dtype=idtype)
-                        thickness = np.full((neid, nlayer), np.nan, dtype=fdtype)
-                        theta = np.full((neid, nlayer), np.nan, dtype=fdtype)
+                        material_id = np.full((neid, nlayer), -1, dtype=idtype, order='F')
+                        thickness = np.full((neid, nlayer), np.nan, dtype=fdtype, order='F')
+                        theta = np.full((neid, nlayer), np.nan, dtype=fdtype, order='F')
                         material_dicti = {
                             'mid': material_id,
                             't': thickness,
@@ -1125,30 +1130,32 @@ def gui_material_ids(model: BDF,
                     thickness = material_dicti['t']
                     theta = material_dicti['theta']
 
-                    # Presumably the unique number of layers is small, so we
-                    # iterate on that. We can then reshape the material_id once
-                    # we slice off the unwanted rows
-                    for ilayer in np.unique(ucard.nlayer):
-                        ipid = np.where(ilayer == cardi.nlayer)[0]
-                        ieid = index[ipid]
-                        npid = len(ipid)
-                        pids_layer = cardi.property_id[ipid]
-                        cardii = card_.slice_card_by_id(pids_layer)
-                        material_id_rect = cardii.material_id.reshape(npid, ilayer)
-                        thickness_rect = cardii.thickness.reshape(npid, ilayer)
-                        theta_rect = cardii.theta.reshape(npid, ilayer)
-                        material_id[ieid, :ilayer] = material_id_rect
-                        thickness[ieid, :ilayer] = thickness_rect
-                        theta[ieid, :ilayer] = theta_rect
-                    del material_id, cardii, ieid, ipid, npid
-                    del material_id_rect, thickness_rect
+                    # Slice only the unique properties per layer count, then gather
+                    # into element rows (avoids slicing/copying per element).
+                    for ilayer in np.unique(u_nlayer):
+                        u_mask = (u_nlayer == ilayer)
+                        uk = ujprop[u_mask]
+                        nuk = len(uk)
+                        card_u = card_.slice_card_by_index(uk)
+                        u_mid = card_u.material_id.reshape(nuk, ilayer)
+                        u_t = card_u.thickness.reshape(nuk, ilayer)
+                        u_theta = card_u.theta.reshape(nuk, ilayer)
+                        elem_mask = u_mask[inv]
+                        u_to_k = np.empty(len(ujprop), dtype='intp')
+                        u_to_k[u_mask] = np.arange(nuk)
+                        k_elem = u_to_k[inv[elem_mask]]
+                        ieid = index[elem_mask]
+                        material_id[ieid, :ilayer] = u_mid[k_elem]
+                        thickness[ieid, :ilayer] = u_t[k_elem]
+                        theta[ieid, :ilayer] = u_theta[k_elem]
+                    del material_id, card_u, ieid, u_mid, u_t, u_theta
                 elif ptype == 'PSHELL':
                     flag = 'Shell - PSHELL'
                     if flag in materials_dict:
                         material_dicti = materials_dict[flag]
                     else:
                         # hack...
-                        material_id = np.full((neid, 4), -1, dtype=idtype)
+                        material_id = np.full((neid, 4), -1, dtype=idtype, order='F')
                         thickness = np.full(neid, np.nan, dtype=fdtype)
                         material_dicti = {
                             'mid': material_id,
@@ -1158,12 +1165,11 @@ def gui_material_ids(model: BDF,
                         }
                     material_id = material_dicti['mid']
                     thickness = material_dicti['t']
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
-                    thickness[index] = cardi.total_thickness()
-                    material_dicti['12/t^3'][index] = cardi.twelveIt3
-                    material_dicti['ts/t'][index] = cardi.tst
-                    del material_id, material_idi, thickness, index
+                    material_id[index] = card_.material_id[jprop]
+                    thickness[index] = pshell_thickness[jprop]
+                    material_dicti['12/t^3'][index] = card_.twelveIt3[jprop]
+                    material_dicti['ts/t'][index] = card_.tst[jprop]
+                    del material_id, thickness, index
 
                 else:  # pragma: no cover
                     raise RuntimeError(flag)
@@ -1268,7 +1274,9 @@ def _set_quality(icase: int, cases: dict[int, Any],
                  gui_elements: set[str],
                  element_id: np.ndarray,
                  nelements: int,
-                 cards_to_read) -> tuple[float, int, Form]:
+                 cards_to_read,
+                 eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                 ) -> tuple[float, int, Form]:
     log = model.log
     #cards_to_read = {
         #'CBAR', 'CBEAM', 'CBUSH',
@@ -1286,9 +1294,13 @@ def _set_quality(icase: int, cases: dict[int, Any],
         return mean_edge_length, icase, quality_form
 
     # quality() skips line elements; their only edge is the element (like the classic GUI)
-    for card in _line_element_cards(model):
-        irow, ifound = _lookup_ids(element_id, card.element_id)
-        min_edge_length[irow] = card.length()[ifound]
+    line_cards = _line_element_cards(model)
+    if line_cards:
+        if eid_lookup is None:
+            eid_lookup = _presort_ids(element_id)
+        for card in line_cards:
+            irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+            min_edge_length[irow] = card.length()[ifound]
 
     mean_edge_length = _mean_min_edge_length(min_edge_length)
     if not nastran_settings.is_element_quality:
@@ -1635,11 +1647,11 @@ def _load_stress_strain(element_cards: list,
                     result_eids = result.element_node[::nrows, 0]
                     upper = result.data[0, ::nrows, :]
                     lower = result.data[0, 1::nrows, :]
-                    oxxi = np.column_stack([upper[:, 1], lower[:, 1]]).max(axis=1)
-                    oyyi = np.column_stack([upper[:, 2], lower[:, 2]]).max(axis=1)
-                    txyi = np.column_stack([upper[:, 3], lower[:, 3]]).max(axis=1)
-                    omaxi = np.column_stack([upper[:, 5], lower[:, 5]]).max(axis=1)
-                    omini = np.column_stack([upper[:, 6], lower[:, 6]]).min(axis=1)
+                    oxxi = np.maximum(upper[:, 1], lower[:, 1])
+                    oyyi = np.maximum(upper[:, 2], lower[:, 2])
+                    txyi = np.maximum(upper[:, 3], lower[:, 3])
+                    omaxi = np.maximum(upper[:, 5], lower[:, 5])
+                    omini = np.minimum(upper[:, 6], lower[:, 6])
                 elif result.data.shape[2] == 9:
                     # RealComplatePlateStressArray
                     #[o11, o22, t12, t1z, t2z, angle, major, minor, max_shear]
@@ -1939,7 +1951,33 @@ def _line_element_cards(model: BDF) -> list[Any]:
             if card.n > 0]
 
 
-def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _presort_ids(all_ids: np.ndarray) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Returns ``(sorted_ids, isort)`` where ``isort`` is ``None`` if ``all_ids``
+    is already sorted. Reuse across multiple ``_lookup_ids`` calls to avoid
+    re-sorting the same id array.
+    """
+    n = len(all_ids)
+    if n <= 1 or bool(np.all(all_ids[:-1] <= all_ids[1:])):
+        return all_ids, None
+    isort = np.argsort(all_ids)
+    return all_ids[isort], isort
+
+
+def _lookup_ids_sorted(sorted_id: np.ndarray, isort: Optional[np.ndarray],
+                       ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    n = len(sorted_id)
+    if n == 0 or len(ids) == 0:
+        return np.empty(0, dtype='intp'), np.zeros(len(ids), dtype='bool')
+    pos = np.minimum(np.searchsorted(sorted_id, ids), n - 1)
+    ifound = sorted_id[pos] == ids
+    rows = pos[ifound] if isort is None else isort[pos[ifound]]
+    return rows, ifound
+
+
+def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray,
+                presorted: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                ) -> tuple[np.ndarray, np.ndarray]:
     """
     Finds ``ids`` in the (unsorted) ``all_ids``, e.g., a card's element ids
     in the GUI's ``element_id`` or a property's ids in a card's property ids
@@ -1956,16 +1994,18 @@ def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.nd
     The GUI order is the card order (and a midside card can be split into its
     full and partial elements), so it's not sorted; look up by id, not by slice.
     """
-    isort = np.argsort(all_ids)
-    sorted_id = all_ids[isort]
-    pos = np.clip(np.searchsorted(sorted_id, ids), 0, max(len(sorted_id) - 1, 0))
-    ifound = sorted_id[pos] == ids if len(sorted_id) else np.zeros(len(ids), dtype='bool')
-    return isort[pos[ifound]], ifound
+    if presorted is not None:
+        sorted_id, isort = presorted
+        return _lookup_ids_sorted(sorted_id, isort, ids)
+    sorted_id, isort = _presort_ids(all_ids)
+    return _lookup_ids_sorted(sorted_id, isort, ids)
 
 
 def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
                         model: BDF, element_id: np.ndarray,
-                        is_element_quality: bool) -> int:
+                        is_element_quality: bool,
+                        eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                        ) -> int:
     """
     Adds the 'Element Checks' folder of the classic Nastran GUI:
     ElementDim, NormalX/Y/Z + Normals, Area, Offset/OffsetX/Y/Z,
@@ -1979,12 +2019,14 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
     - Area is a quality result, so it follows ``is_element_quality``; it's the
       shell area and the rod/bar/beam cross-sectional area.
     """
+    if eid_lookup is None:
+        eid_lookup = _presort_ids(element_id)
     nelement = len(element_id)
     element_dim = np.full(nelement, -1, dtype='int32')
     for card in model.element_cards:
         if card.n == 0 or card.type not in ELEMENT_DIM:
             continue
-        irow = _lookup_ids(element_id, card.element_id)[0]
+        irow = _lookup_ids(element_id, card.element_id, eid_lookup)[0]
         element_dim[irow] = ELEMENT_DIM[card.type]
 
     fdtype = 'float32'
@@ -1993,10 +2035,14 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
     zoffset = np.full(nelement, np.nan, dtype=fdtype)
     theta = np.full(nelement, np.nan, dtype=fdtype)
     mcid = np.full(nelement, -1, dtype='int32')
+    comp_props = [
+        (prop, _presort_ids(prop.property_id), prop.z0 + 0.5 * prop.total_thickness())
+        for prop in (model.pcomp, model.pcompg) if prop.n > 0
+    ]
     for card in model.shell_element_cards:
         if card.n == 0 or not hasattr(card, 'normal'):
             continue
-        irow, ifound = _lookup_ids(element_id, card.element_id)
+        irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
         if not len(irow):
             continue
         area_i, unused_centroid, normal_i = card.area_centroid_normal()
@@ -2005,20 +2051,20 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
         if hasattr(card, 'zoffset'):
             zoffset[irow] = card.zoffset[ifound]
             # a composite's Z0 also moves the laminate (default Z0=-t/2 doesn't)
-            property_id = card.property_id[ifound]
-            for prop in (model.pcomp, model.pcompg):
-                if prop.n == 0:
-                    continue
-                jprop, is_comp = _lookup_ids(prop.property_id, property_id)
-                laminate_offset = prop.z0 + 0.5 * prop.total_thickness()
-                zoffset[irow[is_comp]] += laminate_offset[jprop]
+            if comp_props:
+                property_id = card.property_id[ifound]
+                for prop, prop_lookup, laminate_offset in comp_props:
+                    jprop, is_comp = _lookup_ids(prop.property_id, property_id, prop_lookup)
+                    if len(jprop):
+                        zoffset[irow[is_comp]] += laminate_offset[jprop]
         if hasattr(card, 'mcid'):
             mcid[irow] = card.mcid[ifound]
             theta[irow] = card.theta[ifound]
-    for card in _line_element_cards(model):
-        # cross-sectional area (classic GUI)
-        irow, ifound = _lookup_ids(element_id, card.element_id)
-        area[irow] = card.area()[ifound]
+    if is_element_quality:
+        for card in _line_element_cards(model):
+            # cross-sectional area (classic GUI)
+            irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+            area[irow] = card.area()[ifound]
 
     checks_form: Form = []
     if element_dim.max() > -1:
@@ -2064,7 +2110,9 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
 
 
 def _add_bar_types(icase: int, cases: Cases, form: Form, subcase_id: int,
-                   model: BDF, element_id: np.ndarray) -> int:
+                   model: BDF, element_id: np.ndarray,
+                   eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                   ) -> int:
     """
     Adds the classic 'CBAR / CBEAM' folder: one ``is_<type>`` result per bar
     section type (1: that type, 0: another bar/beam, -1: not a bar/beam).
@@ -2072,26 +2120,36 @@ def _add_bar_types(icase: int, cases: Cases, form: Form, subcase_id: int,
     The type is 'bar' for a PBAR/PBEAM and the section Type (e.g., 'BOX')
     for a PBARL/PBEAML, like ``beams3d.get_bar_type``.
     """
-    pid_type: dict[int, str] = {}
-    for prop, word in ((model.pbar, 'bar'), (model.pbeam, 'bar'),
-                       (model.pbarl, None), (model.pbeaml, None)):
-        if prop.n == 0:
-            continue
-        types = prop.Type if word is None else np.full(prop.n, word)
-        pid_type.update(zip(prop.property_id.tolist(), types.tolist()))
+    bar_cards = [card for card in (model.cbar, model.cbeam) if card.n > 0]
+    if not bar_cards:
+        return icase
+    if eid_lookup is None:
+        eid_lookup = _presort_ids(element_id)
+
+    section_props = [
+        (prop, _presort_ids(prop.property_id))
+        for prop in (model.pbarl, model.pbeaml) if prop.n > 0
+    ]
 
     rows = []
-    types = []
-    for card in (model.cbar, model.cbeam):
-        if card.n == 0:
+    types_list = []
+    for card in bar_cards:
+        irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+        if not len(irow):
             continue
-        irow, ifound = _lookup_ids(element_id, card.element_id)
         rows.append(irow)
-        types.extend(pid_type.get(pid, 'bar') for pid in card.property_id[ifound].tolist())
+        types_i = np.full(len(irow), 'bar', dtype=object)
+        if section_props:
+            pids_i = card.property_id[ifound]
+            for prop, prop_lookup in section_props:
+                jprop, is_match = _lookup_ids(prop.property_id, pids_i, prop_lookup)
+                if len(jprop):
+                    types_i[is_match] = prop.Type[jprop]
+        types_list.append(types_i)
     if not rows:
         return icase
     rows = np.hstack(rows)
-    types = np.array(types)
+    types = np.hstack(types_list)
     bar_form: Form = []
     for bar_type in sorted(set(types.tolist())):
         is_type = np.full(len(element_id), -1, dtype='int32')
@@ -2115,16 +2173,38 @@ def _add_youngs_modulus(icase: int, cases: Cases, form: Form, subcase_id: int,
     The results are named after the material result for multi-layer
     materials (e.g., 'E: MID2 - Bending'), since they share a folder.
     """
+    mat1 = model.mat1
+    mat8 = model.mat8
+    if mat1.n == 0 and mat8.n == 0:
+        return icase
+
+    valid_idx = np.flatnonzero(material_id > 0)
+    if len(valid_idx) == 0:
+        return icase
+    valid_mids = material_id[valid_idx]
+
     e11 = np.full(len(material_id), np.nan)
-    e22 = np.full(len(material_id), np.nan)
+    e22 = None
     has_mat8 = False
-    for mat, e1_name, e2_name in ((model.mat1, 'E', 'E'), (model.mat8, 'E11', 'E22')):
-        if mat.n == 0:
-            continue
-        irow, ifound = _lookup_ids(mat.material_id, material_id)
-        e11[ifound] = getattr(mat, e1_name)[irow]
-        e22[ifound] = getattr(mat, e2_name)[irow]
-        has_mat8 = has_mat8 or (mat.type == 'MAT8' and ifound.any())
+
+    if mat8.n > 0:
+        irow8, ifound8 = _lookup_ids(mat8.material_id, valid_mids)
+        if len(irow8):
+            has_mat8 = True
+            e22 = np.full(len(material_id), np.nan)
+            dst8 = valid_idx[ifound8]
+            e11[dst8] = mat8.E11[irow8]
+            e22[dst8] = mat8.E22[irow8]
+
+    if mat1.n > 0:
+        irow1, ifound1 = _lookup_ids(mat1.material_id, valid_mids)
+        if len(irow1):
+            e1_vals = mat1.E[irow1]
+            dst1 = valid_idx[ifound1]
+            e11[dst1] = e1_vals
+            if e22 is not None:
+                e22[dst1] = e1_vals
+
     suffix = '' if nlayer == 1 else f': {material_name}'
     if has_mat8:
         icase = _add_finite_centroidal_gui_result(
@@ -2194,11 +2274,8 @@ def _add_finite_centroidal_gui_result(icase: int,
     return icase
 
 def get_property_index(property_id: np.ndarray) -> np.ndarray:
-    upid = np.unique(property_id)
-    uproperty_id = np.zeros(len(property_id), dtype=property_id.dtype)
-    for ipid, pid in enumerate(upid):
-        uproperty_id[np.where(pid == property_id)] = ipid
-    return uproperty_id
+    _, uproperty_id = np.unique(property_id, return_inverse=True)
+    return uproperty_id.astype(property_id.dtype, copy=False)
 
 def load_nastran():  # pragma: no cover
     m = NastranV(None)
@@ -2249,30 +2326,40 @@ def get_model_check_data(model: BDF) -> tuple[np.ndarray, list[np.ndarray]]:
     constrained_node_ids = np.unique(np.hstack(
         [np.asarray(nids, dtype='int64').ravel() for nids in constrained]))
 
-    node_links = []
+    node_links: list[np.ndarray] = []
     for elem in (model.rbar, model.rbar1, model.rrod):
         if elem.n:
             node_links.extend(np.asarray(elem.nodes, dtype='int64'))
     rbe1 = model.rbe1
-    for idep, iind in zip(rbe1.idependent, rbe1.iindependent) if rbe1.n else []:
-        node_links.append(np.hstack([rbe1.independent_node[iind[0]:iind[1]],
-                                     rbe1.dependent_node[idep[0]:idep[1]]]))
+    if rbe1.n:
+        ind_nodes = np.asarray(rbe1.independent_node, dtype='int64')
+        dep_nodes = np.asarray(rbe1.dependent_node, dtype='int64')
+        for idep, iind in zip(rbe1.idependent, rbe1.iindependent):
+            node_links.append(np.concatenate((ind_nodes[iind[0]:iind[1]],
+                                              dep_nodes[idep[0]:idep[1]])))
     rbe2 = model.rbe2
-    for ind_node, idim in zip(rbe2.independent_node, rbe2.idim) if rbe2.n else []:
-        node_links.append(np.hstack([[ind_node], rbe2.dependent_nodes[idim[0]:idim[1]]]))
+    if rbe2.n:
+        ind_nodes = np.asarray(rbe2.independent_node, dtype='int64')
+        dep_nodes = np.asarray(rbe2.dependent_nodes, dtype='int64')
+        for k, idim in enumerate(rbe2.idim):
+            node_links.append(np.concatenate((ind_nodes[k:k + 1],
+                                              dep_nodes[idim[0]:idim[1]])))
     rbe3 = model.rbe3
     if rbe3.n:
         # independent_nodes has ngrid_per_weight nodes for each weight
         igrid = np.hstack([[0], np.cumsum(rbe3.ngrid_per_weight)])
-        for ref_grid, iweight, idep in zip(rbe3.ref_grid, rbe3.iweight, rbe3.idependent):
-            node_links.append(np.hstack([[ref_grid],
-                                         rbe3.independent_nodes[igrid[iweight[0]]:igrid[iweight[1]]],
-                                         rbe3.dependent_nodes[idep[0]:idep[1]]]))
+        ref_grids = np.asarray(rbe3.ref_grid, dtype='int64')
+        ind_nodes = np.asarray(rbe3.independent_nodes, dtype='int64')
+        dep_nodes = np.asarray(rbe3.dependent_nodes, dtype='int64')
+        for k, (iweight, idep) in enumerate(zip(rbe3.iweight, rbe3.idependent)):
+            node_links.append(np.concatenate((ref_grids[k:k + 1],
+                                              ind_nodes[igrid[iweight[0]]:igrid[iweight[1]]],
+                                              dep_nodes[idep[0]:idep[1]])))
     mpc = model.mpc
     if mpc.n:
+        mpc_nodes = np.asarray(mpc.node_id, dtype='int64')
         for inode in make_idim(mpc.n, mpc.nnode):
-            node_links.append(np.unique(mpc.node_id[inode[0]:inode[1]]))
-    node_links = [np.asarray(link, dtype='int64') for link in node_links]
+            node_links.append(np.unique(mpc_nodes[inode[0]:inode[1]]))
     return constrained_node_ids, node_links
 
 
@@ -2292,42 +2379,87 @@ def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[Contact
     BSURFS and BCPROPS solids are drawn with every face.
     TODO: use BSURFS.face_nodes (G1-G3) to draw only the contact face
     """
-    # element id -> (type, corner nodes, property id)
-    element_corners: dict[int, tuple[str, np.ndarray, int]] = {}
-    for card in model.element_cards:
-        if card.n == 0 or card.type not in NCORNERS:
-            continue
-        ncorner = NCORNERS[card.type]
-        property_id = getattr(card, 'property_id', np.zeros(card.n, dtype='int64'))
-        for eid, nodes, pid in zip(card.element_id, card.nodes[:, :ncorner], property_id):
-            element_corners[int(eid)] = (card.type, nodes.astype('int64'), int(pid))
+    has_eid_regions = (model.bsurf.n > 0) or (model.bsurfs.n > 0)
+    has_pid_regions = (model.bcprop.n > 0) or (model.bcprops.n > 0)
 
     regions: dict[int, ContactRegion] = {}
+    if has_eid_regions or has_pid_regions:
+        needed_eids = (
+            np.unique(np.hstack([
+                np.asarray(card.ids, dtype='int64')
+                for card in (model.bsurf, model.bsurfs) if card.n
+            ])) if has_eid_regions else np.empty(0, dtype='int64')
+        )
+        needed_pids = (
+            np.unique(np.hstack([
+                np.asarray(card.ids, dtype='int64')
+                for card in (model.bcprop, model.bcprops) if card.n
+            ])) if has_pid_regions else np.empty(0, dtype='int64')
+        )
 
-    def _region(region_id: int, card_type: str, eids: np.ndarray) -> None:
-        faces = []
-        used_eids = []
-        for eid in eids:
-            out = element_corners.get(int(eid))
-            if out is None:
+        # element id -> (type, corner nodes) only for elements referenced by contact regions
+        element_corners: dict[int, tuple[str, np.ndarray]] = {}
+        pid_to_eids: dict[int, list[int]] = {}
+        for card in model.element_cards:
+            if card.n == 0 or card.type not in NCORNERS:
                 continue
-            element_type, corners, unused_pid = out
-            faces += get_element_faces(element_type, corners)
-            used_eids.append(int(eid))
-        merge_regions(regions, ContactRegion(int(region_id), card_type, faces,
-                                             np.array(used_eids, dtype='int64')))
+            ncorner = NCORNERS[card.type]
+            card_eids = card.element_id
+            card_pids = getattr(card, 'property_id', None)
 
-    for card in (model.bsurf, model.bsurfs):
-        if card.n:
-            for sid, (i0, i1) in zip(card.sid, card.i_id):
-                _region(sid, card.type, card.ids[i0:i1])
-    for card in (model.bcprop, model.bcprops):
-        if card.n:
-            for sid, (i0, i1) in zip(card.sid, card.i_id):
-                pids = set(card.ids[i0:i1].tolist())
-                eids = [eid for eid, (unused_type, unused_corners, pid)
-                        in element_corners.items() if pid in pids]
-                _region(sid, card.type, np.array(sorted(eids)))
+            mask = np.zeros(card.n, dtype='bool')
+            if needed_eids.size:
+                irow, _ = _lookup_ids(card_eids, needed_eids)
+                if len(irow):
+                    mask[irow] = True
+            pid_mask = None
+            if needed_pids.size:
+                if card_pids is None:
+                    if 0 in needed_pids:
+                        pid_mask = np.ones(card.n, dtype='bool')
+                else:
+                    pid_mask = np.isin(card_pids, needed_pids)
+                if pid_mask is not None and pid_mask.any():
+                    mask |= pid_mask
+
+            if not mask.any():
+                continue
+            idx = np.flatnonzero(mask)
+            sub_eids = card_eids[idx].tolist()
+            sub_nodes = np.asarray(card.nodes[idx, :ncorner], dtype='int64')
+            ctype = card.type
+            for eid, nodes in zip(sub_eids, sub_nodes):
+                element_corners[eid] = (ctype, nodes)
+            if pid_mask is not None and pid_mask.any():
+                pidx = np.flatnonzero(pid_mask)
+                peids = card_eids[pidx].tolist()
+                ppids = [0] * len(peids) if card_pids is None else card_pids[pidx].tolist()
+                for eid, pid in zip(peids, ppids):
+                    pid_to_eids.setdefault(pid, []).append(eid)
+
+        def _region(region_id: int, card_type: str, eids: np.ndarray) -> None:
+            faces = []
+            used_eids = []
+            for eid in eids.tolist():
+                out = element_corners.get(eid)
+                if out is None:
+                    continue
+                element_type, corners = out
+                faces += get_element_faces(element_type, corners)
+                used_eids.append(eid)
+            merge_regions(regions, ContactRegion(int(region_id), card_type, faces,
+                                                 np.array(used_eids, dtype='int64')))
+
+        for card in (model.bsurf, model.bsurfs):
+            if card.n:
+                for sid, (i0, i1) in zip(card.sid, card.i_id):
+                    _region(sid, card.type, card.ids[i0:i1])
+        for card in (model.bcprop, model.bcprops):
+            if card.n:
+                for sid, (i0, i1) in zip(card.sid, card.i_id):
+                    pids = set(card.ids[i0:i1].tolist())
+                    eids = sorted({eid for pid in pids for eid in pid_to_eids.get(pid, ())})
+                    _region(sid, card.type, np.array(eids, dtype='int64'))
 
     pairs = []
     for kind, card, set_ids in [('contact', model.bctset, 'contact_id'),

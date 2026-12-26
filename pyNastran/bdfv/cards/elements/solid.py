@@ -31,6 +31,12 @@ from .solid_volume import (
     volume_ctetra10, volume_cpenta15, volume_cpyram13, volume_chexa20,
 )
 from .solid_coords import (
+    _W_CHEXA,
+    _W_CPENTA,
+    _W_CPYRAM,
+    _W_CTETRA,
+    _solid_element_coordinate_system_from_nodes,
+    _solid_material_coordinate_system_from_nodes,
     chexa_element_coordinate_system,
     cpenta_element_coordinate_system,
     cpyram_element_coordinate_system,
@@ -498,23 +504,17 @@ class CTETRA(SolidElement):
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        inode = np.searchsorted(nid, self.base_nodes)
-        n1 = xyz[inode[:, 0], :]
-        n2 = xyz[inode[:, 1], :]
-        n3 = xyz[inode[:, 2], :]
-        n4 = xyz[inode[:, 3], :]
-        return ctetra_element_coordinate_system(n1, n2, n3, n4)
+        return _solid_element_coordinate_system_from_nodes(
+            xyz, nid, self.base_nodes, _W_CTETRA)
 
     def material_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xm, ym, zm) each (nelements, 3).
 
         Uses PSOLID CORDM to determine the material coordinate system.
         """
-        centroid, xe, ye, ze = self.element_coordinate_system()
-        xm, ym, zm = solid_material_coordinate_system(
+        return _solid_material_coordinate_system_from_nodes(
             self.model, self.element_id, self.property_id,
-            centroid, xe, ye, ze)
-        return centroid, xm, ym, zm
+            self.base_nodes, _W_CTETRA)
 
     def geom_check(self, missing: dict[str, np.ndarray]):
         nid = self.model.grid.node_id
@@ -780,25 +780,17 @@ class SolidPenta(SolidElement):
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        inode = np.searchsorted(nid, self.base_nodes)
-        n1 = xyz[inode[:, 0], :]
-        n2 = xyz[inode[:, 1], :]
-        n3 = xyz[inode[:, 2], :]
-        n4 = xyz[inode[:, 3], :]
-        n5 = xyz[inode[:, 4], :]
-        n6 = xyz[inode[:, 5], :]
-        return cpenta_element_coordinate_system(n1, n2, n3, n4, n5, n6)
+        return _solid_element_coordinate_system_from_nodes(
+            xyz, nid, self.base_nodes, _W_CPENTA)
 
     def material_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xm, ym, zm) each (nelements, 3).
 
         Uses PSOLID CORDM to determine the material coordinate system.
         """
-        centroid, xe, ye, ze = self.element_coordinate_system()
-        xm, ym, zm = solid_material_coordinate_system(
+        return _solid_material_coordinate_system_from_nodes(
             self.model, self.element_id, self.property_id,
-            centroid, xe, ye, ze)
-        return centroid, xm, ym, zm
+            self.base_nodes, _W_CPENTA)
 
     def quality(self) -> Quality:
         out = penta_quality(self)
@@ -949,24 +941,17 @@ class CPYRAM(SolidElement):
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        inode = np.searchsorted(nid, self.base_nodes)
-        n1 = xyz[inode[:, 0], :]
-        n2 = xyz[inode[:, 1], :]
-        n3 = xyz[inode[:, 2], :]
-        n4 = xyz[inode[:, 3], :]
-        n5 = xyz[inode[:, 4], :]
-        return cpyram_element_coordinate_system(n1, n2, n3, n4, n5)
+        return _solid_element_coordinate_system_from_nodes(
+            xyz, nid, self.base_nodes, _W_CPYRAM, is_pyram=True)
 
     def material_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xm, ym, zm) each (nelements, 3).
 
         Uses PSOLID CORDM to determine the material coordinate system.
         """
-        centroid, xe, ye, ze = self.element_coordinate_system()
-        xm, ym, zm = solid_material_coordinate_system(
+        return _solid_material_coordinate_system_from_nodes(
             self.model, self.element_id, self.property_id,
-            centroid, xe, ye, ze)
-        return centroid, xm, ym, zm
+            self.base_nodes, _W_CPYRAM, is_pyram=True)
 
     def quality(self) -> Quality:
         out = pyram_quality(self)
@@ -1149,27 +1134,17 @@ class SolidHex(SolidElement):
         """Returns (centroid, xe, ye, ze) each (nelements, 3)."""
         xyz = self.model.grid.xyz_cid0()
         nid = self.model.grid.node_id
-        inode = np.searchsorted(nid, self.base_nodes)
-        n1 = xyz[inode[:, 0], :]
-        n2 = xyz[inode[:, 1], :]
-        n3 = xyz[inode[:, 2], :]
-        n4 = xyz[inode[:, 3], :]
-        n5 = xyz[inode[:, 4], :]
-        n6 = xyz[inode[:, 5], :]
-        n7 = xyz[inode[:, 6], :]
-        n8 = xyz[inode[:, 7], :]
-        return chexa_element_coordinate_system(n1, n2, n3, n4, n5, n6, n7, n8)
+        return _solid_element_coordinate_system_from_nodes(
+            xyz, nid, self.base_nodes, _W_CHEXA)
 
     def material_coordinate_system(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Returns (centroid, xm, ym, zm) each (nelements, 3).
 
         Uses PSOLID CORDM to determine the material coordinate system.
         """
-        centroid, xe, ye, ze = self.element_coordinate_system()
-        xm, ym, zm = solid_material_coordinate_system(
+        return _solid_material_coordinate_system_from_nodes(
             self.model, self.element_id, self.property_id,
-            centroid, xe, ye, ze)
-        return centroid, xm, ym, zm
+            self.base_nodes, _W_CHEXA)
 
     def quality(self) -> Quality:
         out = chexa_quality(self)
