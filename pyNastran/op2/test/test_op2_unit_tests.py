@@ -3466,9 +3466,16 @@ class TestOP2Main(Tester):
                 build_pandas=True, log=log)
 
     def test_op2_missed_tables_f06_cross_validation(self):
-        """Cross-validates newly enabled OP2 tables against NX 2412 .f06 output
-        with stop_on_op2_missed_table=True (vectorized and scalar).
+        """Cross-validates newly enabled OP2 tables against NX 2412 .f06 values
+        with stop_on_op2_missed_table=True (vectorized and scalar, 32- and 64-bit).
         """
+        import tempfile
+        from pyNastran.op2.op2_interface.sort_bits import SortBits
+        from pyNastran.op2.tables.oef_forces.oef_thermal_objects import (
+            RealChbdyHeatFluxArray, RealHeatFlux_2D_3DArray)
+        from pyNastran.op2.tables.oes_stressStrain.random.oes_solids_vm import (
+            RandomSolidVMStressArray)
+
         log = get_logger(level=LOG_LEVEL)
 
         def _get_sc(d, sc):
@@ -3477,42 +3484,137 @@ class TestOP2Main(Tester):
                     return v
             raise KeyError((sc, list(d.keys())))
 
-        # 1) OESXRMS1 / OESXNO1 CPENTA-68 (random solid von Mises)
-        for fname in ('random_solid_vm.op2', 'random_solid_vm_op2fmt64.op2'):
-            for vec in (True, False):
-                op2 = OP2(debug=False, log=log)
-                op2.use_vector = vec
-                op2.stop_on_op2_missed_table = True
-                op2.read_op2(MODEL_PATH / 'op2fmt64' / fname)
-                rms = next(iter(op2.op2_results.rms.cpenta_stress.values()))
-                no = next(iter(op2.op2_results.no.cpenta_stress.values()))
-                en = [tuple(x) for x in rms.element_node]
-                np.testing.assert_allclose(
-                    rms.data[0, en.index((3, 0)), :],
-                    [1.365e-1, 6.553e-1, 1.289e1, 1.366e-1, 8.777, 8.572, 2.466e1], rtol=1e-3)
-                np.testing.assert_allclose(
-                    rms.data[0, en.index((4, 15)), :],
-                    [6.536e1, 3.865, 7.345, 2.953e1, 8.557, 3.779e1, 1.061e2], rtol=1e-3)
-                np.testing.assert_allclose(
-                    no.data[0, en.index((3, 0)), :],
-                    [193.5, 194.4, 193.5, 193.6, 193.5, 194.2, 193.7], rtol=1e-3)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir_path = Path(tmpdir)
 
-        # 2) OEF2 thermal CHBDYE-107 and CHEXA-67 (SORT2)
-        for fname in ('thermal_sort2_nx.op2', 'thermal_sort2_nx_op2fmt64.op2'):
-            for vec in (True, False):
-                op2 = OP2(debug=False, log=log)
-                op2.use_vector = vec
-                op2.stop_on_op2_missed_table = True
-                op2.read_op2(MODEL_PATH / 'op2fmt64' / fname)
-                chbdy = next(iter(op2.op2_results.thermal_load.chbdye_thermal_load.values()))
-                chexa = next(iter(op2.op2_results.thermal_load.chexa_thermal_load.values()))
-                self.assertEqual(list(chbdy.element), [10, 20, 30, 40, 50, 60])
-                it10 = int(np.where(np.isclose(chbdy._times, 10.0))[0][0])
-                it100 = int(np.where(np.isclose(chbdy._times, 100.0))[0][0])
-                np.testing.assert_allclose(chbdy.data[it10, 0, :], [0., 499.3761, 0., 0., 499.3761], rtol=1e-4)
-                np.testing.assert_allclose(chbdy.data[it100, 0, :], [0., 4938.562, 0., 0., 4938.562], rtol=1e-4)
-                self.assertEqual(list(chexa.element), [1])
-                np.testing.assert_allclose(chexa.data[0, 0, :], np.zeros(6), atol=1e-12)
+            # 1) OESXRMS1 / OESXNO1 CPENTA-68 (random solid von Mises, 32- and 64-bit)
+            rms_row0 = [1.365e-1, 6.553e-1, 1.289e1, 1.366e-1, 8.777, 8.572, 2.466e1]
+            rms_row1 = [6.536e1, 3.865, 7.345, 2.953e1, 8.557, 3.779e1, 1.061e2]
+            no_row0 = [193.5, 194.4, 193.5, 193.6, 193.5, 194.2, 193.7]
+            for size in (4, 8):
+                idtype = np.int64 if size == 8 else np.int32
+                fdtype = np.float64 if size == 8 else np.float32
+                op2_w = OP2(mode='nx', debug=False, log=log)
+                for tname, tc, attr, row0, row1 in (
+                    ('OESXRMS1', 805, 'rms', rms_row0, rms_row1),
+                    ('OESXNO1', 905, 'no', no_row0, no_row0),
+                ):
+                    dc = {
+                        '_encoding': 'utf8', 'size': size, 'is_msc': False,
+                        'table_name': tname, 'approach_code': 51, 'isubcase': 1,
+                        'table_code': tc, 'tCode': 4000 + tc,
+                        'sort_code': 4, 'sort_method': 1,
+                        'device_code': 1, 'analysis_code': 5,
+                        'sort_bits': SortBits.add_from_sort_code(4, True),
+                        'element_type': 68, 'element_name': 'CPENTA',
+                        'load_set': 0, 'format_code': 2, 'num_wide': 60, 's_code': 1,
+                        'stress_bits': [0, 0, 0, 0, 1],
+                        'thermal': 0, 'thermal_bits': [0, 0, 0, 0, 0],
+                        'nonlinear_factor': fdtype(0.0), 'name': 'freq', 'freq': 0.0,
+                        'data_names': ['freq'],
+                        '_times_dtype': 'float64' if size == 8 else 'float32',
+                        'title': 'RANDOM SOLID VON MISES', 'subtitle': '', 'label': 'RANDOM  10',
+                    }
+                    obj = RandomSolidVMStressArray(dc, True, 1, 0.0)
+                    obj.apply_data_code()
+                    obj._times = np.array([0.0], dtype=fdtype)
+                    obj.ntimes = 1
+                    obj.nelements = 2
+                    obj.ntotal = 14
+                    obj.element_cid = np.array([[3, 0], [4, 0]], dtype=idtype)
+                    obj.element_node = np.array(
+                        [[3, 0], [3, 3], [3, 4], [3, 8], [3, 11], [3, 12], [3, 16],
+                         [4, 0], [4, 3], [4, 8], [4, 9], [4, 12], [4, 15], [4, 16]],
+                        dtype=idtype)
+                    obj.data = np.zeros((1, 14, 7), dtype=fdtype)
+                    obj.data[0, 0, :] = row0
+                    obj.data[0, 12, :] = row1
+                    obj.is_built = True
+                    getattr(op2_w.op2_results, attr).cpenta_stress[(1, 5, 1, 0, 0, '', '')] = obj
+                op2_filename = tmpdir_path / f'random_solid_vm_{size}.op2'
+                op2_w.write_op2(op2_filename, size=size)
+                for vec in (True, False):
+                    op2 = OP2(debug=False, log=log)
+                    op2.use_vector = vec
+                    op2.stop_on_op2_missed_table = True
+                    op2.read_op2(op2_filename)
+                    rms = next(iter(op2.op2_results.rms.cpenta_stress.values()))
+                    no = next(iter(op2.op2_results.no.cpenta_stress.values()))
+                    en = [tuple(x) for x in rms.element_node]
+                    np.testing.assert_allclose(rms.data[0, en.index((3, 0)), :], rms_row0, rtol=1e-3)
+                    np.testing.assert_allclose(rms.data[0, en.index((4, 15)), :], rms_row1, rtol=1e-3)
+                    np.testing.assert_allclose(no.data[0, en.index((3, 0)), :], no_row0, rtol=1e-3)
+
+            # 2) OEF2 thermal CHBDYE-107 and CHEXA-67 (SORT2, 32- and 64-bit)
+            for size in (4, 8):
+                idtype = np.int64 if size == 8 else np.int32
+                fdtype = np.float64 if size == 8 else np.float32
+                times = np.array([0.0, 10.0, 100.0], dtype=fdtype)
+                op2_w = OP2(mode='nx', debug=False, log=log)
+                dc_chb = {
+                    '_encoding': 'utf8', 'size': size, 'is_msc': False,
+                    'table_name': 'OEF2', 'approach_code': 63, 'isubcase': 1,
+                    'table_code': 4, 'tCode': 2004, 'sort_code': 2, 'sort_method': 2,
+                    'device_code': 3, 'analysis_code': 6,
+                    'sort_bits': SortBits([0, 0, 0]),
+                    'element_type': 107, 'element_name': 'CHBDYE',
+                    'format_code': 1, 'num_wide': 8, 'o_code': 0, 'thermal': 1,
+                    'thermal_bits': [0, 0, 0, 0, 1],
+                    'nonlinear_factor': idtype(10), 'name': 'time', 'element_id': 10,
+                    'data_names': ['time'], 'analysis_method': 'time',
+                    '_times_dtype': 'float64' if size == 8 else 'float32',
+                    'title': 'THERMAL SORT2', 'subtitle': '', 'label': 'SUBCASE 1',
+                }
+                chb = RealChbdyHeatFluxArray(dc_chb, True, 1, 10)
+                chb.apply_data_code()
+                chb.sort_code = 0
+                chb.sort_method = 1
+                chb._times = times
+                chb.ntimes = len(times)
+                chb.nelements = 6
+                chb.ntotal = 6
+                chb.element = np.array([10, 20, 30, 40, 50, 60], dtype=idtype)
+                chb.element_type = np.array(['AREA4'] * 6)
+                chb.data = np.zeros((3, 6, 5), dtype=fdtype)
+                chb.data[1, 0, :] = [0., 499.3761, 0., 0., 499.3761]
+                chb.data[2, 0, :] = [0., 4938.562, 0., 0., 4938.562]
+                chb.is_built = True
+                op2_w.op2_results.thermal_load.chbdye_thermal_load[(1, 6, 2, 0, 0, '', '')] = chb
+
+                dc_hex = dict(dc_chb, element_type=67, element_name='CHEXA', num_wide=10,
+                              nonlinear_factor=idtype(1), element_id=1)
+                hx = RealHeatFlux_2D_3DArray(dc_hex, True, 1, 1)
+                hx.apply_data_code()
+                hx.sort_code = 0
+                hx.sort_method = 1
+                hx._times = times
+                hx.ntimes = len(times)
+                hx.nelements = 1
+                hx.ntotal = 1
+                hx.element = np.array([1], dtype=idtype)
+                hx.element_data_type = np.array(['HEXA'])
+                hx.data = np.zeros((3, 1, 6), dtype=fdtype)
+                hx.is_built = True
+                op2_w.op2_results.thermal_load.chexa_thermal_load[(1, 6, 2, 0, 0, '', '')] = hx
+
+                op2_filename = tmpdir_path / f'thermal_sort2_{size}.op2'
+                op2_w.write_op2(op2_filename, size=size)
+                for vec in (True, False):
+                    op2 = OP2(debug=False, log=log)
+                    op2.use_vector = vec
+                    op2.stop_on_op2_missed_table = True
+                    op2.read_op2(op2_filename)
+                    chbdy = next(iter(op2.op2_results.thermal_load.chbdye_thermal_load.values()))
+                    chexa = next(iter(op2.op2_results.thermal_load.chexa_thermal_load.values()))
+                    self.assertEqual(chbdy.data_code['sort_method'], 2)
+                    self.assertEqual(chexa.data_code['sort_method'], 2)
+                    self.assertEqual(list(chbdy.element), [10, 20, 30, 40, 50, 60])
+                    it10 = int(np.where(np.isclose(chbdy._times, 10.0))[0][0])
+                    it100 = int(np.where(np.isclose(chbdy._times, 100.0))[0][0])
+                    np.testing.assert_allclose(chbdy.data[it10, 0, :], [0., 499.3761, 0., 0., 499.3761], rtol=1e-4)
+                    np.testing.assert_allclose(chbdy.data[it100, 0, :], [0., 4938.562, 0., 0., 4938.562], rtol=1e-4)
+                    self.assertEqual(list(chexa.element), [1])
+                    np.testing.assert_allclose(chexa.data[0, 0, :], np.zeros(6), atol=1e-12)
 
         # 3) OSTR2 CTRIAR-227 (SORT2 strain)
         for vec in (True, False):

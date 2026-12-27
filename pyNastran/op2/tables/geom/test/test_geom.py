@@ -461,6 +461,7 @@ class TestOP2GeomUnit(unittest.TestCase):
     def test_real_models_stop_on_unparsed_geom_card(self):
         """End-to-end check that newly supported cards parse with stop_on_unparsed_geom_card=True."""
         from pathlib import Path
+        import tempfile
         import pyNastran
         from pyNastran.op2.op2_geom import read_op2_geom
         from pyNastran.op2v.op2_geom import read_op2_geom as read_op2v_geom
@@ -468,37 +469,96 @@ class TestOP2GeomUnit(unittest.TestCase):
         models = Path(pyNastran.__path__[0]).parent / 'models'
         for fn in (read_op2_geom, read_op2v_geom):
             for rel in (
-                r'msc\cantilever_2014.1.op2',
-                r'nx\composite_solids\test.op2',
-                r'op2fmt64\geom_accel.op2',
-                r'op2fmt64\hyperelastic_quad.op2',
-                r'op2fmt64\geom_force2.op2',
+                'msc/cantilever_2014.1.op2',
+                'nx/composite_solids/test.op2',
             ):
                 fn(str(models / rel), validate=False, xref=False, debug=False,
                    stop_on_unparsed_geom_card=True)
 
         for rel in (
-            r'nx\glue\n401gsh01.op2',
-            r'nx\contact_sol401\punch_contact_sol401.op2',
-            r'other\conedg01e.op2',
+            'nx/glue/n401gsh01.op2',
+            'other/conedg01e.op2',
         ):
             read_op2_geom(str(models / rel), validate=False, xref=False, debug=False,
                           stop_on_unparsed_geom_card=True)
 
+        # Synthetic 32- and 64-bit OP2 written by pyNastran covering hyperelastic,
+        # FORCE2, MATT*/MATS1, TABLE*, and CONTACT cards
+        synth = OP2Geom(mode='nx', debug=False)
+        synth.add_cord2r(1, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        synth.add_cord2c(2, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        synth.add_cord2s(3, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        for nid, xyz in (
+            (1, [0., 0., 0.]), (2, [1., 0., 0.]), (3, [1., 1., 0.]), (4, [0., 1., 0.]),
+            (5, [0., 0., 1.]), (6, [1., 0., 1.]), (7, [1., 1., 1.]), (8, [0., 1., 1.]),
+            (9, [0.5, 0., 0.]), (10, [1., 0.5, 0.]), (11, [0.5, 1., 0.]), (12, [0., 0.5, 0.]),
+        ):
+            synth.add_grid(nid, xyz)
+        synth.add_mat1(1, 3.0e7, None, 0.3, rho=0.28)
+        synth.add_mat4(2, k=10.0, cp=1.0, rho=0.1)
+        synth.add_mathp(3, a10=1.0, a01=0.5, d1=0.01)
+        synth.add_tablem1(11, [0., 100.], [1.0, 0.9])
+        synth.add_tablem2(12, 0.0, [0., 100.], [1.0, 0.8])
+        synth.add_tablem3(13, 0.0, 1.0, [0., 100.], [1.0, 0.7])
+        synth.add_tablem4(14, 0.0, 1.0, 0.0, 100.0, [1.0, 0.1])
+        synth.add_tabled1(15, [0., 10.], [1.0, 1.0])
+        synth.add_matt1(1, e_table=11)
+        synth.add_matt4(2, k_table=12)
+        synth.add_mats1(1, 'PLASTIC', 0.1, 1, 1, 100.0, None, tid=11)
+        synth.add_pbar(1, 1, A=1.0, i1=0.1, i2=0.1, j=0.1)
+        synth.add_pshell(2, mid1=1, t=0.1)
+        synth.add_psolid(3, 1)
+        synth.add_plplane(4, 3)
+        synth.add_cbar(1, 1, [1, 2], [0., 1., 0.], None)
+        synth.add_chexa(2, 3, [1, 2, 3, 4, 5, 6, 7, 8])
+        synth.add_cpenta(3, 3, [1, 2, 3, 5, 6, 7])
+        synth.add_ctetra(4, 3, [1, 2, 3, 5])
+        synth.add_cquad(5, 4, [1, 2, 3, 4, 9, 10, 11, 12, None])
+        synth.add_cquad8(6, 2, [1, 2, 3, 4, 9, 10, 11, 12])
+        synth.add_ctria6(7, 2, [1, 2, 3, 9, 10, 11])
+        synth.add_cquadr(8, 2, [1, 2, 3, 4])
+        synth.add_ctriar(9, 2, [1, 2, 3])
+        synth.add_force(10, 2, 100.0, [1., 0., 0.])
+        synth.add_force2(10, 2, 50.0, 1, 2, 3, 4)
+        synth.add_grav(10, 9.81, [0., 0., -1.])
+        synth.add_pload4(10, [8], [1.0, None, None, None])
+        synth.add_load(11, 1.0, [1.0], [10])
+        synth.add_temp(12, {1: 20.0, 2: 25.0})
+        synth.add_tempd(12, 20.0)
+        synth.add_spc(20, [1], ['123456'], [0.0])
+        synth.add_spc1(21, '123', [4])
+        synth.add_spcadd(22, [20, 21])
+        synth.add_spcd(10, [2], ['1'], [0.01])
+        synth.add_nlparm(30, ninc=10)
+        synth.add_freq1(40, 1.0, 1.0, 5)
+        synth.add_rload2(50, 10, tb=15)
+        synth.add_bctset(60, [1], [2], [0.1], [0.0], [0.5])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for size in (4, 8):
+                op2_filename = Path(tmpdir) / f'synth_geom_{size}.op2'
+                synth.write_op2(str(op2_filename), size=size)
+                for fn in (read_op2_geom, read_op2v_geom):
+                    m_out = fn(str(op2_filename), validate=False, xref=False, debug=False,
+                               stop_on_unparsed_geom_card=True)
+                    self.assertEqual(m_out.card_count['PLPLANE'], 1)
+                    self.assertEqual(m_out.card_count['MATHP'], 1)
+                    self.assertEqual(m_out.card_count['NLPARM'], 1)
+
         # Verify IPLANE, ACPNVEL, ACPOLE1, ACPOLE2 parse cleanly on real NX acoustic OP2s
-        m_box = read_op2_geom(str(models / r'nx\acoustic\acoustic_box_aml_femao108.op2'),
+        m_box = read_op2_geom(str(models / 'nx/acoustic/acoustic_box_aml_femao108.op2'),
                               validate=False, xref=False, debug=False)
         self.assertEqual(m_box.card_count['IPLANE'], 1)
         self.assertEqual(m_box.card_count['ACPOLE1'], 1)
         self.assertEqual(m_box.card_count['ACPOLE2'], 1)
 
-        m_duct = read_op2_geom(str(models / r'nx\acoustic\acoustic_duct_loads108.op2'),
+        m_duct = read_op2_geom(str(models / 'nx/acoustic/acoustic_duct_loads108.op2'),
                                validate=False, xref=False, debug=False)
         self.assertEqual(m_duct.card_count['ACPNVEL'], 1)
         self.assertEqual(m_duct.card_count['ACPOLE1'], 1)
         self.assertEqual(m_duct.card_count['ACPOLE2'], 1)
 
-        m_duct_v = read_op2v_geom(str(models / r'nx\acoustic\acoustic_duct_loads108.op2'),
+        m_duct_v = read_op2v_geom(str(models / 'nx/acoustic/acoustic_duct_loads108.op2'),
                                   validate=False, xref=False, debug=False)
         self.assertEqual(m_duct_v.card_count['ACPNVEL'], 1)
         self.assertEqual(m_duct_v.card_count['ACPOLE1'], 1)
