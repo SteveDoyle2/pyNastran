@@ -77,7 +77,7 @@ class EDT:
             (4401, 44, 168) : ['CAERO3', self.read_caero3],
             (4501, 45, 169) : ['CAERO4', self.read_caero4],
             (5001, 50, 175) : ['CAERO5', self.read_caero5],
-            (6201, 62, 143) : ['CLOAD', self.read_fake],
+            (6201, 62, 143) : ['CLOAD', self.read_cload],
             (6401, 64, 307) : ['CSSCHD', self.read_csschd],
             (104, 1, 81) : ['DEFORM', self.read_deform],
             (2702, 27, 387) : ['DIVERG', self.read_diverg],
@@ -128,6 +128,8 @@ class EDT:
             (9400, 94, 641): ['MDLPRM', self.read_mdlprm],
             (11004, 110, 1820_720): ['HADACRI', self.read_fake],
             (8804, 88, 628): ['MONDSP1', self.read_mondsp1],
+            (13204, 132, 1009): ['ABSTRCT', self.read_fake],
+            (13604, 136, 1018): ['ABSNMVS', self.read_fake],
 
             (10904, 109, 719): ['HADAPTL', self.read_fake],
             (8204, 82, 621): ['MONPNT2', self.read_monpnt2],
@@ -367,6 +369,39 @@ class EDT:
         machs = mks[:, 0].tolist()
         ks = mks[:, 0].tolist()
         op2.add_mkaero1(machs, ks)
+        return len(data)
+
+    def read_cload(self, data: bytes, n: int) -> int:
+        """
+        CLOAD(6201,62,143)
+        Word Name Type Description
+        1 SID   I Load set identification number
+        2 S    RS Overall scale factor
+        3 SI   RS Scale factor i
+        4 LI    I Load set identification number i
+        Words 3 through 4 repeat until (-1,-1) occurs
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], op2.idtype8)
+        floats = np.frombuffer(data[n:], op2.fdtype8)
+        ncards = 0
+        i = 0
+        nints = len(ints)
+        while i < nints:
+            sid = int(ints[i])
+            scale = float(floats[i + 1])
+            i += 2
+            scale_factors = []
+            load_ids = []
+            while i + 1 < nints and not (ints[i] == -1 and ints[i + 1] == -1):
+                scale_factors.append(float(floats[i]))
+                load_ids.append(int(ints[i + 1]))
+                i += 2
+            assert i + 1 < nints and ints[i] == -1 and ints[i + 1] == -1, (sid, i, nints)
+            i += 2
+            op2.add_cload(sid, scale, scale_factors, load_ids)
+            ncards += 1
+        op2.card_count['CLOAD'] = op2.card_count.get('CLOAD', 0) + ncards
         return len(data)
 
     def read_csschd(self, data: bytes, n: int) -> int:

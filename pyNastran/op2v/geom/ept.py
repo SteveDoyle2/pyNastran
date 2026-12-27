@@ -88,9 +88,9 @@ class EPT:
             (3401, 34, 57) : ['NSMADD', self._read_fake],    # record 5
             (3501, 35, 58): ['NSML', self._read_fake],  # record 6
             (3501, 35, 994) : ['NSML', self._read_nsml],
-            (1502, 15, 36): ['PAABSF', self._read_fake],  # record 8
-            (8300, 83, 382): ['PACABS', self._read_fake],  # record 9
-            (8500, 85, 384): ['PACBAR', self._read_fake],  # record 10
+            (1502, 15, 36): ['PAABSF', self._read_paabsf],  # record 8
+            (8300, 83, 382): ['PACABS', self._read_pacabs],  # record 9
+            (8500, 85, 384): ['PACBAR', self._read_pacbar],  # record 10
             (5403, 55, 349): ['PBCOMP', self._read_pbcomp],  # record 13
             (13301, 133, 509): ['PBMSECT', self._read_fake],  # record 17
             (2902, 29, 420): ['PCONVM', self._read_pconvm],  # record 26
@@ -104,7 +104,7 @@ class EPT:
             (4606, 46, 375): ['PLPLANE', self._read_plplane],  # record 46
             (4706, 47, 376): ['PLSOLID', self._read_plsolid],  # record 47
             (10301, 103, 399): ['PSET', self._read_pset],  # record 57
-            (3002, 30, 415): ['VIEW3D', self._read_fake],  # record 63
+            (3002, 30, 415): ['VIEW3D', self._read_view3d],  # record 63
 
             (13501, 135, 510) : ['PFAST', self._read_pfast_msc],  # MSC-specific
             (3601, 36, 55) : ['PFAST', self._read_pfast_nx],  # NX-specific
@@ -113,7 +113,7 @@ class EPT:
             (3401, 34, 993) : ['NSMADD', self._read_nsmadd],
             (9300, 93, 684) : ['ELAR', self._read_fake],
             (9400, 94, 685) : ['ELAR2', self._read_fake],
-            (16006, 160, 903) : ['PCOMPS', self._read_fake],
+            (16006, 160, 903) : ['PCOMPS', self._read_pcomps],
 
             # MSC-specific
             (14602, 146, 692): ['PSLDN1', self._read_fake],
@@ -121,7 +121,7 @@ class EPT:
             (13201, 132, 513): ['PBRSECT', self._read_fake],
 
             (13701, 137, 638): ['PWSEAM', self._read_fake],
-            (7001, 70, 632): ['???', self._read_fake],
+            (7001, 70, 632): ['PMIC', self._read_pmic],
             (15106, 151, 953): ['PCOMPG1', self._read_fake],
             (3901, 39, 969): ['PSHL3D', self._read_fake],
             (17006, 170, 901): ['MATCID', self._read_fake],
@@ -133,11 +133,125 @@ class EPT:
             (13401, 134, 611): ['PBEAM3', self._read_pbeam3],
             (8901, 89, 905): ['PSOLCZ', self._read_fake],
             (9801, 98, 698): ['DESC', self._read_desc],
+            (5402, 54, 19710262): ['PBEAM', self._read_pbeam],  # MSC 2014
             #(9701, 97, 692): ['???', self._read_fake],
             #(9701, 97, 692): ['???', self._read_fake],
             #(9701, 97, 692): ['???', self._read_fake],
 
         }
+
+    def _read_paabsf(self, data: bytes, n: int) -> int:
+        """PAABSF(1502,15,36)"""
+        op2 = self.op2
+        size = self.size
+        ntotal = 8 * size
+        struct1 = Struct(mapfmt(op2._endian + b'3i 5f', size))
+        nentries = (len(data) - n) // ntotal
+        for unused_i in range(nentries):
+            pid, tzreid, tzimid, s, a, b, k, rhoc = struct1.unpack(data[n:n+ntotal])
+            op2.add_paabsf(pid, tzreid=tzreid, tzimid=tzimid, s=s, a=a, b=b, k=k, rhoc=rhoc)
+            n += ntotal
+        op2.increase_card_count('PAABSF', nentries)
+        return n
+
+    def _read_pacabs(self, data: bytes, n: int) -> int:
+        """PACABS(8300,83,382)"""
+        op2 = self.op2
+        size = self.size
+        ntotal = 10 * size
+        struct1 = Struct(mapfmt(op2._endian + b'5i 4f i', size))
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, len(data) - 12
+        for unused_i in range(nentries):
+            pid, synth, tid_resistance, tid_reactance, tid_weight, b, k, m, cutfr, zero = struct1.unpack(data[n:n+ntotal])
+            op2.add_pacabs(
+                pid, cutfr, b, k, m,
+                synth=(synth == 1),
+                tid_resistance=tid_resistance,
+                tid_reactance=tid_reactance,
+                tid_weight=tid_weight)
+            n += ntotal
+        op2.increase_card_count('PACABS', nentries)
+        return n
+
+    def _read_pacbar(self, data: bytes, n: int) -> int:
+        """PACBAR(8500,85,384)"""
+        op2 = self.op2
+        size = self.size
+        ntotal = 5 * size
+        struct1 = Struct(mapfmt(op2._endian + b'i 4f', size))
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0
+        for unused_i in range(nentries):
+            pid, mback, mseptm, freson, kreson = struct1.unpack(data[n:n+ntotal])
+            op2.add_pacbar(pid, mback, mseptm, freson, kreson)
+            n += ntotal
+        op2.increase_card_count('PACBAR', nentries)
+        return n
+
+    def _read_pmic(self, data: bytes, n: int) -> int:
+        """PMIC(7001,70,632)"""
+        op2 = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        for val in ints:
+            op2.add_pmic(int(val))
+        op2.increase_card_count('PMIC', len(ints))
+        return len(data)
+
+    def _read_pcomps(self, data: bytes, n: int) -> int:
+        """PCOMPS(16006,160,903)"""
+        op2 = self.op2
+        size = self.size
+        nproperties = 0
+        s1 = Struct(mapfmt(op2._endian + b'3i 4fi', size))
+        ntotal1 = 8 * size
+        s2 = Struct(mapfmt(op2._endian + b'2i 2f 4i', size))
+        fti_to_ft_map = {
+            0: None, 1: 'HILL', 2: 'HOFF', 3: 'TSAI',
+            4: 'STRN', 5: 'STRS', 6: 'TS', 9: 'PFA',
+        }
+        lam_fti_to_lam_ft_map = {0: None, 7: 'SB', 8: 'NB'}
+        eight_minus1 = Struct(mapfmt(op2._endian + b'8i', size))
+        ndata = len(data)
+        ntotal2 = 8 * size
+        while n < (ndata - ntotal1):
+            pid, cordm, psdir, sb, nb, tref, ge, undef = s1.unpack(data[n:n+ntotal1])
+            assert pid > 0
+            n += ntotal1
+            global_ply_ids, mids, thicknesses, thetas = [], [], [], []
+            souts, failure_theories, interlaminar_failure_theories = [], [], []
+            edata2 = data[n:n+ntotal2]
+            idata = eight_minus1.unpack(edata2)
+            while idata != (-1, -1, -1, -1, -1, -1, -1, -1):
+                global_ply_id, mid, t, theta, fti, lam_fti, souti, tflagi = s2.unpack(edata2)
+                ft = fti_to_ft_map[fti]
+                lam_ft = lam_fti_to_lam_ft_map[lam_fti]
+                sout = 'NO' if souti == 0 else 'YES'
+                assert souti in (0, 1), souti
+                assert tflagi == 0, tflagi
+                global_ply_ids.append(global_ply_id)
+                mids.append(mid)
+                thicknesses.append(t)
+                thetas.append(theta)
+                souts.append(sout)
+                failure_theories.append(ft)
+                interlaminar_failure_theories.append(lam_ft)
+                n += ntotal2
+                edata2 = data[n:n+ntotal2]
+                if n == ndata:
+                    break
+                idata = eight_minus1.unpack(edata2)
+            assert psdir in [12, 13, 21, 23, 31, 32], psdir
+            op2.add_pcomps(
+                pid, global_ply_ids, mids, thicknesses, thetas,
+                cordm=cordm, psdir=psdir, sb=sb, nb=nb, tref=tref, ge=ge,
+                failure_theories=failure_theories,
+                interlaminar_failure_theories=interlaminar_failure_theories,
+                souts=souts, comment='')
+            nproperties += 1
+            n += ntotal2
+        op2.increase_card_count('PCOMPS', nproperties)
+        return n
 
     def _add_op2_property(self, prop):
         """helper method for op2"""

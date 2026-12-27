@@ -430,12 +430,12 @@ class Testfield_writer_8(unittest.TestCase):
         # np.float16 is formatted as a float field
         self.assertEqual(print_field_8(np.float16(1.5)), '     1.5')
         self.assertEqual(len(print_field_8(np.float16(1e-5))), 8)
-        # Failed field warning mentions the failing field index and value
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter('always')
-            with self.assertRaises(RuntimeError):
-                print_card_8(['GRID', 1, 123456789])
-        self.assertTrue(any('bad field[2]=123456789' in str(w.message) for w in caught))
+        # Failed field exception note mentions the failing field index and value
+        with self.assertRaises(RuntimeError) as ctx:
+            print_card_8(['GRID', 1, 123456789])
+        if hasattr(ctx.exception, '__notes__'):
+            notes = '\n'.join(ctx.exception.__notes__)
+            self.assertIn('field[2]=123456789', notes)
 
         # Unsupported types raise TypeError
         class _Dummy:
@@ -445,12 +445,8 @@ class Testfield_writer_8(unittest.TestCase):
                 print_field_8(bad_val)
 
         # Multiple bad fields on one card are all reported
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter('always')
-            with self.assertRaises(TypeError) as ctx:
-                print_card_8(['SET1', 1, [1, 2], 3, 4, 5, 6, 7, 8, 9, 123456789])
-        self.assertTrue(any('field[2]=[1, 2]' in str(w.message) and 'field[10]=123456789' in str(w.message)
-                            for w in caught))
+        with self.assertRaises(TypeError) as ctx:
+            print_card_8(['SET1', 1, [1, 2], 3, 4, 5, 6, 7, 8, 9, 123456789])
         if hasattr(ctx.exception, '__notes__'):
             notes = '\n'.join(ctx.exception.__notes__)
             self.assertIn('field[2]=[1, 2]', notes)

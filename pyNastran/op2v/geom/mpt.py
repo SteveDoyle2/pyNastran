@@ -9,8 +9,9 @@ import numpy as np
 from pyNastran.bdfv.cards.materials import (
     MAT1, MAT2, MAT3, MAT4, MAT5,
     MAT8, MAT9, MAT10, MAT11, ) # CREEP, MATHP
-#from pyNastran.bdf.cards.material_deps import (
-    #MATS1, MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9)
+from pyNastran.bdf.cards.materials import MATHP
+from pyNastran.bdf.cards.material_deps import (
+    MATT2, MATT3, MATT4, MATT5, MATT9)
 from pyNastran.bdf.cards.dynamic import (TSTEPNL,
                                          NLPARM, NLPARM_CONV_MAP, NLPARM_KMETHOD_MAP) # TSTEP
 #from pyNastran.bdf.cards.thermal.thermal import (CHBDYE, CHBDYG, CHBDYP, PCONV, PCONVM,
@@ -54,15 +55,15 @@ class MPT:
             (2801, 28, 365) : ['MAT10', self.read_mat10],  # record 9
             (2903, 29, 371) : ['MAT11', self.read_mat11],  # record ??? - NX specific - buggy?
 
-            ##(4506, 45, 374) : ['MATHP', self.read_mathp],   # record 11
+            (4506, 45, 374) : ['MATHP', self.read_mathp],   # record 11
             (503, 5, 90) : ['MATS1', self.read_mats1],      # record 12
             (703, 7, 91) : ['MATT1', self.read_matt1],      # record 13 - not done
-            ##(803, 8, 102) : ['MATT2', self.read_matt2],     # record 14
+            (803, 8, 102) : ['MATT2', self.read_matt2],     # record 14
             #(1503, 14, 189) : ['MATT3', self.read_matt3],   # record 15 - not done
-            ##(1503, 15, 189)  : ['MATT3', self.read_matt3],
-            ##(2303, 23, 237) : ['MATT4', self.read_matt4],   # record 16 - not done
-            ##(2403, 24, 238) : ['MATT5', self.read_matt5],   # record 17 - not done
-            ##(2703, 27, 301) : ['MATT9', self.read_matt9],   # record 19 - not done
+            (1503, 15, 189)  : ['MATT3', self.read_matt3],
+            (2303, 23, 237) : ['MATT4', self.read_matt4],   # record 16 - not done
+            (2403, 24, 238) : ['MATT5', self.read_matt5],   # record 17 - not done
+            (2703, 27, 301) : ['MATT9', self.read_matt9],   # record 19 - not done
             (8802, 88, 413) : ['RADM', self.read_radm],     # record 25 - not done
             # record 26
             (3003, 30, 286) : ['NLPARM', self.read_nlparm],   # record 27
@@ -84,6 +85,8 @@ class MPT:
             (8310, 83, 403): ['MATG', self.read_fake],
 
             (5303, 53, 906): ['MATCZ', self.read_fake],
+            (16503, 165, 983): ['MAT9', self.read_mat9],
+            (103, 1, 1210077): ['MAT1', self.read_mat1],  # MSC 2014
             #(8310, 83, 403): ['???', self.read_fake],
             #(8310, 83, 403): ['???', self.read_fake],
             #(8310, 83, 403): ['???', self.read_fake],

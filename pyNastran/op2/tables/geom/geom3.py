@@ -59,6 +59,7 @@ class GEOM3:
             (11302, 113, 600): ['ACCEL', self.read_accel],    # record 2 - not done
             (11402, 114, 601): ['ACCEL1', self.read_accel1],  # record 3 - not done
             (4201, 42,  18): ['FORCE', self.read_force],      # record 3
+            (4201, 42, 710018): ['FORCE', self.read_force],   # MSC 2014
             (4001, 40,  20): ['FORCE1', self.read_force1],    # record 4
             (4101, 41,  22): ['FORCE2', self.read_force2],    # record 5
             (4401, 44,  26): ['GRAV', self.read_grav],        # record 7 - buggy

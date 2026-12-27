@@ -107,6 +107,9 @@ class GEOM4(GeomCommon):
             (6210, 62, 344): ['SPCOFF1', self._read_spcoff1],    # record
             (2110, 21, 194) : ['USET1', self._read_uset1],  # record
             (1010, 10, 320): ['SECSET1', self._read_secset1],  # record
+            (710, 7, 317): ['SEBSET', self._read_sebset],      # record
+            (810, 8, 318): ['SEBSET1', self._read_sebset1],    # record
+            (910, 9, 319): ['SECSET', self._read_secset],      # record
 
             (5561, 76, 0): ['PLOTEL/SESET/SEQSET1?', self._read_fake],         # record
             #(5561, 76, 0): ['PLOTEL/SESET/SEQSET1?', self._read_seqset1b],         # record

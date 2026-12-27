@@ -398,5 +398,111 @@ class TestOP2GeomUnit(unittest.TestCase):
             with self.assertRaises(NotImplementedError):
                 op2._read_geom_4(fake_nx_mapper, fake_nx_data, len(fake_nx_data))
 
+    def test_chexal_cpental_cload_contact(self):
+        """Tests CHEXAL, CPENTAL, CLOAD (op2 & op2v) and NX CONTACT cards (op2)."""
+        from pyNastran.op2v.op2_geom import OP2Geom as OP2vGeom
+
+        # 1) CHEXAL & CPENTAL in both op2 and op2v
+        chexal_data = struct.pack('<26i', 7708, 77, 9944, 3, 2, 0,
+                                  1, 2, 4, 3, 15, 16, 18, 17, *([0] * 12))
+        cpental_data = struct.pack('<21i', 7108, 71, 9943, 1, 2, 0,
+                                   1, 2, 4, 5, 6, 8, *([0] * 9))
+        cload_data = struct.pack('<3i i 2f i 2i', 6201, 62, 143,
+                                 600, 1.0, 2.5, 666, -1, -1)
+
+        for cls in (OP2Geom, OP2vGeom):
+            op2 = cls(make_geom=True, debug=False, mode='nx')
+            op2.stop_on_unparsed_geom_card = True
+            op2.read_mode = 2
+            op2.struct_3i = struct.Struct('<3i')
+            op2.idtype8 = 'int32'
+            op2.fdtype8 = 'float32'
+            op2._endian = b'<'
+            op2.table_name = b'GEOM2'
+            op2.isubtable = -3
+            self.assertEqual(op2.reader_geom2.read_geom2_4(chexal_data, len(chexal_data)), len(chexal_data))
+            self.assertEqual(op2.reader_geom2.read_geom2_4(cpental_data, len(cpental_data)), len(cpental_data))
+            op2.table_name = b'EDT'
+            self.assertEqual(op2.reader_edt.read_edt_4(cload_data, len(cload_data)), len(cload_data))
+            self.assertEqual(op2.card_count['CHEXA'], 1)
+            self.assertEqual(op2.card_count['CPENTA'], 1)
+            self.assertEqual(op2.card_count['CLOAD'], 1)
+
+        # 2) NX CONTACT cards in op2
+        op2 = OP2Geom(make_geom=True, debug=False, mode='nx')
+        op2.stop_on_unparsed_geom_card = True
+        op2.read_mode = 2
+        op2.struct_3i = struct.Struct('<3i')
+        op2.idtype8 = 'int32'
+        op2.fdtype8 = 'float32'
+        op2._endian = b'<'
+        op2.table_name = b'CONTACTS'
+        op2.isubtable = -3
+
+        bsurf_data = struct.pack('<8i', 724, 7, 441, 1, 10, 11, 12, -1)
+        blseg_data = struct.pack('<8i', 224, 2, 436, 2, 20, 21, 22, -1)
+        bgadd_data = struct.pack('<6i', 8810, 88, 603, 100, 101, -1)
+        bgset_data = struct.pack('<3i 3i f i f i', 1224, 12, 446, 101, 1, 2, 1.5, 0, 0.01, -1)
+        bctset5_data = struct.pack('<3i 3i 3f i', 7410, 74, 591, 50, 1, 2, 0.1, 0.0, 0.6, -1)
+        bctset6_data = struct.pack('<3i 3i 3f 2i', 7410, 74, 591, 51, 1, 2, 0.3, 0.0, 0.01, 0, -1)
+        bcrpara_data = struct.pack('<3i 2i f 2i', 7710, 77, 594, 1, 1, 0.0, 1, 0)
+
+        for blob in (bsurf_data, blseg_data, bgadd_data, bgset_data, bctset5_data, bctset6_data, bcrpara_data):
+            self.assertEqual(op2.reader_contact.read_contact_4(blob, len(blob)), len(blob))
+        self.assertEqual(op2.bsurf[1].eids, [10, 11, 12])
+        self.assertEqual(op2.blseg[2].nodes, [20, 21, 22])
+        self.assertEqual(op2.bgadds[100].glue_id, 100)
+        self.assertEqual(op2.bgadds[100].contact_sets, [101])
+        self.assertEqual(op2.bgsets[101].sids, [1])
+        self.assertEqual(op2.bctsets[50].sids, [1])
+        self.assertEqual(op2.bctsets[51].sids, [1])
+        self.assertEqual(op2.bcrparas[1].surf, 'TOP')
+
+    def test_real_models_stop_on_unparsed_geom_card(self):
+        """End-to-end check that newly supported cards parse with stop_on_unparsed_geom_card=True."""
+        from pathlib import Path
+        import pyNastran
+        from pyNastran.op2.op2_geom import read_op2_geom
+        from pyNastran.op2v.op2_geom import read_op2_geom as read_op2v_geom
+
+        models = Path(pyNastran.__path__[0]).parent / 'models'
+        for fn in (read_op2_geom, read_op2v_geom):
+            for rel in (
+                r'msc\cantilever_2014.1.op2',
+                r'nx\composite_solids\test.op2',
+                r'op2fmt64\geom_accel.op2',
+                r'op2fmt64\hyperelastic_quad.op2',
+                r'op2fmt64\geom_force2.op2',
+            ):
+                fn(str(models / rel), validate=False, xref=False, debug=False,
+                   stop_on_unparsed_geom_card=True)
+
+        for rel in (
+            r'nx\glue\n401gsh01.op2',
+            r'nx\contact_sol401\punch_contact_sol401.op2',
+            r'other\conedg01e.op2',
+        ):
+            read_op2_geom(str(models / rel), validate=False, xref=False, debug=False,
+                          stop_on_unparsed_geom_card=True)
+
+        # Verify IPLANE, ACPNVEL, ACPOLE1, ACPOLE2 parse cleanly on real NX acoustic OP2s
+        m_box = read_op2_geom(str(models / r'nx\acoustic\acoustic_box_aml_femao108.op2'),
+                              validate=False, xref=False, debug=False)
+        self.assertEqual(m_box.card_count['IPLANE'], 1)
+        self.assertEqual(m_box.card_count['ACPOLE1'], 1)
+        self.assertEqual(m_box.card_count['ACPOLE2'], 1)
+
+        m_duct = read_op2_geom(str(models / r'nx\acoustic\acoustic_duct_loads108.op2'),
+                               validate=False, xref=False, debug=False)
+        self.assertEqual(m_duct.card_count['ACPNVEL'], 1)
+        self.assertEqual(m_duct.card_count['ACPOLE1'], 1)
+        self.assertEqual(m_duct.card_count['ACPOLE2'], 1)
+
+        m_duct_v = read_op2v_geom(str(models / r'nx\acoustic\acoustic_duct_loads108.op2'),
+                                  validate=False, xref=False, debug=False)
+        self.assertEqual(m_duct_v.card_count['ACPNVEL'], 1)
+        self.assertEqual(m_duct_v.card_count['ACPOLE1'], 1)
+        self.assertEqual(m_duct_v.card_count['ACPOLE2'], 1)
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

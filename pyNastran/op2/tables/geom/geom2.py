@@ -488,8 +488,8 @@ class GEOM2:
             (1001, 100, 10000) : ['', self.read_fake],  # record
             (1118, 1, 1874) : ['', self.read_fake],  # record
 
-            (7708, 77, 9944): ['CHEXAL', self.read_fake],  # record
-            (7108, 71, 9943): ['CPENTAL', self.read_fake],  # record
+            (7708, 77, 9944): ['CHEXAL', self.read_chexal],  # record
+            (7108, 71, 9943): ['CPENTAL', self.read_cpental],  # record
             (11001, 110, 8881): ['???', self.read_fake],
             (15301, 153, 9953): ['CTRIARN', self.read_ctria3],
             (15401, 154, 9954): ['CQUADRN', self.read_cquad4],
@@ -514,7 +514,55 @@ class GEOM2:
            (11908, 119, 469): ['CSEAM-a', self.read_fake],
            (15701, 157, 639): ['CSEAM-b', self.read_fake],
            (15601, 156, 635): ['CBUSH2D', self.read_cbush2d],
+           (5408, 54, 1810261): ['CBEAM', self.read_cbeam],
+           (3002, 46, 0): ['Q4AERO', self.read_fake],
         }
+
+    def read_chexal(self, data: bytes, n: int) -> int:
+        """
+        CHEXAL(7708,77,9944) - NX laminated solid CHEXA (referencing PCOMPS)
+        23 words per element: [eid, pid, flag, g1..g20]
+        """
+        op2: OP2Geom = self.op2
+        ntotal = 23 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CHEXAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_23i = Struct(mapfmt(op2._endian + b'23i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_23i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:11])
+            mid_nids = list(out[11:23])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_chexa(eid, pid, nids)
+            n += ntotal
+        op2.card_count['CHEXA'] = op2.card_count.get('CHEXA', 0) + nelements
+        return n
+
+    def read_cpental(self, data: bytes, n: int) -> int:
+        """
+        CPENTAL(7108,71,9943) - NX laminated solid CPENTA (referencing PCOMPS)
+        18 words per element: [eid, pid, flag, g1..g15]
+        """
+        op2: OP2Geom = self.op2
+        ntotal = 18 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CPENTAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_18i = Struct(mapfmt(op2._endian + b'18i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_18i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:9])
+            mid_nids = list(out[9:18])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_cpenta(eid, pid, nids)
+            n += ntotal
+        op2.card_count['CPENTA'] = op2.card_count.get('CPENTA', 0) + nelements
+        return n
 
     def read_cpyram15(self, data: bytes, n: int) -> int:
         """15 fields"""

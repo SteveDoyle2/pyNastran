@@ -37,7 +37,7 @@ from pyNastran.bdfv.cards.elements.rod import CROD, CTUBE, CONROD
 #from pyNastran.bdf.cards.parametric.geometry import FEEDGE
 #from pyNastran.bdf.cards.elements.acoustic import CHACAB, CHACBR, CAABSF
 from pyNastran.op2.errors import MixedVersionCard
-from pyNastran.op2.op2_interface.op2_reader import mapfmt # , reshape_bytes_block
+from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block_size
 #from pyNastran.op2.tables.geom.geom4 import RBE3
 from .utils import get_ints_floats, get_ints
 
@@ -319,7 +319,7 @@ class GEOM2:
             (6112, 61, 997): ['CQUADX4', self.read_fake],
             (6114, 61, 999): ['CQUADX8', self.read_cquadx8],
             (3001, 30, 48): ['CROD', self.read_crod],         # record 81
-            (14500, 145, 9909): ['CRODF', self.read_fake],
+            (14500, 145, 9909): ['CRODF', self.read_crod],
             (3501, 35, 1): ['CSBOLT', self.read_fake],
             (3101, 31, 61): ['CSHEAR', self.read_cshear],     # record 84
             (4408, 44, 227): ['CSLOT3', self.read_fake],
@@ -559,9 +559,9 @@ class GEOM2:
             (1001, 100, 10000) : ['', self.read_fake],  # record
             (1118, 1, 1874) : ['', self.read_fake],  # record
 
-            (2801, 28, 630) : ['MICPNT', self.read_fake],  # record
-            (7708, 77, 9944): ['CHEXAL', self.read_fake],  # record
-            (7108, 71, 9943): ['CPENTAL', self.read_fake],  # record
+            (2801, 28, 630) : ['MICPNT', self.read_micpnt],  # record
+            (7708, 77, 9944): ['CHEXAL', self.read_chexal],  # record
+            (7108, 71, 9943): ['CPENTAL', self.read_cpental],  # record
             (11001, 110, 8881): ['???', self.read_fake],
             (15301, 153, 9953): ['CTRIARN', self.read_ctria3],
             (15401, 154, 9954): ['CQUADRN', self.read_cquad4],
@@ -573,14 +573,120 @@ class GEOM2:
             (14600, 146, 9910): ['CQUAD4F', self.read_cquad4],
             (7908, 79, 9702): ['CSEAM?', self.read_cseam_maybe],
 
-            (14100, 141, 9905): ['???', self.read_fake],
+            (14100, 141, 9905): ['CHEXA', self.read_chexa],
             (14700, 147, 9911): ['CTRIAF', self.read_ctria3],
             (9301, 93, 690): ['CJOINT', self.read_fake],
+            (17608, 176, 993): ['CPYRAM', self.read_cpyram15],
+            (8408, 84, 994): ['CPYRAM', self.read_cpyram15],
+            (15601, 156, 635): ['CBUSH2D', self.read_cbush2d],
+            (5408, 54, 1810261): ['CBEAM', self.read_cbeam],
             #(14200, 142, 9906): ['???', self.read_fake],
             #(15801, 158, 9955): ['???', self.read_fake],
             #(15801, 158, 9955): ['???', self.read_fake],
 
         }
+
+    def read_chexal(self, data: bytes, n: int) -> int:
+        """
+        CHEXAL(7708,77,9944) - NX laminated solid CHEXA (referencing PCOMPS)
+        23 words per element: [eid, pid, flag, g1..g20]
+        """
+        op2 = self.op2
+        ntotal = 23 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CHEXAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_23i = Struct(mapfmt(op2._endian + b'23i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_23i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:11])
+            mid_nids = list(out[11:23])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_chexa(eid, pid, nids)
+            n += ntotal
+        op2.increase_card_count('CHEXA', nelements)
+        return n
+
+    def read_cpental(self, data: bytes, n: int) -> int:
+        """
+        CPENTAL(7108,71,9943) - NX laminated solid CPENTA (referencing PCOMPS)
+        18 words per element: [eid, pid, flag, g1..g15]
+        """
+        op2 = self.op2
+        ntotal = 18 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CPENTAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_18i = Struct(mapfmt(op2._endian + b'18i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_18i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:9])
+            mid_nids = list(out[9:18])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_cpenta(eid, pid, nids)
+            n += ntotal
+        op2.increase_card_count('CPENTA', nelements)
+        return n
+
+    def read_cpyram15(self, data: bytes, n: int) -> int:
+        """15 fields"""
+        op2 = self.op2
+        ntotal = 15 * self.size
+        struct_15i = Struct(mapfmt(op2._endian + b'15i', self.size))
+        nelements = (len(data) - n) // ntotal
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_15i.unpack(edata)
+            eid, pid = out[:2]
+            nids = list(out[2:7])
+            big_nodes = list(out[7:15])
+            if sum(big_nodes) > 0:
+                nids = nids + big_nodes
+            op2.add_cpyram(eid, pid, nids)
+            n += ntotal
+        op2.increase_card_count('CPYRAM', nelements)
+        return n
+
+    def read_cbush2d(self, data: bytes, n: int) -> int:
+        """CBUSH2D(15601,156,635)"""
+        op2 = self.op2
+        ntotal = 8 * self.size
+        nelements = (len(data) - n) // ntotal
+        struct_8i = Struct(mapfmt(op2._endian + b'8i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            eid, pid, n1, n2, cid, plane_int, undef1, undef2 = struct_8i.unpack(edata)
+            assert (undef1, undef2) == (0, 0), (undef1, undef2)
+            assert plane_int == 1, plane_int
+            op2.add_cbush2d(eid, pid, [n1, n2], cid=cid, plane='XY', sptid=None, comment='')
+            n += ntotal
+        op2.increase_card_count('CBUSH2D', nelements)
+        return n
+
+    def read_micpnt(self, data: bytes, n: int) -> int:
+        """MICPNT(2801,28,630)"""
+        op2 = self.op2
+        size = self.size
+        if size == 4:
+            struc = Struct(op2._endian + b'2i 48s')
+        else:
+            struc = Struct(op2._endian + b'2q 96s')
+        ntotal = (8 + 48) * self.factor
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0
+        assert nelements > 0
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            eid, node_id, name_bytes = struc.unpack(edata)
+            name = reshape_bytes_block_size(name_bytes, size=size)
+            op2.add_micpnt(eid, node_id, name)
+            n += ntotal
+        op2.increase_card_count('MICPNT', nelements)
+        return n
 
     def read_cquadx_9508(self, data: bytes, n: int) -> int:
         r"""
