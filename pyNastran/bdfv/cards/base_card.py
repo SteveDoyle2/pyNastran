@@ -471,7 +471,7 @@ class VectorizedBaseCard:
         # but some cards are special snowflakes and don't have ids
         non_integer_based_ids = {
             'AECOMP', 'AECOMPL', 'MONPNT1', 'MONPNT2', 'MONPNT3',
-            'MONDSP1', 'USET'}
+            'MONDSP1', 'USET', 'ACADAPT', 'ACORDER', 'NLCNTLG'}
         idtype = self_ids.dtype
         if idtype.name not in {'int32', 'int64'}:
             if self.type in non_integer_based_ids:

@@ -251,7 +251,7 @@ MISSING_CARDS = {
     'GRIDF',
     'CSLOT3', 'CSLOT4', 'CAXIF2', 'CAXIF3', 'AXSLOT', 'SLBDY',
 
-    'EQUIV', 'EXTRN', 'DSCONS', 'DVGEOM', 'DVAR', 'DVSET',
+    'EQUIV', 'DSCONS', 'DVGEOM', 'DVAR', 'DVSET',
     'ADUM1', 'ADUM8', 'ADUM9', 'GRIDS',
 
     'CFLUID2', 'CFLUID3', 'CFLUID4', 'FSLIST', 'BDYLIST', 'PRESPT',
@@ -953,6 +953,15 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BCRPARA',  ## bcrpara
             'BCTPARA', ## bctpara
             'BCTPARM', ## bctparm
+            'BCTPAR2', ## bctpar2
+            'NLCNTL', 'NLCNTL2', 'NLCNTLG', 'NLARCL', 'SLVCNTL',
+            'IMPERF', 'IMPRADD', 'NLRGAP', 'OUTMGT',
+            'EXTRN', 'ROTSE', 'SEDAMP', 'SENAME',
+            # nx acoustics
+            'ACADAPT', 'ACORDER', 'ACDUCT', 'ACNDUCT', 'PACDUCT',
+            'ACFAN', 'PACFAN', 'ACRADS', 'ACSPO2', 'PACSPO2', 'ACTEMP',
+            'ACTRAD', 'PACTRAD', 'ACTRTM', 'PACTRTM', 'ACUPOLE',
+            'ACVPO4', 'PACVPO4', 'ACVSTT', 'ATVBULK', 'ATVFS', 'VATVBK', 'VATVFS',
             'BGPARM',  ## bgparm
             'BCTADD',  ## bctadd
             'BCTSET',   ## bctset  - contact_id to source/target_ids
@@ -2669,6 +2678,29 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'ACMODL': partial(self._prepare_card, self.acmodl),
             'AMLREG': partial(self._prepare_card, self.amlreg),
             'MICPNT': partial(self._prepare_card, self.micpnt),
+            'ACADAPT': partial(self._prepare_card, self.acadapt),
+            'ACORDER': partial(self._prepare_card, self.acorder),
+            'ACDUCT': partial(self._prepare_card, self.acduct),
+            'ACNDUCT': partial(self._prepare_card, self.acnduct),
+            'PACDUCT': partial(self._prepare_card, self.pacduct),
+            'ACFAN': partial(self._prepare_card, self.acfan),
+            'PACFAN': partial(self._prepare_card, self.pacfan),
+            'ACRADS': partial(self._prepare_card, self.acrads),
+            'ACSPO2': partial(self._prepare_card, self.acspo2),
+            'PACSPO2': partial(self._prepare_card, self.pacspo2),
+            'ACTEMP': partial(self._prepare_card, self.actemp),
+            'ACTRAD': partial(self._prepare_card, self.actrad),
+            'PACTRAD': partial(self._prepare_card, self.pactrad),
+            'ACTRTM': partial(self._prepare_card, self.actrtm),
+            'PACTRTM': partial(self._prepare_card, self.pactrtm),
+            'ACUPOLE': partial(self._prepare_card, self.acupole),
+            'ACVPO4': partial(self._prepare_card, self.acvpo4),
+            'PACVPO4': partial(self._prepare_card, self.pacvpo4),
+            'ACVSTT': partial(self._prepare_card, self.acvstt),
+            'ATVBULK': partial(self._prepare_card, self.atvbulk),
+            'ATVFS': partial(self._prepare_card, self.atvfs),
+            'VATVBK': partial(self._prepare_card, self.vatvbk),
+            'VATVFS': partial(self._prepare_card, self.vatvfs),
 
             # acoustic absorber element
             'CHACAB' : partial(self._prepare_card, self.chacab),
@@ -2844,6 +2876,22 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'ROTORG': partial(self._prepare_card_by_method, self.rotorg.add_card),
             'ROTORB': partial(self._prepare_card_by_method, self.rotorb.add_card),
             'DYNRED': partial(self._prepare_card, self.dynred),
+            'EXTRN': partial(self._prepare_card, self.extrn),
+            'SESUP': partial(self._prepare_card, self.sesup),
+            'ROTSE': partial(self._prepare_card, self.rotse),
+            'SEDAMP': partial(self._prepare_card, self.sedamp),
+            'SENAME': partial(self._prepare_card, self.sename),
+            # sol 401/402 nonlinear control
+            'NLCNTL': partial(self._prepare_card, self.nlcntl),
+            'NLCNTL2': partial(self._prepare_card, self.nlcntl2),
+            'NLCNTLG': partial(self._prepare_card, self.nlcntlg),
+            'NLARCL': partial(self._prepare_card, self.nlarcl),
+            'SLVCNTL': partial(self._prepare_card, self.slvcntl),
+            'BCTPAR2': partial(self._prepare_card, self.bctpar2),
+            'IMPERF': partial(self._prepare_card, self.imperf),
+            'IMPRADD': partial(self._prepare_card, self.impradd),
+            'NLRGAP': partial(self._prepare_card, self.nlrgap),
+            'OUTMGT': partial(self._prepare_card, self.outmgt),
 
             # nx-contact
             'BSURF': partial(self._prepare_card_by_method, self.bsurf.add_card),     # shell contact by element id

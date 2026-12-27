@@ -850,6 +850,11 @@ class Writer:
             model.seloc, model.sempln, model.selabel,
             model.seexcld, model.csuper, model.csupext,
             model.seload,
+            model.extrn,
+            model.sesup,
+            model.rotse,
+            model.sedamp,
+            model.sename,
         ]
         if any(card.n > 0 for card in se_cards):
             bdf_file.write('$SUPERELEMENTS\n')
@@ -1157,6 +1162,7 @@ class Writer:
             # msc contact
             model.bcbody.write_file(bdf_file, size=size, is_double=is_double)
             model.bcbody1.write_file(bdf_file, size=size, is_double=is_double)
+            model.bctpar2.write_file(bdf_file, size=size, is_double=is_double)
 
             model.bcrpara.write_file(bdf_file, size=size, is_double=is_double)
             for (unused_id, bctparam) in sorted(model.bctparm.items()):
@@ -1246,14 +1252,24 @@ class Writer:
         model.rotorg.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorb.write_file(bdf_file, size=size, is_double=is_double)
         model.dynred.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntl.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntl2.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntlg.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlarcl.write_file(bdf_file, size=size, is_double=is_double)
+        model.slvcntl.write_file(bdf_file, size=size, is_double=is_double)
+        model.imperf.write_file(bdf_file, size=size, is_double=is_double)
+        model.impradd.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlrgap.write_file(bdf_file, size=size, is_double=is_double)
+        model.outmgt.write_file(bdf_file, size=size, is_double=is_double)
 
     def _write_acoustic(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False) -> None:
         """Writes the acoustic cards that aren't elements/properties/materials"""
         model = self.model
         is_acoustic = (
-            model.acmodl.n or model.acmodpe is not None or
-            model.acplnw or model.amlreg.n or model.micpnt.n or model.panels or
+            any(card.n for card in model.acoustic_cards) or
+            model.acmodpe is not None or
+            model.acplnw or model.panels or
             model.iplanes or model.aloads or model.acoustic_loads)
         if not is_acoustic:
             return
@@ -1265,6 +1281,14 @@ class Writer:
             bdf_file.write(acplnw.write_card(size, is_double))
         model.amlreg.write_file(bdf_file, size=size, is_double=is_double)
         model.micpnt.write_file(bdf_file, size=size, is_double=is_double)
+        for card in (
+            model.acadapt, model.acorder, model.acduct, model.acnduct, model.pacduct,
+            model.acfan, model.pacfan, model.acrads, model.acspo2, model.pacspo2,
+            model.actemp, model.actrad, model.pactrad, model.actrtm, model.pactrtm,
+            model.acupole, model.acvpo4, model.pacvpo4, model.acvstt,
+            model.atvbulk, model.atvfs, model.vatvbk, model.vatvfs,
+        ):
+            card.write_file(bdf_file, size=size, is_double=is_double)
         for (unused_name, panel) in sorted(model.panels.items()):
             bdf_file.write(panel.write_card(size, is_double))
         for (unused_id, iplane) in sorted(model.iplanes.items()):

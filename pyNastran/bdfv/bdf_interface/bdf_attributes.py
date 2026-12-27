@@ -58,6 +58,10 @@ from pyNastran.bdfv.cards.elements.solid import (
 from pyNastran.bdfv.cards.elements.acoustic import (
     CHACAB, CHACBR, PACBAR, PACABS, PAABSF1, PMIC,
     ACMODL, AMLREG, MICPNT,
+    ACADAPT, ACORDER, ACDUCT, ACNDUCT, PACDUCT,
+    ACFAN, PACFAN, ACRADS, ACSPO2, PACSPO2, ACTEMP,
+    ACTRAD, PACTRAD, ACTRTM, PACTRTM, ACUPOLE,
+    ACVPO4, PACVPO4, ACVSTT, ATVBULK, ATVFS, VATVBK, VATVFS,
 )
 from pyNastran.bdfv.cards.elements.mass import CONM1, CONM2, MASSSET
 from pyNastran.bdfv.cards.elements.cmass import PMASS, CMASS1, CMASS2, CMASS3, CMASS4
@@ -119,10 +123,13 @@ from pyNastran.bdfv.cards.contact import (
     BCONP, BFRIC, BLSEG, BCRPARA, BEDGE,
     BCBODY, BCBODY1,
     BOUTPUT,
+    NLCNTL, NLCNTL2, NLCNTLG, NLARCL, SLVCNTL,
+    BCTPAR2, IMPERF, IMPRADD, NLRGAP, OUTMGT,
 )
 from pyNastran.bdfv.cards.superelements import (
     SETREE, SENQSET, SEBULK, SEBNDRY, SECONCT, SEELT, SEEXCLD,
-    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT, DYNRED,
+    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT, DYNRED, EXTRN,
+    SESUP, ROTSE, SEDAMP, SENAME,
 )
 from pyNastran.bdfv.cards.coord import COORD, MATCID
 from pyNastran.bdfv.cards.rotor import (
@@ -320,6 +327,16 @@ class BDFAttributes:
         self.bedge = BEDGE(self)       #  contact region defined by edges
         self.bcbody = BCBODY(self)
         self.bcbody1 = BCBODY1(self)
+        self.nlcntl = NLCNTL(self)
+        self.nlcntl2 = NLCNTL2(self)
+        self.nlcntlg = NLCNTLG(self)
+        self.nlarcl = NLARCL(self)
+        self.slvcntl = SLVCNTL(self)
+        self.bctpar2 = BCTPAR2(self)
+        self.imperf = IMPERF(self)
+        self.impradd = IMPRADD(self)
+        self.nlrgap = NLRGAP(self)
+        self.outmgt = OUTMGT(self)
         self.bctpara: dict[int, BCTPARA] = {}
         self.bctparm: dict[int, BCTPARM] = {}
         self.bcpara: dict[int, BCPARA] = {}  # MSC contact parameters (pyNastran.bdf objects)
@@ -554,6 +571,29 @@ class BDFAttributes:
         self.acmodl = ACMODL(self)
         self.amlreg = AMLREG(self)
         self.micpnt = MICPNT(self)
+        self.acadapt = ACADAPT(self)
+        self.acorder = ACORDER(self)
+        self.acduct = ACDUCT(self)
+        self.acnduct = ACNDUCT(self)
+        self.pacduct = PACDUCT(self)
+        self.acfan = ACFAN(self)
+        self.pacfan = PACFAN(self)
+        self.acrads = ACRADS(self)
+        self.acspo2 = ACSPO2(self)
+        self.pacspo2 = PACSPO2(self)
+        self.actemp = ACTEMP(self)
+        self.actrad = ACTRAD(self)
+        self.pactrad = PACTRAD(self)
+        self.actrtm = ACTRTM(self)
+        self.pactrtm = PACTRTM(self)
+        self.acupole = ACUPOLE(self)
+        self.acvpo4 = ACVPO4(self)
+        self.pacvpo4 = PACVPO4(self)
+        self.acvstt = ACVSTT(self)
+        self.atvbulk = ATVBULK(self)
+        self.atvfs = ATVFS(self)
+        self.vatvbk = VATVBK(self)
+        self.vatvfs = VATVFS(self)
 
         # acoustic objects (pyNastran.bdf cards; not vectorized)
         self.acmodpe: Optional[ACMODPE] = None     # NX: FEMAO coupling
@@ -726,6 +766,11 @@ class BDFAttributes:
         self.rotparm = ROTPARM(self)
         self.omega1 = OMEGA1(self)
         self.dynred = DYNRED(self)
+        self.extrn = EXTRN(self)
+        self.sesup = SESUP(self)
+        self.rotse = ROTSE(self)
+        self.sedamp = SEDAMP(self)
+        self.sename = SENAME(self)
 
         self.spcadd = SPCADD(self)
         self.mpc = MPC(self)
@@ -1006,7 +1051,14 @@ class BDFAttributes:
     @property
     def acoustic_cards(self) -> list[VectorizedBaseCard]:
         """acoustic cards that aren't elements/properties/materials"""
-        return [self.acmodl, self.amlreg, self.micpnt]
+        return [
+            self.acmodl, self.amlreg, self.micpnt,
+            self.acadapt, self.acorder, self.acduct, self.acnduct, self.pacduct,
+            self.acfan, self.pacfan, self.acrads, self.acspo2, self.pacspo2,
+            self.actemp, self.actrad, self.pactrad, self.actrtm, self.pactrtm,
+            self.acupole, self.acvpo4, self.pacvpo4, self.acvstt,
+            self.atvbulk, self.atvfs, self.vatvbk, self.vatvfs,
+        ]
 
     @property
     def property_cards(self) -> list[VectorizedBaseCard]:
@@ -1203,7 +1255,8 @@ class BDFAttributes:
             self.sebndry, self.seconct, self.seelt,
             self.seloc, self.sempln, self.selabel,
             self.seexcld, self.csuper, self.csupext,
-            self.seload,
+            self.seload, self.extrn,
+            self.sesup, self.rotse, self.sedamp, self.sename,
         ]
         return sesets
 
@@ -1279,7 +1332,9 @@ class BDFAttributes:
                 self.bgset, self.bctset,
                 self.bgadd, self.bctadd,
                 self.bconp, self.bfric, self.blseg, self.bcrpara, self.bedge,
-                self.bcbody, self.bcbody1]
+                self.bcbody, self.bcbody1,
+                self.nlcntl, self.nlcntl2, self.nlcntlg, self.nlarcl, self.slvcntl,
+                self.bctpar2, self.imperf, self.impradd, self.nlrgap, self.outmgt]
     @property
     def _cards_not_setup(self) -> list[VectorizedBaseCard]:
         cards = [

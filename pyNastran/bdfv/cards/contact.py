@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 from collections import defaultdict
 #from itertools import count
 import numpy as np
@@ -14,6 +14,7 @@ from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string, #blank,
     integer_or_blank, double_or_blank, string_or_blank,
     integer_double_or_blank, integer_string_or_blank,
+    integer_double_string_or_blank,
     string_choice_or_blank,
     #components_or_blank, parse_components,
 )
@@ -2887,5 +2888,846 @@ class BCBODY1(VectorizedBaseCard):
             #+---------+-----+------+-----+-------+------+--------+-------+
             list_fields = [
                 'BCBODY1', bcbody_id, bpid, dim, behav, bsid, bc_rigid, bcg_out]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+def _parse_kv_pairs(card: BDFCard, start_field: int) -> tuple[list[str], list[Any]]:
+    """Parse (PARAMi, VALUEi) pairs starting at `start_field`.
+
+    Handles row-0 blank field 8 when `start_field == 2` (cards with an ID in field 1),
+    followed by 4 pairs per 8-field continuation line.
+    """
+    names: list[str] = []
+    values: list[Any] = []
+    nfields = len(card)
+    i = start_field
+    while i < nfields:
+        if start_field == 2 and i == 8 and card[i] is None:
+            i += 1
+            continue
+        name = string_or_blank(card, i, f'param{i}')
+        if name is None:
+            i += 2
+            continue
+        val = integer_double_string_or_blank(card, i + 1, f'value{i}')
+        names.append(name.upper())
+        values.append(val)
+        i += 2
+    return names, values
+
+
+class _KeyValueControlCard(VectorizedBaseCard):
+    """Base class for NX key-value control cards with an integer ID in field 1."""
+    _id_name = 'sid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.nparam = np.array([], dtype='int32')
+        self.param_names = np.array([], dtype='|U16')
+        self.param_values = np.empty(0, dtype=object)
+
+    def add(self, sid: int, params: dict[str, Any],
+            ifile: int=0, comment: str='') -> int:
+        names = [k.upper() for k in params.keys()]
+        values = list(params.values())
+        self.cards.append((sid, names, values, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        names, values = _parse_kv_pairs(card, start_field=2)
+        self.cards.append((sid, names, values, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        nparam = np.zeros(ncards, dtype='int32')
+        all_names: list[str] = []
+        all_values: list[Any] = []
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (sidi, namesi, valuesi, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            nparam[icard] = len(namesi)
+            all_names.extend(namesi)
+            all_values.extend(valuesi)
+            if commenti:
+                comment[sidi] = commenti
+        param_names = np.array(all_names, dtype='|U16')
+        param_values = np.empty(len(all_values), dtype=object)
+        if all_values:
+            param_values[:] = all_values
+        self._save(sid, nparam, param_names, param_values, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, nparam: np.ndarray,
+              param_names: np.ndarray, param_values: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(sid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.sid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            sid = np.hstack([self.sid, sid])
+            nparam = np.hstack([self.nparam, nparam])
+            param_names = np.hstack([self.param_names, param_names])
+            param_values = np.concatenate([self.param_values, param_values])
+        save_ifile_comment(self, ifile, comment)
+        self.sid = sid
+        self.nparam = nparam
+        self.param_names = param_names
+        self.param_values = param_values
+        self.n = len(sid)
+
+    def __apply_slice__(self, card: _KeyValueControlCard, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.sid = self.sid[i]
+        iparam = self.iparam
+        card.param_names = hslice_by_idim(i, iparam, self.param_names)
+        card.param_values = hslice_by_idim(i, iparam, self.param_values)
+        card.nparam = self.nparam[i]
+
+    @property
+    def iparam(self) -> np.ndarray:
+        return make_idim(self.n, self.nparam)
+
+    def get_params_dict(self, icard: int) -> dict[str, Any]:
+        i0, i1 = self.iparam[icard]
+        return {k: v for k, v in zip(self.param_names[i0:i1], self.param_values[i0:i1])}
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return int(self.sid.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for sid, (i0, i1) in zip(self.sid, self.iparam):
+            names = self.param_names[i0:i1]
+            values = self.param_values[i0:i1]
+            list_fields: list[Any] = [self.type, sid]
+            for idx, (k, v) in enumerate(zip(names, values)):
+                if idx == 3:
+                    list_fields.append(None)
+                list_fields.extend([k, v])
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class NLCNTL(_KeyValueControlCard):
+    """Strategy Parameters for SOL 401."""
+
+
+class NLCNTL2(_KeyValueControlCard):
+    """Strategy Parameters for SOLs 402 and 414."""
+
+
+class NLARCL(_KeyValueControlCard):
+    """SOL 401 Nonlinear Buckling (Arc-Length) Control."""
+
+
+class SLVCNTL(_KeyValueControlCard):
+    """Solution options for SOLs 108, 111, and 145."""
+
+
+class BCTPAR2(_KeyValueControlCard):
+    """Contact Parameters for SOL 402."""
+
+
+class NLCNTLG(VectorizedBaseCard):
+    """
+    Global Strategy Parameters for SOLs 401, 402, and 414.
+
+    +---------+--------+--------+--------+--------+--------+--------+--------+--------+
+    |    1    |   2    |   3    |   4    |   5    |   6    |   7    |   8    |   9    |
+    +=========+========+========+========+========+========+========+========+========+
+    | NLCNTLG | PARAM1 | VALUE1 | PARAM2 | VALUE2 | PARAM3 | VALUE3 | PARAM4 | VALUE4 |
+    |         | PARAM5 | VALUE5 | -etc-  |        |        |        |        |        |
+    +---------+--------+--------+--------+--------+--------+--------+--------+--------+
+    """
+    _id_name = 'param_names'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.param_names = np.array([], dtype='|U16')
+        self.param_values = np.empty(0, dtype=object)
+
+    def add(self, params: dict[str, Any],
+            ifile: int=0, comment: str='') -> int:
+        for k, v in params.items():
+            self.cards.append((k.upper(), v, ifile, comment))
+            comment = ''
+            self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        names, values = _parse_kv_pairs(card, start_field=1)
+        for name, val in zip(names, values):
+            self.cards.append((name, val, ifile, comment))
+            comment = ''
+            self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        ifile = np.zeros(ncards, dtype='int32')
+        names: list[str] = []
+        values: list[Any] = []
+        comment = {}
+        for icard, (namei, vali, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            names.append(namei)
+            values.append(vali)
+            if commenti:
+                comment[icard] = commenti
+        param_names = np.array(names, dtype='|U16')
+        param_values = np.empty(ncards, dtype=object)
+        if values:
+            param_values[:] = values
+        self._save(param_names, param_values, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, param_names: np.ndarray, param_values: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(param_names)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.param_names) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            param_names = np.hstack([self.param_names, param_names])
+            param_values = np.concatenate([self.param_values, param_values])
+        save_ifile_comment(self, ifile, comment)
+        self.param_names = param_names
+        self.param_values = param_values
+        self.n = len(param_names)
+
+    def __apply_slice__(self, card: NLCNTLG, i: np.ndarray) -> None:
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.param_names = self.param_names[i]
+        card.param_values = self.param_values[i]
+
+    def get_params_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in zip(self.param_names, self.param_values)}
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return 1
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        list_fields: list[Any] = ['NLCNTLG']
+        for k, v in zip(self.param_names, self.param_values):
+            list_fields.extend([k, v])
+        bdf_file.write(print_card(list_fields))
+        return
+
+
+class IMPERF(VectorizedBaseCard):
+    """
+    SOL 401 Grid Point Position Deltas.
+
+    +--------+-----+-------+----+----+----+----+----+
+    |   1    |  2  |   3   |  4 |  5 |  6 |  7 |  8 |
+    +========+=====+=======+====+====+====+====+====+
+    | IMPERF | SID |  CS   |    |    |    |    |    |
+    |        |     | GRID1 | X1 | Y1 | Z1 |    |    |
+    +--------+-----+-------+----+----+----+----+----+
+    """
+    _id_name = 'sid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.coord_id = np.array([], dtype='int32')
+        self.nnode = np.array([], dtype='int32')
+        self.node_id = np.array([], dtype='int32')
+        self.dxyz = np.zeros((0, 3), dtype='float64')
+
+    def add(self, sid: int, node_ids: list[int], dxyz: list[list[float]] | np.ndarray,
+            coord_id: int=0, ifile: int=0, comment: str='') -> int:
+        dxyz_arr = np.asarray(dxyz, dtype='float64').reshape(-1, 3)
+        nids = list(node_ids)
+        assert len(nids) == len(dxyz_arr), f'len(node_ids)={len(nids)} != len(dxyz)={len(dxyz_arr)}'
+        self.cards.append((sid, coord_id, nids, dxyz_arr, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        coord_id = integer_or_blank(card, 2, 'cs', default=0)
+        nids: list[int] = []
+        dxyz_list: list[list[float]] = []
+        nfields = len(card)
+        row_start = 9
+        while row_start < nfields:
+            gid = integer_or_blank(card, row_start + 1, f'grid_{row_start}')
+            if gid is not None:
+                dx = double_or_blank(card, row_start + 2, f'x_{row_start}', default=0.0)
+                dy = double_or_blank(card, row_start + 3, f'y_{row_start}', default=0.0)
+                dz = double_or_blank(card, row_start + 4, f'z_{row_start}', default=0.0)
+                nids.append(gid)
+                dxyz_list.append([dx, dy, dz])
+            row_start += 8
+        dxyz_arr = np.array(dxyz_list, dtype='float64').reshape(-1, 3)
+        self.cards.append((sid, coord_id, nids, dxyz_arr, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        coord_id = np.zeros(ncards, dtype='int32')
+        nnode = np.zeros(ncards, dtype='int32')
+        all_nids: list[int] = []
+        all_dxyz: list[np.ndarray] = []
+        comment = {}
+        for icard, (sidi, cidi, nidsi, dxyzi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            coord_id[icard] = cidi
+            nnode[icard] = len(nidsi)
+            all_nids.extend(nidsi)
+            if len(dxyzi):
+                all_dxyz.append(dxyzi)
+            if commenti:
+                comment[sidi] = commenti
+        node_id = np.array(all_nids, dtype=idtype)
+        dxyz = np.vstack(all_dxyz) if all_dxyz else np.zeros((0, 3), dtype='float64')
+        self._save(sid, coord_id, nnode, node_id, dxyz, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, coord_id: np.ndarray, nnode: np.ndarray,
+              node_id: np.ndarray, dxyz: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(sid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.sid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            sid = np.hstack([self.sid, sid])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            nnode = np.hstack([self.nnode, nnode])
+            node_id = np.hstack([self.node_id, node_id])
+            dxyz = np.vstack([self.dxyz, dxyz])
+        save_ifile_comment(self, ifile, comment)
+        self.sid = sid
+        self.coord_id = coord_id
+        self.nnode = nnode
+        self.node_id = node_id
+        self.dxyz = dxyz
+        self.n = len(sid)
+
+    def __apply_slice__(self, card: IMPERF, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.sid = self.sid[i]
+        card.coord_id = self.coord_id[i]
+        inode = self.inode
+        card.node_id = hslice_by_idim(i, inode, self.node_id)
+        card.dxyz = vslice_by_idim(i, inode, self.dxyz)
+        card.nnode = self.nnode[i]
+
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnode)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.node_id)
+        used_dict['coord_id'].append(self.coord_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        max_nid = int(self.node_id.max()) if len(self.node_id) else 0
+        return max(int(self.sid.max()), int(self.coord_id.max()), max_nid)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for sid, cid, (i0, i1) in zip(self.sid, self.coord_id, self.inode):
+            cs = cid if cid != 0 else None
+            list_fields: list[Any] = ['IMPERF', sid, cs, None, None, None, None, None, None]
+            for nid, (dx, dy, dz) in zip(self.node_id[i0:i1], self.dxyz[i0:i1]):
+                list_fields.extend([None, nid, dx, dy, dz, None, None, None])
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class IMPRADD(VectorizedBaseCard):
+    """
+    SOL 401 Union of Grid Point Position Delta Sets (IMPERF).
+
+    +---------+-----+---+----+----+----+----+----+----+
+    |    1    |  2  | 3 |  4 |  5 |  6 |  7 |  8 |  9 |
+    +=========+=====+===+====+====+====+====+====+====+
+    | IMPRADD | SID | S | S1 | I1 | S2 | I2 | S3 | I3 |
+    |         | S4  |I4 | -etc-   |    |    |    |    |
+    +---------+-----+---+----+----+----+----+----+----+
+    """
+    _id_name = 'sid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.scale = np.array([], dtype='float64')
+        self.nsets = np.array([], dtype='int32')
+        self.scale_factors = np.array([], dtype='float64')
+        self.imperf_ids = np.array([], dtype='int32')
+
+    def add(self, sid: int, scale: float, scale_factors: list[float],
+            imperf_ids: list[int], ifile: int=0, comment: str='') -> int:
+        assert len(scale_factors) == len(imperf_ids)
+        self.cards.append((sid, scale, list(scale_factors),
+                           list(imperf_ids), ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        scale = double_or_blank(card, 2, 'S', default=1.0)
+        scale_factors: list[float] = []
+        imperf_ids: list[int] = []
+        nfields = len(card)
+        i = 3
+        while i < nfields:
+            si = double_or_blank(card, i, f'S{i}')
+            ii = integer_or_blank(card, i + 1, f'I{i}')
+            if ii is not None:
+                scale_factors.append(1.0 if si is None else si)
+                imperf_ids.append(ii)
+            i += 2
+        self.cards.append((sid, scale, scale_factors, imperf_ids, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        scale = np.zeros(ncards, dtype='float64')
+        nsets = np.zeros(ncards, dtype='int32')
+        all_sf: list[float] = []
+        all_ids: list[int] = []
+        comment = {}
+        for icard, (sidi, scalei, sfi, idsi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            scale[icard] = scalei
+            nsets[icard] = len(idsi)
+            all_sf.extend(sfi)
+            all_ids.extend(idsi)
+            if commenti:
+                comment[sidi] = commenti
+        self._save(sid, scale, nsets,
+                   np.array(all_sf, dtype='float64'),
+                   np.array(all_ids, dtype=idtype),
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, scale: np.ndarray, nsets: np.ndarray,
+              scale_factors: np.ndarray, imperf_ids: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(sid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.sid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            sid = np.hstack([self.sid, sid])
+            scale = np.hstack([self.scale, scale])
+            nsets = np.hstack([self.nsets, nsets])
+            scale_factors = np.hstack([self.scale_factors, scale_factors])
+            imperf_ids = np.hstack([self.imperf_ids, imperf_ids])
+        save_ifile_comment(self, ifile, comment)
+        self.sid = sid
+        self.scale = scale
+        self.nsets = nsets
+        self.scale_factors = scale_factors
+        self.imperf_ids = imperf_ids
+        self.n = len(sid)
+
+    def __apply_slice__(self, card: IMPRADD, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.sid = self.sid[i]
+        card.scale = self.scale[i]
+        iset = self.iset
+        card.scale_factors = hslice_by_idim(i, iset, self.scale_factors)
+        card.imperf_ids = hslice_by_idim(i, iset, self.imperf_ids)
+        card.nsets = self.nsets[i]
+
+    @property
+    def iset(self) -> np.ndarray:
+        return make_idim(self.n, self.nsets)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        max_iid = int(self.imperf_ids.max()) if len(self.imperf_ids) else 0
+        return max(int(self.sid.max()), max_iid)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for sid, scale, (i0, i1) in zip(self.sid, self.scale, self.iset):
+            list_fields: list[Any] = ['IMPRADD', sid, scale]
+            for sf, iid in zip(self.scale_factors[i0:i1], self.imperf_ids[i0:i1]):
+                list_fields.extend([sf, iid])
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class NLRGAP(VectorizedBaseCard):
+    """
+    Nonlinear Transient Load Proportional to Radial Gap.
+
+    +--------+-----+----+----+-------+------+------+------+--------+
+    |   1    |  2  |  3 |  4 |   5   |  6   |  7   |  8   |   9    |
+    +========+=====+====+====+=======+======+======+======+========+
+    | NLRGAP | SID | GA | GB | PLANE | TABK | TABG | TABU | RADIUS |
+    +--------+-----+----+----+-------+------+------+------+--------+
+    """
+    _id_name = 'sid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.nodes = np.zeros((0, 2), dtype='int32')
+        self.plane = np.array([], dtype='|U2')
+        self.tabk = np.array([], dtype='int32')
+        self.tabg = np.array([], dtype='int32')
+        self.tabu = np.array([], dtype='int32')
+        self.radius = np.array([], dtype='float64')
+
+    def add(self, sid: int, ga: int, gb: int, plane: str='XY',
+            tabk: int=0, tabg: int=0, tabu: int=0, radius: float=0.0,
+            ifile: int=0, comment: str='') -> int:
+        self.cards.append((sid, ga, gb, plane.upper(), tabk, tabg, tabu, radius, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        ga = integer(card, 2, 'ga')
+        gb = integer(card, 3, 'gb')
+        plane = string_or_blank(card, 4, 'plane', default='XY').upper()
+        tabk = integer_or_blank(card, 5, 'tabk', default=0)
+        tabg = integer_or_blank(card, 6, 'tabg', default=0)
+        tabu = integer_or_blank(card, 7, 'tabu', default=0)
+        radius = double_or_blank(card, 8, 'radius', default=0.0)
+        assert len(card) <= 9, f'len(NLRGAP card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, ga, gb, plane, tabk, tabg, tabu, radius, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        nodes = np.zeros((ncards, 2), dtype=idtype)
+        plane = np.full(ncards, '', dtype='|U2')
+        tabk = np.zeros(ncards, dtype='int32')
+        tabg = np.zeros(ncards, dtype='int32')
+        tabu = np.zeros(ncards, dtype='int32')
+        radius = np.zeros(ncards, dtype='float64')
+        comment = {}
+        for icard, (sidi, gai, gbi, planei, tabki, tabgi, tabui, radiusi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            nodes[icard, :] = [gai, gbi]
+            plane[icard] = planei
+            tabk[icard] = tabki
+            tabg[icard] = tabgi
+            tabu[icard] = tabui
+            radius[icard] = radiusi
+            if commenti:
+                comment[sidi] = commenti
+        self._save(sid, nodes, plane, tabk, tabg, tabu, radius, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, nodes: np.ndarray, plane: np.ndarray,
+              tabk: np.ndarray, tabg: np.ndarray, tabu: np.ndarray,
+              radius: np.ndarray, ifile=None, comment=None) -> None:
+        ncards = len(sid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.sid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            sid = np.hstack([self.sid, sid])
+            nodes = np.vstack([self.nodes, nodes])
+            plane = np.hstack([self.plane, plane])
+            tabk = np.hstack([self.tabk, tabk])
+            tabg = np.hstack([self.tabg, tabg])
+            tabu = np.hstack([self.tabu, tabu])
+            radius = np.hstack([self.radius, radius])
+        save_ifile_comment(self, ifile, comment)
+        self.sid = sid
+        self.nodes = nodes
+        self.plane = plane
+        self.tabk = tabk
+        self.tabg = tabg
+        self.tabu = tabu
+        self.radius = radius
+        self.n = len(sid)
+
+    def __apply_slice__(self, card: NLRGAP, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.sid = self.sid[i]
+        card.nodes = self.nodes[i, :]
+        card.plane = self.plane[i]
+        card.tabk = self.tabk[i]
+        card.tabg = self.tabg[i]
+        card.tabu = self.tabu[i]
+        card.radius = self.radius[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.nodes.ravel())
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(int(self.sid.max()), int(self.nodes.max()),
+                   int(np.abs(self.tabk).max()), int(self.tabg.max()), int(self.tabu.max()))
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for sid, (ga, gb), plane, tabk, tabg, tabu, radius in zip(
+                self.sid, self.nodes, self.plane, self.tabk, self.tabg, self.tabu, self.radius):
+            list_fields = [
+                'NLRGAP', sid, ga, gb, plane,
+                tabk if tabk != 0 else None,
+                tabg if tabg != 0 else None,
+                tabu if tabu != 0 else None,
+                radius if radius != 0.0 else None,
+            ]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class OUTMGT(VectorizedBaseCard):
+    """
+    XY Plot Definition for SOL 402 and SOL 414.
+
+    +--------+----+--------+--------+--------+--------+--------+--------+-----+
+    |   1    | 2  |   3    |   4    |   5    |   6    |   7    |   8    |  9  |
+    +========+====+========+========+========+========+========+========+=====+
+    | OUTMGT | ID |  TYPE  |  SID   |  RES   |  COMP  |  LOC   |        | CID |
+    |        |    | PARAM1 | VALUE1 | PARAM2 | VALUE2 | PARAM3 | VALUE3 | ... |
+    +--------+----+--------+--------+--------+--------+--------+--------+-----+
+    """
+    _id_name = 'outmgt_id'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.outmgt_id = np.array([], dtype='int32')
+        self.out_type = np.array([], dtype='|U8')
+        self.sid = np.array([], dtype='int32')
+        self.res = np.array([], dtype='|U8')
+        self.comp = np.array([], dtype='|U8')
+        self.loc = np.array([], dtype='|U8')
+        self.coord_id = np.array([], dtype='int32')
+        self.nparam = np.array([], dtype='int32')
+        self.param_names = np.array([], dtype='|U16')
+        self.param_values = np.empty(0, dtype=object)
+
+    def add(self, outmgt_id: int, out_type: str, sid: int, res: str,
+            comp: str='', loc: str='', coord_id: int=0,
+            params: Optional[dict[str, Any]]=None,
+            ifile: int=0, comment: str='') -> int:
+        names = [k.upper() for k in params.keys()] if params else []
+        values = list(params.values()) if params else []
+        self.cards.append((outmgt_id, out_type.upper(), sid, res.upper(),
+                           comp.upper(), loc.upper(), coord_id, names, values, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        outmgt_id = integer(card, 1, 'id')
+        out_type = string(card, 2, 'type').upper()
+        sid = integer(card, 3, 'sid')
+        res = string(card, 4, 'res').upper()
+        comp = string_or_blank(card, 5, 'comp', default='').upper()
+        loc = string_or_blank(card, 6, 'loc', default='').upper()
+        coord_id = integer_or_blank(card, 8, 'cid', default=0)
+        names, values = _parse_kv_pairs(card, start_field=9)
+        self.cards.append((outmgt_id, out_type, sid, res, comp, loc, coord_id,
+                           names, values, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        outmgt_id = np.zeros(ncards, dtype=idtype)
+        out_type = np.full(ncards, '', dtype='|U8')
+        sid = np.zeros(ncards, dtype=idtype)
+        res = np.full(ncards, '', dtype='|U8')
+        comp = np.full(ncards, '', dtype='|U8')
+        loc = np.full(ncards, '', dtype='|U8')
+        coord_id = np.zeros(ncards, dtype='int32')
+        nparam = np.zeros(ncards, dtype='int32')
+        all_names: list[str] = []
+        all_values: list[Any] = []
+        comment = {}
+        for icard, (idi, otypei, sidi, resi, compi, loci, cidi, namesi, valuesi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            outmgt_id[icard] = idi
+            out_type[icard] = otypei
+            sid[icard] = sidi
+            res[icard] = resi
+            comp[icard] = compi
+            loc[icard] = loci
+            coord_id[icard] = cidi
+            nparam[icard] = len(namesi)
+            all_names.extend(namesi)
+            all_values.extend(valuesi)
+            if commenti:
+                comment[idi] = commenti
+        param_names = np.array(all_names, dtype='|U16')
+        param_values = np.empty(len(all_values), dtype=object)
+        if all_values:
+            param_values[:] = all_values
+        self._save(outmgt_id, out_type, sid, res, comp, loc, coord_id,
+                   nparam, param_names, param_values, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, outmgt_id: np.ndarray, out_type: np.ndarray, sid: np.ndarray,
+              res: np.ndarray, comp: np.ndarray, loc: np.ndarray, coord_id: np.ndarray,
+              nparam: np.ndarray, param_names: np.ndarray, param_values: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(outmgt_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.outmgt_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            outmgt_id = np.hstack([self.outmgt_id, outmgt_id])
+            out_type = np.hstack([self.out_type, out_type])
+            sid = np.hstack([self.sid, sid])
+            res = np.hstack([self.res, res])
+            comp = np.hstack([self.comp, comp])
+            loc = np.hstack([self.loc, loc])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            nparam = np.hstack([self.nparam, nparam])
+            param_names = np.hstack([self.param_names, param_names])
+            param_values = np.concatenate([self.param_values, param_values])
+        save_ifile_comment(self, ifile, comment)
+        self.outmgt_id = outmgt_id
+        self.out_type = out_type
+        self.sid = sid
+        self.res = res
+        self.comp = comp
+        self.loc = loc
+        self.coord_id = coord_id
+        self.nparam = nparam
+        self.param_names = param_names
+        self.param_values = param_values
+        self.n = len(outmgt_id)
+
+    def __apply_slice__(self, card: OUTMGT, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.outmgt_id = self.outmgt_id[i]
+        card.out_type = self.out_type[i]
+        card.sid = self.sid[i]
+        card.res = self.res[i]
+        card.comp = self.comp[i]
+        card.loc = self.loc[i]
+        card.coord_id = self.coord_id[i]
+        iparam = self.iparam
+        card.param_names = hslice_by_idim(i, iparam, self.param_names)
+        card.param_values = hslice_by_idim(i, iparam, self.param_values)
+        card.nparam = self.nparam[i]
+
+    @property
+    def iparam(self) -> np.ndarray:
+        return make_idim(self.n, self.nparam)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.coord_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(int(self.outmgt_id.max()), int(self.sid.max()), int(self.coord_id.max()))
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for idi, otype, sid, res, comp, loc, cid, (i0, i1) in zip(
+                self.outmgt_id, self.out_type, self.sid, self.res,
+                self.comp, self.loc, self.coord_id, self.iparam):
+            list_fields: list[Any] = [
+                'OUTMGT', idi, otype, sid, res,
+                comp if comp else None,
+                loc if loc else None,
+                None,
+                cid if cid != 0 else None,
+            ]
+            if i1 > i0:
+                for k, v in zip(self.param_names[i0:i1], self.param_values[i0:i1]):
+                    list_fields.extend([k, v])
             bdf_file.write(print_card(list_fields))
         return

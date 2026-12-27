@@ -4829,11 +4829,28 @@ class AddSuperelements(BDFAttributes):
         seset = self.seset.add(seid, node_ids, comment=comment)
         return seset
 
-    def add_sesup(self, nodes, Cs, comment: str='') -> SESUP:
+    def add_sesup(self, seid: int, node_ids: list[int], components: list[int | str],
+                  ifile: int=0, comment: str='') -> int:
         """Creates an SESUP card"""
-        se_suport = SESUP(nodes, Cs, comment=comment)
-        self._add_methods.add_sesuport_object(se_suport)
-        return se_suport
+        return self.sesup.add(seid, node_ids, components, ifile=ifile, comment=comment)
+
+    def add_rotse(self, rsetid: int, reduction_type: str, evid: int,
+                  node_ids: Optional[list[int]]=None,
+                  ifile: int=0, comment: str='') -> int:
+        """Creates a ROTSE card"""
+        return self.rotse.add(rsetid, reduction_type, evid, node_ids=node_ids,
+                              ifile=ifile, comment=comment)
+
+    def add_sedamp(self, seid: int, alpha2: float | int=0.0, alpha1: float=0.0,
+                   ge: float=0.0, ifile: int=0, comment: str='') -> int:
+        """Creates a SEDAMP card"""
+        return self.sedamp.add(seid, alpha2=alpha2, alpha1=alpha1, ge=ge,
+                               ifile=ifile, comment=comment)
+
+    def add_sename(self, seid: int, did: int,
+                   ifile: int=0, comment: str='') -> int:
+        """Creates a SENAME card"""
+        return self.sename.add(seid, did, ifile=ifile, comment=comment)
 
     def add_release(self, seid, comp: int, nids: list[int], comment: str='') -> int:
         release = self.release.add(seid, comp, nids, comment=comment)
@@ -4925,11 +4942,9 @@ class AddSuperelements(BDFAttributes):
         self._add_methods.add_senqset_object(senqset)
         return senqset
 
-    def add_extrn(self, nids: list[int], comps: list[str]) -> None:
-        fields = ['EXTRN']
-        for nid, comp in zip(nids, comps):
-            fields.extend([nid, comp])
-        self.reject_card_lines('EXTRN', print_card_(fields).split('\n'), show_log=False)
+    def add_extrn(self, nids: list[int], comps: list[int | str],
+                  ifile: int=0, comment: str='') -> int:
+        return self.extrn.add(nids, comps, ifile=ifile, comment=comment)
 
 
 class AddThermal(BDFAttributes):
@@ -8834,3 +8849,161 @@ class AddCards(AddCoords, Add0dElements, Add1dElements, Add2dElements, Add3dElem
     #     cysym = CYSYM(side, coord, nids, comment=comment)
     #     self._add_cysym_object(cysym)
     #     return cysym
+
+    # ----------------------------------------------------------------------------------
+    # SOL 401/402 nonlinear control
+    def add_nlcntl(self, sid: int, params: dict[str, Any],
+                   ifile: int=0, comment: str='') -> int:
+        return self.nlcntl.add(sid, params, ifile=ifile, comment=comment)
+
+    def add_nlcntl2(self, sid: int, params: dict[str, Any],
+                    ifile: int=0, comment: str='') -> int:
+        return self.nlcntl2.add(sid, params, ifile=ifile, comment=comment)
+
+    def add_nlcntlg(self, params: dict[str, Any],
+                    ifile: int=0, comment: str='') -> int:
+        return self.nlcntlg.add(params, ifile=ifile, comment=comment)
+
+    def add_nlarcl(self, sid: int, params: dict[str, Any],
+                   ifile: int=0, comment: str='') -> int:
+        return self.nlarcl.add(sid, params, ifile=ifile, comment=comment)
+
+    def add_slvcntl(self, sid: int, params: dict[str, Any],
+                    ifile: int=0, comment: str='') -> int:
+        return self.slvcntl.add(sid, params, ifile=ifile, comment=comment)
+
+    def add_bctpar2(self, sid: int, params: dict[str, Any],
+                    ifile: int=0, comment: str='') -> int:
+        return self.bctpar2.add(sid, params, ifile=ifile, comment=comment)
+
+    def add_imperf(self, sid: int, node_ids: list[int], dxyz: list[list[float]],
+                   coord_id: int=0, ifile: int=0, comment: str='') -> int:
+        return self.imperf.add(sid, node_ids, dxyz, coord_id=coord_id, ifile=ifile, comment=comment)
+
+    def add_impradd(self, sid: int, scale: float, scale_factors: list[float],
+                    imperf_ids: list[int], ifile: int=0, comment: str='') -> int:
+        return self.impradd.add(sid, scale, scale_factors, imperf_ids, ifile=ifile, comment=comment)
+
+    def add_nlrgap(self, sid: int, ga: int, gb: int, plane: str='XY',
+                   tabk: int=0, tabg: int=0, tabu: int=0, radius: float=0.0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.nlrgap.add(sid, ga, gb, plane=plane, tabk=tabk, tabg=tabg,
+                               tabu=tabu, radius=radius, ifile=ifile, comment=comment)
+
+    def add_outmgt(self, outmgt_id: int, out_type: str, sid: int, res: str,
+                   comp: str='', loc: str='', coord_id: int=0,
+                   params: Optional[dict[str, Any]]=None,
+                   ifile: int=0, comment: str='') -> int:
+        return self.outmgt.add(outmgt_id, out_type, sid, res, comp=comp, loc=loc,
+                               coord_id=coord_id, params=params, ifile=ifile, comment=comment)
+
+    # ----------------------------------------------------------------------------------
+    # NX acoustics
+    def add_acadapt(self, rule: str='STANDARD', ifile: int=0, comment: str='') -> int:
+        return self.acadapt.add(rule=rule, ifile=ifile, comment=comment)
+
+    def add_acorder(self, order: str, number: Optional[int]=None,
+                    ifile: int=0, comment: str='') -> int:
+        return self.acorder.add(order, number=number, ifile=ifile, comment=comment)
+
+    def add_acduct(self, sid: int, pid: int, modes: list[list[int]], xy: list[list[Any]],
+                   wtype: str='SPECIFIC', mtype: str='PRESS', form: str='REAL',
+                   ifile: int=0, comment: str='') -> int:
+        return self.acduct.add(sid, pid, modes, xy, wtype=wtype, mtype=mtype,
+                               form=form, ifile=ifile, comment=comment)
+
+    def add_acnduct(self, sid: int, pid: int, ifile: int=0, comment: str='') -> int:
+        return self.acnduct.add(sid, pid, ifile=ifile, comment=comment)
+
+    def add_pacduct(self, pid: int, bid: int, dim1: float, dim2: float=0.0,
+                    offset: float=0.0, gtype: str='CIRCULAR', did: int=0, coord_id: int=0,
+                    loc: Optional[list[float]]=None, vec: Optional[list[float]]=None,
+                    ifile: int=0, comment: str='') -> int:
+        return self.pacduct.add(pid, bid, dim1, dim2=dim2, offset=offset, gtype=gtype,
+                                did=did, coord_id=coord_id, loc=loc, vec=vec,
+                                ifile=ifile, comment=comment)
+
+    def add_acfan(self, sid: int, pid: int, lunf: int, ldid: int, lcid: int,
+                  window: str='', coord_id: int=0, rotation: Any=None,
+                  ifile: int=0, comment: str='') -> int:
+        return self.acfan.add(sid, pid, lunf, ldid, lcid, window=window,
+                              coord_id=coord_id, rotation=rotation, ifile=ifile, comment=comment)
+
+    def add_pacfan(self, pid: int, fan_type: str='TONAL', rpm: float=0.0, nblades: int=1,
+                   ifile: int=0, comment: str='') -> int:
+        return self.pacfan.add(pid, fan_type=fan_type, rpm=rpm, nblades=nblades,
+                               ifile=ifile, comment=comment)
+
+    def add_acrads(self, sid: int, rads_type: str | int, unitno: int, ftype: int=0,
+                   lcid: int=0, ldidp: int=0, ldidv: int=0, ldidd: int=0, coord_id: int=0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.acrads.add(sid, rads_type, unitno, ftype=ftype, lcid=lcid,
+                               ldidp=ldidp, ldidv=ldidv, ldidd=ldidd, coord_id=coord_id,
+                               ifile=ifile, comment=comment)
+
+    def add_acspo2(self, sid: int, pid: int, set1_id: int, lunf: int, ldid: int, lcid: int,
+                   ifile: int=0, comment: str='') -> int:
+        return self.acspo2.add(sid, pid, set1_id, lunf, ldid, lcid, ifile=ifile, comment=comment)
+
+    def add_pacspo2(self, pid: int, flow_type: str='INCOMP', edge: str='NO',
+                    ifile: int=0, comment: str='') -> int:
+        return self.pacspo2.add(pid, flow_type=flow_type, edge=edge, ifile=ifile, comment=comment)
+
+    def add_actemp(self, actemp_id: int, R: float, gamma: float, unit: int, datacode: str,
+                   pressure: float=0.0, tid1: int=0, tid2: int=0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.actemp.add(actemp_id, R, gamma, unit, datacode, pressure=pressure,
+                               tid1=tid1, tid2=tid2, ifile=ifile, comment=comment)
+
+    def add_actrad(self, sid: int, pid: int=0, bids: int=0, bidt: int=0,
+                   area: float=0.0, sdist: float=0.0, angle: float=0.0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.actrad.add(sid, pid=pid, bids=bids, bidt=bidt, area=area,
+                               sdist=sdist, angle=angle, ifile=ifile, comment=comment)
+
+    def add_pactrad(self, pid: int, coeffs: list[Any], ifile: int=0, comment: str='') -> int:
+        return self.pactrad.add(pid, coeffs, ifile=ifile, comment=comment)
+
+    def add_actrtm(self, sid: int, pid: int, acid: int, ssid: int,
+                   ifile: int=0, comment: str='') -> int:
+        return self.actrtm.add(sid, pid, acid, ssid, ifile=ifile, comment=comment)
+
+    def add_pactrtm(self, pid: int, coeffs: list[Any], form: int=0,
+                    ifile: int=0, comment: str='') -> int:
+        return self.pactrtm.add(pid, coeffs, form=form, ifile=ifile, comment=comment)
+
+    def add_acupole(self, sid: int, node_id: int, source_type: str='AMP',
+                    ifile: int=0, comment: str='') -> int:
+        return self.acupole.add(sid, node_id, source_type=source_type, ifile=ifile, comment=comment)
+
+    def add_acvpo4(self, sid: int, pid: int, set1_id: int, samp: str='NO',
+                   smin: int=1, smax: int=1000, trunc: float=0.0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.acvpo4.add(sid, pid, set1_id, samp=samp, smin=smin, smax=smax,
+                               trunc=trunc, ifile=ifile, comment=comment)
+
+    def add_pacvpo4(self, pid: int, lunf: int, sep: int, length: str='M', time: str='S',
+                    window: str='HANNING', did: int=0, ifile: int=0, comment: str='') -> int:
+        return self.pacvpo4.add(pid, lunf, sep, length=length, time=time,
+                                window=window, did=did, ifile=ifile, comment=comment)
+
+    def add_acvstt(self, sid: int, mid: int, set_id: int, method: str='LRF',
+                   section: str='SLIT', dim1: float=0.0, dim2: float=0.0, maxfreq: float=0.0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.acvstt.add(sid, mid, set_id, method=method, section=section,
+                               dim1=dim1, dim2=dim2, maxfreq=maxfreq, ifile=ifile, comment=comment)
+
+    def add_atvbulk(self, unitno: int, eoffset: int=0, goffset: int=0, poffset: int=0,
+                    ifile: int=0, comment: str='') -> int:
+        return self.atvbulk.add(unitno, eoffset=eoffset, goffset=goffset, poffset=poffset,
+                                ifile=ifile, comment=comment)
+
+    def add_atvfs(self, sid: int, ids: list[int], ifile: int=0, comment: str='') -> int:
+        return self.atvfs.add(sid, ids, ifile=ifile, comment=comment)
+
+    def add_vatvbk(self, unitno: int, ifile: int=0, comment: str='') -> int:
+        return self.vatvbk.add(unitno, ifile=ifile, comment=comment)
+
+    def add_vatvfs(self, sid: int, sid1: int=0, sid2: int=0,
+                   ifile: int=0, comment: str='') -> int:
+        return self.vatvfs.add(sid, sid1=sid1, sid2=sid2, ifile=ifile, comment=comment)

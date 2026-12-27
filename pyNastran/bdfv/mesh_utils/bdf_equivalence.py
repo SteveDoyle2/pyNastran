@@ -476,9 +476,15 @@ def update_cards(model: BDF,
         # acoustic
         'PAABSF', 'PAABSF1', 'PACABS', 'PACBAR', 'PMIC',
         'MAT10C', 'MATF10C', 'MATPOR',
+        'ACADAPT', 'ACORDER', 'ACDUCT', 'ACNDUCT', 'PACDUCT',
+        'ACFAN', 'PACFAN', 'ACRADS', 'ACSPO2', 'PACSPO2', 'ACTEMP',
+        'ACTRAD', 'PACTRAD', 'ACTRTM', 'PACTRTM',
+        'ACVPO4', 'PACVPO4', 'ACVSTT', 'ATVBULK', 'ATVFS', 'VATVBK', 'VATVFS',
         # contact (BSURFS has face nodes, so it's equivalenced)
         'BSURF', 'BCPROP', 'BCPROPS', 'BCTSET',
         'BGADD', 'BCTADD', 'BFRIC', 'BCONP',
+        'BCTPAR2', 'NLCNTL', 'NLCNTL2', 'NLCNTLG', 'NLARCL', 'SLVCNTL',
+        'IMPRADD', 'OUTMGT', 'SEDAMP', 'SENAME',
         # bolt
         'BOLTLD',
     }

@@ -1,14 +1,14 @@
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 import numpy as np
 
-from pyNastran.bdf.cards.base_card import expand_thru
+from pyNastran.bdf.cards.base_card import expand_thru, expand_thru_by
 from pyNastran.bdf.field_writer_8 import print_card_8
 from pyNastran.bdf.field_writer_16 import print_card_16
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, double, string,
     integer_or_blank, double_or_blank, string_or_blank,
-    integer_string_or_blank,
+    integer_string_or_blank, integer_double_or_blank,
 )
 from pyNastran.utils.numpy_utils import integer_types
 
@@ -1488,4 +1488,598 @@ class DYNRED(VectorizedBaseCard):
             auto_out = str(auto) if auto else None
             list_fields = ['DYNRED', sid, fmax, nirv, nit, idir, nqdes, None, auto_out]
             bdf_file.write(print_card(list_fields))
+        return
+
+
+class EXTRN(VectorizedBaseCard):
+    """
+    Partitioned External Superelement Connection
+    Defines a boundary connection for an external superelement.
+
+    +-------+------+--------+------+--------+------+------+------+----+
+    |   1   |  2   |   3    |  4   |   5    |  6   |  7   |  8   | 9  |
+    +=======+======+========+======+========+======+======+======+====+
+    | EXTRN | GID1 |   C1   | GID2 |   C2   | GID3 |  C3  | GID4 | C4 |
+    |       | -etc-|        | GID6 | "THRU" | GID7 |  C6  | -etc-|    |
+    +-------+------+--------+------+--------+------+------+------+----+
+    """
+    _id_name = 'node_id'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.node_id = np.array([], dtype='int32')
+        self.component = np.array([], dtype='int32')
+
+    def add(self, node_ids: list[int], components: list[int | str],
+            ifile: int=0, comment: str='') -> int:
+        if isinstance(node_ids, integer_types):
+            node_ids = [node_ids]
+        if isinstance(components, (integer_types, str)) or components is None:
+            components = [components] * len(node_ids)
+        comps = [int(c) if c not in (None, '') else 0 for c in components]
+        assert len(node_ids) == len(comps), f'len(node_ids)={len(node_ids)} != len(components)={len(comps)}'
+        for nid, comp in zip(node_ids, comps):
+            self.cards.append((nid, comp, ifile, comment))
+            comment = ''
+            self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        nfields = len(card)
+        i = 1
+        first = True
+        while i < nfields:
+            gid = integer_or_blank(card, i, f'gid{i}')
+            if gid is None:
+                i += 2
+                continue
+            val = integer_string_or_blank(card, i + 1, f'c{i}', default=0)
+            if isinstance(val, str) and val.upper() == 'THRU':
+                gid_end = integer(card, i + 2, f'gid_end{i}')
+                comp = integer_or_blank(card, i + 3, f'c_thru{i}', default=0)
+                for nid in range(gid, gid_end + 1):
+                    self.cards.append((nid, comp, ifile, comment if first else ''))
+                    first = False
+                    self.n += 1
+                i += 4
+            else:
+                comp = 0 if val is None else int(val)
+                self.cards.append((gid, comp, ifile, comment if first else ''))
+                first = False
+                self.n += 1
+                i += 2
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        node_id = np.zeros(ncards, dtype=idtype)
+        component = np.zeros(ncards, dtype='int32')
+        comment = {}
+        for icard, card in enumerate(self.cards):
+            (nidi, compi, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            node_id[icard] = nidi
+            component[icard] = compi
+            if commenti:
+                comment[nidi] = commenti
+        self._save(node_id, component, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, node_id: np.ndarray, component: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(node_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.node_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            node_id = np.hstack([self.node_id, node_id])
+            component = np.hstack([self.component, component])
+        save_ifile_comment(self, ifile, comment)
+        self.node_id = node_id
+        self.component = component
+        self.n = len(node_id)
+
+    def __apply_slice__(self, card: EXTRN, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.node_id = self.node_id[i]
+        card.component = self.component[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.node_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return self.node_id.max()
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        list_fields: list[int | str | None] = ['EXTRN']
+        for nid, comp in zip(self.node_id, self.component):
+            list_fields.append(nid)
+            list_fields.append(comp if comp != 0 else None)
+        bdf_file.write(print_card(list_fields))
+        return
+
+
+class SESUP(VectorizedBaseCard):
+    """
+    Fictitious Support for a Superelement.
+
+    +-------+------+-----+----+-----+----+-----+----+
+    |   1   |  2   |  3  | 4  |  5  | 6  |  7  | 8  |
+    +=======+======+=====+====+=====+====+=====+====+
+    | SESUP | SEID | ID1 | C1 | ID2 | C2 | ID3 | C3 |
+    +-------+------+-----+----+-----+----+-----+----+
+    """
+    _id_name = 'seid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.seid = np.array([], dtype='int32')
+        self.nnode = np.array([], dtype='int32')
+        self.node_id = np.array([], dtype='int32')
+        self.component = np.array([], dtype='int32')
+
+    def add(self, seid: int, node_ids: list[int], components: list[int | str],
+            ifile: int=0, comment: str='') -> int:
+        if isinstance(node_ids, integer_types):
+            node_ids = [node_ids]
+        if isinstance(components, (integer_types, str)) or components is None:
+            components = [components] * len(node_ids)
+        comps = [int(c) if c not in (None, '') else 0 for c in components]
+        assert len(node_ids) == len(comps), f'len(node_ids)={len(node_ids)} != len(components)={len(comps)}'
+        self.cards.append((seid, list(node_ids), comps, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        seid = integer(card, 1, 'seid')
+        nids: list[int] = []
+        comps: list[int] = []
+        i = 2
+        nfields = len(card)
+        while i < nfields:
+            nid = integer_or_blank(card, i, f'id{i}')
+            if nid is not None:
+                comp = integer_or_blank(card, i + 1, f'c{i}', default=0)
+                nids.append(nid)
+                comps.append(comp)
+            i += 2
+        self.cards.append((seid, nids, comps, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        seid = np.zeros(ncards, dtype=idtype)
+        nnode = np.zeros(ncards, dtype='int32')
+        all_nids: list[int] = []
+        all_comps: list[int] = []
+        comment = {}
+        for icard, (seidi, nidsi, compsi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            seid[icard] = seidi
+            nnode[icard] = len(nidsi)
+            all_nids.extend(nidsi)
+            all_comps.extend(compsi)
+            if commenti:
+                comment[seidi] = commenti
+        self._save(seid, nnode,
+                   np.array(all_nids, dtype=idtype),
+                   np.array(all_comps, dtype='int32'),
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, seid: np.ndarray, nnode: np.ndarray,
+              node_id: np.ndarray, component: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(seid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.seid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            seid = np.hstack([self.seid, seid])
+            nnode = np.hstack([self.nnode, nnode])
+            node_id = np.hstack([self.node_id, node_id])
+            component = np.hstack([self.component, component])
+        save_ifile_comment(self, ifile, comment)
+        self.seid = seid
+        self.nnode = nnode
+        self.node_id = node_id
+        self.component = component
+        self.n = len(seid)
+
+    def __apply_slice__(self, card: SESUP, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.seid = self.seid[i]
+        inode = self.inode
+        card.node_id = hslice_by_idim(i, inode, self.node_id)
+        card.component = hslice_by_idim(i, inode, self.component)
+        card.nnode = self.nnode[i]
+
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnode)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.node_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        max_nid = int(self.node_id.max()) if len(self.node_id) else 0
+        return max(int(self.seid.max()), max_nid)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for seid, (i0, i1) in zip(self.seid, self.inode):
+            list_fields: list[Any] = ['SESUP', seid]
+            for nid, comp in zip(self.node_id[i0:i1], self.component[i0:i1]):
+                list_fields.append(nid)
+                list_fields.append(comp if comp != 0 else None)
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class ROTSE(VectorizedBaseCard):
+    """
+    Supplemental Rotor Superelement Definition (SOLs 107, 108, 109).
+
+    +-------+--------+------+------+----+----+----+----+----+
+    |   1   |   2    |  3   |  4   | 5  | 6  | 7  | 8  | 9  |
+    +=======+========+======+======+====+====+====+====+====+
+    | ROTSE | RSETID | TYPE | EVID |    |    |    |    |    |
+    |       |   G1   |  G2  |  G3  | G4 | G5 | G6 | G7 | G8 |
+    +-------+--------+------+------+----+----+----+----+----+
+    """
+    _id_name = 'rsetid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.rsetid = np.array([], dtype='int32')
+        self.reduction_type = np.array([], dtype='|U2')
+        self.evid = np.array([], dtype='int32')
+        self.nnode = np.array([], dtype='int32')
+        self.node_id = np.array([], dtype='int32')
+
+    def add(self, rsetid: int, reduction_type: str, evid: int,
+            node_ids: Optional[list[int]]=None,
+            ifile: int=0, comment: str='') -> int:
+        if node_ids is None:
+            nids = []
+        elif any(isinstance(x, str) and x.upper() == 'THRU' for x in node_ids):
+            nids = expand_thru_by(list(node_ids), set_fields=True, sort_fields=True)
+        else:
+            nids = list(node_ids)
+        self.cards.append((rsetid, reduction_type.upper(), evid,
+                           list(nids), ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        rsetid = integer(card, 1, 'rsetid')
+        reduction_type = string(card, 2, 'type').upper()
+        evid = integer(card, 3, 'evid')
+        nids: list[int] = []
+        nfields = len(card)
+        row = 9
+        while row < nfields:
+            raw: list[Any] = []
+            for j in range(row, min(row + 8, nfields)):
+                val = integer_string_or_blank(card, j, f'g{j}')
+                if val is not None:
+                    raw.append(val.upper() if isinstance(val, str) else val)
+            if raw:
+                if 'THRU' in raw:
+                    nids.extend(expand_thru_by(raw, set_fields=True, sort_fields=True))
+                else:
+                    nids.extend(raw)
+            row += 8
+        self.cards.append((rsetid, reduction_type, evid, nids, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        rsetid = np.zeros(ncards, dtype=idtype)
+        reduction_type = np.full(ncards, '', dtype='|U2')
+        evid = np.zeros(ncards, dtype=idtype)
+        nnode = np.zeros(ncards, dtype='int32')
+        all_nids: list[int] = []
+        comment = {}
+        for icard, (rsetidi, rtypei, evidi, nidsi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            rsetid[icard] = rsetidi
+            reduction_type[icard] = rtypei
+            evid[icard] = evidi
+            nnode[icard] = len(nidsi)
+            all_nids.extend(nidsi)
+            if commenti:
+                comment[rsetidi] = commenti
+        self._save(rsetid, reduction_type, evid, nnode,
+                   np.array(all_nids, dtype=idtype),
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, rsetid: np.ndarray, reduction_type: np.ndarray,
+              evid: np.ndarray, nnode: np.ndarray, node_id: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(rsetid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.rsetid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            rsetid = np.hstack([self.rsetid, rsetid])
+            reduction_type = np.hstack([self.reduction_type, reduction_type])
+            evid = np.hstack([self.evid, evid])
+            nnode = np.hstack([self.nnode, nnode])
+            node_id = np.hstack([self.node_id, node_id])
+        save_ifile_comment(self, ifile, comment)
+        self.rsetid = rsetid
+        self.reduction_type = reduction_type
+        self.evid = evid
+        self.nnode = nnode
+        self.node_id = node_id
+        self.n = len(rsetid)
+
+    def __apply_slice__(self, card: ROTSE, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.rsetid = self.rsetid[i]
+        card.reduction_type = self.reduction_type[i]
+        card.evid = self.evid[i]
+        inode = self.inode
+        card.node_id = hslice_by_idim(i, inode, self.node_id)
+        card.nnode = self.nnode[i]
+
+    @property
+    def inode(self) -> np.ndarray:
+        return make_idim(self.n, self.nnode)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.node_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        max_nid = int(self.node_id.max()) if len(self.node_id) else 0
+        return max(int(self.rsetid.max()), int(self.evid.max()), max_nid)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for rsetid, rtype, evid, (i0, i1) in zip(
+                self.rsetid, self.reduction_type, self.evid, self.inode):
+            list_fields: list[Any] = ['ROTSE', rsetid, rtype, evid]
+            if i1 > i0:
+                list_fields.extend([None, None, None, None, None])
+                list_fields.extend(self.node_id[i0:i1].tolist())
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class SEDAMP(VectorizedBaseCard):
+    """
+    Superelement Damping (SOL 414,103).
+
+    +--------+------+--------+--------+----+
+    |   1    |  2   |   3    |   4    | 5  |
+    +========+======+========+========+====+
+    | SEDAMP | SEID | ALPHA2 | ALPHA1 | GE |
+    +--------+------+--------+--------+----+
+    """
+    _id_name = 'seid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.seid = np.array([], dtype='int32')
+        self.alpha2 = np.empty(0, dtype=object)
+        self.alpha1 = np.array([], dtype='float64')
+        self.ge = np.array([], dtype='float64')
+
+    def add(self, seid: int, alpha2: float | int=0.0, alpha1: float=0.0, ge: float=0.0,
+            ifile: int=0, comment: str='') -> int:
+        self.cards.append((seid, alpha2, alpha1, ge, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        seid = integer(card, 1, 'seid')
+        alpha2 = integer_double_or_blank(card, 2, 'alpha2', default=0.0)
+        alpha1 = double_or_blank(card, 3, 'alpha1', default=0.0)
+        ge = double_or_blank(card, 4, 'ge', default=0.0)
+        assert len(card) <= 5, f'len(SEDAMP card) = {len(card):d}\ncard={card}'
+        self.cards.append((seid, alpha2, alpha1, ge, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        seid = np.zeros(ncards, dtype=idtype)
+        alpha2 = np.empty(ncards, dtype=object)
+        alpha1 = np.zeros(ncards, dtype='float64')
+        ge = np.zeros(ncards, dtype='float64')
+        comment = {}
+        for icard, (seidi, a2i, a1i, gei, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            seid[icard] = seidi
+            alpha2[icard] = a2i
+            alpha1[icard] = a1i
+            ge[icard] = gei
+            if commenti:
+                comment[seidi] = commenti
+        self._save(seid, alpha2, alpha1, ge, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, seid: np.ndarray, alpha2: np.ndarray,
+              alpha1: np.ndarray, ge: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(seid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.seid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            seid = np.hstack([self.seid, seid])
+            alpha2 = np.concatenate([self.alpha2, alpha2])
+            alpha1 = np.hstack([self.alpha1, alpha1])
+            ge = np.hstack([self.ge, ge])
+        save_ifile_comment(self, ifile, comment)
+        self.seid = seid
+        self.alpha2 = alpha2
+        self.alpha1 = alpha1
+        self.ge = ge
+        self.n = len(seid)
+
+    def __apply_slice__(self, card: SEDAMP, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.seid = self.seid[i]
+        card.alpha2 = self.alpha2[i]
+        card.alpha1 = self.alpha1[i]
+        card.ge = self.ge[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return int(self.seid.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for seid, a2, a1, ge in zip(self.seid, self.alpha2, self.alpha1, self.ge):
+            list_fields = [
+                'SEDAMP', seid,
+                a2 if a2 != 0.0 else None,
+                a1 if a1 != 0.0 else None,
+                ge if ge != 0.0 else None,
+            ]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class SENAME(VectorizedBaseCard):
+    """
+    Superelement Description (references a DESC bulk entry).
+
+    +--------+------+-----+
+    |   1    |  2   |  3  |
+    +========+======+=====+
+    | SENAME | SEID | DID |
+    +--------+------+-----+
+    """
+    _id_name = 'seid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.seid = np.array([], dtype='int32')
+        self.did = np.array([], dtype='int32')
+
+    def add(self, seid: int, did: int, ifile: int=0, comment: str='') -> int:
+        self.cards.append((seid, did, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        seid = integer(card, 1, 'seid')
+        did = integer(card, 2, 'did')
+        assert len(card) <= 3, f'len(SENAME card) = {len(card):d}\ncard={card}'
+        self.cards.append((seid, did, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        seid = np.zeros(ncards, dtype=idtype)
+        did = np.zeros(ncards, dtype=idtype)
+        comment = {}
+        for icard, (seidi, didi, ifilei, commenti) in enumerate(self.cards):
+            ifile[icard] = ifilei
+            seid[icard] = seidi
+            did[icard] = didi
+            if commenti:
+                comment[seidi] = commenti
+        self._save(seid, did, ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, seid: np.ndarray, did: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(seid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.seid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            seid = np.hstack([self.seid, seid])
+            did = np.hstack([self.did, did])
+        save_ifile_comment(self, ifile, comment)
+        self.seid = seid
+        self.did = did
+        self.n = len(seid)
+
+    def __apply_slice__(self, card: SENAME, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.seid = self.seid[i]
+        card.did = self.did[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(int(self.seid.max()), int(self.did.max()))
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for seid, did in zip(self.seid, self.did):
+            bdf_file.write(print_card(['SENAME', seid, did]))
         return

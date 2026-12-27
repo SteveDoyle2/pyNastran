@@ -439,6 +439,194 @@ class TestVectorNewCards(unittest.TestCase):
         self.assertEqual(model2.pbear2.slice_card_by_index(np.array([0])).n, 1)
         self.assertEqual(model2.rforce2.slice_card_by_index(np.array([1])).gyrop.tolist(), [2])
 
+    def test_extrn(self):
+        model = BDF(debug=False)
+        model.add_extrn([1001, 1120, 1201], [123, '123456', 0])
+        model.setup()
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.extrn.n, 3)
+        self.assertEqual(model2.extrn.node_id.tolist(), [1001, 1120, 1201])
+        self.assertEqual(model2.extrn.component.tolist(), [123, 123456, 0])
+        self.assertEqual(model2.extrn.slice_card_by_index(np.array([0, 2])).node_id.tolist(), [1001, 1201])
+
+        # THRU syntax from raw BDF text
+        bdf_text = 'EXTRN   10      123     20      THRU    22      123456\n'
+        m3 = BDF(debug=False)
+        m3.read_bdf(StringIO(bdf_text), punch=True)
+        self.assertEqual(m3.extrn.node_id.tolist(), [10, 20, 21, 22])
+        self.assertEqual(m3.extrn.component.tolist(), [123, 123456, 123456, 123456])
+
+    def test_sol401_402_nonlinear_control(self):
+        model = BDF(debug=False)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+
+        model.add_nlcntl(1, {'MAXITER': 30, 'CONV': 'UPW', 'MAXDIV': 2, 'SOLVER': 'ELEMITER'})
+        model.add_nlcntl2(2, {'LVAR': 'RAMP', 'TVAR': 'RAMP', 'DIPR': 1})
+        model.add_nlcntlg({'STRMEAS': 0, 'STROUT': 0, 'RESO': 5})
+        model.add_nlarcl(3, {'TYPE': 'CRIS', 'MINALR': 0.25, 'MAXALR': 4.0, 'SCALE': 0.0})
+        model.add_slvcntl(110, {'USOLVER': 'PARDISO', 'MSGLVL': 1})
+        model.add_bctpar2(101, {'NSIDE': 1, 'INIPENE': 1, 'SEGNORM': 0,
+                                'ACTIVE': 1, 'DISP': 1, 'TIED': 0, 'FRICMOD': 5})
+        model.add_imperf(10, [1, 2], [[-0.008, 0.0367, 0.234], [0.001, -0.0005, 0.067]], coord_id=0)
+        model.add_impradd(20, 1.0, [1.0, 2.0], [10, 11])
+        model.add_nlrgap(21, 1, 2, plane='XY', tabk=3, tabg=10, tabu=6, radius=1.6)
+        model.add_outmgt(100, 'NODE', 654, 'ACCEL', comp='Y', coord_id=103)
+        model.add_outmgt(101, 'ELEM', 25, 'CBEAR2', params={'K11': 1, 'C11': 1, 'DISP': 123456})
+        model.setup()
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.nlcntl.n, 1)
+        self.assertEqual(model2.nlcntl.get_params_dict(0)['MAXITER'], 30)
+        self.assertEqual(model2.nlcntl.get_params_dict(0)['SOLVER'], 'ELEMITER')
+
+        self.assertEqual(model2.nlcntl2.n, 1)
+        self.assertEqual(model2.nlcntl2.get_params_dict(0)['LVAR'], 'RAMP')
+
+        self.assertEqual(model2.nlcntlg.n, 3)
+        self.assertEqual(model2.nlcntlg.get_params_dict()['RESO'], 5)
+
+        self.assertEqual(model2.nlarcl.n, 1)
+        self.assertEqual(model2.nlarcl.get_params_dict(0)['TYPE'], 'CRIS')
+        np.testing.assert_allclose(model2.nlarcl.get_params_dict(0)['MINALR'], 0.25)
+
+        self.assertEqual(model2.slvcntl.n, 1)
+        self.assertEqual(model2.slvcntl.get_params_dict(0)['USOLVER'], 'PARDISO')
+
+        self.assertEqual(model2.bctpar2.n, 1)
+        self.assertEqual(model2.bctpar2.get_params_dict(0)['FRICMOD'], 5)
+        self.assertEqual(model2.bctpar2.nparam.tolist(), [7])
+
+        self.assertEqual(model2.imperf.n, 1)
+        self.assertEqual(model2.imperf.node_id.tolist(), [1, 2])
+        np.testing.assert_allclose(model2.imperf.dxyz[0], [-0.008, 0.0367, 0.234])
+
+        self.assertEqual(model2.impradd.n, 1)
+        self.assertEqual(model2.impradd.imperf_ids.tolist(), [10, 11])
+        np.testing.assert_allclose(model2.impradd.scale_factors, [1.0, 2.0])
+
+        self.assertEqual(model2.nlrgap.n, 1)
+        self.assertEqual(model2.nlrgap.plane.tolist(), ['XY'])
+        np.testing.assert_allclose(model2.nlrgap.radius, [1.6])
+
+        self.assertEqual(model2.outmgt.n, 2)
+        self.assertEqual(model2.outmgt.coord_id.tolist(), [103, 0])
+        self.assertEqual(model2.outmgt.param_names.tolist(), ['K11', 'C11', 'DISP'])
+
+        # Slice checks
+        self.assertEqual(model2.outmgt.slice_card_by_index(np.array([1])).outmgt_id.tolist(), [101])
+        self.assertEqual(model2.bctpar2.slice_card_by_index(np.array([0])).n, 1)
+        self.assertEqual(model2.imperf.slice_card_by_index(np.array([0])).n, 1)
+
+    def test_nx_acoustics(self):
+        model = BDF(debug=False)
+        model.add_grid(1, [0., 0., 0.])
+
+        model.add_acadapt('FINE')
+        model.add_acorder('MINIMUM', 2)
+        model.add_acorder('MAXIMUM', 8)
+        model.add_acduct(200, 300, [[1, 2]], [[0.1, 60.0]], form='PHASE')
+        model.add_acnduct(201, 300)
+        model.add_pacduct(300, 400, 10.0, 10.0, gtype='RECTANG', loc=[10., 0., 0.], vec=[1., 0., 0.])
+        model.add_acfan(210, 111, 25, 3, 2, window='RECTANG', coord_id=2)
+        model.add_pacfan(111, fan_type='TONAL', rpm=200.0, nblades=2)
+        model.add_acrads(301, 'POTEN', 201, ftype=0, lcid=2, ldidp=101, ldidv=201, coord_id=101)
+        model.add_acspo2(220, 112, 2, 25, 100, 3)
+        model.add_pacspo2(112, flow_type='INCOMP', edge='YES')
+        model.add_actemp(50, 8.313e3, 1.38, 89, 'SS&P', tid1=100, tid2=101)
+        model.add_actrad(310, pid=410, bids=5, bidt=6, sdist=0.001, angle=30.0)
+        model.add_pactrad(410, [0.3, 0.3, 0.4, 0.4, 0.5, 0.5, 0.6, 0.6, 0.1, 0.1, 0.2, 0.2])
+        model.add_actrtm(320, 420, 5, 6)
+        model.add_pactrtm(420, [0.3, 0.3, 0.4, 0.4, 0.5, 0.5, 0.6, 0.6], form=0)
+        model.add_acupole(330, 1, source_type='VVEL')
+        model.add_acvpo4(999, 89, 2, samp='NO', smin=1, smax=1500, trunc=1.5e-3)
+        model.add_pacvpo4(89, 89, 2, length='M', time='S', window='HANNING', did=999)
+        model.add_acvstt(1, 1000, 1, method='LRF', section='RECT', dim1=66.0, dim2=77.0, maxfreq=88.0)
+        model.add_atvbulk(25, eoffset=10000, goffset=100000, poffset=100)
+        model.add_atvfs(100, [201, 202])
+        model.add_vatvbk(201)
+        model.add_vatvfs(101, sid1=4, sid2=3)
+        model.setup()
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.acadapt.rule.tolist(), ['FINE'])
+        self.assertEqual(model2.acorder.order.tolist(), ['MINIMUM', 'MAXIMUM'])
+        self.assertEqual(model2.acorder.number.tolist(), [2, 8])
+        self.assertEqual(model2.acduct.form.tolist(), ['PHASE'])
+        self.assertEqual(model2.acduct.modes.tolist(), [[1, 2]])
+        self.assertEqual(model2.acnduct.property_id.tolist(), [300])
+        self.assertEqual(model2.pacduct.gtype.tolist(), ['RECTANG'])
+        np.testing.assert_allclose(model2.pacduct.loc[0], [10., 0., 0.])
+        self.assertEqual(model2.acfan.window.tolist(), ['RECTANG'])
+        self.assertEqual(model2.pacfan.nblades.tolist(), [2])
+        self.assertEqual(model2.acrads.coord_id.tolist(), [101])
+        self.assertEqual(model2.acspo2.lunf.tolist(), [25])
+        self.assertEqual(model2.pacspo2.edge.tolist(), ['YES'])
+        self.assertEqual(model2.actemp.datacode.tolist(), ['SS&P'])
+        np.testing.assert_allclose(model2.actrad.angle, [30.0])
+        np.testing.assert_allclose(model2.pactrad.coeffs[0, :4].astype(float), [0.3, 0.3, 0.4, 0.4])
+        self.assertEqual(model2.actrtm.ssid.tolist(), [6])
+        np.testing.assert_allclose(model2.pactrtm.coeffs[0, 6:].astype(float), [0.6, 0.6])
+        self.assertEqual(model2.acupole.source_type.tolist(), ['VVEL'])
+        self.assertEqual(model2.acvpo4.smax.tolist(), [1500])
+        self.assertEqual(model2.pacvpo4.window.tolist(), ['HANNING'])
+        self.assertEqual(model2.acvstt.section.tolist(), ['RECT'])
+        self.assertEqual(model2.atvbulk.eoffset.tolist(), [10000])
+        self.assertEqual(model2.atvfs.ids.tolist(), [201, 202])
+        self.assertEqual(model2.vatvbk.unitno.tolist(), [201])
+        self.assertEqual(model2.vatvfs.sid1.tolist(), [4])
+        self.assertEqual(model2.vatvfs.sid2.tolist(), [3])
+
+        # Slice check
+        self.assertEqual(model2.acorder.slice_card_by_index(np.array([1])).number.tolist(), [8])
+
+    def test_sesup_rotse_sedamp_sename(self):
+        model = BDF(debug=False)
+        model.add_sesup(5, [16, 17], [215, '123456'])
+        model.add_rotse(5, 'CX', 1001, [101, 106, 111, 46, 23])
+        model.add_rotse(6, 'RL', 1002)
+        model.add_sedamp(10, alpha2=0.03, alpha1=0.05, ge=0.02)
+        model.add_sedamp(11, alpha2=50, alpha1=0.01, ge=0.0)
+        model.add_sename(10, 15)
+        model.setup()
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.sesup.n, 1)
+        self.assertEqual(model2.sesup.seid.tolist(), [5])
+        self.assertEqual(model2.sesup.node_id.tolist(), [16, 17])
+        self.assertEqual(model2.sesup.component.tolist(), [215, 123456])
+
+        self.assertEqual(model2.rotse.n, 2)
+        self.assertEqual(model2.rotse.reduction_type.tolist(), ['CX', 'RL'])
+        self.assertEqual(model2.rotse.evid.tolist(), [1001, 1002])
+        self.assertEqual(model2.rotse.node_id.tolist(), [101, 106, 111, 46, 23])
+
+        self.assertEqual(model2.sedamp.n, 2)
+        np.testing.assert_allclose(float(model2.sedamp.alpha2[0]), 0.03)
+        self.assertEqual(model2.sedamp.alpha2[1], 50)
+        np.testing.assert_allclose(model2.sedamp.alpha1, [0.05, 0.01])
+        np.testing.assert_allclose(model2.sedamp.ge, [0.02, 0.0])
+
+        self.assertEqual(model2.sename.n, 1)
+        self.assertEqual(model2.sename.seid.tolist(), [10])
+        self.assertEqual(model2.sename.did.tolist(), [15])
+
+        # Slice checks
+        self.assertEqual(model2.rotse.slice_card_by_index(np.array([1])).evid.tolist(), [1002])
+        self.assertEqual(model2.sedamp.slice_card_by_index(np.array([1])).seid.tolist(), [11])
+        self.assertEqual(model2.sename.slice_card_by_index(np.array([0])).did.tolist(), [15])
+
+        # ROTSE THRU / BY syntax
+        bdf_text = (
+            'ROTSE   5       CX      1001\n'
+            '        101     THRU    111     BY      5\n'
+            '        46      23\n'
+        )
+        m3 = BDF(debug=False)
+        m3.read_bdf(StringIO(bdf_text), punch=True)
+        self.assertEqual(m3.rotse.node_id.tolist(), [101, 106, 111, 46, 23])
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()
