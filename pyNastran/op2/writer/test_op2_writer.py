@@ -816,14 +816,18 @@ class TestOP2Writer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirname:
             for op2_filename in filenames:
                 with self.subTest(op2_filename.name):
-                    model = read_op2_geom(op2_filename, xref=False, log=log)
+                    model = OP2Geom(debug=False, log=log)
+                    model.stop_on_op2_missed_table = True
+                    model.read_op2(op2_filename, build_dataframe=False)
                     assert model.is_nx, op2_filename
                     op2_filename_out = Path(dirname) / op2_filename.name
                     model.write_op2(op2_filename_out, size=8)
                     with open(op2_filename_out, 'rb') as op2_file:
                         markers = np.frombuffer(op2_file.read(16), dtype='<i4')[[0, 1, 3]]
                     assert markers.tolist() == [8, 3, 8], markers
-                    model2 = read_op2_geom(op2_filename_out, xref=False, log=log)
+                    model2 = OP2Geom(debug=False, log=log)
+                    model2.stop_on_op2_missed_table = True
+                    model2.read_op2(op2_filename_out, build_dataframe=False)
 
                     cards = _get_cards(model)
                     cards2 = _get_cards(model2)

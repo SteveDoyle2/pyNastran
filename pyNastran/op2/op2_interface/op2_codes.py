@@ -28,8 +28,8 @@ SORT1_TABLES_BYTES = [
     b'OESXRMS1', b'OESPSD1C', b'OESXNO1', b'OESXNO1C', b'OESXRM1C',
     b'OSTRMS1C', b'OSTPSD1C', b'OSTNO1C', b'OSTRRMS1',
     b'OEFATO1', b'OEFRMS1', b'OEFPSD1', b'OEFNO1', b'OEFCRM1',
-    b'OESPSD1', b'OESRMS1', b'OESNO1',
-    b'OSTRNO1',
+    b'OESPSD1', b'OESRMS1', b'OESNO1', b'OESCRM1', b'OESATO1',
+    b'OSTRNO1', b'OSTRCRM1', b'OSTRATO1',
     b'OSTRPSD1',
 
     # mislabeled tables; *RMS2/*NO2 are actually SORT1

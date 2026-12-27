@@ -711,7 +711,10 @@ class OP2Common(Op2Codes, F06Writer):
                 #raise NotImplementedError(msg)
 
         if keys not in mapper:
-            log.warning(f'skipping {self.table_name} keys={str(keys)}')
+            msg = f'skipping {self.table_name} keys={str(keys)}'
+            if getattr(self, 'stop_on_unparsed_geom_card', False):
+                raise NotImplementedError(msg)
+            log.warning(msg)
             return n
         try:
             name, func = mapper[keys]

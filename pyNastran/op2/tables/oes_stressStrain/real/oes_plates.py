@@ -728,11 +728,10 @@ class RealPlateArray(OES_Object):
                 dt, eid, node_id, debug=True)
             print(f'SORT2: itime={itime} -> dt={dt};   ie_upper={ie_upper} -> eid={eid} ({self.element_name})')
             raise
-        # print(self.element_node)
-        # self.data[self.itime, ie_upper, :] = [fiber_dist1, oxx1, oyy1, txy1, angle1,
-        #                                       major_principal1, minor_principal1, ovm1]
-        # self.data[self.itime, ie_lower, :] = [fiber_dist2, oxx2, oyy2, txy2, angle2,
-        #                                       major_principal2, minor_principal2, ovm2]
+        self.data[itime, ie_upper, :] = [fiber_dist1, oxx1, oyy1, txy1, angle1,
+                                         major_principal1, minor_principal1, ovm1]
+        self.data[itime, ie_lower, :] = [fiber_dist2, oxx2, oyy2, txy2, angle2,
+                                         major_principal2, minor_principal2, ovm2]
         self.itotal += 2
         #self.ielement += 1
 

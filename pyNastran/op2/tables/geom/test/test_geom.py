@@ -358,5 +358,45 @@ class TestOP2GeomUnit(unittest.TestCase):
         self.assertEqual(sc64.params['SET 10'][0], [5, 6, 7])
         self.assertEqual(sc64.params['PARAM,POST'][0], 'PARAM,POST,1')
 
+    def test_stop_on_unparsed_geom_card(self):
+        """Tests stop_on_unparsed_geom_card for both op2 and op2v OP2Geom."""
+        from pyNastran.op2v.op2_geom import OP2Geom as OP2vGeom
+
+        for cls in (OP2Geom, OP2vGeom):
+            op2 = cls(make_geom=True, debug=False, log=None, debug_file=None, mode='msc')
+            self.assertFalse(op2.stop_on_unparsed_geom_card)
+            op2.read_mode = 2
+            op2.struct_3i = struct.Struct('<3i')
+            op2.table_name = b'GEOM1'
+            op2.isubtable = -3
+
+            # 1) unknown key not in mapper
+            unknown_data = struct.pack('<5i', 99999, 99, 999, 1, 2)
+            self.assertEqual(op2._read_geom_4({}, unknown_data, len(unknown_data)), 12)
+
+            op2.stop_on_unparsed_geom_card = True
+            with self.assertRaises(NotImplementedError):
+                op2._read_geom_4({}, unknown_data, len(unknown_data))
+
+            # 2) known key mapped to _read_fake
+            fake_mapper = {(1234, 12, 34): ['FAKECARD', op2._read_fake]}
+            fake_data = struct.pack('<5i', 1234, 12, 34, 1, 2)
+            op2.stop_on_unparsed_geom_card = False
+            self.assertEqual(op2._read_geom_4(fake_mapper, fake_data, len(fake_data)), len(fake_data))
+
+            op2.stop_on_unparsed_geom_card = True
+            with self.assertRaises(NotImplementedError):
+                op2._read_geom_4(fake_mapper, fake_data, len(fake_data))
+
+            # 3) known key mapped to _read_fake_nx
+            fake_nx_mapper = {(1235, 12, 35): ['FAKENXCARD', op2._read_fake_nx]}
+            fake_nx_data = struct.pack('<5i', 1235, 12, 35, 1, 2)
+            op2.stop_on_unparsed_geom_card = False
+            self.assertEqual(op2._read_geom_4(fake_nx_mapper, fake_nx_data, len(fake_nx_data)), len(fake_nx_data))
+
+            op2.stop_on_unparsed_geom_card = True
+            with self.assertRaises(NotImplementedError):
+                op2._read_geom_4(fake_nx_mapper, fake_nx_data, len(fake_nx_data))
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

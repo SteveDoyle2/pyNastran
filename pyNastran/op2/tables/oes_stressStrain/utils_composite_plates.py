@@ -348,11 +348,30 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             obj_vector_random = RandomCompositePlateStressVMArray
         else:
             obj_vector_random = RandomCompositePlateStrainVMArray
-        msg = op2.code_information()
-        msg = (f'etype={op2.element_name} ({op2.element_type}) '
-               f'{op2.table_name_str}-COMP-random-numwide={op2.num_wide} '
-               f'numwide_real=11 numwide_imag=9 result_type={result_type}')
-        return op2._not_implemented_or_skip(data, ndata, msg), None, None
+        ntotal = 32 * factor
+        nelements = ndata // ntotal
+        auto_return, is_vectorized = op2._create_oes_object4(
+            nelements, result_name, slot, obj_vector_random)
+        if auto_return:
+            assert ntotal == op2.num_wide * 4 * op2.factor
+            return nelements * ntotal, None, None
+
+        obj = op2.obj
+        if is_vectorized and op2.use_vector and sort_method == 1:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 8)
+                obj.element_layer[istart:iend, 0] = ints[:, 0] // 10
+                obj.element_layer[istart:iend, 1] = ints[:, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
+            obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+            obj.itotal = iend
+            obj.ielement = iend
+        else:
+            n = oes_composite_shells_nx_random_8(op2, data, obj, nelements, ntotal)
 
     elif (result_type == 1 and num_wide == 12 and op2.is_msc and
           table_name_bytes in [b'OES1C', b'OSTR1C']):  # complex
@@ -834,5 +853,27 @@ def oes_composite_solid_nx_real_center(op2: OP2, data: bytes,
         assert location == 'MID', out
         #print(f'eid,layer=({eid},{layer}) location={location!r} grid={grid} o11={o11:g} o22={o22:g} o33={o33:g} t12={t12:g} t1z={t13:g} t2z={t23:g} ovm={ovm:g}')
         obj.add_sort1(dt, eid, layer, location, grid, o11, o22, o33, t12, t23, t13, ovm)
+        n += ntotal
+    return n
+
+
+def oes_composite_shells_nx_random_8(
+    op2: OP2, data: bytes,
+    obj: RandomCompositePlateStressVMArray | RandomCompositePlateStrainVMArray,
+    nelements: int, ntotal: int,
+) -> int:
+    """Read 8-word NX random composite plate VM records: (eid_device, ply_id, o11, o22, t12, t1z, t2z, ovm)."""
+    n = 0
+    size = op2.size
+    assert size in (4, 8), size
+    fmt = mapfmt(op2._analysis_code_fmt + b'i6f', size)
+    struct1 = Struct(op2._endian + fmt)
+    add_sort_x_8words = getattr(obj, f'add_sort{op2.sort_method}_8words')
+    for unused_i in range(nelements):
+        edata = data[n:n + ntotal]
+        eid_device, ply_id, o11, o22, t12, t1z, t2z, ovm = struct1.unpack(edata)
+        eid, dt = get_eid_dt_from_eid_device(
+            eid_device, op2.nonlinear_factor, op2.sort_method)
+        add_sort_x_8words(dt, eid, ply_id, o11, o22, t12, t1z, t2z, ovm)
         n += ntotal
     return n

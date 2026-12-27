@@ -54,6 +54,16 @@ class Nonlinear:
         self.cbush_force_stress_strain = {}  # CBUSH 226
         self.cbush1d_stress_strain = {}
 
+        # hyperelastic 2D nonlinear (OESNLXR)
+        self.hyperelastic_cquad4_stress = {}
+        self.hyperelastic_cquad_stress = {}
+        self.hyperelastic_cquadx4_stress = {}
+        self.hyperelastic_cquadx_stress = {}
+        self.hyperelastic_ctria3_stress = {}
+        self.hyperelastic_ctria_stress = {}
+        self.hyperelastic_ctriax3_stress = {}
+        self.hyperelastic_ctriax_stress = {}
+
     def get_table_types(self, include_class: bool=True) -> list[str]:
         tables = [
             'celas1_stress', 'celas2_stress', 'celas3_stress', 'celas4_stress',
@@ -62,6 +72,10 @@ class Nonlinear:
             'cquad4_stress', 'ctria3_stress',
             'cgap_stress',
             'crod_stress', 'ctube_stress', 'conrod_stress',
+            'hyperelastic_cquad4_stress', 'hyperelastic_cquad_stress',
+            'hyperelastic_cquadx4_stress', 'hyperelastic_cquadx_stress',
+            'hyperelastic_ctria3_stress', 'hyperelastic_ctria_stress',
+            'hyperelastic_ctriax3_stress', 'hyperelastic_ctriax_stress',
         ]
         if include_class:
             return [self._word + '.' + table for table in tables]
@@ -1001,6 +1015,18 @@ class Stress:
         # bushing
         self.cbush1d_stress_strain = {}
         self.hyperelastic_cquad4_stress = {}
+        self.hyperelastic_cquad_stress = {}
+        self.hyperelastic_cquadx4_stress = {}
+        self.hyperelastic_cquadx_stress = {}
+        self.hyperelastic_ctria3_stress = {}
+        self.hyperelastic_ctria_stress = {}
+        self.hyperelastic_ctriax3_stress = {}
+        self.hyperelastic_ctriax_stress = {}
+        self.hyperelastic_chexa_stress = {}
+        self.hyperelastic_cpenta6_stress = {}
+        self.hyperelastic_cpenta_stress = {}
+        self.hyperelastic_ctetra4_stress = {}
+        self.hyperelastic_ctetra_stress = {}
 
     def get_h5_elemental_tables(self, elemental_dicts) -> None:
         split_table_by_type(elemental_dicts, self.crod_stress,
@@ -1084,7 +1110,13 @@ class Stress:
             'cweld_stress',
             'cfast_stress',
             'cbush1d_stress_strain',
-            'hyperelastic_cquad4_stress',
+            'hyperelastic_cquad4_stress', 'hyperelastic_cquad_stress',
+            'hyperelastic_cquadx4_stress', 'hyperelastic_cquadx_stress',
+            'hyperelastic_ctria3_stress', 'hyperelastic_ctria_stress',
+            'hyperelastic_ctriax3_stress', 'hyperelastic_ctriax_stress',
+            'hyperelastic_chexa_stress', 'hyperelastic_cpenta6_stress',
+            'hyperelastic_cpenta_stress', 'hyperelastic_ctetra4_stress',
+            'hyperelastic_ctetra_stress',
         ]
         if include_class:
             return [f'{self.word}.' + table for table in tables]
@@ -1157,6 +1189,13 @@ class Strain:
         self.ctriax6_strain = {}
 
         self.hyperelastic_cquad4_strain = {}
+        self.hyperelastic_cquad_strain = {}
+        self.hyperelastic_cquadx4_strain = {}
+        self.hyperelastic_cquadx_strain = {}
+        self.hyperelastic_ctria3_strain = {}
+        self.hyperelastic_ctria_strain = {}
+        self.hyperelastic_ctriax3_strain = {}
+        self.hyperelastic_ctriax_strain = {}
 
     def get_h5_elemental_tables(self, elemental_dicts) -> None:
         # only tested for real
@@ -1236,7 +1275,10 @@ class Strain:
             'cweld_strain',
             'cfast_strain',
             'cbush_strain',
-            'hyperelastic_cquad4_strain',
+            'hyperelastic_cquad4_strain', 'hyperelastic_cquad_strain',
+            'hyperelastic_cquadx4_strain', 'hyperelastic_cquadx_strain',
+            'hyperelastic_ctria3_strain', 'hyperelastic_ctria_strain',
+            'hyperelastic_ctriax3_strain', 'hyperelastic_ctriax_strain',
         ]
         if include_class:
             return [f'{self.word}.' + table for table in tables]

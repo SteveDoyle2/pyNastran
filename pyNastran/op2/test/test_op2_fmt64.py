@@ -42,6 +42,7 @@ REPEATED_MODES = {'acoustic_panel_contributions'}
 def _read(op2_filename: Path) -> OP2:
     log = get_logger(level='error')
     model = OP2(debug=None, log=log)
+    model.stop_on_op2_missed_table = True
     model.read_op2(op2_filename, build_dataframe=False)
     return model
 
@@ -369,6 +370,7 @@ class TestOP2Fmt64(unittest.TestCase):
             'static_elements_nx': ['force.cbar_force'],
             'freq_elements': ['force.cvisc_force', 'modal_contribution.chexa_stress'],
             'random_solid_vm': ['rms.chexa_stress', 'no.chexa_stress',
+                                'rms.cpenta_stress', 'no.cpenta_stress',
                                 'rms.ctetra_stress', 'no.ctetra_stress'],
         }
         log = get_logger(level='error')
@@ -381,6 +383,7 @@ class TestOP2Fmt64(unittest.TestCase):
             m32 = _read(op2_filename32)
             m64 = OP2(debug=None, log=log)
             m64.use_vector = False
+            m64.stop_on_op2_missed_table = True
             m64.read_op2(op2_filename64, build_dataframe=False)
             for table_type in table_types:
                 res32 = m32.get_result(table_type)

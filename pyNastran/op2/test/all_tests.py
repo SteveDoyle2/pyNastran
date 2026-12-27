@@ -1,3 +1,6 @@
+from pyNastran.op2.op2 import OP2
+OP2.stop_on_op2_missed_table = True
+
 from pyNastran.op2.test.test_op2_unit_tests import *
 from pyNastran.op2.test.test_op2_no_scipy import *
 from pyNastran.op2.test.matrices.test_matrices import *

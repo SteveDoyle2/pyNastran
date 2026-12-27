@@ -58,6 +58,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class OP2(OP2_Scalar, OP2Writer):
+    stop_on_op2_missed_table = False
     _properties = ['is_real', 'is_complex', 'is_random',
                    '_sort_method', 'is_sort1', 'is_sort2',
                    'matrix_tables', 'table_name_str']
@@ -108,7 +109,11 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # stop takes priority; previously controlled by is_release
         # a missed table refers to the not_implemented_error_or_skip method
-        self.stop_on_op2_missed_table = False
+        self.stop_on_op2_missed_table = type(self).stop_on_op2_missed_table
+
+        # raise NotImplementedError on unparsed geometry cards (unknown keys in
+        # _read_geom_4 or cards mapped to _read_fake / _read_fake_nx)
+        self.stop_on_unparsed_geom_card = False
 
         # you can pass a few more tests if you add the OP2 table name (i.e., OUGV1)
         # to the result key, but rarely do you want to do it

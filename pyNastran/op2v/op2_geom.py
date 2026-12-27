@@ -54,7 +54,8 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
                   build_dataframe: bool=False, skip_undefined_matrices: bool=True,
                   mode: str='msc', log: SimpleLogger=None, debug: bool=True,
                   debug_file: Optional[str]=None,
-                  encoding: Optional[str]=None):
+                  encoding: Optional[str]=None,
+                  stop_on_unparsed_geom_card: bool=False):
     """
     Creates the OP2 object without calling the OP2 class.
 
@@ -101,6 +102,7 @@ def read_op2_geom(op2_filename: Optional[PathLike]=None,
 
     """
     model = OP2Geom(log=log, debug=debug, debug_file=debug_file, mode=mode)
+    model.stop_on_unparsed_geom_card = stop_on_unparsed_geom_card
     model.set_subcases(subcases)
     model.include_exclude_results(exclude_results=exclude_results,
                                   include_results=include_results)

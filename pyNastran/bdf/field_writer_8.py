@@ -344,8 +344,8 @@ def print_card_8(fields: list[int | float | str | None]) -> str:
                 print_field_8(fields[k])
             except Exception as e2:
                 bad.append((k, fields[k], str(e2)))
-        bad_str = ', '.join(f'field[{idx}]={val!r}' for idx, val, _ in bad)
-        warnings.warn(f"bad {bad_str} fields={fields}")
+        # bad_str = ', '.join(f'field[{idx}]={val!r}' for idx, val, _ in bad)
+        # warnings.warn(f"bad {bad_str} fields={fields}")
         if hasattr(e, 'add_note'):
             details = '\n'.join(f'  field[{idx}]={val!r}: {err}' for idx, val, err in bad)
             e.add_note(f"card={fields[0]!r} has {len(bad)} bad field(s):\n{details}")

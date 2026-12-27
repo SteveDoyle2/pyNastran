@@ -2107,8 +2107,11 @@ class OP2Reader:
         cddata, method = Struct(self._endian + b'8si').unpack(data)
 
         marker = -3
+        solution = None
         cddata_list = []
         if method == 1:
+            if op2.read_mode == 2:
+                op2.log.warning('skipping CDDATA method=1')
             while 1:
                 #print(f'read marker={marker}...')
                 self.read_3_markers([marker, 1, 0])
@@ -2194,7 +2197,7 @@ class OP2Reader:
             #print('------------------------------------')
         else:  # pragma: no cover
             raise NotImplementedError(f'CDDATA method={method}')
-        if op2.read_mode == 2:
+        if op2.read_mode == 2 and solution is not None and cddata_list:
             #plt.grid(True)
             #plt.show()
             cambell = CampbellData(solution, cddata_list)

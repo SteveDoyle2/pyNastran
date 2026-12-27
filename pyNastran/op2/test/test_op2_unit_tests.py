@@ -1246,6 +1246,68 @@ class TestNX(Tester):
         if IS_MATPLOTLIB:
             campbell_data.plot()
 
+    def test_cddata_method1_eq_hdf5(self):
+        import struct
+        import tempfile
+        from pyNastran.op2.result_objects.campbell import CampbellData
+        from pyNastran.op2.op2_interface.hdf5_interface import (
+            export_op2_to_hdf5_filename, load_op2_from_hdf5_filename,
+        )
+
+        # 1) CampbellData.__eq__
+        c1 = CampbellData(2, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c2 = CampbellData(2, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_sol = CampbellData(3, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_val = CampbellData(2, [{'RPM': np.array([0.0, 200.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_len = CampbellData(2, [])
+        self.assertEqual(c1, c2)
+        self.assertNotEqual(c1, c_diff_sol)
+        self.assertNotEqual(c1, c_diff_val)
+        self.assertNotEqual(c1, c_diff_len)
+        self.assertNotEqual(c1, 'not_campbell')
+
+        # 2) HDF5 export/reload round-trip on rotor049.op2
+        op2_filename = MODEL_PATH / 'nx' / 'rotor' / 'rotor049.op2'
+        op2_model = read_op2(op2_filename, debug=False)
+        cd_orig = op2_model.op2_results.cddata[2]
+        if IS_TABLES:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                h5_path = os.path.join(tmpdir, 'rotor049_cddata.h5')
+                export_op2_to_hdf5_filename(h5_path, op2_model)
+                reloaded = load_op2_from_hdf5_filename(h5_path, log=op2_model.log)
+                self.assertIn(2, reloaded.op2_results.cddata)
+                self.assertEqual(reloaded.op2_results.cddata[2], cd_orig)
+
+        # 3) Synthetic binary OP2 with CDDATA method=1 (must not raise UnboundLocalError)
+        def _rec(payload: bytes) -> bytes:
+            return struct.pack('<i', len(payload)) + payload + struct.pack('<i', len(payload))
+
+        def _marker(val: int) -> bytes:
+            return _rec(struct.pack('<i', val))
+
+        def _data_rec(payload: bytes) -> bytes:
+            return _marker(len(payload) // 4) + _rec(payload)
+
+        op2_bytes = b''.join([
+            _marker(2),
+            _rec(b'CDDATA  '),
+            _marker(-1),
+            _data_rec(struct.pack('<7i', 101, 2, 1, 7, 0, 1, 0)),
+            _marker(-2), _marker(1), _marker(0),
+            _data_rec(struct.pack('<8si', b'CDDATA  ', 1)),
+            _marker(-3), _marker(1), _marker(0),
+            _data_rec(struct.pack('<4i', 1, 1, 10011, 0)),
+            _marker(-4), _marker(1), _marker(0),
+            _marker(0),  # end of CDDATA records
+            _marker(0),  # end of OP2 file
+        ])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            m1_path = os.path.join(tmpdir, 'cddata_method1.op2')
+            with open(m1_path, 'wb') as f:
+                f.write(op2_bytes)
+            op2_m1 = read_op2(m1_path, debug=False)
+            self.assertEqual(op2_m1.op2_results.cddata, {})
+
     def test_nx_response_spectrum_1(self):
         """NX SOL 103 RSAPPLY (response spectrum) of a 3-bar cantilever, 8 methods.
 
@@ -2167,7 +2229,7 @@ class TestOP2Random(Tester):
             include_results=include_results,
             short_stats=False,
             compare=True, debug=False, binary_debug=True,
-            quiet=True, stop_on_skip=False,
+            quiet=True, stop_on_skip=True,
             stop_on_failure=True, dev=False,
             build_pandas=False, log=log)  # TODO: enable pandas...
         if IS_PANDAS:
@@ -3230,7 +3292,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=True, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=False, log=log)
 
@@ -3339,7 +3401,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=True, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
 
@@ -3399,9 +3461,98 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=False, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
+
+    def test_op2_missed_tables_f06_cross_validation(self):
+        """Cross-validates newly enabled OP2 tables against NX 2412 .f06 output
+        with stop_on_op2_missed_table=True (vectorized and scalar).
+        """
+        log = get_logger(level=LOG_LEVEL)
+
+        def _get_sc(d, sc):
+            for k, v in d.items():
+                if k == sc or (isinstance(k, tuple) and k[0] == sc):
+                    return v
+            raise KeyError((sc, list(d.keys())))
+
+        # 1) OESXRMS1 / OESXNO1 CPENTA-68 (random solid von Mises)
+        for fname in ('random_solid_vm.op2', 'random_solid_vm_op2fmt64.op2'):
+            for vec in (True, False):
+                op2 = OP2(debug=False, log=log)
+                op2.use_vector = vec
+                op2.stop_on_op2_missed_table = True
+                op2.read_op2(MODEL_PATH / 'op2fmt64' / fname)
+                rms = next(iter(op2.op2_results.rms.cpenta_stress.values()))
+                no = next(iter(op2.op2_results.no.cpenta_stress.values()))
+                en = [tuple(x) for x in rms.element_node]
+                np.testing.assert_allclose(
+                    rms.data[0, en.index((3, 0)), :],
+                    [1.365e-1, 6.553e-1, 1.289e1, 1.366e-1, 8.777, 8.572, 2.466e1], rtol=1e-3)
+                np.testing.assert_allclose(
+                    rms.data[0, en.index((4, 15)), :],
+                    [6.536e1, 3.865, 7.345, 2.953e1, 8.557, 3.779e1, 1.061e2], rtol=1e-3)
+                np.testing.assert_allclose(
+                    no.data[0, en.index((3, 0)), :],
+                    [193.5, 194.4, 193.5, 193.6, 193.5, 194.2, 193.7], rtol=1e-3)
+
+        # 2) OEF2 thermal CHBDYE-107 and CHEXA-67 (SORT2)
+        for fname in ('thermal_sort2_nx.op2', 'thermal_sort2_nx_op2fmt64.op2'):
+            for vec in (True, False):
+                op2 = OP2(debug=False, log=log)
+                op2.use_vector = vec
+                op2.stop_on_op2_missed_table = True
+                op2.read_op2(MODEL_PATH / 'op2fmt64' / fname)
+                chbdy = next(iter(op2.op2_results.thermal_load.chbdye_thermal_load.values()))
+                chexa = next(iter(op2.op2_results.thermal_load.chexa_thermal_load.values()))
+                self.assertEqual(list(chbdy.element), [10, 20, 30, 40, 50, 60])
+                it10 = int(np.where(np.isclose(chbdy._times, 10.0))[0][0])
+                it100 = int(np.where(np.isclose(chbdy._times, 100.0))[0][0])
+                np.testing.assert_allclose(chbdy.data[it10, 0, :], [0., 499.3761, 0., 0., 499.3761], rtol=1e-4)
+                np.testing.assert_allclose(chbdy.data[it100, 0, :], [0., 4938.562, 0., 0., 4938.562], rtol=1e-4)
+                self.assertEqual(list(chexa.element), [1])
+                np.testing.assert_allclose(chexa.data[0, 0, :], np.zeros(6), atol=1e-12)
+
+        # 3) OSTR2 CTRIAR-227 (SORT2 strain)
+        for vec in (True, False):
+            op2 = OP2(debug=False, log=log)
+            op2.use_vector = vec
+            op2.stop_on_op2_missed_table = True
+            op2.read_op2(MODEL_PATH / 'other' / 'cqrcc128a.op2')
+            res = next(iter(op2.op2_results.strain.ctriar_strain.values()))
+            en = [tuple(x) for x in res.element_node]
+            idx7451 = [i for i, (e, _) in enumerate(en) if e == 7451]
+            np.testing.assert_allclose(res.data[0, idx7451[0], :], np.zeros(8), atol=1e-7)
+            np.testing.assert_allclose(
+                res.data[0, idx7451[1], :],
+                [-1.0, 0., 1.188e-3, 0., 90.0, 1.188e-3, 0., 7.92e-4], rtol=1e-4, atol=1e-7)
+
+        # 4) ehbus69 hyperelastic OES1X1 2D/3D and OESNLXR 2D
+        for vec in (True, False):
+            op2 = OP2(debug=False, log=log)
+            op2.use_vector = vec
+            op2.stop_on_op2_missed_table = True
+            op2.read_op2(MODEL_PATH / 'other' / 'ehbus69.op2')
+            tria3 = _get_sc(op2.op2_results.stress.hyperelastic_ctria3_stress, 20)
+            np.testing.assert_allclose(
+                tria3.data[0, 0, :],
+                [149.9404, 97.64967, 99.41133, 37.6324, 226.5870, 21.00303], rtol=1e-4)
+            tet4 = _get_sc(op2.op2_results.stress.hyperelastic_ctetra4_stress, 20)
+            np.testing.assert_allclose(
+                tet4.data[0, 0, :],
+                [148.4721, 97.36478, 107.0874, 98.24176, -0.08655052, 0.8744769,
+                 224.4327, 21.40346, 107.0882, -117.6414], rtol=1e-4)
+            qnl = _get_sc(op2.op2_results.nonlinear.hyperelastic_cquad_stress, 10)
+            np.testing.assert_allclose(
+                qnl.data[0, 0, :],
+                [99.99423, 98.03422, 98.03422, 0.0, 98.68755,
+                 4.934378e-3, 4.919315e-3, 0.0, 0.0, 0.0], rtol=1e-4, atol=1e-7)
+            t3nl = _get_sc(op2.op2_results.nonlinear.hyperelastic_ctria3_stress, 20)
+            np.testing.assert_allclose(
+                t3nl.data[0, 0, :],
+                [149.9404, 97.64967, 107.6064, 99.41133, 118.3988,
+                 5.919941e-3, -5.443834e-2, 6.034082e-2, 0.0, 4.823568e-1], rtol=1e-4, atol=1e-7)
 
     def test_bdf_op2_other_24(self):
         """checks tst1d3.bdf, which tests RealBar10NodesStrainArray"""
@@ -3497,7 +3648,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=exclude_results, short_stats=False,
                 compare=False, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=False, log=log)
 

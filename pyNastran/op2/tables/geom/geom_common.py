@@ -32,10 +32,14 @@ class GeomCommon:
         self.struct_2i = Struct('2i')
         self.binary_debug = SuppressFileIO()
         self.isuperelement = 0
+        self.stop_on_unparsed_geom_card = False
         #self.log = SuppressLogging()
 
     def _read_fake(self, data: bytes, n: int) -> int:
-        self.log.info(f'geom skipping {self.card_name} in {self.table_name}; ndata={len(data)-12}')
+        msg = f'geom skipping {self.card_name} in {self.table_name}; ndata={len(data)-12}'
+        if getattr(self, 'stop_on_unparsed_geom_card', False):
+            raise NotImplementedError(msg)
+        self.log.info(msg)
         #if (self.card_name == '' or '?' in self.card_name) and data:
             #self.show_data(data)
         #if self.table_name_str in ['GEOM3', 'DYNAMIC', 'DYNAMICS', 'GEOM4', 'EPT', 'MPT']: # 'GEOM2',
@@ -46,7 +50,10 @@ class GeomCommon:
     def _read_fake_nx(self, data: bytes, n: int) -> int:
         """same as _read_fake, but casts to NX"""
         self.to_nx(f' because {self.card_name} was found')
-        self.log.info(f'geom skipping {self.card_name} in {self.table_name}; ndata={len(data)-12}')
+        msg = f'geom skipping {self.card_name} in {self.table_name}; ndata={len(data)-12}'
+        if getattr(self, 'stop_on_unparsed_geom_card', False):
+            raise NotImplementedError(msg)
+        self.log.info(msg)
         return len(data)
 
     def increase_card_count(self, name: str, count_num: int=1):  # pragma: no cover
