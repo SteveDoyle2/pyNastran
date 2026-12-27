@@ -38,7 +38,8 @@ from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from pyNastran.bdf.bdf_interface.utils import (
     _parse_pynastran_header, to_fields,
     parse_executive_control_deck,
-    fill_dmigs, _get_card_name, _parse_dynamic_syntax,
+    fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
+    _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
 )
 from pyNastran.bdf.bdf_interface.add_card import CARD_MAP
@@ -1859,6 +1860,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         old_card_name = None
         backup_comment = ''
         nlines = len(bulk_data_lines)
+        allow_tabs = self.allow_tabs
+        has_tab = False
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
             #print('    backup=%r' % backup_comment)
@@ -1869,10 +1872,27 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     self._store_group(comment.strip())
                     continue
 
-            card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
-            if card_name and card_name[0] not in ['+', '*']:
+            is_new_card = False
+            card_name = ''
+            if line:
+                c0 = line[0]
+                if c0 == '*' or c0 == '+':
+                    pass
+                elif c0 == ' ' and ',' not in line[:8] and '\t' not in line[:8] and not line[:8].strip():
+                    pass
+                else:
+                    head = line[:8]
+                    if ',' not in head and '\t' not in head:
+                        card_name = head.rstrip().upper()
+                    else:
+                        card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
+                    if card_name and card_name[0] not in ('+', '*'):
+                        is_new_card = True
+
+            if is_new_card:
                 if old_card_name:
-                    if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+                    if has_tab:
+                        joined_lines_n = '\n'.join(card_lines)
                         raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
                     if self.echo and not self.force_echo_off:
@@ -1888,6 +1908,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     card_count[old_card_name] += 1
                     card_lines = []
                     full_comment = ''
+                    has_tab = False
 
                     if old_card_name == 'ECHOON':
                         self.echo = True
@@ -1903,8 +1924,11 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     return cards_dict, card_count
                 #print("card_name = %s" % card_name)
 
-            comment = _clean_comment_bulk(comment)
+            if comment:
+                comment = _clean_comment_bulk(comment)
             if line.rstrip():
+                if not allow_tabs and '\t' in line:
+                    has_tab = True
                 card_lines.append(line)
                 if backup_comment:
                     if comment:
@@ -1923,7 +1947,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 #backup_comment += comment + '\n'
 
         if card_lines:
-            if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+            if has_tab:
+                joined_lines_n = '\n'.join(card_lines)
                 raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
             if self.echo and not self.force_echo_off:
@@ -4212,6 +4237,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     if card_name in self._crash_cards:
                         raise DisabledCardError(f'stopping on card={card_name}')
                     self.reject_lines.append([_format_comment(comment)] + card_lines)
+            elif (card_name in DMIG_FAST_CARDS and
+                  not self.echo and not self._is_dynamic_syntax):
+                for comment, card_lines, (ifile, unused_iline) in cards:
+                    if not try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
+                                      is_list=False, has_none=False)
             else:
                 for comment, card_lines, (ifile, unused_iline) in cards:
                     card_idi = self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
@@ -4257,6 +4288,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                                         is_list=False, has_none=False)
 
         else:
+            dmig_fast = (
+                frozenset(c for c in DMIG_FAST_CARDS if not self.is_reject(c))
+                if not self._is_dynamic_syntax else frozenset()
+            )
             for icard, card in enumerate(cards_list):
                 card_name, comment, card_lines, (ifile, unused_iline) = card
                 #print(unused_iline, card_lines[0])
@@ -4264,6 +4299,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
                     raise RuntimeError(msg)
+
+                if card_name in dmig_fast and not self.echo:
+                    if try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        continue
 
                 if '=' in card_name:
                     # print(card)

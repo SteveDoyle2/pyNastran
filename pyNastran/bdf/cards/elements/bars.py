@@ -1739,6 +1739,9 @@ class CBEND(LineElement):
         if self.geom == 1:
             # center of curvature lies on line AO (or its extension)
             normal = np.cross(chord, v)
+            normal_norm = norm(normal)
+            if normal_norm == 0.:
+                raise RuntimeError(f'CBEND eid={self.eid} GEOM=1: v is collinear with AB or zero\n{self}')
             vhat = v / norm(v)
             vdot = vhat @ chord
             if vdot == 0.:
@@ -1746,7 +1749,7 @@ class CBEND(LineElement):
             s = chord_length ** 2 / (2. * vdot)
             center = xyz_a + s * vhat
             radius = abs(s)
-            z_axis = normal / norm(normal)
+            z_axis = normal / normal_norm
             r_a = (xyz_a - center) / radius
             r_b = (xyz_b - center) / radius
             # the arc runs from A about +Z, so it can be the major arc
@@ -1757,7 +1760,10 @@ class CBEND(LineElement):
                     f'(NX UFM 5004); O must lie on the center-of-curvature side of A\n{self}')
         else:
             normal = np.cross(v, chord)
-            z_axis = normal / norm(normal)
+            normal_norm = norm(normal)
+            if normal_norm == 0.:
+                raise RuntimeError(f'CBEND eid={self.eid} GEOM={self.geom}: v is collinear with AB or zero\n{self}')
+            z_axis = normal / normal_norm
             if self.geom == 2:
                 # tangent at A is parallel to v; v and the arc are on the
                 # same side of the chord; tangent-chord angle = theta_b/2
