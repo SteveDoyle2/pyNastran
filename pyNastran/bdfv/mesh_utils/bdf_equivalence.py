@@ -49,7 +49,7 @@ def get_bdf_model(bdf_filename: BDF_FILETYPE,
         raise NotImplementedError(bdf_filename)
     return model
 
-def bdf_equivalence_nodes(bdf_filename: str,
+def bdf_equivalence_nodes(bdf_filename: BDF_FILETYPE,
                           bdf_filename_out: Optional[str],
                           tol: float,
                           renumber_nodes: bool=False, neq_max: int=4, xref: bool=True,
@@ -59,7 +59,7 @@ def bdf_equivalence_nodes(bdf_filename: str,
                           avoid_collapsed_elements: bool=False,
                           crash_on_collapse: bool=False,
                           log: Optional[SimpleLogger]=None,
-                          debug: bool=True, method: str='old') -> BDF:
+                          debug: bool=True, method: str='new') -> BDF:
     """
     Equivalences nodes; keeps the lower node id; creates two nodes with the same
 
@@ -132,7 +132,10 @@ def bdf_equivalence_nodes(bdf_filename: str,
     model, nid_pairs = _bdf_equivalence_nodes(
         bdf_filename, tol,
         renumber_nodes=renumber_nodes, neq_max=neq_max,
-        xref=xref, node_set=node_set, log=log, debug=debug,
+        xref=xref, node_set=node_set,
+        remove_collapsed_elements=remove_collapsed_elements,
+        avoid_collapsed_elements=avoid_collapsed_elements,
+        log=log, debug=debug,
         method=method,
         idtype='int32', fdtype='float64')
     model.log.debug(f'equivalence {len(nid_pairs):d} nodes')
@@ -143,14 +146,19 @@ def bdf_equivalence_nodes(bdf_filename: str,
         model.log.debug('skipping equivalence write')
 
     if crash_on_collapse:
-        # lazy way to make sure there aren't any collapsed nodes
-        model2 = BDF(log=log, debug=debug)
-        model2.read_bdf(bdf_filename_out)
+        # verify no collapsed elements remain
+        _check_collapsed_elements(model)
+        if bdf_filename_out is not None:
+            model2 = BDF(log=log, debug=debug)
+            model2.read_bdf(bdf_filename_out)
     return model
 
-def _bdf_equivalence_nodes(bdf_filename: str, tol: float,
+
+def _bdf_equivalence_nodes(bdf_filename: BDF_FILETYPE, tol: float,
                            renumber_nodes: bool=False, neq_max: int=4, xref: bool=True,
                            node_set: Optional[list[NDArrayNint]]=None,
+                           remove_collapsed_elements: bool=False,
+                           avoid_collapsed_elements: bool=False,
                            log: Optional[SimpleLogger]=None,
                            debug: bool=True,
                            method: str='new',
@@ -171,7 +179,11 @@ def _bdf_equivalence_nodes(bdf_filename: str, tol: float,
         nodes_xyz, nids, all_node_set,
         tol, log, inew,
         node_set=node_set, neq_max=neq_max, method=method, debug=debug)
-    _eq_nodes_final(nid_pairs, model, tol, all_node_set, debug=debug)
+    _eq_nodes_final(
+        nid_pairs, model, tol, all_node_set,
+        remove_collapsed_elements=remove_collapsed_elements,
+        avoid_collapsed_elements=avoid_collapsed_elements,
+        debug=debug)
     return model, nid_pairs
 
 def _eq_nodes_setup(bdf_filename,
@@ -283,64 +295,148 @@ def _eq_nodes_setup_node(model: BDF, renumber_nodes: bool=False,
     return nids, all_nids
 
 
+def _get_element_node_adjacency(model: BDF) -> dict[int, set[int]]:
+    """Builds a map of nid -> set of nids that share an element with it."""
+    adj: dict[int, set[int]] = {}
+    for card in model.element_cards:
+        if card.n == 0 or not hasattr(card, 'nodes'):
+            continue
+        nodes = np.asarray(card.nodes)
+        if nodes.ndim != 2 or nodes.shape[1] < 2:
+            continue
+        for row in nodes:
+            pos = [int(n) for n in row if n > 0]
+            for i, n1 in enumerate(pos):
+                s1 = adj.setdefault(n1, set())
+                for n2 in pos[i + 1:]:
+                    s1.add(n2)
+                    adj.setdefault(n2, set()).add(n1)
+    return adj
+
+
+def _remove_collapsed_elements(model: BDF) -> int:
+    """Removes 1D/2D/3D elements that have duplicate positive node IDs."""
+    nremoved_total = 0
+    for card in model.element_cards:
+        if card.n == 0 or not hasattr(card, 'nodes'):
+            continue
+        nodes = np.asarray(card.nodes)
+        if nodes.ndim != 2 or nodes.shape[1] < 2:
+            continue
+        keep = np.ones(card.n, dtype=bool)
+        for i, row in enumerate(nodes):
+            pos = row[row > 0]
+            if len(pos) != len(np.unique(pos)):
+                keep[i] = False
+        if not np.all(keep):
+            nremoved = int((~keep).sum())
+            nremoved_total += nremoved
+            card.__apply_slice__(card, np.flatnonzero(keep))
+    if nremoved_total:
+        model.log.info(f'removed {nremoved_total} collapsed elements')
+    return nremoved_total
+
+
+def _check_collapsed_elements(model: BDF) -> None:
+    """Raises RuntimeError if any 1D/2D/3D element has duplicate positive node IDs."""
+    collapsed = []
+    for card in model.element_cards:
+        if card.n == 0 or not hasattr(card, 'nodes'):
+            continue
+        nodes = np.asarray(card.nodes)
+        if nodes.ndim != 2 or nodes.shape[1] < 2:
+            continue
+        for i, row in enumerate(nodes):
+            pos = row[row > 0]
+            if len(pos) != len(np.unique(pos)):
+                collapsed.append((card.type, int(card.element_id[i]), row.tolist()))
+    if collapsed:
+        raise RuntimeError(f'collapsed elements detected after equivalencing: {collapsed[:10]}')
+
+
 def _eq_nodes_final(nid_pairs: list[tuple[int, int]],
                     model: BDF,
                     tol: float,
                     all_node_set: NDArrayNint,
+                    remove_collapsed_elements: bool=False,
+                    avoid_collapsed_elements: bool=False,
                     debug: bool=False) -> None:
     """apply nodal equivalencing to model"""
     if len(nid_pairs) == 0:
         return
-    #log = model.log
-    #log.warning('_eq_nodes_final')
-    #log.info('_eq_nodes_final')
     grid = model.grid
 
     node_id = grid.node_id
     all_node_ids = node_id.copy()
-    new_node_ids = node_id.copy()
-
     xyz_cid0 = grid.xyz_cid0()
     idtype = model.idtype
-    nid_pairs2i = [(nid1, nid2) if nid1 < nid2 else (nid2, nid1)
+
+    nid_pairs2i = [(int(nid1), int(nid2)) if nid1 < nid2 else (int(nid2), int(nid1))
                    for (nid1, nid2) in nid_pairs]
     nid_pairs_array = np.array(nid_pairs2i, dtype=idtype)
     inode = np.searchsorted(node_id, nid_pairs_array)
 
-    use_old_method = False
-    # update the nodes
-    nid_old_to_new = {}
-    for i1, i2 in inode:
-        xyz1 = xyz_cid0[i1, :]
-        xyz2 = xyz_cid0[i2, :]
-        dxyz = xyz2 - xyz1
-        normi = np.linalg.norm(dxyz)
-        if normi <= tol:
-            #iupdate = (normi <= tol)
-            for nid1, nid2 in nid_pairs_array:
-                nid_new0 = new_node_ids[i1]
-                new_node_ids[i2] = nid_new0
-                if use_old_method:
-                    nid_new = grid.node_id[i1]
-                    #nid_old = grid.node_id[i2]
-                    grid.node_id[i2] = nid_new
-                    grid.xyz[i2, :] = grid.xyz[i1, :]
-                    grid.cp[i2] = grid.cp[i1]
-                    grid.cd[i2] = grid.cd[i1]
-                    grid.seid[i2] = grid.seid[i1]
-                    grid.ps[i2] = grid.ps[i1]
-                    nid_old_to_new[nid2] = nid1
+    # Disjoint-set (union-find) keeping the minimum node ID in each component
+    parent: dict[int, int] = {}
+    members: dict[int, set[int]] = {}
 
-    #print(f'reduced-set:\n{model.grid.write()}')
+    def find(x: int) -> int:
+        root = x
+        while parent.get(root, root) != root:
+            root = parent[root]
+        curr = x
+        while parent.get(curr, curr) != root:
+            nxt = parent[curr]
+            parent[curr] = root
+            curr = nxt
+        return root
 
-    if use_old_method:
-        # =0: node_sets is None -> no sets are used
-        if len(all_node_set) != 0:
-            for nid1, nid2 in nid_old_to_new.items():
-                assert nid1 in all_node_set, 'nid1=%s all_node_set=%s' % (nid1, all_node_set)
-                assert nid2 in all_node_set, 'nid2=%s all_node_set=%s' % (nid2, all_node_set)
+    adj = _get_element_node_adjacency(model) if avoid_collapsed_elements else None
+
+    for (i1, i2), (nid1, nid2) in zip(inode, nid_pairs2i):
+        dxyz = xyz_cid0[i2, :] - xyz_cid0[i1, :]
+        if np.linalg.norm(dxyz) > tol:
+            continue
+        r1 = find(nid1)
+        r2 = find(nid2)
+        if r1 == r2:
+            continue
+        if r2 < r1:
+            r1, r2 = r2, r1
+
+        if adj is not None:
+            m1 = members.get(r1, {r1})
+            m2 = members.get(r2, {r2})
+            # Skip merging if any node in m1 shares an element with any node in m2
+            if any((adj.get(u, set()) & m2) for u in m1):
+                continue
+            members[r1] = m1 | m2
+            members.pop(r2, None)
+
+        parent[r2] = r1
+
+    nid_old_to_new: dict[int, int] = {}
+    new_node_ids = all_node_ids.copy()
+    for idx, nid in enumerate(all_node_ids):
+        nid_int = int(nid)
+        root = find(nid_int)
+        if root != nid_int:
+            new_node_ids[idx] = root
+            nid_old_to_new[nid_int] = root
+
+    if len(nid_old_to_new) == 0:
+        return
+
+    if len(all_node_set) != 0:
+        all_node_set_s = set(int(x) for x in all_node_set)
+        for nid_old, nid_new in nid_old_to_new.items():
+            assert nid_old in all_node_set_s, f'nid_old={nid_old} all_node_set={all_node_set}'
+            assert nid_new in all_node_set_s, f'nid_new={nid_new} all_node_set={all_node_set}'
 
     update_cards(model, all_node_ids, new_node_ids, nid_old_to_new)
+
+    if remove_collapsed_elements:
+        _remove_collapsed_elements(model)
     return
 
 

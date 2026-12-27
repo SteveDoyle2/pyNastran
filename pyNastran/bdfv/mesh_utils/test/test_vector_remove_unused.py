@@ -130,6 +130,53 @@ class TestVectorRemoveUnused(unittest.TestCase):
         assert model.desvar.n == 1, model.desvar.n
         assert model.dvprel1.n == 1, model.dvprel1.n
 
+    def test_remove_unused_selective_flags(self) -> None:
+        """remove_nids/remove_cids/remove_pids/remove_mids flags selectively keep cards."""
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [2., 0., 0.])  # unused
+        model.add_crod(1, 10, [1, 2])
+        model.add_prod(10, 100, 1.0)
+        model.add_prod(11, 101, 1.0)  # unused
+        model.add_mat1(100, 3e7, None, 0.3)
+        model.add_mat1(101, 3e7, None, 0.3)  # unused
+        model.add_cord2r(5, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])  # unused
+        model.setup()
+
+        m_keep_nodes = remove_unused(model, remove_nids=False)
+        assert np.array_equal(m_keep_nodes.grid.node_id, [1, 2, 3])
+        assert np.array_equal(m_keep_nodes.coord.coord_id, [0])
+        assert np.array_equal(m_keep_nodes.prod.property_id, [10])
+        assert np.array_equal(m_keep_nodes.mat1.material_id, [100])
+
+        m_keep_cids_pids = remove_unused(model, remove_cids=False, remove_pids=False)
+        assert np.array_equal(m_keep_cids_pids.grid.node_id, [1, 2])
+        assert np.array_equal(m_keep_cids_pids.coord.coord_id, [0, 5])
+        assert np.array_equal(m_keep_cids_pids.prod.property_id, [10, 11])
+        # MAT1 101 is still referenced by kept PROD 11!
+        assert np.array_equal(m_keep_cids_pids.mat1.material_id, [100, 101])
+
+    def test_remove_unused_grdpnt_and_case_control(self) -> None:
+        """PARAM,GRDPNT protects its GRID; string case control values don't crash."""
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(99, [5., 5., 5.])  # referenced only by PARAM,GRDPNT
+        model.add_grid(100, [9., 9., 9.])  # truly unused
+        model.add_conrod(1, 1, [1, 2], A=1.0)
+        model.add_mat1(1, 3e7, None, 0.3)
+        model.add_param('GRDPNT', [99])
+        model.case_control_deck = CaseControlDeck([
+            'SUBCASE 1',
+            '  SPC = NONE',
+            '  TEMPERATURE(LOAD) = 50',
+        ])
+        model.setup()
+
+        model2 = remove_unused(model)
+        assert np.array_equal(model2.grid.node_id, [1, 2, 99])
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

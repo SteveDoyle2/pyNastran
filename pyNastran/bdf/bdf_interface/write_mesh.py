@@ -917,7 +917,7 @@ class Writer:
         model = self.model
         is_aero = (
             model.aeros or model.trims or model.divergs or model.uxvec or
-            model.aeforce or model.aepress or model.aedw)
+            model.aeforce or model.aepress or model.aedw or model.csschds)
         if not is_aero:
             return
         bdf_file.write('$STATIC AERO\n')
@@ -928,6 +928,8 @@ class Writer:
             bdf_file.write(trim.write_card(size, is_double))
         for (unused_id, diverg) in sorteddict(model.divergs, sort_cards):
             bdf_file.write(diverg.write_card(size, is_double))
+        for (unused_id, csschd) in sorteddict(model.csschds, sort_cards):
+            bdf_file.write(csschd.write_card(size, is_double))
         for (unused_id, uxvec) in sorteddict(model.uxvec, sort_cards):
             bdf_file.write(uxvec.write_card(size, is_double))
         for aedw in model.aedw:

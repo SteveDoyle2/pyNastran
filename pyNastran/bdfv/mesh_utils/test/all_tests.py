@@ -5,7 +5,8 @@ except ImportError:
     IS_SCIPY = False
 from pyNastran.bdfv.mesh_utils.test.test_vector_quality import *
 from pyNastran.bdfv.mesh_utils.test_aero_panel_geometry import *
-#from pyNastran.bdfv.mesh_utils.test.test_convert import *
+from pyNastran.bdfv.mesh_utils.test.test_convert import *
+from pyNastran.bdfv.mesh_utils.test.test_forces_moments import *
 #from pyNastran.bdfv.mesh_utils.test.test_cutting_plane import *
 #from pyNastran.bdfv.mesh_utils.test.test_mass import *
 #from pyNastran.bdfv.mesh_utils.test.test_mesh_quality import *

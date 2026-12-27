@@ -628,13 +628,55 @@ class CONM2(Element):
                 f'inode={inode}; dtype={inode.dtype.name}'
             )
             raise IndexError(msg)
-        centroid = xyz[inode, :] + self.xyz_offset
+        offset = self.xyz_offset.copy()
+        ucids = np.unique(self.coord_id)
+        for cid in ucids:
+            if cid <= 0:
+                continue
+            mask = (self.coord_id == cid)
+            R = self.model.coord.xyz_to_global_transform[int(cid)]  # (3, 3): v_basic = v_local @ R
+            offset[mask] = offset[mask] @ R
 
-        # handle cid=-1
-        #ucid = np.unique(self.coord_id)
-        icoord = np.where(self.coord_id == -1)
-        centroid[icoord, :] = self.xyz_offset[icoord, :]
+        centroid = xyz[inode, :] + offset
+
+        # handle cid=-1 (X1-X3 are cg location in basic)
+        icoord = np.where(self.coord_id == -1)[0]
+        if len(icoord):
+            centroid[icoord, :] = self.xyz_offset[icoord, :]
         return centroid
 
     def center_of_mass(self) -> np.ndarray:
         return self.centroid()
+
+    def self_inertia(self) -> np.ndarray:
+        """
+        Returns the CONM2 inertia about its own center of mass in the basic
+        frame as ``[Ixx, Iyy, Izz, Ixy, Ixz, Iyz]`` with ``Ixy = +int(x*y*dm)``.
+        """
+        # self.inertia is [I11, I21, I22, I31, I32, I33] with I21 = +int(x1*x2*dm)
+        inertia = self.inertia.copy()
+        ucids = np.unique(self.coord_id)
+        for cid in ucids:
+            if cid <= 0:
+                continue
+            mask = (self.coord_id == cid)
+            R = self.model.coord.xyz_to_global_transform[int(cid)]  # (3, 3): v_basic = v_local @ R
+            im = inertia[mask]
+            n_masked = im.shape[0]
+            I_mat = np.zeros((n_masked, 3, 3), dtype='float64')
+            I_mat[:, 0, 0] = im[:, 0]
+            I_mat[:, 1, 1] = im[:, 2]
+            I_mat[:, 2, 2] = im[:, 5]
+            I_mat[:, 0, 1] = I_mat[:, 1, 0] = -im[:, 1]
+            I_mat[:, 0, 2] = I_mat[:, 2, 0] = -im[:, 3]
+            I_mat[:, 1, 2] = I_mat[:, 2, 1] = -im[:, 4]
+            I_rot = np.einsum('ji,njk,kl->nil', R, I_mat, R)
+            inertia[mask, 0] = I_rot[:, 0, 0]
+            inertia[mask, 1] = -I_rot[:, 0, 1]
+            inertia[mask, 2] = I_rot[:, 1, 1]
+            inertia[mask, 3] = -I_rot[:, 0, 2]
+            inertia[mask, 4] = -I_rot[:, 1, 2]
+            inertia[mask, 5] = I_rot[:, 2, 2]
+
+        # Reorder [I11, I21, I22, I31, I32, I33] -> [Ixx, Iyy, Izz, Ixy, Ixz, Iyz]
+        return inertia[:, [0, 2, 5, 1, 3, 4]]

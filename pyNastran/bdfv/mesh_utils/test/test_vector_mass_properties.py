@@ -114,6 +114,80 @@ class TestMassProperties(unittest.TestCase):
             inertia_total, inertia_expected)
         assert inertia_total[0] > 0., inertia_total
 
+    def test_conm2_rotated_cid_and_self_inertia(self):
+        """CONM2 with rotated CID offset and full inertia tensor matches standard reader."""
+        deck = """\
+SOL 101
+CEND
+BEGIN BULK
+GRID,1,,1.,2.,3.
+CORD2R,10,0,0.,0.,0.,0.,0.,1.
+,0.,1.,0.
+CONM2,100,1,10,5.0,1.0,2.0,0.5
+,10.,-2.,20.,3.,-4.,30.
+ENDDATA
+"""
+        model_v = BDF(debug=None)
+        model_v.read_bdf(StringIO(deck))
+        mass_v, cg_v, inertia_v = model_v.inertia_sum()
+
+        model_s = read_bdf_std(StringIO(deck), debug=None)
+        mass_s, cg_s, inertia_s = mass_properties_std(model_s)
+
+        assert np.isclose(mass_v, mass_s, rtol=1e-12), (mass_v, mass_s)
+        assert np.allclose(cg_v, cg_s, rtol=1e-12, atol=1e-12), (cg_v, cg_s)
+        assert np.allclose(inertia_v, inertia_s, rtol=1e-12, atol=1e-12), (inertia_v, inertia_s)
+
+    def test_reference_point_grid_id_with_cd(self):
+        """Integer GRID reference_point with rotated CD transforms inertia into CD frame."""
+        deck = """\
+SOL 101
+CEND
+BEGIN BULK
+CORD2R,10,0,0.,0.,0.,0.,0.,1.
+,0.,1.,0.
+GRID,1,,0.,0.,0.,10
+GRID,2,,3.,4.,0.
+CONM2,100,2,0,2.0
+ENDDATA
+"""
+        model_v = BDF(debug=None)
+        model_v.read_bdf(StringIO(deck))
+        _, m_v, _, I_v = mass_properties(model_v, reference_point=1, inertia_reference='ref')
+
+        # In basic: mass=2 at (3,4,0) -> Ixx=2*16=32, Iyy=2*9=18, Izz=2*25=50, Ixy=2*12=24
+        # CORD2R 10 has x_local = +y_basic, y_local = -x_basic, z_local = +z_basic:
+        # In CD 10: (x', y', z') = (4, -3, 0) -> Ixx'=18, Iyy'=32, Izz'=50, Ixy'=-24
+        expected = np.array([18., 32., 50., -24., 0., 0.])
+        assert np.isclose(m_v.sum(), 2.0, atol=1e-12)
+        assert np.allclose(I_v.sum(axis=0), expected, atol=1e-12), I_v.sum(axis=0)
+
+    def test_symmetric_off_plane_reference_point(self):
+        """sym_axis='xz' with inertia_reference='ref' off y=0 matches brute-force mirror."""
+        deck = OFFSET_DECK.replace('ENDDATA', 'AEROS,0,0,1.,10.,20.,1\nENDDATA')
+        model = BDF(debug=None)
+        model.read_bdf(StringIO(deck))
+
+        ref = np.array([1., 5., -2.])
+        _, m, com, _ = mass_properties(model, sym_axis='no')
+        masses = np.hstack([m, m])
+        xyz = np.vstack([com, com * [1., -1., 1.]])
+        d = xyz - ref
+        inertia_expected = np.array([
+            (masses * (d[:, 1]**2 + d[:, 2]**2)).sum(),
+            (masses * (d[:, 0]**2 + d[:, 2]**2)).sum(),
+            (masses * (d[:, 0]**2 + d[:, 1]**2)).sum(),
+            (masses * d[:, 0] * d[:, 1]).sum(),
+            (masses * d[:, 0] * d[:, 2]).sum(),
+            (masses * d[:, 1] * d[:, 2]).sum(),
+        ])
+
+        _, m_sym, _, I_sym = mass_properties(
+            model, reference_point=ref, inertia_reference='ref')
+        assert np.isclose(m_sym.sum(), masses.sum(), rtol=1e-12)
+        assert np.allclose(I_sym.sum(axis=0), inertia_expected, rtol=1e-12, atol=1e-9), (
+            I_sym.sum(axis=0), inertia_expected)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

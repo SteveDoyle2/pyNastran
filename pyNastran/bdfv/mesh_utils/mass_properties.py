@@ -95,64 +95,112 @@ def mass_properties(
     element_id_out = np.hstack(element_ids_all)
     mass = np.hstack(mass_list)
     center_of_mass = np.vstack(center_of_mass_list)
+    self_inertia = np.vstack(self_inertia_list)
 
-    # Find unique keys and map them to clean 0, 1, 2... indices
-    # element_ids_unique, inverse_indices = np.unique(element_id_out, return_inverse=True)
-
-    # Sum using mapped indices
-    # sums = np.bincount(inverse_indices, weights=mass)
-
-    # abs_mass = np.abs(mass).sum()
-    neids = len(element_id_out)
-    # if abs_mass == 0.:
-    # assert len(element_id) > 0, element_id
-    # cg = np.full(3, np.nan, dtype='float64')
-    # inertia = np.full(6, np.nan, dtype='float64')
-    # log.error('no elements with mass...inertia is nan')
-    # return element_id, abs_mass, cg, inertia
     mass_cg = mass[:, np.newaxis] * center_of_mass
-    imass = (mass != 0)
-    cg = np.full(center_of_mass.shape, np.nan, dtype=mass.dtype)
-    cg[imass] = mass_cg[imass, :] / mass[imass, np.newaxis]
-    assert cg.shape == (neids, 3), f"neid={neids}, cg.shape={cg.shape}"
+    sym_axis_set = _get_sym_axis(model, sym_axis)
 
     # The inertia is about one point for every element: the model cg
     # (is_cg) or the reference point.  With symmetry, the mirrored model's
-    # cg lies on the symmetry plane(s), so that component is 0.  Each
-    # element's own center of mass is not the reference: that made every
-    # dxyz 0 and the cg inertia 0.
+    # cg lies on the symmetry plane(s), so that component is 0.
     if is_cg:
         mass_total = mass.sum()
         if mass_total == 0.:
             reference_inertia_xyz = np.zeros(3, dtype=mass.dtype)
         else:
             reference_inertia_xyz = mass_cg.sum(axis=0) / mass_total
-        sym_axis_set = _get_sym_axis(model, sym_axis)
         for plane, iaxis in (('xz', 1), ('xy', 2), ('yz', 0)):
             if plane in sym_axis_set:
                 reference_inertia_xyz[iaxis] = 0.
     else:
-        # TODO: with symmetry, a reference point off the symmetry plane(s)
-        #       gives the wrong product/moment scaling in _apply_mass_symmetry
         reference_inertia_xyz = reference_xyz
-    dxyz = center_of_mass - reference_inertia_xyz
-    dx = dxyz[:, 0]
-    dy = dxyz[:, 1]
-    dz = dxyz[:, 2]
-    Ixx = mass * (dy**2 + dz**2)
-    Iyy = mass * (dx**2 + dz**2)
-    Izz = mass * (dx**2 + dy**2)
-    Ixy = mass * (dx * dy)
-    Ixz = mass * (dx * dz)
-    Iyz = mass * (dy * dz)
-    inertia = np.stack([Ixx, Iyy, Izz, Ixy, Ixz, Iyz], axis=1, out=None)
-    inertia += np.vstack(self_inertia_list)
+
+    if sym_axis_set and not is_cg:
+        # Exact parallel-axis inertia over all mirrored copies when reference_xyz
+        # may lie off the symmetry plane(s)
+        com_copies = [center_of_mass]
+        si_copies = [self_inertia]
+        for plane, iaxis, flip_prod in (
+            ('xz', 1, (3, 5)),  # y -> -y flips Ixy, Iyz
+            ('xy', 2, (4, 5)),  # z -> -z flips Ixz, Iyz
+            ('yz', 0, (3, 4)),  # x -> -x flips Ixy, Ixz
+        ):
+            if plane in sym_axis_set:
+                new_com = []
+                new_si = []
+                for com_c, si_c in zip(com_copies, si_copies):
+                    com_m = com_c.copy()
+                    com_m[:, iaxis] *= -1.0
+                    si_m = si_c.copy()
+                    for col in flip_prod:
+                        si_m[:, col] *= -1.0
+                    new_com.append(com_m)
+                    new_si.append(si_m)
+                com_copies.extend(new_com)
+                si_copies.extend(new_si)
+
+        inertia = np.zeros((len(mass), 6), dtype='float64')
+        for com_c, si_c in zip(com_copies, si_copies):
+            dxyz = com_c - reference_inertia_xyz
+            dx, dy, dz = dxyz[:, 0], dxyz[:, 1], dxyz[:, 2]
+            inertia[:, 0] += mass * (dy**2 + dz**2) + si_c[:, 0]
+            inertia[:, 1] += mass * (dx**2 + dz**2) + si_c[:, 1]
+            inertia[:, 2] += mass * (dx**2 + dy**2) + si_c[:, 2]
+            inertia[:, 3] += mass * (dx * dy) + si_c[:, 3]
+            inertia[:, 4] += mass * (dx * dz) + si_c[:, 4]
+            inertia[:, 5] += mass * (dy * dz) + si_c[:, 5]
+
+        # Scale mass and project element center_of_mass onto symmetry plane(s)
+        n_copies = float(len(com_copies))
+        mass = mass * n_copies
+        for plane, iaxis in (('xz', 1), ('xy', 2), ('yz', 0)):
+            if plane in sym_axis_set:
+                center_of_mass[:, iaxis] = 0.0
+        wtmass = model.wtmass
+        if scale is None:
+            scale = wtmass
+            if scale != 1.0:
+                model.log.info(f"WTMASS scale = {scale!r}")
+        mass *= scale
+        inertia *= scale
+    else:
+        dxyz = center_of_mass - reference_inertia_xyz
+        dx = dxyz[:, 0]
+        dy = dxyz[:, 1]
+        dz = dxyz[:, 2]
+        Ixx = mass * (dy**2 + dz**2)
+        Iyy = mass * (dx**2 + dz**2)
+        Izz = mass * (dx**2 + dy**2)
+        Ixy = mass * (dx * dy)
+        Ixz = mass * (dx * dz)
+        Iyz = mass * (dy * dz)
+        inertia = np.stack([Ixx, Iyy, Izz, Ixy, Ixz, Iyz], axis=1, out=None)
+        inertia += self_inertia
+        mass, center_of_mass, inertia = _apply_mass_symmetry(
+            model, sym_axis, scale, mass, center_of_mass, inertia)
+
+    if coord2 != 0:
+        # Rotate inertia tensor from basic into reference GRID's CD coordinate system
+        R = model.coord.xyz_to_global_transform[int(coord2)]
+        I_mat = np.zeros((len(mass), 3, 3), dtype='float64')
+        I_mat[:, 0, 0] = inertia[:, 0]
+        I_mat[:, 1, 1] = inertia[:, 1]
+        I_mat[:, 2, 2] = inertia[:, 2]
+        I_mat[:, 0, 1] = I_mat[:, 1, 0] = -inertia[:, 3]
+        I_mat[:, 0, 2] = I_mat[:, 2, 0] = -inertia[:, 4]
+        I_mat[:, 1, 2] = I_mat[:, 2, 1] = -inertia[:, 5]
+        I_local = np.einsum('ij,njk,lk->nil', R, I_mat, R)
+        inertia = np.stack([
+            I_local[:, 0, 0],
+            I_local[:, 1, 1],
+            I_local[:, 2, 2],
+            -I_local[:, 0, 1],
+            -I_local[:, 0, 2],
+            -I_local[:, 1, 2],
+        ], axis=1)
 
     nrows = len(mass)
     assert inertia.shape == (nrows, 6), inertia.shape
-    mass.sum()
-    mass, center_of_mass, inertia = _apply_mass_symmetry(
-        model, sym_axis, scale, mass, center_of_mass, inertia)
     return element_id_out, mass, center_of_mass, inertia
 
 
@@ -200,12 +248,12 @@ def _update_reference_point(
     if reference_point is None:
         reference_xyz = np.array([0.0, 0.0, 0.0])
     elif isinstance(reference_point, integer_types):
-        nid_ref = model.grid.slice_card_by_node_id(reference_point)
-        reference_xyz = nid_ref.xyz_cid0().squeeze()
-        cid = nid_ref.cd.squeeze()
+        nid_ref = model.grid.slice_card_by_node_id(int(reference_point))
+        reference_xyz = nid_ref.xyz_cid0().reshape(3)
+        cid = int(nid_ref.cd[0])
         coord = model.coord.slice_card_by_id(cid)
-        assert coord is not None, nid_ref.get_stats()
-        assert coord.type in {"CORD1R", "CORD2R"}, coord
+        assert coord is not None and coord.n == 1, nid_ref.get_stats()
+        assert coord.coord_type[0] == 'R', f'reference_point node {reference_point} must have rectangular CD, got {coord.coord_type[0]!r}'
     else:
         # TODO: this method doesn't support coord
         reference_xyz = np.asarray(reference_point, dtype="float64")
