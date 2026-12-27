@@ -797,7 +797,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 194, len(test.result_cases)  # +Abs Principal (plate/composite)
+            assert len(test.result_cases) == 219, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 206, len(test.result_cases)  # new? faked
         else:
             assert USE_OLD_TERMS
@@ -903,7 +903,7 @@ class TestNastranGUI(unittest.TestCase):
         #test.write_result_cases()
 
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 442, len(test.result_cases)  # +Abs Principal (plate/composite)
+            assert len(test.result_cases) == 517, len(test.result_cases)  # +beam/rod stress/strain/force
         else:
             assert USE_OLD_TERMS
             # assert len(test.result_cases) == 694, len(test.result_cases)
@@ -1006,7 +1006,7 @@ class TestNastranGUI(unittest.TestCase):
         # map strain energy
         keys = list(test.result_cases.keys())
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 442, len(test.result_cases)
+            assert len(test.result_cases) == 517, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 478, len(test.result_cases)  # new?; faked
         else:
             assert USE_OLD_TERMS
@@ -1096,7 +1096,7 @@ class TestNastranGUI(unittest.TestCase):
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
             # we lost 3 cases for SPCD
-            assert len(test.result_cases) == 656, len(test.result_cases)  # +Abs Principal (plate/composite)
+            assert len(test.result_cases) == 781, len(test.result_cases)  # +beam/rod stress/strain/force
             #assert len(test.result_cases) == 684, len(test.result_cases)  # new terms?
         else:
             assert len(test.result_cases) == 640, len(test.result_cases)
@@ -1352,9 +1352,9 @@ class TestNastranGUI(unittest.TestCase):
         #assert nresults == 231, nresults  # 238-7
         #test.write_result_cases()
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 238, len(test.result_cases)
+            assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
         else:
-            assert len(test.result_cases) == 238, len(test.result_cases)
+            assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_beam_modes_01_missing_eids(self):
@@ -1376,7 +1376,7 @@ class TestNastranGUI(unittest.TestCase):
         assert len(test.result_cases) == 7, len(test.result_cases)
         test.load_nastran_results(op2_filename)
         #test.write_result_cases()
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_02(self):
         """CBAR/CBEAM - PARAM,POST,-2"""
@@ -1397,7 +1397,7 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_03(self):
         dirname = os.path.join(MODEL_PATH, 'beam_modes')
@@ -1422,7 +1422,7 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
     def test_beam_modes_04(self):
         dirname = os.path.join(MODEL_PATH, 'beam_modes')
@@ -1442,12 +1442,12 @@ class TestNastranGUI(unittest.TestCase):
             nbar_force=nmodes,
             nbeam_force=nmodes)  # beam force is dropped
         #assert nresults == 231, nresults  # 238-7
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
         test.load_nastran_geometry(bdf_filename)
         assert len(test.result_cases) == 7, len(test.result_cases)
         test.load_nastran_results(op2_filename)
-        assert len(test.result_cases) == 238, len(test.result_cases)
+        assert len(test.result_cases) == 388, len(test.result_cases)  # +beam stress/force
 
         test.load_nastran_geometry(bdf_filename)
         assert len(test.result_cases) == 7, len(test.result_cases)
@@ -1951,7 +1951,7 @@ class TestNastranGUI(unittest.TestCase):
         test.write_result_cases()
         #assert nresults == 139, nresults  # 202-139; alt is 196-63=133
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 207, len(test.result_cases)  # +Abs Principal (plate/composite)
+            assert len(test.result_cases) == 251, len(test.result_cases)  # +beam/rod/shear stress/strain/force
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases) # new terms; ???
@@ -2096,7 +2096,7 @@ class TestNastranGUI(unittest.TestCase):
 
         test.load_nastran_results(op2_filename)
         if USE_OLD_TERMS:
-            assert len(test.result_cases) == 207, len(test.result_cases)  # +Abs Principal (plate/composite)
+            assert len(test.result_cases) == 251, len(test.result_cases)  # +beam/rod/shear stress/strain/force
         else:
             assert USE_OLD_TERMS
             assert len(test.result_cases) == -1, len(test.result_cases)  # new terms; ???
@@ -2155,7 +2155,7 @@ class TestNastranGUI(unittest.TestCase):
         assert len(test.result_cases) == 57, len(test.result_cases)
 
         test.load_nastran_results(op2_filename)
-        assert len(test.result_cases) == 202, len(test.result_cases)  # +Abs Principal (plate/composite)
+        assert len(test.result_cases) == 246, len(test.result_cases)  # +beam/rod/shear stress/strain/force
 
         #test = NastranGUI()
         test.settings.nastran_settings.create_coords = False
@@ -2202,7 +2202,7 @@ class TestNastranGUI(unittest.TestCase):
             # unit_kinetic_energy; it was a second strain energy subcase,
             # which added 3 fake modes (21 cases each).  Now it's 3 modes x
             # (Unit Kinetic Energy, Percent of Total Unit Kinetic, Density)
-            assert len(test.result_cases) == 461, len(test.result_cases)  # old terms
+            assert len(test.result_cases) == 593, len(test.result_cases)  # +beam/rod/shear stress/strain/force
             names = [name for unused_obj, (unused_i, name) in test.result_cases.values()]
             assert names.count('Unit Kinetic Energy') == 3, names.count('Unit Kinetic Energy')
             assert names.count('Strain Energy') == 3, names.count('Strain Energy')

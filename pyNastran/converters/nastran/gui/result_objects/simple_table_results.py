@@ -84,7 +84,7 @@ class SimpleTableResults(Table):
     def get_magnitude(self, i, name) -> np.ndarray:
         scalar, unused_vector = self.get_fringe_vector_result(i, name)  # TODO: update
         mag = scalar
-        if mag.dtype.name in ['complex64']:
+        if np.iscomplexobj(mag):
             # np.abs (hypot) avoids the float32 underflow of real**2 + imag**2
             mag = np.abs(scalar)
         return mag
@@ -93,17 +93,27 @@ class SimpleTableResults(Table):
         return None, None
     def get_min_max(self, i, name):
         mag = self.get_magnitude(i, name)
-        return np.nanmin(mag), np.nanmax(mag)
+        if np.any(np.isfinite(mag)):
+            return np.nanmin(mag), np.nanmax(mag)
+        return np.nan, np.nan
 
     def get_default_min_max(self, i, name) -> tuple[float, float]:
         mag = self.get_magnitude(i, name)
-        return np.nanmin(mag), np.nanmax(mag)
+        if np.any(np.isfinite(mag)):
+            return np.nanmin(mag), np.nanmax(mag)
+        return np.nan, np.nan
 
     def get_phase(self, i, name):
         if self.is_real:
             return None
         j = self._get_j(i, name)
         return self.phases[j]
+
+    def set_phase(self, i, name, phase):
+        if self.is_real:
+            return
+        j = self._get_j(i, name)
+        self.phases[j] = phase
 
     def get_fringe_result(self, i: int, name: CaseTuple) -> np.ndarray:
         (itime, imethod, unused_header) = name

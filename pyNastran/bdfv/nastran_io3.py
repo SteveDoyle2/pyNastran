@@ -43,7 +43,10 @@ from .alt_actor_builder import (
     create_monpnt, create_plotels, create_alt_zaero)
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.femutils.utils import ElementRowMap
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
+from pyNastran.converters.nastran.gui.results_helper import (
+    NastranGuiResults, fill_op2_output)
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.converters.nastran.gui.element_groups import type_title
 from pyNastran.bdf.utils import get_femap_title
@@ -120,7 +123,7 @@ class NastranV:
         assert isinstance(op2_filename, (str, PurePath)), op2_filename
         model = OP2(debug=True, log=self.gui.log, mode='msc')
         model.read_matpool = False
-        model.read_op2(op2_filename, combine=True, build_dataframe=False,
+        model.read_op2(op2_filename, combine=False, build_dataframe=False,
                        skip_undefined_matrices=False, encoding=None)
         return model
 
@@ -220,85 +223,49 @@ class NastranV:
     def _load_results_from_model(self, model: OP2,
                                  form: Form, cases: Cases, icase: int,
                                  name: str, plot: bool) -> int:
-        #self.xyz_cid0 = model.grid.xyz_cid0() # .astype('float32')
-        #self.node_ids = model.grid.node_id
         log = model.log
         if not hasattr(self, 'node_id'):
-            log.error(f'missing node_id; load the geometry')
-            return
+            log.error('missing node_id; load the geometry')
+            return icase
 
         gui = self.gui
         settings: Settings = gui.settings
-        nastran_settings: NastranSettings = settings.nastran_settings
-
         xyz_cid0 = self.xyz_cid0
-        node_id = self.node_id
-        element_id = self.element_id
-        mmax = xyz_cid0.max(axis=0)
-        mmin = xyz_cid0.min(axis=0)
-        dim_max = (mmax - mmin).max()
-        #nnodes = len(node_id)
+        if len(xyz_cid0):
+            mmax = xyz_cid0.max(axis=0)
+            mmin = xyz_cid0.min(axis=0)
+            settings.dim_max = float((mmax - mmin).max())
 
-        #model.transform_displacements_to_global(icd_transform, coords, xyz_cid0=None, debug=False)
-        # stress
-        #result_name = 'PropertyID'
-        #prop_res = GuiResult(subcase_id, header=result_name, title=result_name,
-                             #location='centroid', scalar=property_id, mask_value=0)
+        # populate subcase titles/labels on the GUI
+        for isubcase, values in getattr(model, 'isubcase_name_map', {}).items():
+            if not isinstance(isubcase, (int, np.integer)):
+                continue
+            if isinstance(values, str):
+                subtitle, superelement_adaptivity, label = '', '', values
+            elif isinstance(values, list) and len(values) == 4:
+                subtitle, superelement_adaptivity, _analysis_code, label = values
+            else:
+                continue
+            subcase_name = f'{subtitle}: {superelement_adaptivity}' if superelement_adaptivity else subtitle
+            gui.isubcase_name_map[int(isubcase)] = [subcase_name, label]
 
-        #results = model.res
-        name_results = [
-            ('Displacement', model.displacements, 'disp'),
-            ('Eigenvector', model.eigenvectors, 'disp'),
-            ('Temperature', model.temperatures, 'temp'),
-            ('Velocity', model.velocities, 'disp'),
-            ('Acceleration', model.accelerations, 'disp'),
-            ('SPC Forces', model.spc_forces, 'force'),
-            ('MPC Forces', model.mpc_forces, 'force'),
-        ]
+        res_helper = NastranGuiResults()
+        res_helper.gui = gui
+        res_helper.settings = settings
+        res_helper.model = self.model
+        res_helper.node_ids = self.node_id
+        res_helper.nnodes = len(self.node_id)
+        res_helper.element_ids = self.element_id
+        res_helper.nelements = len(self.element_id)
+        res_helper.element_rows = ElementRowMap(self.element_id)
+        res_helper.xyz_cid0 = xyz_cid0
+        res_helper.stop_on_failure = self.stop_on_failure
+        res_helper.eid_map = {eid: i for i, eid in enumerate(self.element_id.tolist())}
 
-        subcases = set([])
-        for (res_name, results, deflects_str) in name_results:
-            for key, case in results.items():
-                subcases.add(key)
-
-        # SORT1
-        #print(f'subcases = {subcases}')
-        for subcase in subcases:
-            subcase_form: Form = []
-            #print(subcase)
-            icase = _load_oug(model, name, name_results,
-                              key, subcase, subcase_form,
-                              cases, icase,
-                              node_id, xyz_cid0, dim_max)
-            if nastran_settings.stress:
-                icase = _load_stress_strain(
-                    self.element_cards,
-                    self.model, model, name,
-                    key, subcase, subcase_form,
-                    cases, icase,
-                    element_id, is_stress=True)
-
-            if nastran_settings.strain:
-                icase = _load_stress_strain(
-                    self.element_cards,
-                    self.model, model, name,
-                    key, subcase, subcase_form,
-                    cases, icase,
-                    element_id, is_stress=False)
-
-            if len(subcase_form):
-                form.append((f'Subcase {subcase}', None, subcase_form))
-                #print(form)
-            #('Geometry', None, geometry_form),
-
-            #e = ('Subcase 1', None,
-                 #[('Displacement', None, [('Static', 13, [])]),
-                  #[('Stress', None,
-                    #[('oxx', 14, []), ('oyy', 15, []), ('ozz', 16, []),
-                     #('txy', 17, []), ('txz', 18, []), ('tyz', 19, []),
-                     #('omax', 20, []), ('omin', 21, []), ('Von Mises', 22, [])]
-                    #)
-                   #]])
+        op2_filename = getattr(model, 'op2_filename', None) or getattr(model, 'h5_filename', None) or 'results'
+        form, icase = fill_op2_output(
+            res_helper, op2_filename, cases, model, form, icase, log)
+        self.result_geometry = res_helper.result_geometry
 
         if self.save_results_model:
             self.model = model

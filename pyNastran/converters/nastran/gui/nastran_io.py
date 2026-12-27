@@ -126,7 +126,8 @@ from .beams3d import get_bar_nids, get_beam_sections_map  # create_3d_beams
 from .geometry_helper import (
     NastranGeometryHelper, get_material_arrays, get_suport_node_ids, get_model_check_data,
     get_contact_data)
-from .results_helper import NastranGuiResults, fill_responses, _get_times
+from .results_helper import (
+    NastranGuiResults, fill_responses, _get_times, fill_op2_output)
 from .acoustic_results import (
     fill_nastran_acoustic, get_acoustic_times, get_acoustic_reference_pressure,
     get_panel_element_ids)
@@ -3329,138 +3330,8 @@ class NastranIO_(NastranGuiResults, NastranGeometryHelper):
           - EigenvectorXYZ
           - Stress
         """
-        keys = model.get_key_order(filter_keys=False)
-        assert keys is not None, keys
-        #print('keys_order =', keys)
-        #print(model.op2_results.scalars)
-
-        disp_dict = defaultdict(list)
-        stress_dict = defaultdict(list)
-        strain_dict = defaultdict(list)
-        force_dict = defaultdict(list)
-        strain_energy_dict = defaultdict(list)
-        gpstress_dict = defaultdict(list)
-
-        header_dict = {}
-        keys_map = {}
-        key_itimes = []
-
-        icase, form_optimization = fill_responses(cases, model, icase)
-
-        self.result_geometry = ResultGeometry.from_bdf(
-            self.model, node_id=self.node_ids, xyz_cid0=self.xyz_cid0)
-
-        other_settings = self.gui.settings.other_settings
-        reference_pressure, is_rms_db = get_acoustic_reference_pressure(
-            self.model, other_settings.acoustic_reference_pressure,
-            other_settings.units_model_in[-1], log)
-        panel_eids = get_panel_element_ids(self.model)
-        for key in keys:
-            unused_is_data, unused_is_static, unused_is_real, times = _get_times(model, key)
-            if times is None:
-                # SOL 111 ERP/PANCON only keys
-                times = get_acoustic_times(model, key)
-            if times is None:
-                # we dynamically created the keys and created extra ones
-                continue
-            #assert times is not None  # gen22x_modes
-
-            #print('--------------')
-            #print('key = %r' % str(key))
-            self.stress[key] = StressObject(model, key, self.element_ids, is_stress=True)
-            self.strain[key] = StressObject(model, key, self.element_ids, is_stress=False)
-
-            #header_dict[(key, 0)] = '; Static'
-
-            unused_formi = []
-            unused_form_time = []
-
-            ncases_old = icase
-
-            stop_on_failure = self.stop_on_failure
-            icase = self._fill_op2_oug_oqg(
-                cases, model, key, icase,
-                disp_dict, header_dict, keys_map,
-                log, stop_on_failure=stop_on_failure)
-
-            icase = fill_nastran_acoustic(
-                cases, model, key, icase,
-                disp_dict, header_dict, keys_map, times,
-                self.node_ids, self.element_ids, panel_eids,
-                reference_pressure=reference_pressure, is_rms_db=is_rms_db)
-
-            # TODO: why is this disp_dict and does it matter?
-            icase = self._fill_grid_point_forces(
-                cases, model, key, icase,
-                disp_dict, header_dict, keys_map,
-                stop_on_failure=stop_on_failure)
-
-            # stress
-            icase = self._fill_op2_centroidal_stress(
-                cases, model, times, key, icase,
-                stress_dict, header_dict, keys_map,
-                log, stop_on_failure=stop_on_failure)
-
-            # strain
-            icase = self._fill_op2_centroidal_strain(
-                cases, model, times, key, icase,
-                strain_dict, header_dict, keys_map,
-                log, stop_on_failure=stop_on_failure)
-
-            # force
-            icase = self._fill_op2_centroidal_force(
-                cases, model, times, key, icase,
-                force_dict, header_dict, keys_map,
-                log, stop_on_failure=stop_on_failure)
-
-            # strain energy
-            icase = self._fill_op2_centroidal_strain_energy(
-                cases, model, times, key, icase,
-                strain_energy_dict, header_dict, keys_map,
-                log, stop_on_failure=stop_on_failure)
-
-            # force
-            # icase = self._fill_op2_gpstress(
-            #     cases, model, times, key, icase,
-            #     gpstress_dict, header_dict, keys_map,
-            #     log, stop_on_failure=stop_on_failure)
-
-            ncases = icase - ncases_old
-            #print('ncases=%s icase=%s' % (ncases, icase))
-            #assert ncases > 0, ncases
-
-            if ncases:
-                for itime, unused_dt in enumerate(times):
-                    new_key = (key, itime)
-                    key_itimes.append(new_key)
-
-        # ----------------------------------------------------------------------
-        #print('Key,itime:')
-        #for key_itimei in key_itimes:
-            #print('  %s' % str(key_itimei))
-
-        unused_form_out = []
-
-        form_resultsi = form_optimization
-        basename = os.path.basename(op2_filename).rstrip()
-        form_results = (basename + '-Results', None, form_optimization)
-
-        if len(key_itimes) == 0:
-            #print('header_dict =', header_dict)
-            #print('key_itimes =', key_itimes)
-            if form_optimization:
-                form.append(form_results)
-            else:
-                log.error('No OP2 results were found')
-            return form
-
-        #assert len(keys_map) == 3, keys_map
-        form = _build_sort1_table(
-            key_itimes, keys_map, header_dict,
-            form, form_results, form_resultsi,
-            disp_dict, stress_dict, strain_dict, force_dict,
-            strain_energy_dict, gpstress_dict,
-            log)
+        form, _icase = fill_op2_output(
+            self, op2_filename, cases, model, form, icase, log)
         return form
 
 

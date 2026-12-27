@@ -523,10 +523,8 @@ def _read_cvisc(name: str, group: Table, elem: CVISC) -> None:
     element_id = group['EID']
     property_id = group['PID']
     if len(group.dtype) == 4:
-        neid = len(element_id)
-        components = np.full((neid, 2), -1, dtype=element_id.dtype)
         nodes = group['G']
-        elem.model.log.warning('faking CVISC components because they are missing from hdf5')
+        elem._save(element_id, property_id, nodes)
     else:
         assert len(group.dtype) == 7, (group.dtype, len(group.dtype))
         G1 = group['G1']
@@ -535,12 +533,7 @@ def _read_cvisc(name: str, group: Table, elem: CVISC) -> None:
         C2 = group['C2']
         nodes = np.column_stack([G1, G2])
         components = np.column_stack([C1, C2])
-
-    DOMAIN_ID = group['DOMAIN_ID']
-    #for eid, pid, nids, c1, c2 in zip(EID, PID, NIDS, C1, C2):
-        #obj = geom_model.add_celas1(eid, pid, nids, c1=c1, c2=c2, comment='')
-        #obj.validate()
-    elem._save(element_id, property_id, nodes, components)
+        elem._save(element_id, property_id, nodes, components)
 
 def _read_chbdye(name: str, group: Table, elem: CHBDYE) -> None:
     """

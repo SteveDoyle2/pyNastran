@@ -1793,8 +1793,12 @@ class PCOMPS(Property):
         nplies = len(mids)
         if failure_theories is None:
             failure_theories = [''] * nplies
+        else:
+            failure_theories = ['' if ft is None else ft for ft in failure_theories]
         if interlaminar_failure_theories is None:
             interlaminar_failure_theories = [''] * nplies
+        else:
+            interlaminar_failure_theories = ['' if ft is None else ft for ft in interlaminar_failure_theories]
         if souts is None:
             souts = ['NO'] * nplies
 

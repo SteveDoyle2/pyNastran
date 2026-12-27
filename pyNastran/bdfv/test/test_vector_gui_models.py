@@ -508,26 +508,39 @@ class TestGuiModels(unittest.TestCase):
     def test_stress_beam_plate(self):
         """
         Tests (rtol=1e-6, float32 op2 data):
-         - loading static_solid_shell_bar.op2 with 'nastranv' creates the
-           stress cases (it used to crash on CBEAM: no ``result.element``)
-         - CBEAM: σmax/σmin = max smax / min smin over the element's stations
-         - CQUAD4 (corner output): σxx/σyy/𝜏xy = max of the z1/z2 centroid rows
-           (data columns 1-3; column 0 is the fiber distance)
-         - σmin is the min (it used to show σmax)
+         - loading static_solid_shell_bar.op2 with 'nastranv' uses the shared
+           results_helper pipeline to create Beam Stress and Plate Stress cases
+         - CBEAM: Max Principal / Min Principal = max smax / min smin over the
+           element's stations
+         - CQUAD4 (corner output): Normal XX / Normal YY / Shear XY match the
+           OP2 z1/z2 centroid rows (max-abs derivation by default)
         """
         # function-level: create_headless_gui sets QT_QPA_PLATFORM=offscreen
         # before the QApplication exists
         from pyNastran.gui.headless import create_headless_gui, load_model
+        from pyNastran.converters.nastran.gui.result_objects.plate_stress_results import (
+            PlateStrainStressResults2)
 
         base = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar'
         gui = create_headless_gui(default_settings=True)
         load_model(gui, f'{base}.bdf', f'{base}.op2', input_format='nastranv')
         eids = np.asarray(gui.element_ids)
-        stress = {}
+
+        beam_stress = {}
+        plate_stress = {}
         for res, (i, name) in gui.result_cases.values():
-            if name in {'σmax', 'σmin', 'σxx', 'σyy', '𝜏xy'} and name not in stress:
-                stress[name] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
-        self.assertEqual(sorted(stress), sorted(['σmax', 'σmin', 'σxx', 'σyy', '𝜏xy']))
+            if getattr(res, 'uname', '') == 'Beam Stress' and isinstance(name, tuple):
+                imethod = name[1]
+                method = res.methods[imethod]
+                if method in {'Max Principal', 'Min Principal'} and method not in beam_stress:
+                    beam_stress[method] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
+            elif isinstance(res, PlateStrainStressResults2) and res.is_stress and isinstance(name, tuple):
+                iresult = name[1]
+                if iresult in {1, 2, 3} and iresult not in plate_stress:
+                    plate_stress[iresult] = np.asarray(res.get_fringe_result(i, name), dtype='float64')
+
+        self.assertEqual(sorted(beam_stress), ['Max Principal', 'Min Principal'])
+        self.assertEqual(sorted(plate_stress), [1, 2, 3])
 
         op2 = read_op2(f'{base}.op2', debug=None)
         beam = op2.op2_results.stress.cbeam_stress[1]
@@ -535,14 +548,17 @@ class TestGuiModels(unittest.TestCase):
         for eid in np.unique(station_eids):
             irow = eids == eid
             rows = station_eids == eid
-            np.testing.assert_allclose(stress['σmax'][irow], beam.data[0, rows, 4].max(), rtol=1e-6)
-            np.testing.assert_allclose(stress['σmin'][irow], beam.data[0, rows, 5].min(), rtol=1e-6)
+            np.testing.assert_allclose(beam_stress['Max Principal'][irow],
+                                       beam.data[0, rows, 4].max(), rtol=1e-6)
+            np.testing.assert_allclose(beam_stress['Min Principal'][irow],
+                                       beam.data[0, rows, 5].min(), rtol=1e-6)
 
         quad = op2.op2_results.stress.cquad4_stress[1]
         nrows = 2 * quad.nnodes
         for k, eid in enumerate(quad.element_node[::nrows, 0]):
             irow = eids == eid
             upper, lower = quad.data[0, nrows*k, :], quad.data[0, nrows*k + 1, :]
-            for name, icol in (('σxx', 1), ('σyy', 2), ('𝜏xy', 3)):
-                np.testing.assert_allclose(stress[name][irow], max(upper[icol], lower[icol]),
-                                           rtol=1e-6, err_msg=f'{name} eid={eid}')
+            for icol in (1, 2, 3):
+                expect = max(abs(upper[icol]), abs(lower[icol]))
+                np.testing.assert_allclose(abs(plate_stress[icol][irow]), expect,
+                                           rtol=1e-6, err_msg=f'icol={icol} eid={eid}')

@@ -196,6 +196,180 @@ class TestBdfVectorizedH5(unittest.TestCase):
                 bdf_name,
             )
 
+    def test_h5_freq_cards(self):
+        """Compare FREQ/FREQ1/FREQ2/FREQ3/FREQ4/FREQ5 cards loaded from .bdf vs .h5."""
+        import tempfile
+        import tables
+
+        dirname = MODEL_PATH / 'elements'
+        log = SimpleLogger(level='error')
+        for bdf_name, h5_name in [
+            ('freq_elements.bdf', 'freq_elements.h5'),
+            ('freq_elements2.bdf', 'freq_elements2.h5'),
+        ]:
+            bdf_model = read_bdf_vectorized(dirname / bdf_name, log=log, xref=False)
+            h5_model = BDFv(log=log)
+            h5_model.read_h5(dirname / h5_name)
+
+            self.assertEqual(
+                sorted(bdf_model.frequencies),
+                sorted(h5_model.frequencies),
+                f'{h5_name}: frequency SIDs mismatch',
+            )
+            for sid in sorted(bdf_model.frequencies):
+                bdf_cards = bdf_model.frequencies[sid]
+                h5_cards = h5_model.frequencies[sid]
+                self.assertEqual(len(bdf_cards), len(h5_cards), f'{h5_name} sid={sid}')
+                for bdf_card, h5_card in zip(bdf_cards, h5_cards):
+                    h5_card.validate()
+                    self.assertEqual(bdf_card.type, h5_card.type)
+                    self.assertEqual(bdf_card.raw_fields(), h5_card.raw_fields())
+
+        # Verify multi-row POS/LEN slicing for FREQ/FREQ5 and LOG/blank TYPE for FREQ3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            h5_path = pathlib.Path(tmpdir) / 'freq_edge.h5'
+            with tables.open_file(h5_path, 'w') as h5:
+                nastran = h5.create_group('/', 'NASTRAN')
+                inp = h5.create_group(nastran, 'INPUT')
+                dyn = h5.create_group(inp, 'DYNAMIC')
+
+                freq_grp = h5.create_group(dyn, 'FREQ')
+                h5.create_table(
+                    freq_grp, 'IDENTITY',
+                    np.array([(10, 0, 2, 1), (11, 2, 3, 1)], dtype=[
+                        ('SID', '<i8'), ('FREQS_POS', '<i8'),
+                        ('FREQS_LEN', '<i8'), ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+                h5.create_table(
+                    freq_grp, 'FREQS',
+                    np.array([(1.0,), (5.0,), (10.0,), (20.0,), (30.0,)],
+                             dtype=[('F', '<f8')]),
+                )
+
+                h5.create_table(
+                    dyn, 'FREQ3',
+                    np.array([
+                        (30, 10.0, 200.0, b'LOG', 8, 2.0, 1),
+                        (31, 5.0, 50.0, b'', 10, 1.0, 1),
+                    ], dtype=[
+                        ('SID', '<i8'), ('F1', '<f8'), ('F2', '<f8'),
+                        ('TYPE', 'S4'), ('NEF', '<i8'), ('BIAS', '<f8'),
+                        ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+
+                freq5_grp = h5.create_group(dyn, 'FREQ5')
+                h5.create_table(
+                    freq5_grp, 'IDENTITY',
+                    np.array([
+                        (50, 0.0, 500.0, 0, 2, 1),
+                        (51, 10.0, 1000.0, 2, 2, 1),
+                    ], dtype=[
+                        ('SID', '<i8'), ('F1', '<f8'), ('F2', '<f8'),
+                        ('FRACTIONS_POS', '<i8'), ('FRACTIONS_LEN', '<i8'),
+                        ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+                h5.create_table(
+                    freq5_grp, 'FRACTIONS',
+                    np.array([(0.5,), (1.0,), (0.8,), (1.2,)],
+                             dtype=[('FRI', '<f8')]),
+                )
+
+            model = BDFv(log=log)
+            model.read_h5(h5_path)
+            self.assertEqual(model.frequencies[10][0].freqs.tolist(), [1.0, 5.0])
+            self.assertEqual(model.frequencies[11][0].freqs.tolist(), [10.0, 20.0, 30.0])
+            self.assertEqual(model.frequencies[30][0].freq_type, 'LOG')
+            self.assertEqual(model.frequencies[30][0].cluster, 2.0)
+            self.assertEqual(model.frequencies[31][0].freq_type, 'LINEAR')
+            self.assertEqual(model.frequencies[50][0].fractions, [0.5, 1.0])
+            self.assertEqual(model.frequencies[51][0].fractions, [0.8, 1.2])
+            for cards in model.frequencies.values():
+                for card in cards:
+                    card.validate()
+
+    def test_h5_all_cards_no_warnings(self):
+        """Verify SPC1, SPCD, EIGB, TSTEP, TSTEPNL, PBEND, DESIGN, and LOAD cards load without H5 warnings."""
+        warnings_seen: list[str] = []
+
+        def _capture_log(typ: str, filename: str, lineno: int, msg: str) -> None:
+            if typ == 'WARNING' and filename.startswith('h5_'):
+                warnings_seen.append(f'{filename}:{lineno} {msg}')
+
+        log = SimpleLogger(level='warning', log_func=_capture_log)
+
+        elements_dir = MODEL_PATH / 'elements'
+        sol101_dir = MODEL_PATH / 'sol_101_elements'
+        all_h5 = [
+            elements_dir / 'freq_elements.h5',
+            elements_dir / 'freq_elements2.h5',
+            elements_dir / 'static_elements.h5',
+            elements_dir / 'modes_elements.h5',
+            elements_dir / 'modes_complex_elements.h5',
+            elements_dir / 'time_elements.h5',
+            elements_dir / 'time_thermal_elements.h5',
+            sol101_dir / 'static_solid_shell_bar.h5',
+            sol101_dir / 'buckling_solid_shell_bar.h5',
+            sol101_dir / 'buckling2_solid_shell_bar.h5',
+        ]
+        models = {}
+        for h5_path in all_h5:
+            m = BDFv(log=log)
+            m.read_h5(h5_path)
+            models[h5_path.name] = m
+
+        self.assertEqual(warnings_seen, [], f'Unexpected H5 warnings: {warnings_seen}')
+
+        # Spot-check loaded cards across models
+        m_static = models['static_elements.h5']
+        self.assertEqual(m_static.spc1.n, 2)
+        self.assertEqual(m_static.pbend.n, 1)
+        self.assertEqual(m_static.desvar.n, 1)
+        self.assertEqual(m_static.dvprel1.n, 1)
+        self.assertEqual(m_static.force.n, 1)
+        self.assertEqual(m_static.force1.n, 1)
+        self.assertEqual(m_static.force2.n, 1)
+        self.assertEqual(m_static.moment.n, 1)
+        self.assertEqual(m_static.moment1.n, 1)
+        self.assertEqual(m_static.moment2.n, 1)
+        self.assertEqual(m_static.pload.n, 2)
+        self.assertEqual(m_static.pload1.n, 12)
+        self.assertEqual(m_static.pload2.n, 6)
+        self.assertEqual(m_static.pload4.n, 2)
+        self.assertEqual(m_static.sload.n, 2)
+        self.assertEqual(m_static.load_card.n, 1)
+
+        m_freq = models['freq_elements.h5']
+        self.assertEqual(m_freq.rload2.n, 1)
+        self.assertEqual(m_freq.dload.n, 1)
+
+        m_time = models['time_elements.h5']
+        self.assertEqual(m_time.tload1.n, 1)
+        self.assertIn(22, m_time.tsteps)
+        self.assertEqual(list(m_time.tsteps[22].N), [10])
+        self.assertEqual(list(m_time.tsteps[22].DT), [10.0])
+
+        m_therm = models['time_thermal_elements.h5']
+        self.assertIn(100, m_therm.tstepnls)
+        tstepnl = m_therm.tstepnls[100]
+        tstepnl.validate()
+        self.assertEqual(tstepnl.method, 'ADAPT')
+        self.assertEqual(tstepnl.conv, 'U')
+        self.assertEqual(m_therm.darea.n, 1)
+        self.assertEqual(m_therm.tload1.n, 1)
+        self.assertEqual(m_therm.conv.n, 6)
+
+        m_buck = models['buckling_solid_shell_bar.h5']
+        self.assertEqual(m_buck.spcd.n, 1)
+        self.assertIn(42, m_buck.methods)
+        eigb = m_buck.methods[42]
+        self.assertEqual(eigb.type, 'EIGB')
+        self.assertEqual(eigb.method, 'INV')
+        self.assertEqual(eigb.L1, 0.0)
+        self.assertEqual(eigb.L2, 100.0)
+
 
 class TestBdfVectorized3(unittest.TestCase):
     def test_unvectorized_object_cards(self):

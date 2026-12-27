@@ -124,6 +124,8 @@ def _get_acoustic_case(table: dict, key: NastranKey) -> Optional[Any]:
     a SORT2 table (e.g., ACVELOCITY(SORT2)) is plotted on the SORT1 key.
     SORT2 keys return None, so a table isn't plotted twice.
     """
+    if isinstance(key, int):
+        return table.get(key, None)
     if key[2] != 1:
         return None
     if key in table:
@@ -177,7 +179,7 @@ def get_panel_element_ids(bdf_model: Optional[BDF]) -> dict[bytes, np.ndarray]:
     SET3 ELEMENT and PROP sets are supported; GRID/POINT sets are skipped.
     """
     panel_eids: dict[bytes, np.ndarray] = {}
-    if bdf_model is None:
+    if bdf_model is None or not isinstance(getattr(bdf_model, 'panels', None), dict):
         return panel_eids
     pid_to_eids = None
     for panel in bdf_model.panels.values():

@@ -207,10 +207,10 @@ class EPT:
         ntotal1 = 8 * size
         s2 = Struct(mapfmt(op2._endian + b'2i 2f 4i', size))
         fti_to_ft_map = {
-            0: None, 1: 'HILL', 2: 'HOFF', 3: 'TSAI',
+            0: '', 1: 'HILL', 2: 'HOFF', 3: 'TSAI',
             4: 'STRN', 5: 'STRS', 6: 'TS', 9: 'PFA',
         }
-        lam_fti_to_lam_ft_map = {0: None, 7: 'SB', 8: 'NB'}
+        lam_fti_to_lam_ft_map = {0: '', 7: 'SB', 8: 'NB'}
         eight_minus1 = Struct(mapfmt(op2._endian + b'8i', size))
         ndata = len(data)
         ntotal2 = 8 * size

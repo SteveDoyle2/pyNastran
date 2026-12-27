@@ -35,6 +35,9 @@ class LayeredTableResults(Table):
         self.eids = eids
         self.eid_max = eid_max
         self.form_names = []
+        if self.is_complex:
+            ntimes, unused_nelements, nlayers, nmethods = scalars.shape
+            self.phases = np.zeros(ntimes * nlayers * nmethods)
 
     def finalize(self):
         self.titles_default = deepcopy(self.titles)
@@ -84,9 +87,31 @@ class LayeredTableResults(Table):
         (itime, ilayer, imethod, header) = name
         return self.methods[imethod] + ': ' + header
 
+    def _get_j(self, i, name) -> int:
+        (itime, ilayer, imethod, unused_header) = name
+        ntimes = self.scalars.shape[0]
+        nlayers = self.scalars.shape[2]
+        return (imethod * nlayers + ilayer) * ntimes + itime
+
+    def get_phase(self, i, name):
+        if self.is_real:
+            return None
+        j = self._get_j(i, name)
+        return self.phases[j]
+
+    def set_phase(self, i, name, phase):
+        if self.is_real:
+            return
+        j = self._get_j(i, name)
+        self.phases[j] = phase
+
     def get_data_format(self, i, name):
+        if self.data_formats is not None and len(self.data_formats):
+            return self.data_formats[0]
         return '%.3f'  # TODO: update
     def get_default_data_format(self, i, name):
+        if self.data_formats_default is not None and len(self.data_formats_default):
+            return self.data_formats_default[0]
         return '%.3f'  # TODO: update
     def get_scale(self, i, name):
         return None
@@ -95,7 +120,7 @@ class LayeredTableResults(Table):
 
     def get_magnitude(self, i, name) -> np.ndarray:
         scalar = self.get_fringe_result(i, name)  # TODO: update
-        if scalar.dtype.name in ['complex64']:
+        if np.iscomplexobj(scalar):
             # np.abs (hypot) avoids the float32 underflow of real**2 + imag**2
             mag = np.abs(scalar)
         else:
