@@ -4024,11 +4024,13 @@ class AddMaterial:
                   ex_table: int=0, eth_table: int=0, ez_table: int=0,
                   nuth_table: int=0, nuxz_table: int=0, rho_table: int=0,
                   gzx_table: int=0, ax_table: int=0, ath_table: int=0, az_table: int=0,
-                  ge_table: int=0, comment: str='') -> MATT3:
+                  ge_table: int=0, nuxth_table: int=0,
+                  comment: str='') -> MATT3:
         """Creates a MATT3 card"""
         mat = MATT3(mid, ex_table, eth_table, ez_table,
                     nuth_table, nuxz_table, rho_table, gzx_table,
-                    ax_table, ath_table, az_table, ge_table, comment=comment)
+                    ax_table, ath_table, az_table, ge_table,
+                    nuxth_table=nuxth_table, comment=comment)
         self._add_methods.add_material_dependence_object(mat)
         return mat
 
@@ -4040,7 +4042,7 @@ class AddMaterial:
         self._add_methods.add_material_dependence_object(mat)
         return mat
 
-    def add_matt5(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table=None,
+    def add_matt5(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
                   kyy_table: int=0, kyz_table: int=0, kzz_table: int=0,
                   cp_table: int=0, hgen_table: int=0, comment: str='') -> MATT5:
         """Creates a MATT5 card"""
