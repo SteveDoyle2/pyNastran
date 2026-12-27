@@ -1120,9 +1120,9 @@ class CVISC(Element):
         eid = integer(card, 1, 'eid')
         pid = integer_or_blank(card, 2, 'pid', default=eid)
         nids = [integer(card, 3, 'g1'),
-                integer_or_blank(card, 5, 'g2', default=0)]
+                integer_or_blank(card, 4, 'g2', default=0)]
 
-        assert len(card) <= 6, f'len(CVISC card) = {len(card):d}\ncard={card}'
+        assert len(card) <= 5, f'len(CVISC card) = {len(card):d}\ncard={card}'
         self.cards.append((eid, pid, nids, ifile, comment))
         self.n += 1
         return self.n - 1
@@ -1267,7 +1267,7 @@ class PVISC(Property):
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         ioffset = 0
         pid = integer(card, 1 + 4 * ioffset, 'pid')
-        ce = double(card, 2 + 4 * ioffset, 'ce')
+        ce = double_or_blank(card, 2 + 4 * ioffset, 'ce', default=0.)
         cr = double_or_blank(card, 3 + 4 * ioffset, 'cr', default=0.)
         assert len(card) <= 8, f'len(PVISC card) = {len(card):d}\ncard={card}'
         self.cards.append((pid, ce, cr, ifile, comment))
@@ -1276,7 +1276,7 @@ class PVISC(Property):
         if card.field(5):
             ioffset = 1
             pid = integer(card, 1 + 4 * ioffset, 'pid')
-            ce = double(card, 2 + 4 * ioffset, 'ce')
+            ce = double_or_blank(card, 2 + 4 * ioffset, 'ce', default=0.)
             cr = double_or_blank(card, 3 + 4 * ioffset, 'cr', default=0.)
             assert len(card) <= 8, f'len(PVISC card) = {len(card):d}\ncard={card}'
             self.cards.append((pid, ce, cr, ifile, ''))
@@ -1732,10 +1732,18 @@ class PGAP(Property):
         pid = integer(card, 1, 'pid')
         u0 = double_or_blank(card, 2, 'u0', default=0.)
         f0 = double_or_blank(card, 3, 'f0', default=0.)
-        ka = double_or_blank(card, 4, 'ka', default=1.e8)
-        kb = double_or_blank(card, 5, 'kb', default=1e-14 * ka)
         mu1 = double_or_blank(card, 7, 'mu1', default=0.)
-        kt = double_or_blank(card, 6, 'kt', default=mu1 * ka)
+        sol = self.model.sol
+        if sol in {101, 103, 105, 107, 108, 109, 110, 111, 112}:
+            # Linear / linear-contact solutions: blank KA/KB/KT defer to BCTPARM PENN/PENT
+            ka = double_or_blank(card, 4, 'ka', default=np.nan)
+            kb = double_or_blank(card, 5, 'kb', default=np.nan)
+            kt = double_or_blank(card, 6, 'kt', default=np.nan)
+        else:
+            # SOL 106 / 129 / 400 / 401 / 402 (or punch/unspecified sol)
+            ka = double_or_blank(card, 4, 'ka', default=1.e8)
+            kb = double_or_blank(card, 5, 'kb', default=1e-14 * ka)
+            kt = double_or_blank(card, 6, 'kt', default=mu1 * ka)
         mu2 = double_or_blank(card, 8, 'mu2', default=mu1)
         tmax = double_or_blank(card, 9, 'tmax', default=0.)
         mar = double_or_blank(card, 10, 'mar', default=100.)
@@ -1893,12 +1901,16 @@ class PGAP(Property):
         tmaxs = array_default_float(self.tmax, default=0.0, size=size, is_double=is_double)
         trmins = array_default_float(self.trmin, default=0.001, size=size, is_double=is_double)
 
-        kas = array_default_float(self.ka, default=1e8, size=size, is_double=is_double)
+        kas = array_float_nan(self.ka, size=size, is_double=is_double)
+        kas[self.ka == 1e8] = ''
+
         kb_default = 1e-14 * self.ka
-        kbs = array_default_floats(self.kb, kb_default, size=size, is_double=is_double, nan_check=False)
+        kbs = array_float_nan(self.kb, size=size, is_double=is_double)
+        kbs[self.kb == kb_default] = ''
 
         kt_default = self.mu1 * self.ka
-        kts = array_default_floats(self.kt, kt_default, size=size, is_double=is_double, nan_check=False)
+        kts = array_float_nan(self.kt, size=size, is_double=is_double)
+        kts[self.kt == kt_default] = ''
 
         for pid, u0, f0, ka, kb, kt, mu1, mu2, \
             tmax, mar, trmin in zip_longest(property_ids, u0s, f0s, kas, kbs, kts,

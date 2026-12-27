@@ -122,7 +122,7 @@ from pyNastran.bdfv.cards.contact import (
 )
 from pyNastran.bdfv.cards.superelements import (
     SETREE, SENQSET, SEBULK, SEBNDRY, SECONCT, SEELT, SEEXCLD,
-    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT,
+    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT, DYNRED,
 )
 from pyNastran.bdfv.cards.coord import COORD, MATCID
 from pyNastran.bdfv.cards.rotor import (
@@ -718,6 +718,7 @@ class BDFAttributes:
 
         self.rotorg = ROTORG(self)
         self.rotorb = ROTORB(self)
+        self.dynred = DYNRED(self)
 
         self.spcadd = SPCADD(self)
         self.mpc = MPC(self)
@@ -1125,7 +1126,7 @@ class BDFAttributes:
     @property
     def dynamic_cards(self) -> list[VectorizedBaseCard]:
         cards = [
-            self.tic, self.delay, self.dphase, self.tf,
+            self.tic, self.delay, self.dphase, self.tf, self.dynred,
         ]
         return cards
 
@@ -1445,6 +1446,7 @@ class BDFAttributes:
         self.is_optistruct = False
         self.is_mystran = False
         self.is_zaero = True
+        self._update_for_zaero()
 
     def set_as_mystran(self) -> None:
         self._nastran_format = 'mystran'

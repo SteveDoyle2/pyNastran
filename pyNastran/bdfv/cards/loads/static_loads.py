@@ -2472,13 +2472,31 @@ class TEMPP1(Load):
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         sid = integer(card, 1, 'sid')
-        eid = integer(card, 2, 'eid')
+        eid1 = integer(card, 2, 'eid')
         tbar = double(card, 3, 'tbar')
-        tprime = double(card, 4, 'tprime')
-        t1 = double_or_blank(card, 5, 't1', default=0.0)
-        t2 = double_or_blank(card, 6, 't2', default=0.0)
-        self.cards.append((sid, eid, tbar, tprime, t1, t2, comment))
-        self.n += 1
+        tprime = double_or_blank(card, 4, 'tprime', default=0.0)
+        t1 = double_or_blank(card, 5, 't1', default=np.nan)
+        t2 = double_or_blank(card, 6, 't2', default=np.nan)
+        eids = [eid1]
+        if len(card) > 9:
+            toks = []
+            for i in range(9, len(card)):
+                val = card.field(i)
+                if val is not None and str(val).strip() != '':
+                    toks.append(integer_or_string(card, i, f'eid_{i}'))
+            k = 0
+            while k < len(toks):
+                if (k + 2 < len(toks)
+                        and isinstance(toks[k + 1], str)
+                        and toks[k + 1].strip().upper() == 'THRU'):
+                    eids.extend(range(int(toks[k]), int(toks[k + 2]) + 1))
+                    k += 3
+                else:
+                    eids.append(int(toks[k]))
+                    k += 1
+        for idx_e, eid in enumerate(eids):
+            self.cards.append((sid, eid, tbar, tprime, t1, t2, comment if idx_e == 0 else ''))
+            self.n += 1
         return self.n - 1
 
     @VectorizedBaseCard.parse_cards_check
@@ -2544,7 +2562,9 @@ class TEMPP1(Load):
         for sid, eid, tbar, tprime, t1, t2 in zip(
                 load_ids, element_ids, self.tbar, self.tprime,
                 self.t1, self.t2):
-            list_fields = ['TEMPP1', sid, eid, tbar, tprime, t1, t2]
+            t1_out = None if np.isnan(t1) else float(t1)
+            t2_out = None if np.isnan(t2) else float(t2)
+            list_fields = ['TEMPP1', sid, eid, tbar, tprime, t1_out, t2_out]
             bdf_file.write(print_card_8(list_fields))
         return
 

@@ -15,10 +15,10 @@ from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
-    parse_check,
+    parse_check, save_ifile_comment,
 )
 from pyNastran.bdfv.cards.write_utils import (
-    array_default_int, get_print_card_size,
+    array_str, array_default_int, array_float, get_print_card_size,
 )
 
 if TYPE_CHECKING:
@@ -1332,3 +1332,160 @@ class SELOAD(VectorizedBaseCard):
         for lid_s0, seid, lid_se in zip(self.lid_s0, self.seid, self.lid_se):
             list_fields = ['SELOAD', lid_s0, seid, lid_se]
             bdf_file.write(print_card(list_fields))
+
+
+class DYNRED(VectorizedBaseCard):
+    """
+    Dynamic Reduction Data
+
+    Defines data needed to perform Generalized Dynamic Reduction (GDR).
+
+    +--------+-----+------+------+-----+------+-------+---+------+
+    |   1    |  2  |  3   |  4   |  5  |  6   |   7   | 8 |  9   |
+    +========+=====+======+======+=====+======+=======+===+======+
+    | DYNRED | SID | FMAX | NIRV | NIT | IDIR | NQDES |   | AUTO |
+    +--------+-----+------+------+-----+------+-------+---+------+
+    """
+    _id_name = 'sid'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.sid = np.array([], dtype='int32')
+        self.fmax = np.array([], dtype='float64')
+        self.nirv = np.array([], dtype='int32')
+        self.nit = np.array([], dtype='int32')
+        self.idir = np.array([], dtype='int32')
+        self.nqdes = np.array([], dtype='int32')
+        self.auto = np.array([], dtype='|U3')
+
+    def add(self, sid: int, fmax: float,
+            nirv: int=6, nit: int=10, idir: int=0, nqdes: int=0,
+            auto: str='',
+            ifile: int=0, comment: str='') -> int:
+        """Creates a DYNRED card"""
+        auto_str = '' if auto is None else str(auto).strip().upper()
+        assert auto_str in ('', 'YES', 'NO'), f'DYNRED sid={sid}: auto={auto!r}'
+        self.cards.append((
+            sid, float(fmax),
+            6 if nirv is None else int(nirv),
+            10 if nit is None else int(nit),
+            0 if idir is None else int(idir),
+            0 if nqdes is None else int(nqdes),
+            auto_str, ifile, comment,
+        ))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a DYNRED card from ``BDF.add_card(...)``"""
+        sid = integer(card, 1, 'sid')
+        fmax = double(card, 2, 'fmax')
+        nirv = integer_or_blank(card, 3, 'nirv', default=6)
+        nit = integer_or_blank(card, 4, 'nit', default=10)
+        idir = integer_or_blank(card, 5, 'idir', default=0)
+        nqdes = integer_or_blank(card, 6, 'nqdes', default=0)
+        # field 7 blank
+        auto = string_or_blank(card, 8, 'auto', default='')
+        assert auto in ('', 'YES', 'NO'), f'DYNRED sid={sid}: auto={auto!r}\ncard={card}'
+        assert len(card) <= 9, f'len(DYNRED card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, fmax, nirv, nit, idir, nqdes, auto, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        sid = np.zeros(ncards, dtype=idtype)
+        fmax = np.zeros(ncards, dtype='float64')
+        nirv = np.zeros(ncards, dtype='int32')
+        nit = np.zeros(ncards, dtype='int32')
+        idir = np.zeros(ncards, dtype='int32')
+        nqdes = np.zeros(ncards, dtype='int32')
+        auto = np.zeros(ncards, dtype='|U3')
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (sidi, fmaxi, nirvi, niti, idiri, nqdesi, autoi, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            sid[icard] = sidi
+            fmax[icard] = fmaxi
+            nirv[icard] = nirvi
+            nit[icard] = niti
+            idir[icard] = idiri
+            nqdes[icard] = nqdesi
+            auto[icard] = autoi
+            if commenti:
+                comment[sidi] = commenti
+
+        self._save(sid, fmax, nirv, nit, idir, nqdes, auto, ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, sid: np.ndarray, fmax: np.ndarray,
+              nirv: np.ndarray, nit: np.ndarray,
+              idir: np.ndarray, nqdes: np.ndarray,
+              auto: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(sid)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.sid) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            sid = np.hstack([self.sid, sid])
+            fmax = np.hstack([self.fmax, fmax])
+            nirv = np.hstack([self.nirv, nirv])
+            nit = np.hstack([self.nit, nit])
+            idir = np.hstack([self.idir, idir])
+            nqdes = np.hstack([self.nqdes, nqdes])
+            auto = np.hstack([self.auto, auto])
+        save_ifile_comment(self, ifile, comment)
+        self.sid = sid
+        self.fmax = fmax
+        self.nirv = nirv
+        self.nit = nit
+        self.idir = idir
+        self.nqdes = nqdes
+        self.auto = auto
+        self.n = len(ifile)
+
+    def __apply_slice__(self, card: DYNRED, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.sid = self.sid[i]
+        card.fmax = self.fmax[i]
+        card.nirv = self.nirv[i]
+        card.nit = self.nit[i]
+        card.idir = self.idir[i]
+        card.nqdes = self.nqdes[i]
+        card.auto = self.auto[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return self.sid.max()
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        sids = array_str(self.sid, size=size)
+        fmaxs = array_float(self.fmax, size=size, is_double=is_double)
+        nirvs = array_default_int(self.nirv, default=6, size=size)
+        nits = array_default_int(self.nit, default=10, size=size)
+        idirs = array_default_int(self.idir, default=0, size=size)
+        nqdess = array_default_int(self.nqdes, default=0, size=size)
+        for sid, fmax, nirv, nit, idir, nqdes, auto in zip(
+                sids, fmaxs, nirvs, nits, idirs, nqdess, self.auto):
+            auto_out = str(auto) if auto else None
+            list_fields = ['DYNRED', sid, fmax, nirv, nit, idir, nqdes, None, auto_out]
+            bdf_file.write(print_card(list_fields))
+        return

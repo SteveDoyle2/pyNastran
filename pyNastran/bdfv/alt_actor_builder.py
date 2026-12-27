@@ -1,7 +1,7 @@
 """Creates a series of Nastran-themed vtkActors"""
 from __future__ import annotations
 from itertools import count
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 import numpy as np
 from pyNastran.gui.vtk_common_core import vtkPoints
@@ -1258,7 +1258,7 @@ def _build_quads(gui: MainWindow, name: str,
     _build_vtk_data_from_dnode(
         alt_grid, xyzs,
         nnodes, nodes_index,
-        nelement, cell_type_quad4, dnode=2)
+        nelement, cell_type_quad4, dnode=4)
     return
 
 def _build_vtk_data_from_dnode(alt_grid: vtkUnstructuredGrid,
@@ -1289,3 +1289,151 @@ def _build_vtk_data_from_dnode(alt_grid: vtkUnstructuredGrid,
         nelement_total, alt_grid,
         n_nodes, cell_type_, cell_offset)
     alt_grid.SetPoints(points)
+
+
+def _resolve_panlst_box_ids(model: BDF, panlst_id: int,
+                            caero_box_ranges: dict[int, tuple[int, int]],
+                            label_to_eid: dict[str, int]) -> np.ndarray:
+    """Resolves a ZAERO PANLST1/2/3 set ID to an array of aero box IDs."""
+    panlsts = model.zaero.panlsts.get(panlst_id, [])
+    box_ids_list: list[np.ndarray] = []
+    for panlst in panlsts:
+        ptype = panlst.type
+        if ptype == 'PANLST1':
+            box_ids_list.append(np.arange(panlst.box1, panlst.box2 + 1, dtype='int64'))
+        elif ptype == 'PANLST2':
+            if len(panlst.boxes) == 3 and panlst.boxes[1] == 'THRU':
+                box_ids_list.append(np.arange(panlst.boxes[0], panlst.boxes[2] + 1, dtype='int64'))
+            else:
+                box_ids_list.append(np.asarray(panlst.boxes, dtype='int64'))
+        elif ptype == 'PANLST3':
+            for group_label in panlst.panel_groups:
+                eid = label_to_eid.get(group_label)
+                if eid is not None and eid in caero_box_ranges:
+                    box0, box1 = caero_box_ranges[eid]
+                    box_ids_list.append(np.arange(box0, box1, dtype='int64'))
+    if not box_ids_list:
+        return np.array([], dtype='int64')
+    return np.unique(np.hstack(box_ids_list))
+
+
+def create_alt_zaero(gui: MainWindow, model: BDF) -> Optional[np.ndarray]:
+    """Creates alternate VTK actors for ZAERO geometry (CAERO7, BODY7, AESURFZ).
+
+    Returns
+    -------
+    aero_xyz : (npoints, 3) float ndarray | None
+        Stacked aero panel points (used as a bounding-box fallback when a
+        ZAERO deck has no structural GRID cards).
+    """
+    nastran_settings: NastranSettings = gui.settings.nastran_settings
+    if not getattr(nastran_settings, 'is_aero', True):
+        return None
+
+    all_xyz_parts: list[np.ndarray] = []
+    caero7 = model.caero7
+    caero_box_ids = np.array([], dtype='int64')
+    caero_xyz = np.zeros((0, 3), dtype='float64')
+    caero_quads = np.zeros((0, 4), dtype='int64')
+    caero_box_ranges: dict[int, tuple[int, int]] = {}
+    label_to_eid: dict[str, int] = {}
+
+    if caero7.n > 0:
+        try:
+            points_list, elements_list = caero7.panel_points_elements()
+            if points_list:
+                caero_xyz = np.vstack(points_list)
+                caero_quads = np.vstack(elements_list).astype('int64')
+                _build_quads(
+                    gui, 'caero',
+                    caero_xyz, caero_quads,
+                    line_width=1, color=YELLOW_FLOAT,
+                    opacity=0.6, representation='wire+surf',
+                    is_visible=True)
+                all_xyz_parts.append(caero_xyz)
+
+                # Track box IDs per CAERO7 panel for AESURFZ / PANLST resolution
+                box_id_parts: list[np.ndarray] = []
+                for eid, label, elems in zip(caero7.element_id, caero7.label, elements_list):
+                    eid_int = int(eid)
+                    nboxes = len(elems)
+                    box_id_parts.append(np.arange(eid_int, eid_int + nboxes, dtype='int64'))
+                    caero_box_ranges[eid_int] = (eid_int, eid_int + nboxes)
+                    if label:
+                        label_to_eid[str(label).strip()] = eid_int
+                if box_id_parts:
+                    caero_box_ids = np.hstack(box_id_parts)
+        except Exception as error:
+            model.log.warning(f'cannot build CAERO7 actor: {error}')
+
+    zaero = getattr(model, 'zaero', None)
+    if zaero is not None and getattr(zaero, 'has_cards', False):
+        # BODY7 actors (requires SEGMESH cards in zaero.segmesh)
+        if zaero.body7 and zaero.segmesh:
+            body_pts: list[np.ndarray] = []
+            body_elems: list[np.ndarray] = []
+            ipoint = 0
+            for body in zaero.body7.values():
+                try:
+                    if body.segmesh_refs is None:
+                        body.segmesh_refs = [zaero.segmesh[sid] for sid in body.idmeshes]
+                    for segmesh in body.segmesh_refs:
+                        if segmesh.idys_ref is None:
+                            segmesh.idys_ref = [
+                                model.aefact.slice_card_by_id(idy) if idy else None
+                                for idy in segmesh.idys
+                            ]
+                        if segmesh.idzs_ref is None:
+                            segmesh.idzs_ref = [
+                                model.aefact.slice_card_by_id(idz) if idz else None
+                                for idz in segmesh.idzs
+                            ]
+                    if body.acoord_ref is None and body.acoord in zaero.acoord:
+                        body.acoord_ref = zaero.acoord[body.acoord]
+                    pts, elems = body.get_points_elements_3d()
+                    if len(pts) and len(elems):
+                        body_pts.append(pts)
+                        body_elems.append(np.asarray(elems, dtype='int64') + ipoint)
+                        ipoint += len(pts)
+                except Exception as error:
+                    model.log.warning(f'cannot build BODY7 eid={body.eid}: {error}')
+            if body_pts:
+                bxyz = np.vstack(body_pts)
+                bquads = np.vstack(body_elems)
+                _build_quads(
+                    gui, 'zaero_body7',
+                    bxyz, bquads,
+                    line_width=1, color=LIGHT_GREEN_FLOAT,
+                    opacity=0.6, representation='wire+surf',
+                    is_visible=True)
+                all_xyz_parts.append(bxyz)
+
+        # AESURFZ control surface actors
+        if zaero.aesurfz and len(caero_box_ids):
+            isort = np.argsort(caero_box_ids)
+            sorted_boxes = caero_box_ids[isort]
+            for label, aesurfz in zaero.aesurfz.items():
+                try:
+                    target_boxes = _resolve_panlst_box_ids(
+                        model, aesurfz.panlst, caero_box_ranges, label_to_eid)
+                    if len(target_boxes) == 0:
+                        continue
+                    pos = np.searchsorted(sorted_boxes, target_boxes)
+                    valid = (pos < len(sorted_boxes))
+                    pos_safe = np.minimum(pos, len(sorted_boxes) - 1)
+                    matched = valid & (sorted_boxes[pos_safe] == target_boxes)
+                    if not np.any(matched):
+                        continue
+                    quad_idx = isort[pos_safe[matched]]
+                    _build_quads(
+                        gui, f'aesurfz_{label}',
+                        caero_xyz, caero_quads[quad_idx, :],
+                        line_width=2, color=RED_FLOAT,
+                        opacity=0.8, representation='wire+surf',
+                        is_visible=True)
+                except Exception as error:
+                    model.log.warning(f'cannot build AESURFZ {label!r}: {error}')
+
+    if not all_xyz_parts:
+        return None
+    return np.vstack(all_xyz_parts)

@@ -214,6 +214,128 @@ class TestVectorNewCards(unittest.TestCase):
         self.assertEqual(sub.n, 1)
         self.assertEqual(sub.flags.tolist(), ['KD', 'KDZ', 'COM', 'COMZ'])
 
+    def test_dynred(self):
+        model = BDF(debug=False)
+        model.dynred.add(1, 15.0, nit=8, idir=2, auto='YES')
+        model.dynred.add(23, 67.0, nit=10, nqdes=30)
+        model.dynred.add(24, 160.0, nirv=6, nit=10, auto='YES')
+        model.setup()
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.dynred.n, 3)
+        self.assertEqual(model2.dynred.sid.tolist(), [1, 23, 24])
+        np.testing.assert_allclose(model2.dynred.fmax, [15.0, 67.0, 160.0])
+        self.assertEqual(model2.dynred.nirv.tolist(), [6, 6, 6])
+        self.assertEqual(model2.dynred.nit.tolist(), [8, 10, 10])
+        self.assertEqual(model2.dynred.idir.tolist(), [2, 0, 0])
+        self.assertEqual(model2.dynred.nqdes.tolist(), [0, 30, 0])
+        self.assertEqual(model2.dynred.auto.tolist(), ['YES', '', 'YES'])
+
+        sub = model2.dynred.slice_card_by_index(np.array([0, 2]))
+        self.assertEqual(sub.sid.tolist(), [1, 24])
+
+    def test_cvisc_pvisc_pelas_fixes(self):
+        bdf_text = ''.join([
+            print_card_8(['GRID', 1, 0, 0.0, 0.0, 0.0]),
+            print_card_8(['GRID', 2, 0, 1.0, 0.0, 0.0]),
+            print_card_8(['CVISC', 10, 20, 1, 2]),
+            print_card_8(['PVISC', 20, None, 5.0, None, 21, None, 6.0]),
+            print_card_8(['PELAS', 30, 100.0, 0.01, 0.0, 31, 200.0, 0.02, 0.5]),
+        ])
+        model = BDF(debug=False)
+        model.read_bdf(StringIO(bdf_text), punch=True)
+
+        # 1) CVISC reads G2 from field 4
+        self.assertEqual(model.cvisc.nodes.tolist(), [[1, 2]])
+        # 2) PELAS splits 2-entry card into 2 cards and writes 2 separate PELAS lines
+        self.assertEqual(model.pelas.n, 2)
+        self.assertEqual(model.pelas.property_id.tolist(), [30, 31])
+        np.testing.assert_allclose(model.pelas.k, [100.0, 200.0])
+        buf = StringIO()
+        model.pelas.write_file(buf)
+        pelas_lines = [l for l in buf.getvalue().splitlines() if l.startswith('PELAS')]
+        self.assertEqual(len(pelas_lines), 2)
+        # 3) PVISC allows blank CE (default 0.0)
+        self.assertEqual(model.pvisc.n, 2)
+        np.testing.assert_allclose(model.pvisc.ce, [0.0, 0.0])
+        np.testing.assert_allclose(model.pvisc.cr, [5.0, 6.0])
+
+    def test_pgap_sol_defaults(self):
+        deck_101 = (
+            'SOL 101\nCEND\nBEGIN BULK\n'
+            + print_card_8(['PGAP', 1, 0.0, 0.0, None, None, None, 0.2])
+            + 'ENDDATA\n'
+        )
+        m101 = BDF(debug=False)
+        m101.read_bdf(StringIO(deck_101))
+        self.assertTrue(np.isnan(m101.pgap.ka[0]))
+        self.assertTrue(np.isnan(m101.pgap.kb[0]))
+        self.assertTrue(np.isnan(m101.pgap.kt[0]))
+        # round-trip keeps blank KA/KB/KT as NaN (not 'nan')
+        buf = StringIO()
+        m101.pgap.write_file(buf)
+        self.assertNotIn('nan', buf.getvalue().lower())
+
+        deck_106 = (
+            'SOL 106\nCEND\nBEGIN BULK\n'
+            + print_card_8(['PGAP', 1, 0.0, 0.0, None, None, None, 0.2])
+            + 'ENDDATA\n'
+        )
+        m106 = BDF(debug=False)
+        m106.read_bdf(StringIO(deck_106))
+        np.testing.assert_allclose(m106.pgap.ka[0], 1.0e8)
+        np.testing.assert_allclose(m106.pgap.kb[0], 1.0e-6)
+        np.testing.assert_allclose(m106.pgap.kt[0], 0.2e8)
+
+    def test_bolt_nx_and_boltfor_fixes(self):
+        bdf_text = ''.join([
+            print_card_8(['BOLT', 1, 1, 10, 11]),
+            print_card_8(['BOLT', 2, 2, 5, 3, 101, 102, 103]),
+            print_card_8(['BOLT', 3, 3, 6, 2, 50, None, None, None,
+                          201, 202, 203, 204, 205, 206, 207, 208]),
+            print_card_8(['BOLTFOR', 100, 1500.0, 1, 2, 3]),
+        ])
+        model = BDF(debug=False, mode='nx')
+        model.read_bdf(StringIO(bdf_text), punch=True)
+        self.assertEqual(model.bolt.n, 3)
+        self.assertEqual(model.bolt.element_type.tolist(), [1, 2, 3])
+        self.assertEqual(model.bolt.csid.tolist(), [0, 5, 6])
+        self.assertEqual(model.bolt.idir.tolist(), [0, 3, 2])
+        self.assertEqual(model.bolt.gp.tolist(), [0, 0, 50])
+        self.assertEqual(model.bolt.num_ids.tolist(), [2, 3, 8])
+        np.testing.assert_allclose(model.boltfor.preload_force, [1500.0])
+
+        # round-trip in NX mode
+        buf = StringIO()
+        model.write_bdf(buf, close=False)
+        buf.seek(0)
+        model2 = BDF(debug=False, mode='nx')
+        model2.read_bdf(buf, punch=True)
+        self.assertEqual(model2.bolt.element_type.tolist(), [1, 2, 3])
+        self.assertEqual(model2.bolt.csid.tolist(), [0, 5, 6])
+        self.assertEqual(model2.bolt.idir.tolist(), [0, 3, 2])
+        self.assertEqual(model2.bolt.gp.tolist(), [0, 0, 50])
+        np.testing.assert_allclose(model2.boltfor.preload_force, [1500.0])
+
+    def test_tempp1_fixes(self):
+        bdf_text = print_card_8([
+            'TEMPP1', 10, 1, 100.0, None, None, None, None, None,
+            2, 'THRU', 4, 7,
+        ])
+        model = BDF(debug=False)
+        model.read_bdf(StringIO(bdf_text), punch=True)
+        self.assertEqual(model.tempp1.n, 5)
+        self.assertEqual(model.tempp1.element_id.tolist(), [1, 2, 3, 4, 7])
+        np.testing.assert_allclose(model.tempp1.tbar, [100.0] * 5)
+        np.testing.assert_allclose(model.tempp1.tprime, [0.0] * 5)
+        self.assertTrue(np.all(np.isnan(model.tempp1.t1)))
+        self.assertTrue(np.all(np.isnan(model.tempp1.t2)))
+
+        model2 = _roundtrip(model)
+        self.assertEqual(model2.tempp1.n, 5)
+        self.assertTrue(np.all(np.isnan(model2.tempp1.t1)))
+        self.assertTrue(np.all(np.isnan(model2.tempp1.t2)))
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

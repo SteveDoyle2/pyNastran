@@ -40,7 +40,7 @@ from .alt_actor_builder import (
     build_vtk_geometry,
     create_alt_conm2_grids, create_alt_rbe2_grids, create_alt_rbe3_grids,
     create_alt_spcs, create_alt_axes,
-    create_monpnt, create_plotels)
+    create_monpnt, create_plotels, create_alt_zaero)
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.gui.gui_objects.force_results import ForceResults2
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
@@ -100,7 +100,7 @@ class NastranV:
         """
         data = (
             'NastranV',
-            'NastranV (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastranv_geometry,
+            'NastranV (*.bdf; *.dat; *.ecd; *.inp; *.h5; *.op2)', self.load_nastranv_geometry,
             #'NastranV (*.h5)', self.load_h5_results,
             'NastranV (*.op2)', self.load_op2_results,
         )
@@ -152,18 +152,19 @@ class NastranV:
         gui._finish_results_io2(name, form, cases)
 
     def load_nastranv_geometry(self, bdf_filename: PathLike,
-                               name: str='main', plot: bool=True):
+                               name: str='main', plot: bool=True,
+                               mode: Optional[str]=None):
         """loads geometry from a bdf/op2/h5 file"""
         log = self.gui.log
         if isinstance(bdf_filename, PathLike):
-            bdf_filename_lower = bdf_filename.lower()
+            bdf_filename_lower = str(bdf_filename).lower()
             if bdf_filename_lower.endswith('.op2'):
                 geo = self.load_op2_geometry(bdf_filename)
             elif bdf_filename_lower.endswith('.h5'):
                 geo = self.load_h5_geometry(bdf_filename)
             else:  # str
                 #log.debug(f'start load_bdf_geometry; type={type(bdf_filename)}')
-                geo = self.load_bdf_geometry(bdf_filename)
+                geo = self.load_bdf_geometry(bdf_filename, mode=mode)
                 #log.error(f'end load_bdf_geometry; type={type(bdf_filename)}')
         elif isinstance(bdf_filename, BDF):
             model = bdf_filename
@@ -211,7 +212,8 @@ class NastranV:
         self._load_results_from_model(model,
                                       form, cases, icase,
                                       name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
         return ugrid
 
@@ -312,19 +314,22 @@ class NastranV:
         self._load_results_from_model(model,
                                       form, cases, icase,
                                       name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
         self._register_shell_thickness(model, name=name)
         return ugrid
 
     def load_bdf_geometry(self, bdf_filename: PathLike,
-                          name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
-        """loads a geometry only an h5 file"""
+                          name: str='main', plot: bool=True,
+                          mode: Optional[str]=None) -> vtkUnstructuredGrid:
+        """loads a geometry from a bdf/inp file"""
         log = self.gui.log
-        model = self.get_bdf_geometry(bdf_filename, log=log)
+        model = self.get_bdf_geometry(bdf_filename, log=log, mode=mode)
         ugrid, form, cases, unused_icase = self._load_geometry_from_model(
             model, name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
         self._register_shell_thickness(model, name=name)
         return ugrid
@@ -414,11 +419,14 @@ class NastranV:
                 raise
 
     def get_bdf_geometry(self, bdf_filename: PathLike | BDF,
-                         log=None) -> BDF:
+                         log=None,
+                         mode: Optional[str]=None) -> BDF:
         if isinstance(bdf_filename, BDF):
             model = bdf_filename
         else:
-            model = BDF(debug=True, log=log, mode='msc')
+            if mode is None:
+                mode = _detect_bdf_mode(bdf_filename)
+            model = BDF(debug=True, log=log, mode=mode)
             model.is_strict_card_parser = False
             model.allow_overwrites_set = {'GRID', 'CONM2'}
             model.idtype = 'int64'
@@ -472,8 +480,16 @@ class NastranV:
         xyz_cid0 = self.xyz_cid0
         node_id = self.node_id
 
-        mmax = xyz_cid0.max(axis=0)
-        mmin = xyz_cid0.min(axis=0)
+        aero_xyz = create_alt_zaero(gui, model)
+        if len(xyz_cid0):
+            bbox_xyz = xyz_cid0
+        elif aero_xyz is not None and len(aero_xyz):
+            bbox_xyz = aero_xyz
+        else:
+            bbox_xyz = np.zeros((1, 3), dtype='float64')
+
+        mmax = bbox_xyz.max(axis=0)
+        mmin = bbox_xyz.min(axis=0)
         dim_max = (mmax - mmin).max()
         xmax, ymax, zmax = mmax
         xmin, ymin, zmin = mmin
@@ -483,21 +499,16 @@ class NastranV:
         gui.create_global_axes(dim_max)
 
         points = numpy_to_vtk_points(xyz_cid0)
-        #points_data = numpy_to_vtk(xyz_cid0, deep=1)
-        #npoints = len(nids)
-
-        #points = vtkPoints()
-        #points.SetNumberOfPoints(npoints)
-        #points.SetData(points_data)
 
         ugrid: vtkUnstructuredGrid = gui.grid
-        create_alt_spcs(gui, model, node_id, xyz_cid0)
-        create_alt_conm2_grids(gui, model, node_id, xyz_cid0)
-        create_alt_rbe2_grids(gui, model, node_id, xyz_cid0)
-        create_alt_rbe3_grids(gui, model, node_id, xyz_cid0)
-        create_alt_axes(self, gui, model, node_id, xyz_cid0)
-        create_monpnt(gui, model, node_id, xyz_cid0)
-        create_plotels(gui, model, node_id, xyz_cid0)
+        if len(xyz_cid0):
+            create_alt_spcs(gui, model, node_id, xyz_cid0)
+            create_alt_conm2_grids(gui, model, node_id, xyz_cid0)
+            create_alt_rbe2_grids(gui, model, node_id, xyz_cid0)
+            create_alt_rbe3_grids(gui, model, node_id, xyz_cid0)
+            create_alt_axes(self, gui, model, node_id, xyz_cid0)
+            create_monpnt(gui, model, node_id, xyz_cid0)
+            create_plotels(gui, model, node_id, xyz_cid0)
 
         # add alternate actors
         gui._add_alt_actors(gui.alt_grids)
@@ -563,10 +574,12 @@ class NastranV:
         subcase_id = 1
         geometry_form: list[Form] = []
         nelements = len(element_id)
-        icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeID', node_id)
+        if len(node_id):
+            icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeID', node_id)
         if nelements:
             icase = _add_integer_centroid_gui_result(icase, cases, geometry_form, subcase_id, 'ElementID', element_id)
-        icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeIndex', node_index)
+        if len(node_id):
+            icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeIndex', node_index)
         if nelements:
             icase = _add_integer_centroid_gui_result(icase, cases, geometry_form, subcase_id, 'ElementIndex', element_index)
 
@@ -2506,3 +2519,38 @@ def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[Contact
             pairs += [ContactPair(kind, int(set_id), int(sid), int(tid))
                       for sid, tid in zip(card.source_ids[i0:i1], card.target_ids[i0:i1])]
     return regions, pairs
+
+
+_ZAERO_DETECT_CARDS = frozenset({
+    'AEROZ', 'CAERO7', 'BODY7', 'MKAEROZ', 'AESURFZ', 'PANLST1', 'PANLST2', 'PANLST3',
+    'PAFOIL7', 'PAFOIL8', 'FIXHATM', 'FIXMATM', 'FIXMACH', 'FIXMDEN',
+    'MLOADS', 'GLOADS', 'ASE', 'TRIMVAR',
+})
+
+
+def _detect_bdf_mode(bdf_filename: PathLike, max_lines: int=1000) -> str:
+    """Lightweight sniff to detect ZAERO decks (defaulting to 'msc')."""
+    try:
+        with open(bdf_filename, 'r', encoding='latin-1', errors='ignore') as f:
+            for iline, line in enumerate(f):
+                if iline >= max_lines:
+                    break
+                sline = line.strip()
+                if not sline:
+                    continue
+                if sline.startswith('$'):
+                    low = sline.lower()
+                    if 'version=zaero' in low or 'version=zona' in low:
+                        return 'zaero'
+                    continue
+                upper = sline.upper()
+                if upper.startswith('ASSIGN FEM=') or upper.startswith('ASSIGN MATRIX='):
+                    return 'zaero'
+                card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].strip().upper().rstrip('*')
+                if card_name in _ZAERO_DETECT_CARDS:
+                    return 'zaero'
+                if card_name == 'ENDDATA':
+                    break
+    except OSError:
+        pass
+    return 'msc'

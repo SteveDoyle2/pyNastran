@@ -668,7 +668,7 @@ class PELAS(Property):
             s = fdouble_or_blank(card, 8, 's', default=0.)
             self.cards.append((pid, k, ge, s, ifile, comment))
             self.n += 1
-        assert len(card) <= 7, f'len(PELAS card) = {len(card):d}\ncard={card}'
+        assert len(card) <= 9, f'len(PELAS card) = {len(card):d}\ncard={card}'
         return self.n - 1
 
         #i = len(self.cards) - 1

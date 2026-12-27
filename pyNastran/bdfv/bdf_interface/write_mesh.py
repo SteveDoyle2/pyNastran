@@ -314,6 +314,8 @@ class Writer:
         write_aero_in_flutter, write_aero_in_gust = self.find_aero_location()
         self._write_flutter(bdf_file, size, flfact_size, is_double, write_aero_in_flutter)
         self._write_gust(bdf_file, size, is_double, write_aero_in_gust)
+        if self.model.zaero.has_cards:
+            self.model.zaero.write_bdf(bdf_file, size=size, is_double=is_double)
 
         self._write_thermal(bdf_file, size, is_double)
         self._write_constraints(bdf_file, size, is_double)
@@ -1238,6 +1240,7 @@ class Writer:
         #model.rotor.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorg.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorb.write_file(bdf_file, size=size, is_double=is_double)
+        model.dynred.write_file(bdf_file, size=size, is_double=is_double)
 
     def _write_acoustic(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False) -> None:

@@ -823,6 +823,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DAREA',  # dareas
             'DPHASE',  # dphases
             'DELAY',  # delays
+            'DYNRED',  # dynreds
             'NLPARM',  # nlparms
             'ROTORG', 'ROTORB', 'ROTORD',  # rotors
             'NLPCI',  # nlpcis
@@ -1269,7 +1270,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
     def validate(self) -> None:
         """runs some checks on the input data beyond just type checking"""
-        pass
+        if self.is_zaero:
+            self.zaero.validate()
         #self.setup()
         #validate_bdf(self)
         # self.log.warning('no validate for bdf3')
@@ -1737,6 +1739,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         old_card_name = None
         backup_comment = ''
         nlines = len(bulk_data_lines)
+        is_zaero = self.is_zaero
 
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
@@ -1744,7 +1747,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # print(iline_bulk, ifile_iline, line)
             # print('    backup={backup_comment!r}')
             comment = ''
-            if '$' in line:
+            if '$' in line and (not is_zaero or line.lstrip().startswith('$') or line.index('$') >= 72):
                 line, comment = line.split('$', 1)
                 strip_comment = comment.strip()
                 if strip_comment.lower().startswith('group:'):
@@ -1865,11 +1868,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         nlines = len(bulk_data_lines)
         allow_tabs = self.allow_tabs
         has_tab = False
+        is_zaero = self.is_zaero
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
             #print('    backup=%r' % backup_comment)
             comment = ''
-            if '$' in line:
+            if '$' in line and (not is_zaero or line.lstrip().startswith('$') or line.index('$') >= 72):
                 line, comment = line.split('$', 1)
                 if comment.strip().lower().startswith('group:'):
                     self._store_group(comment.strip())
@@ -2845,6 +2849,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'ROTORD': partial(self._prepare_card_by_method, self.rotord.add_set1_card),
             'ROTORG': partial(self._prepare_card_by_method, self.rotorg.add_card),
             'ROTORB': partial(self._prepare_card_by_method, self.rotorb.add_card),
+            'DYNRED': partial(self._prepare_card, self.dynred),
 
             # nx-contact
             'BSURF': partial(self._prepare_card_by_method, self.bsurf.add_card),     # shell contact by element id
@@ -3631,7 +3636,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 # else:
                 #     class_instance = card_class.add_card(card_obj, comment=comment)
                 card_idi = add_card_function(class_instance)
-                if card_name not in OBJ_CARDS:  # pragma: no cover
+                if card_name not in OBJ_CARDS and card_name not in self.zaero.card_names:  # pragma: no cover
                     if not isinstance(card_idi, int):
                         msg = (f'card_name={card_name!r} card_idi={card_idi}; '
                                '\nvalue should be an int or defined in OBJ_CARDS')
@@ -4459,9 +4464,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # key/value are lowercase
             if key == 'version':
-                assert value.lower() in ['msc', 'nx', 'optistruct', 'zona', 'mystran'], f'version={value!r} is not supported'
+                assert value.lower() in ['msc', 'nx', 'optistruct', 'zona', 'zaero', 'mystran'], f'version={value!r} is not supported'
                 assert hasattr(self, 'nastran_format')
-                self.nastran_format = value
+                map_version(self, value.lower())
             elif key == 'encoding':
                 assert hasattr(self, '_encoding')
                 self._encoding = value
@@ -4853,6 +4858,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             return False
         return True
 
+    def _update_for_zaero(self) -> None:
+        from pyNastran.bdfv.cards.aero.zaero_model import ZAERO
+        if not isinstance(getattr(self, 'zaero', None), ZAERO):
+            self.zaero = ZAERO(self)
+        self.zaero.update_for_zaero()
+
     def assert_equal(self, model: BDF) -> None:
         if not isinstance(model, BDF) or 'BDF' not in str(type(model)):
             return  # BDF, OP2Geom
@@ -5022,9 +5033,18 @@ def _bool(value) -> bool:
 
 
 class Zona:
+    card_names: frozenset[str] = frozenset()
+    has_cards: bool = False
+
     def __init__(self):
         pass
     def update_for_zaero(self):
+        pass
+    def clear(self):
+        pass
+    def validate(self):
+        pass
+    def write_bdf(self, bdf_file, size: int=8, is_double: bool=False, sort_cards: bool=True):
         pass
 
 
@@ -5038,6 +5058,7 @@ def map_version(fem: BDF, version: str):
         'optistruct': fem.set_as_optistruct,
         'mystran': fem.set_as_mystran,
         'zaero': fem.set_as_zaero,
+        'zona': fem.set_as_zaero,
     }
     try:
         func = version_map[version]
