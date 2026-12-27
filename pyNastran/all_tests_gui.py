@@ -43,6 +43,7 @@ from pyNastran.converters.test_gui_formats import *
 from pyNastran.gui.test.all_tests_gui import *
 if IS_SCIPY:
     from pyNastran.bdfv.gui_plugins.test_gui_plugins_gui import *
+    from pyNastran.bdfv.cards.test.test_vector_zaero_gui import *
 from pyNastran.bdfv.gui_plugins.test_loads_plugin import *
 from pyNastran.bdfv.gui_plugins.test_mass_plugin import *
 

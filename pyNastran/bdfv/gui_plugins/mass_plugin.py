@@ -83,7 +83,10 @@ class _NumericTableItem(QTableWidgetItem):
                 and self.sort_value is not None
                 and other.sort_value is not None):
             return self.sort_value < other.sort_value
-        return super().__lt__(other)
+        # Avoid super().__lt__(other): in PySide6/shiboken6, calling
+        # QTableWidgetItem.__lt__ through super() dispatches back into this
+        # Python override (virtual operator<), overflowing the C stack (SIGSEGV).
+        return self.text() < other.text()
 
 
 def get_nsm_sets(model: BDF | BDFv) -> list[int]:

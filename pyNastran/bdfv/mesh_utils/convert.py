@@ -172,7 +172,7 @@ def _set_wtmass(model: BDF, gravity_scale: float) -> None:
     else:
         weight_mass = 1.0 / gravity_scale
         model.add_param('WTMASS', [weight_mass])
-    model.log.debug('wtmass = %s', weight_mass)
+    model.log.debug(f'wtmass = {weight_mass}')
 
 
 def scale_model(model: BDF,
@@ -183,11 +183,11 @@ def scale_model(model: BDF,
                 gravity_scale: float,
                 temperature_scale: float=1.0) -> None:
     """Scales all supported cards in a vectorized BDF model."""
-    model.log.debug('L, xyz_scale = %g', xyz_scale)
-    model.log.debug('M, mass_scale = %g', mass_scale)
-    model.log.debug('T, time_scale = %g', time_scale)
-    model.log.debug('F, force_scale = %g', force_scale)
-    model.log.debug('G, gravity_scale = %g', gravity_scale)
+    model.log.debug(f'L, xyz_scale = {xyz_scale:g}')
+    model.log.debug(f'M, mass_scale = {mass_scale:g}')
+    model.log.debug(f'T, time_scale = {time_scale:g}')
+    model.log.debug(f'F, force_scale = {force_scale:g}')
+    model.log.debug(f'G, gravity_scale = {gravity_scale:g}')
 
     _set_wtmass(model, gravity_scale)
 

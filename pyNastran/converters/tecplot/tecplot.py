@@ -548,7 +548,7 @@ class Tecplot(TecplotBinary):
         iy = np.where((y0 - tol <= y) & (y <= y0 + tol))[0]
 
         self.log.debug(y[iy])
-        self.log.debug(nodes[iy, 1].min(), nodes[iy, 1].max())
+        self.log.debug(f'{nodes[iy, 1].min()}, {nodes[iy, 1].max()}')
         #iy = np.where(y <= y0 + tol)[0]
         assert len(iy) > 0, iy
         #inode = iy + 1
