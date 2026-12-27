@@ -205,8 +205,9 @@ class TestVectorLoads(unittest.TestCase):
         assert np.allclose(model2.accel.locs, locs), (model2.accel.locs, locs)
         assert np.allclose(model2.accel.vals, vals), (model2.accel.vals, vals)
         model3 = save_load_deck(model, run_convert=True)
-        assert np.allclose(model3.accel.locs, 2.0 * np.array(locs)), model3.accel.locs
-        assert np.allclose(model3.accel.vals, 2.0 * np.array(vals)), model3.accel.vals
+        ft_to_m = 0.3048
+        assert np.allclose(model3.accel.locs, ft_to_m * np.array(locs)), model3.accel.locs
+        assert np.allclose(model3.accel.vals, ft_to_m * np.array(vals)), model3.accel.vals
 
     def test_darea_01(self):
         """tests a DAREA"""
