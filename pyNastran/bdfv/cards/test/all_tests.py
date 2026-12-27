@@ -31,6 +31,7 @@ from pyNastran.bdfv.cards.test.test_vector_solid_coords import *
 from pyNastran.bdfv.cards.test.test_vector_springs import *
 from pyNastran.bdfv.cards.test.test_vector_superelements import *
 from pyNastran.bdfv.cards.test.test_vector_thermal import *
+from pyNastran.bdfv.cards.test.test_vector_new_cards import *
 
 
 if __name__ == '__main__':  # pragma: no cover

@@ -479,10 +479,13 @@ class Writer:
         # bush
         model.cbush.write_file(bdf_file, size=size, is_double=is_double)
         model.cbush1d.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbush2d.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbear.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.cbush2d.write(size=size))
 
         # fast
         model.cfast.write_file(bdf_file, size=size, is_double=is_double)
+        model.cweld.write_file(bdf_file, size=size, is_double=is_double)
 
         # rod
         model.crod.write_file(bdf_file, size=size, is_double=is_double)
@@ -617,6 +620,7 @@ class Writer:
         model.rbe2.write_file(bdf_file, size=size, is_double=is_double)
         model.rbe3.write_file(bdf_file, size=size, is_double=is_double)
         model.rspline.write_file(bdf_file, size=size, is_double=is_double)
+        model.rsscon.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.rsscon.write(size=size))
 
     def _write_nonstructural_mass(self, bdf_file: TextIOLike,
@@ -673,10 +677,13 @@ class Writer:
         model.pbush.write_file(bdf_file, size=size, is_double=is_double)
         model.pbusht.write_file(bdf_file, size=size, is_double=is_double)
         model.pbush1d.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbush2d.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbear.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.pbush2d.write(size=size))
 
         # fast
         model.pfast.write_file(bdf_file, size=size, is_double=is_double)
+        model.pweld.write_file(bdf_file, size=size, is_double=is_double)
 
         # rod
         model.prod.write_file(bdf_file, size=size, is_double=is_double)
@@ -707,6 +714,7 @@ class Writer:
         # planar shells
         model.plplane.write_file(bdf_file, size=size, is_double=is_double)
         model.pplane.write_file(bdf_file, size=size, is_double=is_double)
+        model.pgplsn.write_file(bdf_file, size=size, is_double=is_double)
         model.pshln1.write_file(bdf_file, size=size, is_double=is_double)
         model.pshln2.write_file(bdf_file, size=size, is_double=is_double)
 
@@ -770,6 +778,7 @@ class Writer:
         model.matt5.write_file(bdf_file, size=size, is_double=is_double)
         model.matt8.write_file(bdf_file, size=size, is_double=is_double)
         model.matt9.write_file(bdf_file, size=size, is_double=is_double)
+        model.matt11.write_file(bdf_file, size=size, is_double=is_double)
 
         is_materials_dict = len(model.nxstrats)
         #is_materials = (self.materials or self.hyperelastic_materials or self.creep_materials or
@@ -1182,6 +1191,8 @@ class Writer:
         if model.coord.coord_id.max() > 0:
             bdf_file.write('$COORDS\n')
             model.coord.write_file(bdf_file, size=size, is_double=is_double)
+        if model.matcid.n:
+            model.matcid.write_file(bdf_file, size=size, is_double=is_double)
         return
 
     def _write_dynamic(self, bdf_file: TextIOLike,
@@ -1226,6 +1237,7 @@ class Writer:
         #model.rotord.write_file(bdf_file, size=size, is_double=is_double)
         #model.rotor.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorg.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotorb.write_file(bdf_file, size=size, is_double=is_double)
 
     def _write_acoustic(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False) -> None:

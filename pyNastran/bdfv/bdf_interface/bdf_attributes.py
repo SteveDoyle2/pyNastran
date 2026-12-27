@@ -18,6 +18,7 @@ from pyNastran.bdfv.cards.elements.bar import BAROR, CBAR, CBARAO, PBAR, PBARL, 
 from pyNastran.bdfv.cards.elements.bush import (
     CBUSH, PBUSH, PBUSHT, CBUSH1D, PBUSH1D, CBUSH2D, PBUSH2D)
 from pyNastran.bdfv.cards.elements.fast import CFAST, PFAST
+from pyNastran.bdfv.cards.elements.weld import CWELD, PWELD
 from pyNastran.bdfv.cards.elements.genel import GENEL
 from pyNastran.bdfv.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4, PELAS, PELAST
 from pyNastran.bdfv.cards.elements.damper import (
@@ -44,7 +45,7 @@ from pyNastran.bdfv.cards.elements.shell_axi import (
     CTRAX3, CTRAX6)
 
 from pyNastran.bdfv.cards.elements.plate_stress_strain import (
-    PPLANE,
+    PPLANE, PGPLSN,
     CPLSTS3, CPLSTS4, CPLSTS6, CPLSTS8,
     CPLSTN3, CPLSTN4, CPLSTN6, CPLSTN8,
 )
@@ -110,7 +111,7 @@ from pyNastran.bdfv.cards.materials import (
 from pyNastran.bdfv.cards.materials_dep import (
     MATS1, # MATS3,
     #MATS8, # MSC
-    MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9)
+    MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9, MATT11)
 
 from pyNastran.bdfv.cards.contact import (
     BSURF, BSURFS, BCPROP, BCPROPS,
@@ -123,9 +124,9 @@ from pyNastran.bdfv.cards.superelements import (
     SETREE, SENQSET, SEBULK, SEBNDRY, SECONCT, SEELT, SEEXCLD,
     SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT,
 )
-from pyNastran.bdfv.cards.coord import COORD
+from pyNastran.bdfv.cards.coord import COORD, MATCID
 from pyNastran.bdfv.cards.rotor import (
-    ROTORG
+    ROTORG, ROTORB, CBEAR, PBEAR,
 )
 from pyNastran.bdfv.cards.constraints import (
     SPC, SPC1, SPCADD,
@@ -139,7 +140,7 @@ from pyNastran.bdfv.cards.elements.rigid import (
     RROD,
     RBE1, RBE2, RBE3,
     RSPLINE,
-    #RSSCON,
+    RSSCON,
 )
 from pyNastran.bdfv.cards.monitor import (
     MONPNT1, MONPNT2, MONPNT3, MONDSP1)
@@ -269,6 +270,7 @@ class BDFAttributes:
         self.epoint = EPOINT(self)
         self.point = POINT(self)
         self.coord = COORD(self)
+        self.matcid = MATCID(self)
 
         # bolts
         self.boltld = BOLTLD(self)
@@ -419,12 +421,20 @@ class BDFAttributes:
 
         self.cbush1d = CBUSH1D(self)
         self.pbush1d = PBUSH1D(self)
-        #self.cbush2d = CBUSH2D(self)
-        #self.pbush2d = PBUSH2D(self)
+        self.cbush2d = CBUSH2D(self)
+        self.pbush2d = PBUSH2D(self)
 
         # fast
         self.cfast = CFAST(self)
         self.pfast = PFAST(self)
+
+        # weld
+        self.cweld = CWELD(self)
+        self.pweld = PWELD(self)
+
+        # bearing
+        self.cbear = CBEAR(self)
+        self.pbear = PBEAR(self)
 
         # genel
         self.genel = GENEL(self)
@@ -472,6 +482,7 @@ class BDFAttributes:
         # planar shells
         self.plplane = PLPLANE(self)
         self.pplane = PPLANE(self)
+        self.pgplsn = PGPLSN(self)
 
         # plane stress
         # what are the properties?
@@ -695,6 +706,7 @@ class BDFAttributes:
         self.matt5 = MATT5(self)
         self.matt8 = MATT8(self)
         self.matt9 = MATT9(self)
+        self.matt11 = MATT11(self)
         #self.matt11 = MATT11(self)
 
         self.spc = SPC(self)
@@ -705,6 +717,7 @@ class BDFAttributes:
         self.bndgrid = BNDGRID(self)
 
         self.rotorg = ROTORG(self)
+        self.rotorb = ROTORB(self)
 
         self.spcadd = SPCADD(self)
         self.mpc = MPC(self)
@@ -718,7 +731,7 @@ class BDFAttributes:
         self.rbe3 = RBE3(self)
         self.rrod = RROD(self)
         self.rspline = RSPLINE(self)
-        #self.rsscon = RSSCON(self)  # not supported
+        self.rsscon = RSSCON(self)
 
         # modes
         self.methods = {}
@@ -917,8 +930,8 @@ class BDFAttributes:
         ]
         elements = self.spring_element_cards + self.damper_element_cards + [
             self.cvisc, self.cgap,
-            self.cbush, self.cbush1d, # self.cbush2d,
-            self.cfast,
+            self.cbush, self.cbush1d, self.cbush2d,
+            self.cfast, self.cweld, self.cbear,
             self.crod, self.conrod, self.ctube,
             self.cbar,
             self.cbeam, self.cbeam3,
@@ -963,7 +976,7 @@ class BDFAttributes:
     def shell_property_cards(self) -> list[VectorizedBaseCard]:
         properties = [
             self.pshell, self.pcomp, self.pcompg,
-            self.plplane, self.pplane,
+            self.plplane, self.pplane, self.pgplsn,
             # self.pshln1, self.pshln2,
         ]
         return properties
@@ -996,8 +1009,8 @@ class BDFAttributes:
             self.pelas, self.pelast,
             self.pdamp, self.pdamp5, self.pdampt,
             self.pbush, self.pbusht,
-            self.pbush1d, # self.pbush2d,
-            self.pfast,
+            self.pbush1d, self.pbush2d,
+            self.pfast, self.pweld, self.pbear,
             self.pvisc, self.pgap,
             self.pmass,
         ]
@@ -1029,7 +1042,7 @@ class BDFAttributes:
     @property
     def thermal_material_dep_cards(self) -> list[VectorizedBaseCard]:
         materials = [
-            self.matt1, self.matt8, self.matt9,
+            self.matt1, self.matt8, self.matt9, self.matt11,
             self.mats1,
         ]
         return materials
@@ -1099,7 +1112,7 @@ class BDFAttributes:
             self.nolin1, self.nolin2, self.nolin3, self.nolin4,
 
             # rotors
-            self.rotorg,
+            self.rotorg, self.rotorb,
 
             # random loads
             self.randps, self.acsrce, self.randt1,
@@ -1123,7 +1136,7 @@ class BDFAttributes:
             self.rrod,
             self.rbe1, self.rbe2, self.rbe3,
             self.rspline,
-            #self.rsscon,
+            self.rsscon,
         ]
         return rigid_elements
 
@@ -1293,7 +1306,7 @@ class BDFAttributes:
     def _cards_to_setup(self) -> list[VectorizedBaseCard]:
         cards = [
             self.grid, self.spoint, self.epoint, self.point,
-            self.coord,
+            self.coord, self.matcid,
             self.snorm,
             self.suport, # self.suport1,
             self.cbarao,
@@ -1667,7 +1680,7 @@ class BDFAttributes:
         if len(masses) == 0:
             element_ids = np.array([], dtype='int32')
             mass = np.array([], dtype='float64')
-            log.error(f'No elements found; mass={mass}')
+            log.debug(f'No elements found; mass={mass}')
             return element_ids, mass
 
         masses = np.hstack(masses)

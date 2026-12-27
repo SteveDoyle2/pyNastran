@@ -1800,5 +1800,403 @@ def read_pbush1d_gener(card: BDFCard, istart: int) -> tuple[int,
     return out
 
 
-CBUSH2D = CBUSH
-PBUSH2D = PBUSH
+class CBUSH2D(Element):
+    """
+    2-D Linear-Nonlinear Connection
+    Defines the connectivity of a two-dimensional Linear-Nonlinear element.
+
+    +---------+-----+-----+----+----+-----+-------+-------+
+    |    1    |  2  |  3  |  4 |  5 |  6  |   7   |   8   |
+    +=========+=====+=====+====+====+=====+=======+=======+
+    | CBUSH2D | EID | PID | GA | GB | CID | PLANE | SPTID |
+    +---------+-----+-----+----+----+-----+-------+-------+
+    """
+    _skip_equal_check = ['allowed_properties', 'all_properties']
+
+    @Element.clear_check
+    def clear(self) -> None:
+        self.element_id = np.array([], dtype='int32')
+        self.property_id = np.array([], dtype='int32')
+        self.nodes = np.zeros((0, 2), dtype='int32')
+        self.coord_id = np.array([], dtype='int32')
+        self.plane = np.array([], dtype='|U2')
+        self.sptid = np.array([], dtype='int32')
+
+    def add(self, eid: int, pid: int, nids: list[int],
+            cid: int=0, plane: str='XY', sptid: int | None=None,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a CBUSH2D card"""
+        if plane not in ('XY', 'YZ', 'ZX'):
+            raise RuntimeError(f"CBUSH2D eid={eid}: plane={plane!r}; expected ['XY', 'YZ', 'ZX']")
+        sptidi = 0 if sptid is None else int(sptid)
+        pidi = eid if pid is None else int(pid)
+        cidi = 0 if cid is None else int(cid)
+        self.cards.append((eid, pidi, nids, cidi, plane, sptidi, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a CBUSH2D card from ``BDF.add_card(...)``"""
+        eid = integer(card, 1, 'eid')
+        pid = integer_or_blank(card, 2, 'pid', default=eid)
+        ga = integer(card, 3, 'ga')
+        gb = integer(card, 4, 'gb')
+        cid = integer_or_blank(card, 5, 'cid', default=0)
+        plane = string_or_blank(card, 6, 'plane', default='XY')
+        sptid = integer_or_blank(card, 7, 'sptid', default=0)
+        assert len(card) <= 8, f'len(CBUSH2D card) = {len(card):d}\ncard={card}'
+        if plane not in ('XY', 'YZ', 'ZX'):
+            raise RuntimeError(f"CBUSH2D eid={eid}: plane={plane!r}; expected ['XY', 'YZ', 'ZX']")
+        self.cards.append((eid, pid, [ga, gb], cid, plane, sptid, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Element.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        element_id = np.zeros(ncards, dtype=idtype)
+        property_id = np.zeros(ncards, dtype=idtype)
+        nodes = np.zeros((ncards, 2), dtype=idtype)
+        coord_id = np.zeros(ncards, dtype=idtype)
+        plane = np.zeros(ncards, dtype='|U2')
+        sptid = np.zeros(ncards, dtype=idtype)
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (eid, pid, nids, cid, planei, sptidi, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            element_id[icard] = eid
+            property_id[icard] = pid
+            nodes[icard, :] = nids
+            coord_id[icard] = cid
+            plane[icard] = planei
+            sptid[icard] = sptidi
+            if commenti:
+                comment[eid] = commenti
+
+        self._save(element_id, property_id, nodes, coord_id, plane, sptid,
+                   ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, element_id: np.ndarray, property_id: np.ndarray,
+              nodes: np.ndarray, coord_id: np.ndarray,
+              plane: np.ndarray, sptid: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(element_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.element_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            element_id = np.hstack([self.element_id, element_id])
+            property_id = np.hstack([self.property_id, property_id])
+            nodes = np.vstack([self.nodes, nodes])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            plane = np.hstack([self.plane, plane])
+            sptid = np.hstack([self.sptid, sptid])
+        save_ifile_comment(self, ifile, comment)
+        self.element_id = element_id
+        self.property_id = property_id
+        self.nodes = nodes
+        self.coord_id = coord_id
+        self.plane = plane
+        self.sptid = sptid
+        self.n = len(ifile)
+
+    def __apply_slice__(self, elem: CBUSH2D, i: np.ndarray) -> None:
+        self._slice_comment(elem, i)
+        elem.n = len(i)
+        elem.ifile = self.ifile[i]
+        elem.element_id = self.element_id[i]
+        elem.property_id = self.property_id[i]
+        elem.nodes = self.nodes[i, :]
+        elem.coord_id = self.coord_id[i]
+        elem.plane = self.plane[i]
+        elem.sptid = self.sptid[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['property_id'].append(self.property_id)
+        used_dict['node_id'].append(self.nodes.ravel())
+        used_dict['coord_id'].append(self.coord_id)
+
+    @property
+    def all_properties(self) -> list[Any]:
+        return [self.model.pbush2d]
+
+    @property
+    def allowed_properties(self) -> list[Any]:
+        all_props = self.all_properties
+        props = [prop for prop in all_props if prop.n > 0]
+        assert len(props) > 0, f'{self.type}: all_props={all_props}'
+        return props
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        nid = self.model.grid.node_id
+        cid = self.model.coord.coord_id
+        pids = hstack_msg([prop.property_id for prop in self.allowed_properties],
+                          msg=f'no bush2d properties for {self.type}')
+        pids.sort()
+        geom_check(self, missing,
+                   node=(nid, self.nodes),
+                   coord=(cid, self.coord_id),
+                   property_id=(pids, self.property_id))
+
+    @property
+    def max_id(self) -> int:
+        return max(
+            self.element_id.max(),
+            self.property_id.max(),
+            self.nodes.max(),
+            self.coord_id.max(),
+            self.sptid.max(),
+        )
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike, size: int=8,
+                   is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        eids = array_str(self.element_id, size=size)
+        pids = array_str(self.property_id, size=size)
+        nodes = array_str(self.nodes, size=size)
+        cids = array_default_int(self.coord_id, default=0, size=size)
+        sptids = array_default_int(self.sptid, default=0, size=size)
+        for eid, pid, (ga, gb), cid, plane, sptid in zip(
+                eids, pids, nodes, cids, self.plane, sptids):
+            list_fields = ['CBUSH2D', eid, pid, ga, gb, cid, str(plane), sptid]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class PBUSH2D(Property):
+    """
+    2-D Linear-Nonlinear Connection Property (MSC)
+    CROSS / blank options supported.
+
+    +---------+---------+-------+--------+-------+--------+---------+---------+
+    |   1     |    2    |   3   |    4   |   5   |    6   |    7    |    8    |
+    +=========+=========+=======+========+=======+========+=========+=========+
+    | PBUSH2D |   PID   |  K11  |   K22  |  B11  |   B22  |   M11   |   M22   |
+    +---------+---------+-------+--------+-------+--------+---------+---------+
+    |         |  CROSS  |  K12  |   K21  |  B12  |   B21  |   M12   |   M21   |
+    +---------+---------+-------+--------+-------+--------+---------+---------+
+    """
+    @Property.clear_check
+    def clear(self) -> None:
+        self.property_id = np.array([], dtype='int32')
+        self.k11 = np.array([], dtype='float64')
+        self.k22 = np.array([], dtype='float64')
+        self.b11 = np.array([], dtype='float64')
+        self.b22 = np.array([], dtype='float64')
+        self.m11 = np.array([], dtype='float64')
+        self.m22 = np.array([], dtype='float64')
+        self.cross_flag = np.array([], dtype='|U5')
+        self.k12 = np.array([], dtype='float64')
+        self.k21 = np.array([], dtype='float64')
+        self.b12 = np.array([], dtype='float64')
+        self.b21 = np.array([], dtype='float64')
+        self.m12 = np.array([], dtype='float64')
+        self.m21 = np.array([], dtype='float64')
+
+    def add(self, pid: int,
+            k11: float, k22: float,
+            b11: float=0.0, b22: float=0.0,
+            m11: float=0.0, m22: float=0.0,
+            cross_flag: str='',
+            k12: float | None=None, k21: float | None=None,
+            b12: float | None=None, b21: float | None=None,
+            m12: float | None=None, m21: float | None=None,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a PBUSH2D card"""
+        if cross_flag == 'CROSS':
+            k12 = 0.0 if k12 is None else k12
+            k21 = 0.0 if k21 is None else k21
+            b12 = 0.0 if b12 is None else b12
+            b21 = 0.0 if b21 is None else b21
+            m12 = 0.0 if m12 is None else m12
+            m21 = 0.0 if m21 is None else m21
+        else:
+            assert cross_flag == '', f'PBUSH2D pid={pid}: cross_flag={cross_flag!r}'
+            k12 = np.nan
+            k21 = np.nan
+            b12 = np.nan
+            b21 = np.nan
+            m12 = np.nan
+            m21 = np.nan
+        self.cards.append((pid, k11, k22, b11, b22, m11, m22,
+                           cross_flag, k12, k21, b12, b21, m12, m21,
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a PBUSH2D card from ``BDF.add_card(...)``"""
+        pid = integer(card, 1, 'pid')
+        k11 = double(card, 2, 'k11')
+        k22 = double(card, 3, 'k22')
+        b11 = double_or_blank(card, 4, 'b11', default=0.0)
+        b22 = double_or_blank(card, 5, 'b22', default=0.0)
+        m11 = double_or_blank(card, 6, 'm11', default=0.0)
+        m22 = double_or_blank(card, 7, 'm22', default=0.0)
+        cross_flag = string_or_blank(card, 9, 'cross_flag', default='')
+        if cross_flag == 'CROSS':
+            k12 = double(card, 10, 'k12')
+            k21 = double(card, 11, 'k21')
+            b12 = double_or_blank(card, 12, 'b12', default=0.0)
+            b21 = double_or_blank(card, 13, 'b21', default=0.0)
+            m12 = double_or_blank(card, 14, 'm12', default=0.0)
+            m21 = double_or_blank(card, 15, 'm21', default=0.0)
+        else:
+            assert cross_flag == '', f'PBUSH2D pid={pid}: cross_flag={cross_flag!r}\ncard={card}'
+            k12 = np.nan
+            k21 = np.nan
+            b12 = np.nan
+            b21 = np.nan
+            m12 = np.nan
+            m21 = np.nan
+        self.cards.append((pid, k11, k22, b11, b22, m11, m22,
+                           cross_flag, k12, k21, b12, b21, m12, m21,
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Property.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        property_id = np.zeros(ncards, dtype=idtype)
+        k11 = np.zeros(ncards, dtype='float64')
+        k22 = np.zeros(ncards, dtype='float64')
+        b11 = np.zeros(ncards, dtype='float64')
+        b22 = np.zeros(ncards, dtype='float64')
+        m11 = np.zeros(ncards, dtype='float64')
+        m22 = np.zeros(ncards, dtype='float64')
+        cross_flag = np.zeros(ncards, dtype='|U5')
+        k12 = np.full(ncards, np.nan, dtype='float64')
+        k21 = np.full(ncards, np.nan, dtype='float64')
+        b12 = np.full(ncards, np.nan, dtype='float64')
+        b21 = np.full(ncards, np.nan, dtype='float64')
+        m12 = np.full(ncards, np.nan, dtype='float64')
+        m21 = np.full(ncards, np.nan, dtype='float64')
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (pid, k11i, k22i, b11i, b22i, m11i, m22i,
+             cflagi, k12i, k21i, b12i, b21i, m12i, m21i,
+             ifilei, commenti) = card
+            ifile[icard] = ifilei
+            property_id[icard] = pid
+            k11[icard] = k11i
+            k22[icard] = k22i
+            b11[icard] = b11i
+            b22[icard] = b22i
+            m11[icard] = m11i
+            m22[icard] = m22i
+            cross_flag[icard] = cflagi
+            k12[icard] = k12i
+            k21[icard] = k21i
+            b12[icard] = b12i
+            b21[icard] = b21i
+            m12[icard] = m12i
+            m21[icard] = m21i
+            if commenti:
+                comment[pid] = commenti
+
+        self._save(property_id, k11, k22, b11, b22, m11, m22,
+                   cross_flag, k12, k21, b12, b21, m12, m21,
+                   ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, property_id: np.ndarray,
+              k11: np.ndarray, k22: np.ndarray,
+              b11: np.ndarray, b22: np.ndarray,
+              m11: np.ndarray, m22: np.ndarray,
+              cross_flag: np.ndarray,
+              k12: np.ndarray, k21: np.ndarray,
+              b12: np.ndarray, b21: np.ndarray,
+              m12: np.ndarray, m21: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(property_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.property_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            property_id = np.hstack([self.property_id, property_id])
+            k11 = np.hstack([self.k11, k11])
+            k22 = np.hstack([self.k22, k22])
+            b11 = np.hstack([self.b11, b11])
+            b22 = np.hstack([self.b22, b22])
+            m11 = np.hstack([self.m11, m11])
+            m22 = np.hstack([self.m22, m22])
+            cross_flag = np.hstack([self.cross_flag, cross_flag])
+            k12 = np.hstack([self.k12, k12])
+            k21 = np.hstack([self.k21, k21])
+            b12 = np.hstack([self.b12, b12])
+            b21 = np.hstack([self.b21, b21])
+            m12 = np.hstack([self.m12, m12])
+            m21 = np.hstack([self.m21, m21])
+        save_ifile_comment(self, ifile, comment)
+        self.property_id = property_id
+        self.k11 = k11
+        self.k22 = k22
+        self.b11 = b11
+        self.b22 = b22
+        self.m11 = m11
+        self.m22 = m22
+        self.cross_flag = cross_flag
+        self.k12 = k12
+        self.k21 = k21
+        self.b12 = b12
+        self.b21 = b21
+        self.m12 = m12
+        self.m21 = m21
+        self.n = len(ifile)
+
+    def __apply_slice__(self, prop: PBUSH2D, i: np.ndarray) -> None:
+        self._slice_comment(prop, i)
+        prop.n = len(i)
+        prop.ifile = self.ifile[i]
+        prop.property_id = self.property_id[i]
+        prop.k11 = self.k11[i]
+        prop.k22 = self.k22[i]
+        prop.b11 = self.b11[i]
+        prop.b22 = self.b22[i]
+        prop.m11 = self.m11[i]
+        prop.m22 = self.m22[i]
+        prop.cross_flag = self.cross_flag[i]
+        prop.k12 = self.k12[i]
+        prop.k21 = self.k21[i]
+        prop.b12 = self.b12[i]
+        prop.b21 = self.b21[i]
+        prop.m12 = self.m12[i]
+        prop.m21 = self.m21[i]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        pass
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return self.property_id.max()
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike, size: int=8,
+                   is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        pids = array_str(self.property_id, size=size)
+        for (pid, k11, k22, b11, b22, m11, m22,
+             cflag, k12, k21, b12, b21, m12, m21) in zip(
+                 pids, self.k11, self.k22, self.b11, self.b22, self.m11, self.m22,
+                 self.cross_flag, self.k12, self.k21, self.b12, self.b21, self.m12, self.m21):
+            list_fields = ['PBUSH2D', pid, k11, k22, b11, b22, m11, m22]
+            if cflag == 'CROSS':
+                list_fields.extend([None, 'CROSS', k12, k21, b12, b21, m12, m21])
+            bdf_file.write(print_card(list_fields))
+        return

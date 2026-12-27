@@ -89,7 +89,7 @@ def mass_properties(
         mass = np.zeros(1, dtype="float64")
         cg = np.zeros((1, 3), dtype="float64")
         inertia = np.zeros((1, 6), dtype="float64")
-        log.error("no elements with mass/inertia")
+        log.debug("no elements with mass/inertia")
         return element_id, mass, cg, inertia
 
     element_id_out = np.hstack(element_ids_all)

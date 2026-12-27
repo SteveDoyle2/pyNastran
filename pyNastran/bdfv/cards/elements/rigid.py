@@ -7,7 +7,7 @@ from pyNastran.utils.numpy_utils import cast_ints # integer_types
 #from pyNastran.bdf import MAX_INT
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
-    parse_check, remove_unused_primary)
+    parse_check, remove_unused_primary, save_ifile_comment)
 from pyNastran.bdf.bdf_interface.assign_type import (
     integer, string, blank,
     integer_or_blank, double_or_blank,
@@ -1830,4 +1830,233 @@ def dofs_to_dof_matrix(dofs: np.ndarray) -> np.ndarray:
             idof[irbe, idofi] = True
     return idof
 
-RSSCON = RBAR
+class RSSCON(RigidElement):
+    """
+    Defines multipoint constraints to model clamped connections
+    of shell-to-solid elements.
+
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    |    1   |   2  |   3  |  4  |  5  |  6  |  7  |  8  |  9  |
+    +========+======+======+=====+=====+=====+=====+=====+=====+
+    | RSSCON | RBID | TYPE | ES1 | EA1 | EB1 | ES2 | EA2 | EB2 |
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    | RSSCON |  110 | GRID |  11 |  12 |  13 |  14 |  15 |  16 |
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    | RSSCON |  111 | GRID |  31 |  74 |  75 |     |     |     |
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    | RSSCON |  115 | ELEM | 311 | 741 |     |     |     |     |
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    | RSSCON |  116 | INTC |  2  |  1  |  3  |     |     |     |
+    +--------+------+------+-----+-----+-----+-----+-----+-----+
+    """
+    @RigidElement.clear_check
+    def clear(self) -> None:
+        self.element_id = np.array([], dtype='int32')
+        self.rigid_type = np.array([], dtype='|U4')
+        self.shell_eid = np.array([], dtype='int32')
+        self.solid_eid = np.array([], dtype='int32')
+        self.shell_grids = np.zeros((0, 3), dtype='int32')
+        self.a_solid_grids = np.zeros((0, 2), dtype='int32')
+        self.b_solid_grids = np.zeros((0, 2), dtype='int32')
+
+    def add(self, eid: int, rigid_type: str,
+            shell_eid: int | None=None, solid_eid: int | None=None,
+            a_solid_grids: list[int | None] | None=None,
+            b_solid_grids: list[int | None] | None=None,
+            shell_grids: list[int | None] | None=None,
+            ifile: int=0, comment: str='') -> int:
+        """Creates an RSSCON card"""
+        assert rigid_type in ('ELEM', 'GRID', 'INTC'), f'RSSCON eid={eid} invalid rigid_type={rigid_type!r}'
+        sh_eid = 0 if shell_eid is None else int(shell_eid)
+        so_eid = 0 if solid_eid is None else int(solid_eid)
+        sh_g = [0, 0, 0]
+        a_g = [0, 0]
+        b_g = [0, 0]
+        if shell_grids is not None:
+            for j, val in enumerate(shell_grids):
+                sh_g[j] = 0 if val is None else int(val)
+        if a_solid_grids is not None:
+            for j, val in enumerate(a_solid_grids):
+                a_g[j] = 0 if val is None else int(val)
+        if b_solid_grids is not None:
+            for j, val in enumerate(b_solid_grids):
+                b_g[j] = 0 if val is None else int(val)
+        self.cards.append((eid, rigid_type, sh_eid, so_eid, sh_g, a_g, b_g, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds an RSSCON card from ``BDF.add_card(...)``"""
+        eid = integer(card, 1, 'eid')
+        rigid_type = string(card, 2, 'rigid_type')
+        shell_eid = 0
+        solid_eid = 0
+        shell_grids = [0, 0, 0]
+        a_solid_grids = [0, 0]
+        b_solid_grids = [0, 0]
+
+        if rigid_type == 'ELEM':
+            shell_eid = integer(card, 3, 'shell_eid')
+            solid_eid = integer(card, 4, 'solid_eid')
+            assert len(card) <= 5, f'len(RSSCON ELEM card) = {len(card):d}\ncard={card}'
+        elif rigid_type == 'GRID':
+            shell_grids[0] = integer(card, 3, 'shell_nid_1')
+            a_solid_grids[0] = integer(card, 4, 'a_solid_grid_1')
+            b_solid_grids[0] = integer_or_blank(card, 5, 'b_solid_grid_1', default=0)
+            shell_grids[1] = integer_or_blank(card, 6, 'shell_nid_2', default=0)
+            a_solid_grids[1] = integer_or_blank(card, 7, 'a_solid_grid_2', default=0)
+            b_solid_grids[1] = integer_or_blank(card, 8, 'b_solid_grid_2', default=0)
+            assert len(card) <= 9, f'len(RSSCON GRID card) = {len(card):d}\ncard={card}'
+        elif rigid_type == 'INTC':
+            shell_grids[0] = integer(card, 3, 'RSSCON INTC field 3')
+            shell_grids[1] = integer(card, 4, 'RSSCON INTC field 4')
+            shell_grids[2] = integer(card, 5, 'RSSCON INTC field 5')
+            assert len(card) <= 6, f'len(RSSCON INTC card) = {len(card):d}\ncard={card}'
+        else:
+            raise RuntimeError(f'RSSCON; eid={eid} rigid_type={rigid_type!r} must be [ELEM, GRID, INTC]')
+
+        self.cards.append((eid, rigid_type, shell_eid, solid_eid,
+                           shell_grids, a_solid_grids, b_solid_grids,
+                           ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @RigidElement.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        element_id = np.zeros(ncards, dtype=idtype)
+        rigid_type = np.zeros(ncards, dtype='|U4')
+        shell_eid = np.zeros(ncards, dtype=idtype)
+        solid_eid = np.zeros(ncards, dtype=idtype)
+        shell_grids = np.zeros((ncards, 3), dtype=idtype)
+        a_solid_grids = np.zeros((ncards, 2), dtype=idtype)
+        b_solid_grids = np.zeros((ncards, 2), dtype=idtype)
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (eid, rtype, sh_eid, so_eid, sh_g, a_g, b_g, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            element_id[icard] = eid
+            rigid_type[icard] = rtype
+            shell_eid[icard] = sh_eid
+            solid_eid[icard] = so_eid
+            shell_grids[icard, :] = sh_g
+            a_solid_grids[icard, :] = a_g
+            b_solid_grids[icard, :] = b_g
+            if commenti:
+                comment[eid] = commenti
+
+        self._save(element_id, rigid_type, shell_eid, solid_eid,
+                   shell_grids, a_solid_grids, b_solid_grids,
+                   ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, element_id: np.ndarray, rigid_type: np.ndarray,
+              shell_eid: np.ndarray, solid_eid: np.ndarray,
+              shell_grids: np.ndarray, a_solid_grids: np.ndarray,
+              b_solid_grids: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(element_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.element_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            element_id = np.hstack([self.element_id, element_id])
+            rigid_type = np.hstack([self.rigid_type, rigid_type])
+            shell_eid = np.hstack([self.shell_eid, shell_eid])
+            solid_eid = np.hstack([self.solid_eid, solid_eid])
+            shell_grids = np.vstack([self.shell_grids, shell_grids])
+            a_solid_grids = np.vstack([self.a_solid_grids, a_solid_grids])
+            b_solid_grids = np.vstack([self.b_solid_grids, b_solid_grids])
+        save_ifile_comment(self, ifile, comment)
+        self.element_id = element_id
+        self.rigid_type = rigid_type
+        self.shell_eid = shell_eid
+        self.solid_eid = solid_eid
+        self.shell_grids = shell_grids
+        self.a_solid_grids = a_solid_grids
+        self.b_solid_grids = b_solid_grids
+        self.n = len(ifile)
+
+    def __apply_slice__(self, elem: RSSCON, i: np.ndarray) -> None:
+        self._slice_comment(elem, i)
+        elem.n = len(i)
+        elem.ifile = self.ifile[i]
+        elem.element_id = self.element_id[i]
+        elem.rigid_type = self.rigid_type[i]
+        elem.shell_eid = self.shell_eid[i]
+        elem.solid_eid = self.solid_eid[i]
+        elem.shell_grids = self.shell_grids[i, :]
+        elem.a_solid_grids = self.a_solid_grids[i, :]
+        elem.b_solid_grids = self.b_solid_grids[i, :]
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        is_grid = (self.rigid_type == 'GRID')
+        if np.any(is_grid):
+            nodes = np.hstack([
+                self.shell_grids[is_grid, :2].ravel(),
+                self.a_solid_grids[is_grid, :].ravel(),
+                self.b_solid_grids[is_grid, :].ravel(),
+            ])
+            nodes = nodes[nodes > 0]
+            if len(nodes):
+                used_dict['node_id'].append(nodes)
+        is_elem = (self.rigid_type == 'ELEM')
+        if np.any(is_elem):
+            used_dict['element_id'].append(self.shell_eid[is_elem])
+            used_dict['element_id'].append(self.solid_eid[is_elem])
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        is_grid = (self.rigid_type == 'GRID')
+        if np.any(is_grid):
+            nid = self.model.grid.node_id
+            nodes = np.hstack([
+                self.shell_grids[is_grid, :2].ravel(),
+                self.a_solid_grids[is_grid, :].ravel(),
+                self.b_solid_grids[is_grid, :].ravel(),
+            ])
+            geom_check(self, missing, node=(nid, nodes), filter_node0=True)
+
+    @property
+    def max_id(self) -> int:
+        return max(
+            self.element_id.max(),
+            self.shell_eid.max(),
+            self.solid_eid.max(),
+            self.shell_grids.max(),
+            self.a_solid_grids.max(),
+            self.b_solid_grids.max(),
+        )
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        eids = array_str(self.element_id, size=size)
+        for eid, rtype, sh_eid, so_eid, sh_g, a_g, b_g in zip(
+                eids, self.rigid_type, self.shell_eid, self.solid_eid,
+                self.shell_grids, self.a_solid_grids, self.b_solid_grids):
+            if rtype == 'ELEM':
+                list_fields = ['RSSCON', eid, 'ELEM', int(sh_eid), int(so_eid)]
+            elif rtype == 'GRID':
+                list_fields = [
+                    'RSSCON', eid, 'GRID',
+                    int(sh_g[0]), int(a_g[0]),
+                    int(b_g[0]) if b_g[0] > 0 else None,
+                ]
+                if sh_g[1] > 0 or a_g[1] > 0 or b_g[1] > 0:
+                    list_fields.extend([
+                        int(sh_g[1]) if sh_g[1] > 0 else None,
+                        int(a_g[1]) if a_g[1] > 0 else None,
+                        int(b_g[1]) if b_g[1] > 0 else None,
+                    ])
+            elif rtype == 'INTC':
+                list_fields = ['RSSCON', eid, 'INTC', int(sh_g[0]), int(sh_g[1]), int(sh_g[2])]
+            else:  # pragma: no cover
+                raise RuntimeError(f'RSSCON rigid_type={rtype!r}')
+            bdf_file.write(print_card(list_fields))
+        return

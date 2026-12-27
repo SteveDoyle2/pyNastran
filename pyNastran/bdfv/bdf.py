@@ -644,11 +644,13 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # springs
             'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4', # 'CELAS5',
             # bushings
-            'CBUSH', 'CBUSH1D', # 'CBUSH2D',
+            'CBUSH', 'CBUSH1D', 'CBUSH2D',
+            # bearings
+            'CBEAR',
             # dampers
             'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CDAMP5', 'CVISC',
             #  misc
-            'CFAST', 'CGAP', 'CSHEAR', 'GENEL',
+            'CFAST', 'CWELD', 'CGAP', 'CSHEAR', 'GENEL',
 
             'CBAR', 'CBARAO', 'BAROR',
             'CROD', 'CTUBE', 'CONROD',
@@ -678,7 +680,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # rigid_elements
             'RBAR', 'RBAR1',
-            'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', # 'RSSCON',
+            'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', 'RSSCON',
 
             ## bolts
             'MBOLT', 'MBOLTUS',
@@ -690,9 +692,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # properties
             'PMASS',
-            'PELAS', 'PGAP', 'PFAST',
-            'PLPLANE', 'PPLANE',
-            'PBUSH', 'PBUSH1D',
+            'PELAS', 'PGAP', 'PFAST', 'PWELD', 'PBEAR',
+            'PLPLANE', 'PPLANE', 'PGPLSN',
+            'PBUSH', 'PBUSH1D', 'PBUSH2D',
             'PDAMP', 'PDAMP5',
             'PROD', 'PBAR', 'PBARL', 'PTUBE',
             'PBEAM', 'PBEAML', 'PBCOMP', # 'PBRSECT',
@@ -728,7 +730,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # Material dependence - MATT1/MATT2/etc.
             'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5',
-            'MATT8', 'MATT9',
+            'MATT8', 'MATT9', 'MATT11',
             'MATS1', #'MATS3',
             'MATS8',
             #'EQUIV', # testing only, should never be activated...
@@ -805,6 +807,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # coords
             'CORD1R', 'CORD1C', 'CORD1S',
             'CORD2R', 'CORD2C', 'CORD2S',
+            'MATCID',
 
             # temperature cards
             'TEMP', 'TEMPD', 'TEMPB3', 'TEMPAX',
@@ -821,7 +824,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DPHASE',  # dphases
             'DELAY',  # delays
             'NLPARM',  # nlparms
-            'ROTORG', 'ROTORD',  # rotors
+            'ROTORG', 'ROTORB', 'ROTORD',  # rotors
             'NLPCI',  # nlpcis
             'TSTEP',  # tsteps
             'TSTEPNL', 'TSTEP1',  # tstepnls
@@ -2491,6 +2494,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CORD2R': partial(self._prepare_card_by_method, self.coord.add_cord2r_bdf),
             'CORD2C': partial(self._prepare_card_by_method, self.coord.add_cord2c_bdf),
             'CORD2S': partial(self._prepare_card_by_method, self.coord.add_cord2s_bdf),
+            'MATCID': partial(self._prepare_card, self.matcid),
 
             'MODTRAK' : partial(self._prepare_card, self.modtrak),
 
@@ -2529,16 +2533,22 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             'CBUSH1D' : partial(self._prepare_card, self.cbush1d),
             'PBUSH1D' : partial(self._prepare_card, self.pbush1d),
-            #'CBUSH2D' : partial(self._prepare_card, self.cbush2d),
-            #'PBUSH2D' : partial(self._prepare_card, self.pbush2d),
+            'CBUSH2D' : partial(self._prepare_card, self.cbush2d),
+            'PBUSH2D' : partial(self._prepare_card, self.pbush2d),
+
+            # bearing
+            'CBEAR' : partial(self._prepare_card, self.cbear),
+            'PBEAR' : partial(self._prepare_card, self.pbear),
 
             # gap
             'CGAP' : partial(self._prepare_card, self.cgap),
             'PGAP' : partial(self._prepare_card, self.pgap),
 
-            # fast
+            # fast / weld
             'CFAST' : partial(self._prepare_card, self.cfast),
             'PFAST' : partial(self._prepare_card, self.pfast),
+            'CWELD' : partial(self._prepare_card, self.cweld),
+            'PWELD' : partial(self._prepare_card, self.pweld),
 
             'GENEL' : partial(self._prepare_card, self.genel),
 
@@ -2615,6 +2625,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # plate stress
             'PPLANE' : partial(self._prepare_card, self.pplane),
+            'PGPLSN' : partial(self._prepare_card, self.pgplsn),
             'CPLSTS3' : partial(self._prepare_card, self.cplsts3),
             'CPLSTS4' : partial(self._prepare_card, self.cplsts4),
             'CPLSTS6' : partial(self._prepare_card, self.cplsts6),
@@ -2789,7 +2800,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'MATT5': partial(self._prepare_card, self.matt5),
             'MATT8': partial(self._prepare_card, self.matt8),
             'MATT9': partial(self._prepare_card, self.matt9),
-            #'MATT11': partial(self._prepare_card, self.matt11),
+            'MATT11': partial(self._prepare_card, self.matt11),
 
             'MATHE': partial(self._prepare_card, self.mathe),  # MOONEY only; no OGDEN, ABOYCE, ...
             'MATHP': partial(self._prepare_card, self.mathp),
@@ -2805,7 +2816,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'RBE2': partial(self._prepare_card, self.rbe2),
             'RBE3': partial(self._prepare_card, self.rbe3),
             'RROD': partial(self._prepare_card, self.rrod),
-            #'RSSCON': partial(self._prepare_card, self.rsscon),  # not supported
+            'RSSCON': partial(self._prepare_card, self.rsscon),
             'RSPLINE': partial(self._prepare_card, self.rspline),
             'BCSURF': RuntimeCrash,
             'BCRGSRF': RuntimeCrash,
@@ -2833,6 +2844,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             #'ROTORD': partial(self._prepare_card_by_method, self.rotord.add_set1_card),
             'ROTORG': partial(self._prepare_card_by_method, self.rotorg.add_card),
+            'ROTORB': partial(self._prepare_card_by_method, self.rotorb.add_card),
 
             # nx-contact
             'BSURF': partial(self._prepare_card_by_method, self.bsurf.add_card),     # shell contact by element id

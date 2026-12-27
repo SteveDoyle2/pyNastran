@@ -8,7 +8,7 @@ import numpy as np
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank,
+    integer, integer_or_blank, integer_or_string, double_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.femutils.coord_transforms import (
@@ -29,8 +29,11 @@ from pyNastran.bdf.cards.coordinate_systems import (
     transform_spherical_to_rectangular,
 )
 # ------------------------------------------------------------------------------
-from pyNastran.bdfv.cards.base_card import parse_check
-from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
+from pyNastran.bdfv.cards.base_card import (
+    VectorizedBaseCard, parse_check, save_ifile_comment,
+    make_idim, hslice_by_idim,
+)
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_float, array_str, array_default_int)
 if TYPE_CHECKING:  # pragma: no cover
@@ -1523,3 +1526,219 @@ def _default_cord2_axes(origin: np.ndarray | list[float],
     if xzplane is None:
         xzplane = np.array([1., 0., 0.], dtype='float64')
     return origin, zaxis, xzplane
+
+
+class MATCID(VectorizedBaseCard):
+    """
+    Material Coordinate System for Solid Elements
+
+    Format (alternative 1):
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        |   1    |   2   |    3   |  4    |  5    |  6   |  7   |   8  |  9   |
+        +========+=======+========+=======+=======+======+======+======+======+
+        | MATCID |  CID  | EID1   | EID2  | EID3  | EID4 | EID5 | EID6 | EID7 |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        |        | EID8  | EID9   | -etc- |       |      |      |      |      |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+
+    Format (alternative 2):
+        +--------+-------+--------+--------+------+------+------+------+------+
+        | MATCID |  CID  | EID1   | "THRU" | EID2 |      |      |      |      |
+        +--------+-------+--------+--------+------+------+------+------+------+
+
+    Format (alternative 3):
+        +--------+-------+--------+--------+-------+------+------+------+------+
+        | MATCID |  CID  | EID1   | "THRU" | EID2  | "BY" |  N   |      |      |
+        +--------+-------+--------+--------+-------+------+------+------+------+
+
+    Format (alternative 4):
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        | MATCID |  CID  | "ALL"  |       |       |      |      |      |      |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+    """
+    _id_name = 'coord_id'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.coord_id = np.array([], dtype='int32')
+        self.start = np.array([], dtype='int32')
+        self.end = np.array([], dtype='int32')
+        self.by = np.array([], dtype='int32')
+        self.is_all = np.array([], dtype='bool')
+        self.nelement = np.array([], dtype='int32')
+        self.element_id = np.array([], dtype='int32')
+
+    def add(self, cid: int,
+            eids=None,
+            start: int | None=None,
+            end: int | None=None,
+            by: int | None=1,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a MATCID card"""
+        is_all = False
+        if eids is not None:
+            eids_list = [int(eid) for eid in eids]
+            start_i = -1
+            end_i = -1
+            by_i = 1
+        else:
+            eids_list = []
+            if start == 1 and end == -1 and (by is None or by == 1):
+                is_all = True
+                start_i = 1
+                end_i = -1
+                by_i = 1
+            else:
+                assert isinstance(start, integer_types) and isinstance(end, integer_types), (
+                    f'MATCID cid={cid}: start={start}, end={end}, by={by}')
+                start_i = int(start)
+                end_i = int(end)
+                by_i = 1 if by is None else int(by)
+        self.cards.append((cid, eids_list, start_i, end_i, by_i, is_all, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a MATCID card from ``BDF.add_card(...)``"""
+        cid = integer(card, 1, 'cid')
+        field2 = integer_or_string(card, 2, 'ALL/eid1')
+        if field2 == 'ALL':
+            self.cards.append((cid, [], 1, -1, 1, True, ifile, comment))
+            self.n += 1
+            return self.n - 1
+
+        assert isinstance(field2, integer_types) and field2 > 0, f'MATCID field2={field2!r}'
+        n_fields = len(card)
+        if n_fields == 3:
+            self.cards.append((cid, [int(field2)], -1, -1, 1, False, ifile, comment))
+            self.n += 1
+            return self.n - 1
+
+        thru_eid2 = integer_or_string(card, 3, 'THRU/eid2')
+        if isinstance(thru_eid2, str):
+            assert thru_eid2 == 'THRU', f'MATCID thru_eid2={thru_eid2!r}'
+            start = integer(card, 2, 'start')
+            end = integer(card, 4, 'end')
+            assert end >= start, f'MATCID start={start}, end={end}'
+            by = 1
+            if n_fields > 5:
+                by_str = integer_or_string(card, 5, 'BY')
+                assert by_str == 'BY', f'MATCID field5={by_str!r}'
+                by = integer_or_blank(card, 6, 'by', default=1)
+                assert by > 0, f'MATCID by={by}'
+            self.cards.append((cid, [], start, end, by, False, ifile, comment))
+        else:
+            eids = [integer(card, i, f'eid{i - 1}') for i in range(2, n_fields)
+                    if card.field(i) is not None]
+            self.cards.append((cid, eids, -1, -1, 1, False, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        coord_id = np.zeros(ncards, dtype=idtype)
+        start = np.full(ncards, -1, dtype=idtype)
+        end = np.full(ncards, -1, dtype=idtype)
+        by = np.ones(ncards, dtype=idtype)
+        is_all = np.zeros(ncards, dtype='bool')
+        nelement = np.zeros(ncards, dtype='int32')
+        eids_list: list[int] = []
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (cid, eidsi, starti, endi, byi, is_alli, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            coord_id[icard] = cid
+            start[icard] = starti
+            end[icard] = endi
+            by[icard] = byi
+            is_all[icard] = is_alli
+            nelement[icard] = len(eidsi)
+            eids_list.extend(eidsi)
+            if commenti:
+                comment[icard] = commenti
+
+        element_id = np.array(eids_list, dtype=idtype)
+        self._save(coord_id, start, end, by, is_all, nelement, element_id,
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, coord_id: np.ndarray,
+              start: np.ndarray, end: np.ndarray, by: np.ndarray,
+              is_all: np.ndarray,
+              nelement: np.ndarray, element_id: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(coord_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.coord_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            start = np.hstack([self.start, start])
+            end = np.hstack([self.end, end])
+            by = np.hstack([self.by, by])
+            is_all = np.hstack([self.is_all, is_all])
+            nelement = np.hstack([self.nelement, nelement])
+            element_id = np.hstack([self.element_id, element_id])
+        save_ifile_comment(self, ifile, comment)
+        self.coord_id = coord_id
+        self.start = start
+        self.end = end
+        self.by = by
+        self.is_all = is_all
+        self.nelement = nelement
+        self.element_id = element_id
+        self.n = len(coord_id)
+
+    @property
+    def ielement(self) -> np.ndarray:
+        return make_idim(self.n, self.nelement)
+
+    def __apply_slice__(self, card: MATCID, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.coord_id = self.coord_id[i]
+        card.start = self.start[i]
+        card.end = self.end[i]
+        card.by = self.by[i]
+        card.is_all = self.is_all[i]
+        card.nelement = self.nelement[i]
+        card.element_id = hslice_by_idim(i, self.ielement, self.element_id)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.coord_id)
+        if len(self.element_id):
+            used_dict['element_id'].append(self.element_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        cids = self.model.coord.coord_id
+        geom_check(self, missing, coord=(cids, self.coord_id))
+
+    @property
+    def max_id(self) -> int:
+        vals = [self.coord_id.max(), self.start.max(), self.end.max(), self.by.max()]
+        if len(self.element_id):
+            vals.append(self.element_id.max())
+        return max(vals)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for cid, start, end, by, is_all, (ie0, ie1) in zip(
+                self.coord_id, self.start, self.end, self.by, self.is_all, self.ielement):
+            if is_all:
+                list_fields = ['MATCID', int(cid), 'ALL']
+            elif ie1 > ie0:
+                list_fields = ['MATCID', int(cid)] + self.element_id[ie0:ie1].tolist()
+            else:
+                list_fields = ['MATCID', int(cid), int(start), 'THRU', int(end)]
+                if by != 1:
+                    list_fields.extend(['BY', int(by)])
+            bdf_file.write(print_card(list_fields))
+        return
