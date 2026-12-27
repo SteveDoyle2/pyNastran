@@ -336,6 +336,109 @@ class TestVectorNewCards(unittest.TestCase):
         self.assertTrue(np.all(np.isnan(model2.tempp1.t1)))
         self.assertTrue(np.all(np.isnan(model2.tempp1.t2)))
 
+    def test_nx_rotor_cards(self):
+        bdf_text = ''.join([
+            print_card_8(['GRID', 1, 0, 0.0, 0.0, 0.0]),
+            print_card_8(['GRID', 2, 0, 0.0, 0.0, 1.0]),
+            print_card_8(['GRID', 11, 0, 0.0, 0.0, 0.0]),
+            print_card_8(['GRID', 12, 0, 0.0, 0.0, 1.0]),
+            print_card_8(['CORD2R', 5, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+                          1.0, 0.0, 0.0]),
+            print_card_8(['ROTORG', 11, 1, 2]),
+            print_card_8([
+                'ROTORD', 99, 0.0, 200.0, 50, 'FIX', -1.0, 'RPM', 'HZ',
+                'NO', 1.0e-5, 2, 1, 1, 1.0, 0.02, 10,
+                1, 11, 1.0, 5, 0.0, 0.0, 12, 101,
+                2, 12, 500, 0, 0.1, 0.2, None, None,
+            ]),
+            print_card_8([
+                'ROTPARM', 99, 'SEFILT', 'YES', 'KEFILT', 'YES', 'SETHRSH', 10.0, None,
+                'KETHRSH', 0.1, 'REFROT', 1, 'ROTSEKE', 'YES',
+            ]),
+            print_card_8(['OMEGA1', 101, 0.0, 5000.0, 20]),
+            print_card_8(['CBEAR2', 1, 18, 1, 11, 5]),
+            print_card_8(['CBEAR2', 2, 18, 2, 12, 0]),
+            print_card_8([
+                'PBEAR2', 18, 'BEAR', None, None, None, None, None, None,
+                'ROTF', 1, 'K11', 4.378e7, 'K22', 4.378e7, 'C11', 2627.0,
+                'C22', 2627.0,
+            ]),
+            print_card_8([
+                'RFORCE2', 12, 1, 5, 4.0, 2.0, 0.0, 0.0, 2,
+                4.0, 0, 1,
+            ]),
+            print_card_8([
+                'RFORCE2', 13, 2, 0, 5.0, 0.0, 1.0, 0.0, 1,
+                5.0, 0, 2,
+            ]),
+        ])
+        model = BDF(debug=False, mode='nx')
+        model.read_bdf(StringIO(bdf_text), punch=True)
+        self.assertEqual(model.rotord.n, 1)
+        self.assertEqual(model.rotparm.n, 1)
+        self.assertEqual(model.omega1.n, 1)
+        self.assertEqual(model.cbear2.n, 2)
+        self.assertEqual(model.pbear2.n, 1)
+        self.assertEqual(model.rforce2.n, 2)
+
+        model2 = _roundtrip(model)
+        # ROTORD
+        self.assertEqual(model2.rotord.n, 1)
+        self.assertEqual(model2.rotord.sid.tolist(), [99])
+        self.assertEqual(model2.rotord.refsys.tolist(), ['FIX'])
+        self.assertEqual(model2.rotord.nrotor.tolist(), [2])
+        self.assertEqual(model2.rotord.rid.tolist(), [1, 2])
+        self.assertEqual(model2.rotord.rset.tolist(), [11, 12])
+        np.testing.assert_allclose(model2.rotord.rspeed[0], 1.0)
+        self.assertTrue(np.isnan(model2.rotord.rspeed[1]))
+        self.assertEqual(model2.rotord.rspeed_table.tolist(), [0, 500])
+        self.assertEqual(model2.rotord.rcord.tolist(), [5, 0])
+        self.assertEqual(model2.rotord.rforce.tolist(), [12, 0])
+        self.assertEqual(model2.rotord.brgset.tolist(), [101, 0])
+
+        # ROTPARM
+        self.assertEqual(model2.rotparm.n, 1)
+        self.assertEqual(model2.rotparm.sid.tolist(), [99])
+        self.assertEqual(
+            model2.rotparm.param_names.tolist(),
+            ['SEFILT', 'KEFILT', 'SETHRSH', 'KETHRSH', 'REFROT', 'ROTSEKE'],
+        )
+        self.assertEqual(model2.rotparm.value_types.tolist(), ['s', 's', 'f', 'f', 'i', 's'])
+        self.assertEqual(model2.rotparm.str_values[0], 'YES')
+        np.testing.assert_allclose(model2.rotparm.float_values[2], 10.0)
+        self.assertEqual(model2.rotparm.int_values[4], 1)
+
+        # OMEGA1
+        self.assertEqual(model2.omega1.n, 1)
+        self.assertEqual(model2.omega1.sid.tolist(), [101])
+        np.testing.assert_allclose(model2.omega1.omega1, [0.0])
+        np.testing.assert_allclose(model2.omega1.domega, [5000.0])
+        self.assertEqual(model2.omega1.ndomega.tolist(), [20])
+
+        # CBEAR2 / PBEAR2
+        self.assertEqual(model2.cbear2.n, 2)
+        self.assertEqual(model2.cbear2.coord_id.tolist(), [5, 0])
+        self.assertEqual(model2.pbear2.n, 1)
+        self.assertEqual(model2.pbear2.bear_type.tolist(), ['BEAR'])
+        self.assertEqual(model2.pbear2.param_names.tolist(), ['ROTF', 'K11', 'K22', 'C11', 'C22'])
+        self.assertEqual(model2.pbear2.int_values[0], 1)
+        np.testing.assert_allclose(model2.pbear2.float_values[1:5], [4.378e7, 4.378e7, 2627.0, 2627.0])
+
+        # RFORCE2
+        self.assertEqual(model2.rforce2.n, 2)
+        self.assertEqual(model2.rforce2.load_id.tolist(), [12, 13])
+        self.assertEqual(model2.rforce2.gyrop.tolist(), [1, 2])
+        np.testing.assert_allclose(model2.rforce2.scale, [4.0, 5.0])
+        np.testing.assert_allclose(model2.rforce2.r[0], [2.0, 0.0, 0.0])
+
+        # Slice checks
+        self.assertEqual(model2.rotord.slice_card_by_index(np.array([0])).n, 1)
+        self.assertEqual(model2.rotparm.slice_card_by_index(np.array([0])).n, 1)
+        self.assertEqual(model2.omega1.slice_card_by_index(np.array([0])).n, 1)
+        self.assertEqual(model2.cbear2.slice_card_by_index(np.array([1])).element_id.tolist(), [2])
+        self.assertEqual(model2.pbear2.slice_card_by_index(np.array([0])).n, 1)
+        self.assertEqual(model2.rforce2.slice_card_by_index(np.array([1])).gyrop.tolist(), [2])
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

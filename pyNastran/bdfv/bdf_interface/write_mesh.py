@@ -483,6 +483,7 @@ class Writer:
         model.cbush1d.write_file(bdf_file, size=size, is_double=is_double)
         model.cbush2d.write_file(bdf_file, size=size, is_double=is_double)
         model.cbear.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbear2.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.cbush2d.write(size=size))
 
         # fast
@@ -681,6 +682,7 @@ class Writer:
         model.pbush1d.write_file(bdf_file, size=size, is_double=is_double)
         model.pbush2d.write_file(bdf_file, size=size, is_double=is_double)
         model.pbear.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbear2.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.pbush2d.write(size=size))
 
         # fast
@@ -1070,6 +1072,7 @@ class Writer:
             # rotational forces - static
             model.rforce.write_file(bdf_file, size=size, is_double=is_double)
             model.rforce1.write_file(bdf_file, size=size, is_double=is_double)
+            model.rforce2.write_file(bdf_file, size=size, is_double=is_double)
             #model.rforce2.write_file(bdf_file, size=size, is_double=is_double)
 
         if any(card.n for card in model.dynamic_cards):
@@ -1236,7 +1239,9 @@ class Writer:
             #for (unused_id, rotor) in sorted(model.rotors.items()):
                 #bdf_file.write(rotor.write_card(size, is_double))
 
-        #model.rotord.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotord.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotparm.write_file(bdf_file, size=size, is_double=is_double)
+        model.omega1.write_file(bdf_file, size=size, is_double=is_double)
         #model.rotor.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorg.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorb.write_file(bdf_file, size=size, is_double=is_double)

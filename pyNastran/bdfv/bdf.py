@@ -254,21 +254,21 @@ MISSING_CARDS = {
     'EQUIV', 'EXTRN', 'DSCONS', 'DVGEOM', 'DVAR', 'DVSET',
     'ADUM1', 'ADUM8', 'ADUM9', 'GRIDS',
 
-    'CFLUID2', 'CFLUID3', 'CFLUID4', 'FSLIST', 'BNDGRID', 'BDYLIST', 'PRESPT',
+    'CFLUID2', 'CFLUID3', 'CFLUID4', 'FSLIST', 'BDYLIST', 'PRESPT',
     'FREEPT', 'FLSYM',
     # ----------------------------
-    'RJOINT', 'RTRPLT', 'RTRPLT1', 'DYNRED',
+    'RJOINT', 'RTRPLT', 'RTRPLT1',
 
     # fatigue
     'FTGDEF', 'FTGPARM', 'FTGEVNT', 'FTGLOAD', 'FTGSEQ',
-    'MATFTG', 'PFTG', 'TABLFTG', 'UDNAME', 'SET4',
+    'MATFTG', 'PFTG', 'TABLFTG', 'UDNAME',
     'TOPSTR', 'TOPDMG',
 
     # acoustic
     'CACINF3', 'CACINF4',
 
     # Non Linear (SOL 400)
-    'BCBODY', 'BSURF', 'BCTABLE', 'PSLDN1',
+    'BCTABLE', 'PSLDN1',
 
     # Implicit Nonlinear (SOL 600) - marc
     'PARAMARC', 'MARCIN', 'MARCOUT',
@@ -282,13 +282,13 @@ MISSING_CARDS = {
     'MATD080', 'MATD081', 'MATD127', 'MATD181',
     'MATD20M',
     'MATD2AN', 'MATD2OR',
-    'MATORT', 'MATTORT',
+    'MATTORT',
     'MATEP', 'MATTEP',
-    'MATHE', 'MATTHE',
+    'MATTHE',
     'MATVP',
     'MATSMA',
     'MATVE', 'MATTVE',
-    'MATG', 'MATTG'
+    'MATG', 'MATTG',
     'MATF',
     'MATVB',
     'MATHED',
@@ -303,8 +303,8 @@ MISSING_CARDS = {
     # solid element connector
     'CSSHL', 'PSSHL',
     # contact bodies
-    'BCBODY', 'BCHANGE',
-    'GMNURB', 'BSURF', 'BCBOX', 'BCPROP', 'BCMATL',
+    'BCHANGE',
+    'GMNURB', 'BCBOX', 'BCMATL',
     # contact parameters
     'BCONTACT',
     # contact table
@@ -315,11 +315,8 @@ MISSING_CARDS = {
     'MPHEAT', 'NLHEAT', 'MCHSTAT', 'MINSTAT',
     'MHEATSHL', 'MTHERM',
 
-    # nx bolts
-    'BOLT', 'BOLTFRC', 'BOLTFOR',
-
     # msc bolts?
-    'MBOLT', 'MBOLTUS',  # 'BOLT'
+    'MBOLT',
 
     # uds
     'PORUDS', 'YLDUDS', 'SHRUDS', 'FAILUDS', 'COMPUDS',
@@ -330,7 +327,7 @@ MISSING_CARDS = {
     'EXPLSV', 'PLBLAST',
 
     # rotor
-    'ROTOR', 'ROTORB', 'ROTPARM', 'ROTORAX', 'ROTORSE',
+    'ROTOR', 'ROTORAX', 'ROTORSE',
 
     # elements/properties
     'CELAS1D',
@@ -339,16 +336,13 @@ MISSING_CARDS = {
     'PBEMN1',
     'PSHELL1', 'PSHL3D',
     'PSLDN1', 'PSHELLD', 'PSOLIDD',
-    'PSHLN1', 'PSHLN2',
-    'PCOMPG1', 'PCOMPLS', 'PLCOMP',
-    'PBUSH2D', 'PBSH2DT',
+    'PCOMPG1', 'PLCOMP',
+    'PBSH2DT',
     'CYSYM', 'CSEAM', 'PSEAM', 'CWSEAM', 'PWSEAM',
     'PACINF', 'PAXSYMH',
-    'CBEAR', 'PBEAR',
     'CSPOT', 'CFILLET',
     'CBUTT',
     'PCOHE',
-    'CWELD', 'PWELD',
 
     # rigid_elements
     'RSPINT', 'RSPINR', 'RBE2GS',
@@ -356,7 +350,7 @@ MISSING_CARDS = {
     # materials
     'MATF', 'MATEP', 'MATVE', 'MCOHE', 'MATM',
     'MATDT01', 'MATDIGI', 'MATUSR', 'MATTC',
-    'MATORT', 'MATTORT', 'MATTHE', 'MATPLCY',
+    'MATTORT', 'MATTHE', 'MATPLCY',
     'MATSMA', 'MAT8A', 'MATTEP',
     # 'MATDMG',
     'MAT2F', 'MAT8F',
@@ -367,12 +361,10 @@ MISSING_CARDS = {
     'TEMPN1',
 
     # boundaries
-    'BNDFREE', 'BNDFREE1',
-    'BNDFIX', 'BNDFIX1',
     'SPCR',
 
     # aero
-    'UXVEC', 'GUST2', 'AEFORCE',
+    'GUST2',
 
     # coords
     'CORD1RX', 'CORD3G',
@@ -402,8 +394,8 @@ MISSING_CARDS = {
     'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
-    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROP', 'BCPROPS', 'BCBMRAD',
-    'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
+    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBMRAD',
+    'BCHANGE', 'TCNTPRM', 'BSQUEAL',
     'DELETE', 'RENAME',
     'ITER', 'LIST',
     'MATRIG',
@@ -413,10 +405,9 @@ MISSING_CARDS = {
     'RBAX3D', 'ACPEMCP',
     'FTGDEF', 'CAMPBLL', 'UNBALNC', 'ECHO',
     'CINTC', 'GMBNDC',
-    'SET4', 'PFTG', 'FTGPARM', 'UDNAME', 'FTGSEQ',
+    'PFTG', 'FTGPARM', 'UDNAME', 'FTGSEQ',
     'ELIST', 'MFLUID',
     'TEMPF', 'TEMPG', 'HADAPTL', 'HADACRI',
-    'CIFPENT',
     'ELAR2', 'EBDSET', 'TMCPARA',
     'PEULER1', 'MATDEUL', 'EOSPOL', 'SHREL', 'YLDMC', 'PMINC', 'COUPLE', 'COUCOHF',
     'COHFRIC', 'MESH', 'TICVAL', 'TICEUL1', 'TICREG', 'CYLINDR',
@@ -436,11 +427,10 @@ MISSING_CARDS = {
     'MTAB', 'TIC3', 'TABSCTL', 'SPLINEX', 'BCONECT', 'BCONPRG',
     'BCSURF', 'BCGRID', 'PAXISYM', 'BEADVAR', 'BLDOUT', 'GRIDMOD',
     'IPSTRAIN', 'RESTART', 'TICD',
-    'CYSUP', 'FBODYLD', 'BDYOR', 'RANDVAR',
+    'CYSUP', 'FBODYLD', 'RANDVAR',
     'L16MOD', 'SECTAX',
     'ACIFPRM', 'BCBDPRP', 'MDMIOUT', 'MPROCS', 'FBODYSB',
     'CCRSFIL', 'COMBWLD',
-    'CIFHEX',
     'FSICTRL', 'FLOW', 'FLOWDEF', 'BCSEG', 'CMARKN1', 'LEAKAGE', 'TICEL',
     'EOSMG', 'YLDJC', 'MAT1A', 'HGSUPPR',
     'EOSTAIT', 'EOSJWL', 'SURFINI', 'WALL', 'MPCY',
@@ -458,13 +448,13 @@ MISSING_CARDS = {
     'FRFRELS', 'FRFCONN', 'FRFXIT1', 'FBALOAD', 'MATS8', 'METADATA',
     'PRIM1', 'PRIM7', 'CONV3', 'GRIDA', 'MAT10F', 'RADCOL', 'SPLINRB',
     'TABL3D2', 'DYMAT24', 'FBAPHAS', 'FRFFLEX', 'FBADLAY', 'FRFXIT',
-    'FRFCOMP', 'FRFSPC1', 'PCOMPFQ', 'PDISTB', 'MASSSET', 'PSLDN2', 'MATSORT',
+    'FRFCOMP', 'FRFSPC1', 'PCOMPFQ', 'PDISTB', 'PSLDN2', 'MATSORT',
     'NLHEATC', 'MDRBE2', 'MDRBE3', 'MDEXCLD', 'MDWELD', 'MDBCNCT', 'MDCONCT',
     'MDBCTB1', 'MDMPC', 'MDRROD', 'ACCSSPT', 'MDLOC', 'MDMPLN', 'MDMOVE', 'MDWELD',
     'DEFUSET', 'MDFAST', 'MDBOLT', 'MDSEAM', 'ALIASM', 'POSTBUK', 'MATDB01',
     'PBEAM71', 'PSHEARN', 'MATD010', 'PBDISCR', 'PBELTD', 'CORD3RX', 'RBE2A',
     'ACCMETR', 'CBELT', 'RBJSTIF', 'MDRJNT', 'BCPFLG', 'MDLABEL', 'MDBNDRY',
-    'CHEXCZ', 'CPENTCZ', 'BEDGE', 'DVEREL1', 'DMNCON', 'DVTREL1', 'NLCNTL',
+    'DVEREL1', 'DMNCON', 'DVTREL1', 'NLCNTL',
     'MATCRP', 'TLOAD3', 'MATSR', 'DTEMP',
     'MDDMIG', 'MDTRAN', 'MDROT1', 'MDROT2', 'MDMIR1', 'MDMIR2', 'MDMIAUX',
     'MPCREEP',
@@ -472,7 +462,7 @@ MISSING_CARDS = {
     'MARPRN', 'MATNLE2', 'MATNLE3', 'MATNLE4', 'MATNLE5', 'MATNLE6', 'MATPDR',
     'MGRSPR', 'MIXTURE', 'MNF600', 'MT16SEL', 'MTABRV', 'NLBSH3D', 'MONCNCM',
     'FREQV', 'VATVFS', 'ELAR', 'ATVBULK',
-    'ATVFS', 'BOLTLD', 'BCTPAR2', 'MATFT', 'PLOTEL4', 'CYCADD', 'MATT11'
+    'ATVFS', 'BCTPAR2', 'MATFT', 'CYCADD',
 }
 OBJ_CARDS = {
     'PARAM', 'MDLPRM', 'TSTEP', 'TSTEP1', 'TSTEPNL',
@@ -646,7 +636,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # bushings
             'CBUSH', 'CBUSH1D', 'CBUSH2D',
             # bearings
-            'CBEAR',
+            'CBEAR', 'CBEAR2',
             # dampers
             'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CDAMP5', 'CVISC',
             #  misc
@@ -692,7 +682,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # properties
             'PMASS',
-            'PELAS', 'PGAP', 'PFAST', 'PWELD', 'PBEAR',
+            'PELAS', 'PGAP', 'PFAST', 'PWELD', 'PBEAR', 'PBEAR2',
             'PLPLANE', 'PPLANE', 'PGPLSN',
             'PBUSH', 'PBUSH1D', 'PBUSH2D',
             'PDAMP', 'PDAMP5',
@@ -769,7 +759,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'MOMENT', 'MOMENT1', 'MOMENT2',
             'GRAV', 'ACCEL', 'ACCEL1',
             'PLOAD', 'PLOAD1', 'PLOAD2', 'PLOAD4',
-            'RFORCE', 'RFORCE1',
+            'RFORCE', 'RFORCE1', 'RFORCE2',
             'SPCD', 'DEFORM',
 
             #thermal
@@ -825,7 +815,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DELAY',  # delays
             'DYNRED',  # dynreds
             'NLPARM',  # nlparms
-            'ROTORG', 'ROTORB', 'ROTORD',  # rotors
+            'ROTORG', 'ROTORB', 'ROTORD', 'ROTPARM', 'OMEGA1',  # rotors
             'NLPCI',  # nlpcis
             'TSTEP',  # tsteps
             'TSTEPNL', 'TSTEP1',  # tstepnls
@@ -2461,7 +2451,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'SEUSET1' : (SEUSET1, add_methods.add_seuset_object),
 
             #'ROTORD' : (ROTORD, add_methods.add_rotor_object),
-            'ROTORD' : (RuntimeCrash, None),
 
             #'CYJOIN' : (CYJOIN, add_methods.add_cyjoin_object),
         }
@@ -2543,6 +2532,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # bearing
             'CBEAR' : partial(self._prepare_card, self.cbear),
             'PBEAR' : partial(self._prepare_card, self.pbear),
+            'CBEAR2' : partial(self._prepare_card, self.cbear2),
+            'PBEAR2' : partial(self._prepare_card, self.pbear2),
 
             # gap
             'CGAP' : partial(self._prepare_card, self.cgap),
@@ -2741,6 +2732,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DEFORM' : partial(self._prepare_card, self.deform),  # enforced displacement
             'RFORCE' : partial(self._prepare_card, self.rforce),
             'RFORCE1' : partial(self._prepare_card, self.rforce1),
+            'RFORCE2' : partial(self._prepare_card, self.rforce2),
 
             # thermal loads
             'QBDY1': partial(self._prepare_card, self.qbdy1),
@@ -2846,7 +2838,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'BNDFIX': (Crash, None),
             #'BNDFIX1': (Crash, None),
 
-            #'ROTORD': partial(self._prepare_card_by_method, self.rotord.add_set1_card),
+            'ROTORD': partial(self._prepare_card, self.rotord),
+            'ROTPARM': partial(self._prepare_card, self.rotparm),
+            'OMEGA1': partial(self._prepare_card, self.omega1),
             'ROTORG': partial(self._prepare_card_by_method, self.rotorg.add_card),
             'ROTORB': partial(self._prepare_card_by_method, self.rotorb.add_card),
             'DYNRED': partial(self._prepare_card, self.dynred),

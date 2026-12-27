@@ -81,7 +81,7 @@ from pyNastran.bdfv.cards.loads.static_loads import (
     MOMENT, MOMENT1, MOMENT2,
     TEMP, TEMPD, TEMPP1, TEMPRB, # DTEMP, DTEMP,
     SPCD, DEFORM,
-    RFORCE, RFORCE1,
+    RFORCE, RFORCE1, RFORCE2,
     GRAV, ACCEL, ACCEL1,
 )
 from pyNastran.bdfv.cards.loads.static_pressure_loads import (
@@ -126,7 +126,8 @@ from pyNastran.bdfv.cards.superelements import (
 )
 from pyNastran.bdfv.cards.coord import COORD, MATCID
 from pyNastran.bdfv.cards.rotor import (
-    ROTORG, ROTORB, CBEAR, PBEAR,
+    ROTORG, ROTORB, ROTORD, ROTPARM, OMEGA1,
+    CBEAR, PBEAR, CBEAR2, PBEAR2,
 )
 from pyNastran.bdfv.cards.constraints import (
     SPC, SPC1, SPCADD,
@@ -435,6 +436,8 @@ class BDFAttributes:
         # bearing
         self.cbear = CBEAR(self)
         self.pbear = PBEAR(self)
+        self.cbear2 = CBEAR2(self)
+        self.pbear2 = PBEAR2(self)
 
         # genel
         self.genel = GENEL(self)
@@ -635,6 +638,7 @@ class BDFAttributes:
         self.deform = DEFORM(self) # encforced displacement; load
         self.rforce = RFORCE(self)    # rotational force
         self.rforce1 = RFORCE1(self)  # rotational force
+        self.rforce2 = RFORCE2(self)  # rotational force (rotor maneuver)
 
         # axisymmetric loads
         self.ploadx1 = PLOADX1(self)
@@ -718,6 +722,9 @@ class BDFAttributes:
 
         self.rotorg = ROTORG(self)
         self.rotorb = ROTORB(self)
+        self.rotord = ROTORD(self)
+        self.rotparm = ROTPARM(self)
+        self.omega1 = OMEGA1(self)
         self.dynred = DYNRED(self)
 
         self.spcadd = SPCADD(self)
@@ -932,7 +939,7 @@ class BDFAttributes:
         elements = self.spring_element_cards + self.damper_element_cards + [
             self.cvisc, self.cgap,
             self.cbush, self.cbush1d, self.cbush2d,
-            self.cfast, self.cweld, self.cbear,
+            self.cfast, self.cweld, self.cbear, self.cbear2,
             self.crod, self.conrod, self.ctube,
             self.cbar,
             self.cbeam, self.cbeam3,
@@ -1011,7 +1018,7 @@ class BDFAttributes:
             self.pdamp, self.pdamp5, self.pdampt,
             self.pbush, self.pbusht,
             self.pbush1d, self.pbush2d,
-            self.pfast, self.pweld, self.pbear,
+            self.pfast, self.pweld, self.pbear, self.pbear2,
             self.pvisc, self.pgap,
             self.pmass,
         ]
@@ -1087,7 +1094,7 @@ class BDFAttributes:
             self.sload,
             self.temp, self.tempd, self.tempp1, self.temprb, self.tempb3, self.tempax,
             self.spcd, self.deform,
-            self.rforce, self.rforce1,
+            self.rforce, self.rforce1, self.rforce2,
             self.ploadx1,
         ]
         return loads
@@ -1113,7 +1120,7 @@ class BDFAttributes:
             self.nolin1, self.nolin2, self.nolin3, self.nolin4,
 
             # rotors
-            self.rotorg, self.rotorb,
+            self.rotorg, self.rotorb, self.rotord, self.rotparm, self.omega1,
 
             # random loads
             self.randps, self.acsrce, self.randt1,
