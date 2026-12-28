@@ -1,6 +1,6 @@
 """High-performance memory-mapped (mmap) reader for Nastran OUTPUT2 (.op2) binary files.
 
-Re-exports the core components from pyNastran.op2.fast for backward compatibility.
+Re-exports the core components from pyNastran.op2.fast for convenience.
 """
 from pyNastran.op2.fast import (
     BoltResultsTable,

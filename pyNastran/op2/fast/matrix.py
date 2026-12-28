@@ -77,11 +77,12 @@ def read_matrix(op2: "FastOP2", name: str, symmetrize: bool = True) -> np.ndarra
             if 0 <= irow and irow + n_terms <= mrows:
                 mat[irow:irow + n_terms, col] = vals
 
-    # Form 6 = symmetric matrix
+    # Form 6 = symmetric matrix: mirror only when strictly one triangle is stored
     if symmetrize and form == 6 and mrows == ncols:
-        diff = np.max(np.abs(mat - mat.T))
-        if diff > 1e-12:
-            diag = np.diag(mat)
+        upper_empty = not np.any(np.triu(mat, 1))
+        lower_empty = not np.any(np.tril(mat, -1))
+        if upper_empty != lower_empty:
+            diag = np.diag(mat).copy()
             mat = mat + mat.T
             np.fill_diagonal(mat, diag)
 

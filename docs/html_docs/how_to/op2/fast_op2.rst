@@ -28,7 +28,7 @@ You can use ``FastOP2`` directly or via ``read_op2`` with the ``method='mmap'`` 
 
 .. code-block:: python
 
-    from pyNastran.op2 import FastOP2
+    from pyNastran.op2.fast_op2 import FastOP2
 
     with FastOP2("model.op2") as op2:
         print(op2)
@@ -37,7 +37,7 @@ Or alternatively:
 
 .. code-block:: python
 
-    from pyNastran.op2 import read_op2
+    from pyNastran.op2.op2 import read_op2
 
     op2 = read_op2("model.op2", method="mmap")
 

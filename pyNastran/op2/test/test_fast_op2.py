@@ -3,7 +3,8 @@ import unittest
 from pathlib import Path
 import numpy as np
 
-from pyNastran.op2 import FastOP2, read_op2
+from pyNastran.op2.fast_op2 import FastOP2
+from pyNastran.op2.op2 import read_op2
 from pyNastran.op2.fast.tables import ElementTable
 from pyNastran.op2.result_objects.matrix import Matrix
 
@@ -495,11 +496,11 @@ class TestFastOP2(unittest.TestCase):
             self.assertEqual(len(slice_bytes), 4)
 
         # Corrupt file error
-        with tempfile.NamedTemporaryFile(suffix=".op2") as f:
-            f.write(b"CORRUPT_HEADER_BYTES")
-            f.flush()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            corrupt_path = Path(tmpdir) / "corrupt.op2"
+            corrupt_path.write_bytes(b"CORRUPT_HEADER_BYTES")
             with self.assertRaises(FastOP2Error):
-                FastOP2(f.name)
+                FastOP2(corrupt_path)
 
     def test_errors(self):
         """Verify expected exceptions for missing files and missing blocks."""
@@ -1343,8 +1344,83 @@ class TestFastOP2AgainstReadOp2(unittest.TestCase):
             for rname, fname in names.items():
                 ref = ref_op2.get_result("modal_contribution." + rname)[1]
                 fast = op2["OSTRVM1C"][1][fname]
+                self.assertEqual(fast.element_layer.shape, ref.element_layer.shape)
                 np.testing.assert_array_equal(fast.element_layer, ref.element_layer)
                 self._assert_close(self, fast.data, ref.data, fname)
+
+    def test_read_op2_default_and_invalid_method(self):
+        """Default read_op2 returns classic OP2; invalid method raises ValueError; vectorized uses op2v."""
+        from pyNastran.op2.op2 import OP2
+        path = self._model("solid_bending", "solid_bending.op2")
+
+        default_model = read_op2(path, debug=False)
+        self.assertIsInstance(default_model, OP2)
+        self.assertNotIsInstance(default_model, FastOP2)
+
+        vec_model = read_op2(path, debug=False, method="vectorized")
+        self.assertIsInstance(vec_model, OP2)
+
+        with self.assertRaises(ValueError):
+            read_op2(path, debug=False, method="not_a_real_method")
+
+    def test_symmetrize_does_not_double_full_matrix(self):
+        """Symmetric (form=6) matrix with both triangles stored and slight roundoff must not double off-diagonals."""
+        import struct
+        from types import SimpleNamespace
+        from pyNastran.op2.fast.matrix import read_matrix
+        from pyNastran.op2.fast.mmap_io import DataBlock, LogicalRecord
+
+        # 2x2 float64 form=6 matrix with both triangles populated and asymmetry 1e-6 > 1e-12
+        col0 = struct.pack("<q2d", 1, 10.0, 2.0)
+        col1 = struct.pack("<q2d", 1, 2.0 + 1e-6, 30.0)
+        buf = col0 + col1
+        recs = [
+            LogicalRecord(rtype=1, chunks=[(0, len(col0))]),
+            LogicalRecord(rtype=2, chunks=[(len(col0), len(col1))]),
+        ]
+        blk = DataBlock(name="KFULL", trailer=(101, 2, 2, 6, 2), start=0, end=len(buf))
+        fake_op2 = SimpleNamespace(
+            blocks={"KFULL": blk},
+            block_names=["KFULL"],
+            word_size=8,
+            endian="<",
+            mm=buf,
+            records=lambda name: recs,
+        )
+        mat = read_matrix(fake_op2, "KFULL", symmetrize=True)
+        np.testing.assert_allclose(mat, [[10.0, 2.0 + 1e-6], [2.0, 30.0]])
+
+        # Strictly lower-triangular 2x2 form=6 matrix should still be mirrored
+        col0_lt = struct.pack("<q2d", 1, 10.0, 2.0)
+        col1_lt = struct.pack("<q1d", 2, 30.0)
+        buf_lt = col0_lt + col1_lt
+        recs_lt = [
+            LogicalRecord(rtype=1, chunks=[(0, len(col0_lt))]),
+            LogicalRecord(rtype=2, chunks=[(len(col0_lt), len(col1_lt))]),
+        ]
+        blk_lt = DataBlock(name="KLT", trailer=(101, 2, 2, 6, 2), start=0, end=len(buf_lt))
+        fake_op2_lt = SimpleNamespace(
+            blocks={"KLT": blk_lt},
+            block_names=["KLT"],
+            word_size=8,
+            endian="<",
+            mm=buf_lt,
+            records=lambda name: recs_lt,
+        )
+        mat_lt = read_matrix(fake_op2_lt, "KLT", symmetrize=True)
+        np.testing.assert_allclose(mat_lt, [[10.0, 2.0], [2.0, 30.0]])
+
+    def test_del_closes_mmap_and_file_handle(self):
+        """FastOP2.__del__ closes mmap and underlying file handle to prevent leaks."""
+        path = self._model("solid_bending", "solid_bending.op2")
+        op2 = FastOP2(path)
+        mm = op2.mm
+        fh = op2._fh
+        self.assertFalse(mm.closed)
+        self.assertFalse(fh.closed)
+        op2.__del__()
+        self.assertTrue(mm.closed)
+        self.assertTrue(fh.closed)
 
 
 if __name__ == "__main__":

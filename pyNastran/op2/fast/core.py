@@ -122,10 +122,18 @@ class FastOP2:
 
     def close(self) -> None:
         """Closes the memory map and underlying file handle."""
-        if hasattr(self, "mm") and self.mm is not None and not self.mm.closed:
-            self.mm.close()
-        if hasattr(self, "_fh") and self._fh is not None and not self._fh.closed:
-            self._fh.close()
+        mm = getattr(self, "mm", None)
+        if mm is not None and not mm.closed:
+            mm.close()
+        fh = getattr(self, "_fh", None)
+        if fh is not None and not fh.closed:
+            fh.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def __enter__(self) -> "FastOP2":
         return self
