@@ -63,12 +63,12 @@ def get_static_loads_by_subcase_id(model: BDF,
 def get_reduced_static_load(model: BDF,
                             load: Optional[StaticLoad]=None) -> dict[int, list[tuple[float, Any]]]:
     """
-    if load is None, then use self.load (LOAD)
+    if load is None, then use self.load_card (LOAD)
     otherwise, use self.loadset
     """
     log = model.log
     if load is None:
-        load: LOAD = model.load
+        load: LOAD = model.load_card
     #model.dload.get_reduced_loads(filter_zero_scale_factors=False)
     SKIP_LOADS = {
         'LOAD', # 'SLOAD',
@@ -142,7 +142,7 @@ def sum_forces_moments(model: BDF,
     }
     log = model.log
     #reduced_loads_lseq = self.get_reduced_static_load(self.lseq)
-    reduced_loads = model.get_reduced_static_load(model.load)
+    reduced_loads = model.get_reduced_static_load(model.load_card)
     #reduced_loads2 = {loadcase_id: reduced_loads[loadcase_id]}
     loads_by_load_id = {}
     loads_by_subcase_id = {}
@@ -185,10 +185,8 @@ def sum_forces_moments(model: BDF,
                     continue
 
                 if load.type == 'GRAV':
-                    #if len(mass) == 1:
-                        #ma = (mass * load.N[:]).sum(axis=0)
-                    #else:
-                    ma = (mass[:, None] * load.N[None, :]).sum(axis=0)
+                    a = (load.scale[:, None] * load.N).sum(axis=0)
+                    ma = mass[:, None] * a[None, :]
                     force_sumi = np.hstack([ma, np.zeros(ma.shape, dtype='float64')])
                 elif load.type in grav_loads:
                     raise NotImplementedError(load.type)
@@ -199,6 +197,10 @@ def sum_forces_moments(model: BDF,
                         print(load.write())
                         raise
                 force_moment_global += scale * force_sumi.sum(axis=0)
+        if p0 is not None:
+            p0_arr = np.asarray(p0, dtype='float64')
+            if np.any(p0_arr != 0.0):
+                force_moment_global[3:] -= np.cross(p0_arr, force_moment_global[:3])
         loads_by_load_id[load_id] = force_moment_global
 
     for subcase_id, subcase in sorted(model.subcases.items()):

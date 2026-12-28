@@ -27,6 +27,8 @@ from pyNastran.bdfv.bdf_interface.h5_pytables.h5_materials import load_h5_materi
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_constraint import load_h5_constraint
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_elements import load_h5_element, load_h5_table
 from pyNastran.bdfv.bdf_interface.h5_pytables.h5_dynamic import load_h5_dynamic
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_design import load_h5_design
+from pyNastran.bdfv.bdf_interface.h5_pytables.h5_loads import load_h5_load
 from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
@@ -78,10 +80,10 @@ def read_geometry_from_h5(model: BDF, h5_file: File, input_path: str):
                 #log.warning(f'skipping h5group name={name}')
                 continue
             elif name == 'DESIGN':
-                log.warning(f'skipping h5group name={name}')
+                load_h5_design(model, h5_node_)
                 continue
             elif name == 'LOAD':
-                log.warning(f'skipping h5group name={name}')
+                load_h5_load(model, h5_node_)
                 continue
             elif name == 'TABLE':
                 load_h5_table(model, h5_node_)
@@ -98,6 +100,8 @@ def read_geometry_from_h5(model: BDF, h5_file: File, input_path: str):
             h5_node = h5_node_.read()
             assert isinstance(h5_node, np.ndarray), h5_node
             name = h5_node_.name
+            if name == 'DOMAINS':
+                continue
         else:
             raise NotImplementedError(h5_node_)
         log.warning(f' - name {name!r}')

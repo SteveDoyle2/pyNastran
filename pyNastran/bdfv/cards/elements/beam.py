@@ -25,6 +25,7 @@ from pyNastran.bdfv.cards.base_card import (
 )
 from .rod import line_pid_mass_per_length, line_length, line_vector_length, line_centroid, e_g_nu_from_property_id
 from .bar import (apply_bar_default, init_x_g0, get_bar_vector, split_offt_vector,
+                  _fast_node_index, _row_norm,
                   inertia_from_property_id, k_from_property_id,
                   e_g_nu_from_isotropic_material, check_offt, get_offset_end_points)
 from .utils import get_density_from_material
@@ -273,7 +274,13 @@ class CBEAM(Element):
                    pa, pb, wa, wb, sa, sb)
         beamor = self.model.beamor
         apply_bar_default(self, beamor)
-        check_offt(self.type, element_id, offt)
+
+        # Integer OFFT/BIT leaves offt='' when BEAMOR also specifies an integer;
+        # NX Nastran treats integer OFFT as 'GGG' for orientation and offsets.
+        blank_offt = (self.offt == '') & (self.bit != -1)
+        if np.any(blank_offt):
+            self.offt[blank_offt] = 'GGG'
+        check_offt(self.type, self.element_id, self.offt)
         self.cards = []
 
     def _save(self, element_id, property_id, nodes,
@@ -590,9 +597,14 @@ class CBEAM(Element):
         return line_vector, length
 
     def length(self) -> np.ndarray:
-        missing = np.setdiff1d(self.nodes.flatten(), self.model.grid.node_id)
-        if len(missing):
-            raise RuntimeError(missing)
+        nid = self.model.grid.node_id
+        n = len(nid)
+        if not (n > 0 and nid[0] == 1 and nid[-1] == n and
+                self.nodes.size > 0 and self.nodes.min() >= 1 and self.nodes.max() <= n):
+            idx = np.searchsorted(nid, self.nodes)
+            missing_mask = (idx >= n) | (nid[np.minimum(idx, max(n - 1, 0))] != self.nodes)
+            if np.any(missing_mask):
+                raise RuntimeError(np.unique(self.nodes[missing_mask]))
         length = line_length(self.model, self.nodes)
         inan = np.isnan(length)
         if np.any(inan):
@@ -627,16 +639,11 @@ class CBEAM(Element):
         return v, cd
 
     def get_xyz(self) -> tuple[np.ndarray, np.ndarray]:
-        #neids = len(self.element_id)
         grid = self.model.grid
         xyz = grid.xyz_cid0()
-        nid = grid.node_id
-        inode = np.searchsorted(nid, self.nodes)
-        assert np.array_equal(nid[inode], self.nodes)
-        in1 = inode[:, 0]
-        in2 = inode[:, 1]
-        xyz1 = xyz[in1, :]
-        xyz2 = xyz[in2, :]
+        inode = _fast_node_index(grid.node_id, self.nodes)
+        xyz1 = xyz[inode[:, 0], :]
+        xyz2 = xyz[inode[:, 1], :]
         return xyz1, xyz2
 
     def get_axes(self, xyz1: np.ndarray, xyz2: np.ndarray,
@@ -644,169 +651,85 @@ class CBEAM(Element):
                             np.ndarray, np.ndarray, np.ndarray]:
         log = self.model.log
         coords = self.model.coord
-        #xyz1, xyz2 = self.get_xyz()
 
         neids = xyz1.shape[0]
         i = xyz2 - xyz1
-        ihat_norm = np.linalg.norm(i, axis=1)
+        ihat_norm = _row_norm(i)
         assert len(ihat_norm) == neids
-        if min(ihat_norm) == 0.:
+        if neids > 0 and ihat_norm.min() == 0.:
             msg = 'xyz1=%s xyz2=%s\n%s' % (xyz1, xyz2, self)
             log.error(msg)
             raise ValueError(msg)
-        i_offset = i / ihat_norm[:, np.newaxis]
-
-        #log.info(f'x =\n{self.x}')
-        #log.info(f'g0   = {self.g0}')
-        v, cd = self.get_bar_vector(xyz1)
-        cd1 = cd[:, 0]
-        cd2 = cd[:, 1]
+        ihat = i / ihat_norm[:, np.newaxis]
 
         offt_vector, offt_end_a, offt_end_b = split_offt_vector(self.offt)
         is_rotate_v_g = (offt_vector == 'G')
         is_rotate_wa_g = (offt_end_a == 'G')
         is_rotate_wb_g = (offt_end_b == 'G')
-
-        #is_rotate_v_b = (offt_vector == 'B')
-        #is_rotate_wa_b = (offt_end_a == 'B')
-        #is_rotate_wb_b = (offt_end_b == 'B')
-
         is_rotate_wa_o = (offt_end_a == 'O')
         is_rotate_wb_o = (offt_end_b == 'O')
 
-        uofft_vector = np.unique(offt_vector)
-        uofft_end_a = np.unique(offt_end_a)
-        uofft_end_b = np.unique(offt_end_b)
-
         msg = ''
-        for i, offt_vectori in enumerate(uofft_vector):
+        for idx, offt_vectori in enumerate(np.unique(offt_vector)):
             if offt_vectori not in 'GB':
-                msg += f'OFFT field[0]={offt_vectori} and must be G/B; offt={self.offt[i]}\n'
-        for i, offt_end_ai in enumerate(uofft_end_a):
+                msg += f'OFFT field[0]={offt_vectori} and must be G/B; offt={self.offt[idx]}\n'
+        for idx, offt_end_ai in enumerate(np.unique(offt_end_a)):
             if offt_end_ai not in 'GBO':
-                msg += f'OFFT field[1]={offt_end_ai} and must be G/B/O; offt={self.offt[i]}\n'
-        for i, offt_end_bi in enumerate(uofft_end_b):
+                msg += f'OFFT field[1]={offt_end_ai} and must be G/B/O; offt={self.offt[idx]}\n'
+        for idx, offt_end_bi in enumerate(np.unique(offt_end_b)):
             if offt_end_bi not in 'GBO':
-                msg += f'OFFT field[2]={offt_end_bi} and must be G/B/O; offt={self.offt[i]}\n'
+                msg += f'OFFT field[2]={offt_end_bi} and must be G/B/O; offt={self.offt[idx]}\n'
         if msg:
             log.error(msg)
             raise ValueError(msg)
 
-        #--------------------------------------------------------------------------
-        # rotate v
-        #log.info(f'offt = {self.offt}')
-        #log.info(f'v0 =\n{v}')
-        #log.info(f'cd =\n{cd}')
-
         # v is rotated from the GA CD frame (OFFT[0]='G') in get_bar_vector
+        v, cd = get_bar_vector(self, xyz1, is_rotate_x=is_rotate_v_g)
+        cd1 = cd[:, 0]
+        cd2 = cd[:, 1]
 
-        if np.any(np.isnan(v.max(axis=1))):
+        if np.isnan(v).any():
             raise RuntimeError(f'v = {v}')
 
-        #--------------------------------------------------------------------------
-        # determine the bar vectors
-        #log.info(f'v =\n{v}')
-        #log.info(f'ihat =\n{i_offset}')
-        ihat = i_offset
-
-        vnorm = np.linalg.norm(v, axis=1)
-
-        #if np.any(np.isnan(v.max(axis=1))):
-        #print(f'vnorm = {vnorm}')
-
-        vhat = v / vnorm[:, np.newaxis] # j
-        z = np.cross(ihat, vhat) # k
-        norm_z = np.linalg.norm(z, axis=1)
-        assert len(norm_z) == neids
-
-        #if np.any(np.isnan(zhat.max(axis=1))):
-        #print(f'norm_z = {norm_z}')
-
+        vnorm = _row_norm(v)
+        vhat = v / vnorm[:, np.newaxis]
+        z = np.cross(ihat, vhat)  # k
+        norm_z = _row_norm(z)
         zhat = z / norm_z[:, np.newaxis]
-        yhat = np.cross(zhat, ihat) # j
-        norm_i = np.linalg.norm(ihat, axis=1)
-        norm_yhat = np.linalg.norm(yhat, axis=1)
-        xform_offset = np.dstack([ihat, yhat, zhat]) # 3x3 unit matrix
-        #del ihat, yhat, zhat, norm_z, norm_yhat
+        yhat = np.cross(zhat, ihat)  # j
 
-        if np.any(np.isnan(yhat.max(axis=1))):
+        if np.isnan(yhat).any():
+            norm_yhat = _row_norm(yhat)
             self.model.log.error(f'norm_yhat = {norm_yhat}')
 
-        del norm_i, norm_z, norm_yhat
-        #aaa
-        #--------------------------------------------------------------------------
-        # rotate wa
-        # wa defines the offset at end A
-        wa = self.wa.copy()  # we're going to be inplace hacking it, so copy :)
+        has_wa_o = bool(np.any(is_rotate_wa_o))
+        has_wb_o = bool(np.any(is_rotate_wb_o))
+        xform_offset = np.dstack([ihat, yhat, zhat]) if (has_wa_o or has_wb_o) else None
 
+        # rotate wa (offset at end A)
+        wa = self.wa.copy()
         if np.any(is_rotate_wa_g):
             icd1_vector = is_rotate_wa_g & (cd1 != 0)
-            cd1_vector = cd1[icd1_vector]
             if np.any(icd1_vector):
-                wai1 = wa[icd1_vector, :]
-                wai2 = coords.transform_cd_vector_to_global(
-                    wai1, cd1_vector, xyz1[icd1_vector, :])
-                #print('eids.shape =', self.element_id.shape)
-                #print('len(cd1_vector) =', len(cd1_vector))
-                #print('icd1_vector.shape =', icd1_vector.shape)
-                #print('is_rotate_wa.shape =', is_rotate_wa.shape)
-                #print('wai1.shape =', wai1.shape)
-                #print('wai2.shape =', wai2.shape)
-                #print('wa.shape =', wa.shape)
-                wa[icd1_vector, :] = wai2
-            del cd1_vector, icd1_vector
-        #elif offt_end_a == 'B':
-            #pass
-        if np.any(is_rotate_wa_o):
-            # rotate point wa from the local frame to the global frame
-            #wa = wa @ xform_offset
-            wao1 = wa[is_rotate_wa_o, :]
-            To = xform_offset[is_rotate_wa_o, :, :]
-            wao = np.einsum('ni,nij->nj', wao1, To)
-            wa[is_rotate_wa_o, :] = wao
-            del wao1, To, wao
+                wa[icd1_vector, :] = coords.transform_cd_vector_to_global(
+                    wa[icd1_vector, :], cd1[icd1_vector], xyz1[icd1_vector, :])
+        if has_wa_o:
+            wa[is_rotate_wa_o, :] = np.einsum(
+                'ni,nij->nj', wa[is_rotate_wa_o, :], xform_offset[is_rotate_wa_o, :, :])
+        assert not np.isnan(wa).any(), wa
 
-        assert not np.isnan(np.max(wa)), wa
-
-        #--------------------------------------------------------------------------
-        # rotate wb
-        # wb defines the offset at end B
-        wb = self.wb.copy()  # we're going to be inplace hacking it, so copy :)
+        # rotate wb (offset at end B)
+        wb = self.wb.copy()
         if np.any(is_rotate_wb_g):
             icd2_vector = is_rotate_wb_g & (cd2 != 0)
-            cd2_vector = cd2[icd2_vector]
-            #cd2_vector = cd2[is_rotate_wb]
-            #icd2_vector = (cd2_vector != 0)
             if np.any(icd2_vector):
-                # MasterModelTaxi
-                #wb = cd2_ref.transform_node_to_global_assuming_rectangular(wb)
-                wbi1 = wb[icd2_vector, :]
-                wbi2 = coords.transform_cd_vector_to_global(
-                    wbi1, cd2_vector, xyz2[icd2_vector, :])
-                wb[icd2_vector, :] = wbi2
-            del cd2_vector, icd2_vector
-        #elif offt_end_b == 'B':
-            #pass
+                wb[icd2_vector, :] = coords.transform_cd_vector_to_global(
+                    wb[icd2_vector, :], cd2[icd2_vector], xyz2[icd2_vector, :])
+        if has_wb_o:
+            wb[is_rotate_wb_o, :] = np.einsum(
+                'ni,nij->nj', wb[is_rotate_wb_o, :], xform_offset[is_rotate_wb_o, :, :])
+        assert not np.isnan(wb).any(), wb
 
-        if np.any(is_rotate_wb_o):
-            # rotate point wb from the local frame to the global frame
-
-            wbo1 = wb[is_rotate_wb_o, :]
-            To = xform_offset[is_rotate_wb_o, :, :]
-            wbo = np.einsum('ni,nij->nj', wbo1, To)
-            wb[is_rotate_wb_o, :] = wbo
-            del wbo1, To, wbo
-            #wb = wb @ xform_offset
-            #ib = n2 + wb
-
-        assert not np.isnan(np.max(wb)), wb
-
-        #ihat = xform[0, :]
-        #yhat = xform[1, :]
-        #zhat = xform[2, :]
-        #wa, wb, _ihat, jhat, khat = out
-
-        # we finally have the nodal coordaintes!!!! :)
         return v, ihat, yhat, zhat, wa, wb
 
     #def check_missing_ids(self, property_id: np.ndarray):

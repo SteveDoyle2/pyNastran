@@ -444,6 +444,19 @@ class EditGeometryProperties(PyDialog):
         self.point_value_edit.setReadOnly(True)
         self._seed_point_scale(actor_obj)
 
+        # 2D shell actors with registered thickness/offset -> 3D solid elements
+        self.checkbox_shell_3d = QCheckBox('3D Shells', self)
+        self.checkbox_shell_3d.setToolTip(
+            'Extrude 2D shell elements into 3D solid elements using their '
+            'registered thickness and offset')
+        self.shell_scale = QLabel('Shell Scale:')
+        self.shell_scale_edit = QDoubleSpinBox(self)
+        self.shell_scale_edit.setDecimals(2)
+        self.shell_scale_edit.setRange(0.01, 1000.0)
+        self.shell_scale_edit.setSingleStep(0.5)
+        self.shell_scale_edit.setValue(1.0)
+        self._seed_shell_thickness(actor_obj)
+
         # show/hide
         self.checkbox_show = QCheckBox("Show")
         self.checkbox_show.setChecked(show)
@@ -512,6 +525,7 @@ class EditGeometryProperties(PyDialog):
         self.bar_scale.setVisible(False)
         self.bar_scale_edit.setVisible(False)
         self._set_point_scale_visible(False)
+        self._set_shell_thickness_visible(False)
         self.opacity.setVisible(False)
         self.opacity_edit.setVisible(False)
         self.opacity_slider_edit.setVisible(False)
@@ -712,6 +726,7 @@ class EditGeometryProperties(PyDialog):
         else:  # pragma: no cover
             raise NotImplementedError(obj)
         self._seed_point_scale(obj)
+        self._seed_shell_thickness(obj)
 
         #allowed_representations = [
             #'main', 'surface', 'coord', 'toggle', 'wire', 'point', 'bar']
@@ -880,6 +895,12 @@ class EditGeometryProperties(PyDialog):
         grid.addWidget(self.point_value_edit, irow, 1)
         irow += 1
 
+        grid.addWidget(self.checkbox_shell_3d, irow, 0, 1, 2)
+        irow += 1
+        grid.addWidget(self.shell_scale, irow, 0)
+        grid.addWidget(self.shell_scale_edit, irow, 1)
+        irow += 1
+
         wire_surf_checkboxes = QButtonGroup(self)
         wire_surf_checkboxes.addButton(self.checkbox_surf)
         wire_surf_checkboxes.addButton(self.checkbox_wire)
@@ -934,6 +955,8 @@ class EditGeometryProperties(PyDialog):
         self.bar_scale_edit.valueChanged.connect(self.on_bar_scale)
         # picked from the list or typed + Enter (not on every keystroke)
         self.point_scale_edit.activated.connect(self.on_point_scale)
+        self.checkbox_shell_3d.clicked.connect(self.on_shell_3d)
+        self.shell_scale_edit.valueChanged.connect(self.on_shell_scale)
 
         if self.use_slider:
             self.opacity_slider_edit.valueChanged.connect(self.on_opacity_slider)
@@ -1140,6 +1163,50 @@ class EditGeometryProperties(PyDialog):
         for widget in (self.point_scale, self.point_scale_edit,
                        self.point_value, self.point_value_edit):
             widget.setVisible(is_visible)
+
+    def _seed_shell_thickness(self, obj: AltGeometry | CoordProperties) -> None:
+        """shows 3D Shells / Shell Scale only for actors with registered thickness"""
+        has_shell = bool(getattr(obj, 'has_shell_thickness', False))
+        self._set_shell_thickness_visible(has_shell)
+        if not has_shell:
+            return
+        show_3d = bool(getattr(obj, 'show_shell_thickness', False))
+        scale = float(getattr(obj, 'shell_scale', 1.0))
+        if scale <= 0.0:
+            scale = 1.0
+        self._is_seeding = True
+        self.checkbox_shell_3d.setChecked(show_3d)
+        self.shell_scale_edit.setValue(scale)
+        self.shell_scale.setEnabled(show_3d)
+        self.shell_scale_edit.setEnabled(show_3d)
+        self._is_seeding = False
+
+    def _set_shell_thickness_visible(self, is_visible: bool) -> None:
+        for widget in (self.checkbox_shell_3d, self.shell_scale, self.shell_scale_edit):
+            widget.setVisible(is_visible)
+
+    def on_shell_3d(self) -> None:
+        """toggles 3D extruded shell rendering on/off for the active actor(s)"""
+        if self._is_seeding:
+            return
+        is_checked = self.checkbox_shell_3d.isChecked()
+        self.shell_scale.setEnabled(is_checked)
+        self.shell_scale_edit.setEnabled(is_checked)
+        for obj in self._targets():
+            if getattr(obj, 'has_shell_thickness', False):
+                obj.show_shell_thickness = is_checked
+        self.on_apply(force=self.force)
+
+    def on_shell_scale(self) -> None:
+        """updates the 3D shell thickness scale factor for the active actor(s)"""
+        if self._is_seeding:
+            return
+        scale = float(self.shell_scale_edit.value())
+        for obj in self._targets():
+            if getattr(obj, 'has_shell_thickness', False):
+                obj.shell_scale = scale
+        if self.checkbox_shell_3d.isChecked():
+            self.on_apply(force=self.force)
 
     def on_point_scale(self) -> None:
         """

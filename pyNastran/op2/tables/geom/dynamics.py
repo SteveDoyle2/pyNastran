@@ -109,7 +109,14 @@ class DYNAMICS(GeomCommon):
             (2701, 27, 62): ['FRFOTM', self.read_fake],
             (3501, 35, 56): ['RCROSSC', self.read_fake],
             (5407, 54, 649): ['ALOAD', self.read_fake],
+            (5507, 55, 650): ['ACPNVEL', self.read_acpnvel],
+            (5607, 56, 651): ['ACPOLE1', self.read_acpole1],
+            (5707, 58, 652): ['ACPOLE2', self.read_acpole2],
             (5807, 59, 653): ['ACPLNW', self.read_acplnw],
+            (8502, 85, 747): ['RSPECTR', self.read_fake],
+            (8606, 46, 748): ['RSPOPT', self.read_fake],
+            (8707, 87, 749): ['RSAPPLY', self.read_fake],
+            (8805, 45, 750): ['RSPLOC', self.read_fake],
             (7307, 73, 647): ['TLOAD3', self.read_fake],
             (9607, 96, 660): ['ACORDER', self.read_fake],
             (11801, 118, 657): ['NLHARM', self.read_fake],
@@ -125,6 +132,89 @@ class DYNAMICS(GeomCommon):
             (12907, 129, 675): ['FRFXIT', self.read_fake],
             #(12607, 126, 672): ['???', self.read_stop],
         }
+
+    def read_acpnvel(self, data: bytes, n: int) -> int:
+        """
+        ACPNVEL(5507,55,650) - NX acoustic normal velocity load
+        11 words: [sid, form_int, scale, real_f, real_tid, imag_f, imag_tid, bsurfs_id, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 11 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPNVEL ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'2i 2f i f i 4i', size))
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            sid, form_int, scale, real_f, real_tid, imag_f, imag_tid, bsurfs_id, u1, u2, u3 = structi.unpack(data[n:n + ntotal])
+            form = form_map[form_int]
+            real = real_tid if real_tid > 0 else real_f
+            imag = imag_tid if imag_tid > 0 else imag_f
+            op2.add_acpnvel(sid, bsurfs_id, form=form, scale=scale, real=real, imag=imag)
+            n += ntotal
+        op2.card_count['ACPNVEL'] = op2.card_count.get('ACPNVEL', 0) + nentries
+        return n
+
+    def read_acpole1(self, data: bytes, n: int) -> int:
+        """
+        ACPOLE1(5607,56,651) - NX acoustic monopole source
+        15 words: [sid, stype_int, form_int, scale, real_f, real_tid, imag_f, imag_tid, cid, x, y, z, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 15 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPOLE1 ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'3i 2f i f 2i 3f 3i', size))
+        stype_map = {1: 'AMP', 2: 'POWER', 3: 'VVEL', 4: 'VACC'}
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            (sid, stype_int, form_int, scale,
+             real_f, real_tid, imag_f, imag_tid,
+             cid, x, y, z, u1, u2, u3) = structi.unpack(data[n:n + ntotal])
+            source_type = stype_map[stype_int]
+            form = form_map[form_int]
+            real = real_tid if real_tid > 0 else real_f
+            imag = imag_tid if imag_tid > 0 else imag_f
+            op2.add_acpole1(sid, source_type=source_type, form=form, scale=scale,
+                            real=real, imag=imag, cid=cid, xyz=[x, y, z])
+            n += ntotal
+        op2.card_count['ACPOLE1'] = op2.card_count.get('ACPOLE1', 0) + nentries
+        return n
+
+    def read_acpole2(self, data: bytes, n: int) -> int:
+        """
+        ACPOLE2(5707,58,652) - NX acoustic dipole source
+        25 words: [sid, form_int, cid1, x, y, z, cid2,
+                   sx, rx_f, rx_t, ix_f, ix_t,
+                   sy, ry_f, ry_t, iy_f, iy_t,
+                   sz, rz_f, rz_t, iz_f, iz_t, 0, 0, 0]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 25 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'ACPOLE2 ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'3i 3f i 2f i f i 2f i f i 2f i f i 3i', size))
+        form_map = {0: 'REAL', 1: 'PHASE'}
+        for unused_i in range(nentries):
+            (sid, form_int, cid1, x, y, z, cid2,
+             sx, rx_f, rx_t, ix_f, ix_t,
+             sy, ry_f, ry_t, iy_f, iy_t,
+             sz, rz_f, rz_t, iz_f, iz_t,
+             u1, u2, u3) = structi.unpack(data[n:n + ntotal])
+            form = form_map[form_int]
+            reals = [rx_t if rx_t > 0 else rx_f,
+                     ry_t if ry_t > 0 else ry_f,
+                     rz_t if rz_t > 0 else rz_f]
+            imags = [ix_t if ix_t > 0 else ix_f,
+                     iy_t if iy_t > 0 else iy_f,
+                     iz_t if iz_t > 0 else iz_f]
+            op2.add_acpole2(sid, form=form, cid1=cid1, xyz=[x, y, z], cid2=cid2,
+                            scale=[sx, sy, sz], real=reals, imag=imags)
+            n += ntotal
+        op2.card_count['ACPOLE2'] = op2.card_count.get('ACPOLE2', 0) + nentries
+        return n
 
     def read_nlfreq1(self, data: bytes, n: int) -> int:
         """

@@ -346,6 +346,8 @@ class OEF:
         if op2.thermal == 0: # and op2.element_type not in [77]:
             op2._setup_op2_subcase('FORCE')
             n = self._read_oef1_loads(data, ndata)
+        elif op2.thermal == 1:
+            n = self._read_oef1_thermal(data, ndata)
         else:
             n = op2._not_implemented_or_skip(data, ndata, 'thermal=%s' % op2.thermal)
         assert n is not None, op2.code_information()

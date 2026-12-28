@@ -61,9 +61,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.bdf.cards.coordinate_systems import Coord
 
-# the as-output frame of element results
+# element/ply/material/global frame names for the GUI 'Transform' pulldown
+PLY = 'Ply'
 MATERIAL = 'Material'
-# cid=0
+ELEMENT = 'Element'
 GLOBAL = 'Global'
 
 # if |projected target x| < this (0.06 degrees from the normal), the
@@ -558,28 +559,74 @@ def is_transformable_result(case_tuple: Any, columns: tuple[int, ...]) -> bool:
     return isinstance(iresult, (int, np.integer)) and int(iresult) in columns
 
 
-def get_transform_names(coord_ids: list[int], include_material: bool) -> list[str]:
+def get_transform_names(coord_ids: list[int],
+                        include_material: bool=False,
+                        include_element: bool=False,
+                        include_ply: bool=False,
+                        native: Optional[str]=None) -> list[str]:
     """
-    Gets the GUI transform names.
+    Gets the GUI transform names, with the native (as-output) frame first.
 
     Nodal results: ['Global', 'Coord 1', 'Coord 2', ...]
-    Element results: ['Material', 'Global', 'Coord 1', ...]
+    Plate stress/strain/force: ['Element', 'Material', 'Global', 'Coord 1', ...]
+    Solid stress/strain: ['Material', 'Element', 'Global', 'Coord 1', ...]
+    Composite stress/strain: ['Ply', 'Material', 'Element', 'Global', 'Coord 1', ...]
     """
-    names = [MATERIAL] if include_material else []
+    names: list[str] = []
+    if include_ply:
+        names.append(PLY)
+    if include_material:
+        names.append(MATERIAL)
+    if include_element:
+        names.append(ELEMENT)
+    if native is not None and native in names:
+        names.remove(native)
+        names.insert(0, native)
     names.append(GLOBAL)
     names.extend(f'Coord {cid}' for cid in sorted(coord_ids) if cid != 0)
     return names
 
 
 def transform_name_to_cid(name: str) -> Optional[int]:
-    """'Material' -> None (no transform); 'Global' -> 0; 'Coord 5' -> 5"""
-    if name in {MATERIAL, ''}:
+    """'Ply'/'Material'/'Element'/'' -> None (not a cid); 'Global' -> 0; 'Coord 5' -> 5"""
+    if name in {PLY, MATERIAL, ELEMENT, ''}:
         return None
     if name == GLOBAL:
         return 0
     word, cid = name.split()
     assert word == 'Coord', name
     return int(cid)
+
+
+def normalize_transform_target(target: int | str) -> int | str:
+    """
+    Normalizes a transform target to an int cid or one of PLY/MATERIAL/ELEMENT.
+
+    Accepts:
+     - int (0, 1, ...) -> int
+     - 'Global' -> 0
+     - 'Coord 5' -> 5
+     - 'Ply', 'Material', 'Element' (case-insensitive) -> canonical str
+    """
+    if isinstance(target, (int, np.integer)):
+        return int(target)
+    if not isinstance(target, str):
+        raise TypeError(f'target={target!r} must be an int or str')
+    text = target.strip()
+    lower = text.lower()
+    if lower == 'global':
+        return 0
+    if lower == 'material':
+        return MATERIAL
+    if lower == 'element':
+        return ELEMENT
+    if lower == 'ply':
+        return PLY
+    parts = text.split()
+    if len(parts) == 2 and parts[0].lower() == 'coord':
+        return int(parts[1])
+    raise ValueError(f'unsupported transform target={target!r}; expected an int cid, '
+                     f"'Global', 'Coord N', 'Element', 'Material', or 'Ply'")
 
 
 def create_coord(cid: int, coord_type: str,
@@ -915,6 +962,29 @@ def get_plate_transform(element_axes: np.ndarray, coord: Coord, xyz_cid0: np.nda
     return cos, sin, flip
 
 
+def get_plate_axes_rotation(from_axes: np.ndarray,
+                            to_axes: np.ndarray,
+                            ) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the in-plane rotation from ``from_axes`` to ``to_axes`` when both
+    share the element normal (e.g., element <-> material axes).
+
+    Parameters
+    ----------
+    from_axes, to_axes : (n, 3, 3) float np.ndarray
+        rows are the x, y, and normal (z) axes in the basic frame
+
+    Returns
+    -------
+    cos, sin : (n,) float np.ndarray
+        the angle from ``from_axes`` x to ``to_axes`` x (positive about the
+        element normal); NaN where either frame is NaN
+    """
+    cos = np.einsum('ni,ni->n', to_axes[:, 0, :], from_axes[:, 0, :])
+    sin = np.einsum('ni,ni->n', to_axes[:, 0, :], from_axes[:, 1, :])
+    return cos, sin
+
+
 def get_plate_rotation(element_axes: np.ndarray,
                        target_x: np.ndarray,
                        fallback_x: Optional[np.ndarray]=None,
@@ -1113,6 +1183,111 @@ def transform_composite_data(data: np.ndarray,
 
 #------------------------------------------------------------------------------
 # solids
+def _polar_ortho(j_mat: np.ndarray) -> np.ndarray:
+    """
+    Closest proper rotation to the columns of each 3x3 matrix in ``j_mat``.
+
+    Parameters
+    ----------
+    j_mat : (n, 3, 3) float np.ndarray
+        columns are the three reference-frame tangent vectors [r, s, t]
+
+    Returns
+    -------
+    axes : (n, 3, 3) float np.ndarray
+        rows are the orthogonalized unit axes (xe, ye, ze) in the basic frame
+    """
+    u, _s, vt = np.linalg.svd(j_mat)
+    q = np.einsum('nij,njk->nik', u, vt)
+    neg = np.linalg.det(q) < 0.0
+    if np.any(neg):
+        u[neg, :, -1] *= -1.0
+        q[neg] = np.einsum('nij,njk->nik', u[neg], vt[neg])
+    return np.swapaxes(q, 1, 2)
+
+
+def get_solid_element_axes(geometry: ResultGeometry,
+                           element_id: np.ndarray,
+                           ) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the Nastran solid element coordinate system (PSOLID CORDM=-1).
+
+    Parameters
+    ----------
+    geometry : ResultGeometry
+        the nodes, connectivity, and element types
+    element_id : (n,) int np.ndarray
+        the solid element ids (may contain duplicates, e.g. corner rows)
+
+    Returns
+    -------
+    axes : (n, 3, 3) float np.ndarray
+        rows are the element x, y, z axes in the basic frame
+    is_valid : (n,) bool np.ndarray
+        True for CHEXA/CPENTA/CTETRA/CPYRAM present in geometry
+
+    Notes
+    -----
+    Validated against NX Nastran 2412 (PSOLID CORDM=-1 on rotated/skewed
+    solids):
+     - CHEXA: polar orthogonalization of the three mid-face vectors
+       (r = face2367 - face1458, s = face3478 - face1256,
+        t = face5678 - face1234)
+     - CTETRA: polar orthogonalization of the three mid-edge vectors
+       (r = (n3+n4)-(n1+n2), s = (n2+n4)-(n1+n3), t = (n2+n3)-(n1+n4))
+     - CPENTA: polar orthogonalization of the equilateral mid-triangle
+       and prism-axis vectors
+     - CPYRAM: basic coordinate system (CORDM=-1 matches basic in NX 2412)
+    """
+    element_id = np.asarray(element_id)
+    nrow = len(element_id)
+    axes = np.zeros((nrow, 3, 3), dtype='float64')
+    is_valid = np.zeros(nrow, dtype='bool')
+    if nrow == 0:
+        return axes, is_valid
+
+    ueids, inv = np.unique(element_id, return_inverse=True)
+    etypes = geometry.get_element_type(ueids)
+    uaxes = np.zeros((len(ueids), 3, 3), dtype='float64')
+    uvalid = np.zeros(len(ueids), dtype='bool')
+
+    for etype, ncorner in (('CHEXA', 8), ('CPENTA', 6), ('CTETRA', 4), ('CPYRAM', 5)):
+        idx = np.where(etypes == etype)[0]
+        if len(idx) == 0:
+            continue
+        if etype == 'CPYRAM':
+            uaxes[idx] = np.eye(3)[np.newaxis, :, :]
+            uvalid[idx] = True
+            continue
+        nids = geometry.element_nodes(ueids[idx], np.full(len(idx), ncorner))
+        xyz = geometry.node_xyz(nids.ravel()).reshape(len(idx), ncorner, 3)
+        if etype == 'CHEXA':
+            n1, n2, n3, n4, n5, n6, n7, n8 = (xyz[:, k, :] for k in range(8))
+            r = (n2 + n3 + n6 + n7) - (n1 + n4 + n5 + n8)
+            s = (n3 + n4 + n7 + n8) - (n1 + n2 + n5 + n6)
+            t = (n5 + n6 + n7 + n8) - (n1 + n2 + n3 + n4)
+        elif etype == 'CTETRA':
+            n1, n2, n3, n4 = (xyz[:, k, :] for k in range(4))
+            r = (n3 + n4) - (n1 + n2)
+            s = (n2 + n4) - (n1 + n3)
+            t = (n2 + n3) - (n1 + n4)
+        else:  # CPENTA
+            n1, n2, n3, n4, n5, n6 = (xyz[:, k, :] for k in range(6))
+            m1 = 0.5 * (n1 + n4)
+            m2 = 0.5 * (n2 + n5)
+            m3 = 0.5 * (n3 + n6)
+            r = m2 - m1
+            s = (2.0 * (m3 - m1) - r) / np.sqrt(3.0)
+            t = ((n4 + n5 + n6) - (n1 + n2 + n3)) * (np.sqrt(1.5) / 3.0)
+        j_mat = np.stack([r, s, t], axis=2)  # (n, 3, 3) columns=[r, s, t]
+        uaxes[idx] = _polar_ortho(j_mat)
+        uvalid[idx] = True
+
+    axes[:] = uaxes[inv]
+    is_valid[:] = uvalid[inv]
+    return axes, is_valid
+
+
 def get_solid_material_axes(geometry: ResultGeometry,
                             row_eids: np.ndarray,
                             row_xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1124,16 +1299,22 @@ def get_solid_material_axes(geometry: ResultGeometry,
     axes : (n, 3, 3) float np.ndarray
         see get_coord_axes
     is_valid : (n,) bool np.ndarray
-        False for CORDM=-1 (element frame); TODO: not supported
+        False if CORDM=-1 and the element isn't a known solid in geometry
     """
     nrow = len(row_eids)
     ielement = geometry.element_index(row_eids, allow_missing=True)
     cordm = np.where(ielement >= 0, geometry.element_cordm[ielement], 0)
     axes = np.zeros((nrow, 3, 3), dtype='float64')
-    is_valid = cordm >= 0
-    for cid in np.unique(cordm[is_valid]).tolist():
+    is_valid = np.zeros(nrow, dtype='bool')
+    is_cid = cordm >= 0
+    is_valid[is_cid] = True
+    for cid in np.unique(cordm[is_cid]).tolist():
         irow = np.where(cordm == cid)[0]
         axes[irow] = get_coord_axes(geometry.coords[cid], row_xyz[irow])
+    is_elem = cordm == -1
+    if np.any(is_elem):
+        irow = np.where(is_elem)[0]
+        axes[irow], is_valid[irow] = get_solid_element_axes(geometry, row_eids[irow])
     return axes, is_valid
 
 

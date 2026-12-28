@@ -156,7 +156,7 @@ class Module:
         it supports is enabled (unchecked by default) and draws its glyphs
         (arrows, double arrows, or lines)
 
-    Set ``formats`` (e.g., ``('nastran', 'nastran3')``) to only show the
+    Set ``formats`` (e.g., ``('nastran', 'nastranv')``) to only show the
     tools while one of those formats is loaded; () -> always shown.
     Override ``get_tool_formats`` for per-tool formats.
 
@@ -341,6 +341,10 @@ class Module:
 
     def post_load_geometry(self) -> None:
         """called after every geometry load"""
+        pass
+
+    def on_cycle_results(self, icase: int) -> None:
+        """called after the active result case changes"""
         pass
 
     def get_on_update(self) -> Callable[[Preferences], None]:

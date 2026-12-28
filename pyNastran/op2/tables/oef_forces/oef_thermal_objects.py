@@ -1,6 +1,6 @@
 #pylint disable=C0103,C0301
 import copy
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, Optional, TextIO
 import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
@@ -8,7 +8,7 @@ from pyNastran.op2.result_objects.op2_objects import BaseElement
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.f06.f06_formatting import (
     write_float_13e, write_floats_13e, _eigenvalue_header)
-from pyNastran.op2.result_objects.op2_objects import get_times_dtype
+from pyNastran.op2.result_objects.op2_objects import get_times_dtype, get_sort_element_sizes, set_as_sort1
 from pyNastran.op2.result_objects.element_table_object import RealElementTableArray
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     slice_eids_by_index,)
@@ -19,7 +19,8 @@ from pyNastran.op2.tables.oef_forces.oef_force_objects import (
 
 def _write_thermal_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
                            new_result: bool, itable: int, itime: int,
-                           size: int=4) -> None:
+                           size: int=4,
+                           sort2_id: Optional[int]=None) -> None:
     """
     Writes the table 3 record of a thermal OEF object (ForceObject._write_table_3)
 
@@ -29,7 +30,8 @@ def _write_thermal_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO,
     overwrites ``element_type`` with an array of element type names.
     """
     ForceObject._write_table_3(self, op2_file, op2_ascii, new_result, itable, itime,
-                               size=size, element_type=self.data_code['element_type'])
+                               size=size, element_type=self.data_code['element_type'],
+                               sort2_id=sort2_id)
 
 
 def _write_thermal_op2(obj, op2_file: BinaryIO, op2_ascii: TextIO,
@@ -75,6 +77,10 @@ class Real1DHeatFluxArray(BaseElement):
 
         if not is_sort1:
             raise NotImplementedError('SORT2')
+
+    def finalize(self) -> None:
+        """it's required that the object be in SORT1"""
+        set_as_sort1(self)
 
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
@@ -627,8 +633,9 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         self.ielement = 0
         self.itotal = 0
 
-        if not is_sort1:
-            raise NotImplementedError('SORT2')
+    def finalize(self) -> None:
+        """it's required that the object be in SORT1"""
+        set_as_sort1(self)
 
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)
@@ -680,6 +687,11 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         #self.ntimes = 0
         #self.nelements = 0
 
+        ntimes, nelements, ntotal = get_sort_element_sizes(self, debug=False)
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = ntotal
+
         #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
         self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
@@ -687,7 +699,7 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         self.element_type = np.empty(self.nelements, dtype='|U8')
 
         #[fapplied, free_conv, force_conv, frad, ftotal]
-        self.data = np.zeros((self.ntimes, self.ntotal, 5), dtype=fdtype)
+        self.data = np.zeros((self.ntimes, self.nelements, 5), dtype=fdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -770,9 +782,24 @@ class RealChbdyHeatFluxArray(BaseElement):  # 107-CHBDYE 108-CHBDYG 109-CHBDYP
         assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
         self._times[self.itime] = dt
         self.element[self.ielement] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
         self.element_type[self.ielement] = etype
         self.data[self.itime, self.ielement, :] = [fapplied, free_conv, force_conv, frad, ftotal]
         self.ielement += 1
+
+    def add_sort2(self, dt, eid, etype, fapplied, free_conv, force_conv, frad, ftotal):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime, ielement = self.itotal, self.itime
+        self._times[itime] = dt
+        self.element[ielement] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
+        self.element_type[ielement] = etype
+        self.data[itime, ielement, :] = [fapplied, free_conv, force_conv, frad, ftotal]
+        self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
@@ -874,6 +901,10 @@ class RealHeatFluxVUShellArray(BaseElement):
         #self.ntimes = 0  # or frequency/mode
         self.ntotal = 0
         self.nelements = 0  # result specific
+
+    def finalize(self) -> None:
+        """it's required that the object be in SORT1"""
+        set_as_sort1(self)
 
     def slice_by_element_id(self, eids: np.ndarray, assume_exists: bool=False, inplace: bool=False):
         eids, ieid, neid2 = slice_eids_by_index(self.element, eids, assume_exists)

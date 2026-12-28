@@ -44,96 +44,34 @@ from pyNastran.op2.errors import DoubleCardError, EmptyCardError
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_geom import OP2Geom
 
-def _map_offt(num: int) -> str:
-    offt = ['G', 'G', 'G']
-    # 1G->1B: 4^3; 1+64=65
-    if num > 64:
-        num -= 64 # 4^3
-        offt[0] = 'B'
+def _map_offt(fe: int) -> str:
+    """Decode OP2 GEOM2 CBAR/CBEAM ``FE`` bitmask into a 3-char ``OFFT`` string.
 
-    # 3G->3O: 4^2; 1+16=17
-    # 3G->3B: 2*4^2; 1+32=33
-    if num > 32:
-        num -= 32 # 4^2
-        offt[2] = 'O'
-    elif num > 16:
-        num -= 16 # 4^2
-        offt[2] = 'B'
-
-    # 2G->2O: 4*1; 1+4=5
-    # 2G->2B: 4*2; 1+8=9
-    if num > 8:
-        num -= 8 # 4*2
-        offt[1] = 'O'
-    elif num > 4:
-        num -= 4 # 4
-        offt[1] = 'B'
-
-    offt_str = ''.join(offt)
-    return offt_str
-
-BAR_FE_MAP = {
-    #B/G   2
-    #B/G/O 3
-    #GGG = 1
-    #1: 'GGG',
-    #5: 'GOG', # 2G->2O: 4*1; 1+4=5
-    #9: 'GBG', # 2G->2B: 4*2; 1+8=9
-    #17: 'GGO', # 3G->3O: 4^2; 1+16=17
-    #21: 'GOO', # 2G->2O: 4*1; 17+4=21
-    #33: 'GGB', # 3G->3B: 2*4^2; 1+32=33
-    #41: 'GBB', # 2G->2B: 4*2; 33+8=41
-
-    #65: 'BGG', # 1G->1B: 4^3; 1+64=65
-    #69: 'BOG', # 2G->2O: 4*1; 65+4=69
-    #73: 'BBG', # 2G->2B: 4*2; 65+8=73
-    #81: 'BGO', # 3G->3O: 4^2; 65+16=81
-    #85: 'BOO', # 2G->2O: 4*1; 81+4=85
-    #97: 'BGB', # 3G->3B: 2*4^2; 65+32=97
-    #105: 'BBB', # 2G->2B: 4*2; 97+8=105
-    #
-    # 1G->1B: 4^3; 1+64=65
-    #
-    # 2G->2O: 4*1; 1+4=5
-    # 2G->2B: 4*2; 1+8=9
-    #
-    # 3G->3O: 4^2; 1+16=17
-    # 3G->3B: 2*4^2; 1+32=33
-
-    #fprime = fe-f
-    # f=1    f=2
-    0: 'GGG', # NX?
-    1: 'GGG', 2: 'GGG',
-    5: 'GOG', 6: 'GOG',
-    9: 'GBG', 10: 'GBG',
-    17: 'GGO', 18: 'GGO',
-    21: 'GOO', 22: 'GOO',
-    33: 'GGB', 34: 'GGB',
-    41: 'GBB', 42: 'GBB',
-
-    65: 'BGG',
-    69: 'BOG',
-    73: 'BBG',
-    81: 'BGO',
-    85: 'BOO',
-    97: 'BGB',
-    105: 'BBB',
+    Bit layout (2 bits per field, verified against Simcenter NX Nastran 2412):
+      - bits 0..1 (``fe & 3``):        ``F`` orientation format (0=basic X, 1=global X, 2=G0)
+      - bits 2..3 (``(fe >> 2) & 3``): ``OFFT[1]`` (end A offset WA): 0='G', 1='O', 2='B'
+      - bits 4..5 (``(fe >> 4) & 3``): ``OFFT[2]`` (end B offset WB): 0='G', 1='O', 2='B'
+      - bits 6..7 (``(fe >> 6) & 3``): ``OFFT[0]`` (orientation X):   0='G', 1='B'
+    """
+    if fe < 0 or (fe >> 8) != 0:
+        raise KeyError(f'Unknown CBAR/CBEAM FE={fe!r}')
+    c_x_bits = (fe >> 6) & 3
+    c_wa_bits = (fe >> 2) & 3
+    c_wb_bits = (fe >> 4) & 3
+    if c_x_bits not in (0, 1) or c_wa_bits not in (0, 1, 2) or c_wb_bits not in (0, 1, 2):
+        raise KeyError(f'Unknown CBAR/CBEAM FE={fe!r}')
+    c_x = 'G' if c_x_bits == 0 else 'B'
+    c_wa = ('G', 'O', 'B')[c_wa_bits]
+    c_wb = ('G', 'O', 'B')[c_wb_bits]
+    return c_x + c_wa + c_wb
 
 
-    #https://docs.plm.automation.siemens.com/data_services/resources/scnastran/2020_1/help/tdoc/en_US/pdf/release_guide.pdf
-    #F = 1 XYZ option - global or basic coordinate system
-    #F = 2 Grid option
-    #F = 5 XYZ option - global or basic coordinate system
-    #F = 6 XYZ option - global or basic coordinate system
-    #F = 17 XYZ option - global or basic coordinate system
-    #F = 18 XYZ option - global or basic coordinate system
-    #F = 21 XYZ option - global or basic coordinate system
-    #F = 22 XYZ option - global or basic coordinate system
-    #F = 65 XYZ option - global or basic coordinate system
-    #F = 69 XYZ option - global or basic coordinate system
-    #F = 81 XYZ option - global or basic coordinate system
-    #F = 85 XYZ option - global or basic coordinate system
-
+BAR_FE_MAP: dict[int, str] = {
+    (c_x << 6) | (c_wb << 4) | (c_wa << 2) | f: ('GB'[c_x] + 'GOB'[c_wa] + 'GOB'[c_wb])
+    for c_x in (0, 1)
+    for c_wa in (0, 1, 2)
+    for c_wb in (0, 1, 2)
+    for f in (0, 1, 2)
 }
 
 class GEOM2:
@@ -550,8 +488,8 @@ class GEOM2:
             (1001, 100, 10000) : ['', self.read_fake],  # record
             (1118, 1, 1874) : ['', self.read_fake],  # record
 
-            (7708, 77, 9944): ['CHEXAL', self.read_fake],  # record
-            (7108, 71, 9943): ['CPENTAL', self.read_fake],  # record
+            (7708, 77, 9944): ['CHEXAL', self.read_chexal],  # record
+            (7108, 71, 9943): ['CPENTAL', self.read_cpental],  # record
             (11001, 110, 8881): ['???', self.read_fake],
             (15301, 153, 9953): ['CTRIARN', self.read_ctria3],
             (15401, 154, 9954): ['CQUADRN', self.read_cquad4],
@@ -576,7 +514,55 @@ class GEOM2:
            (11908, 119, 469): ['CSEAM-a', self.read_fake],
            (15701, 157, 639): ['CSEAM-b', self.read_fake],
            (15601, 156, 635): ['CBUSH2D', self.read_cbush2d],
+           (5408, 54, 1810261): ['CBEAM', self.read_cbeam],
+           (3002, 46, 0): ['Q4AERO', self.read_fake],
         }
+
+    def read_chexal(self, data: bytes, n: int) -> int:
+        """
+        CHEXAL(7708,77,9944) - NX laminated solid CHEXA (referencing PCOMPS)
+        23 words per element: [eid, pid, flag, g1..g20]
+        """
+        op2: OP2Geom = self.op2
+        ntotal = 23 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CHEXAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_23i = Struct(mapfmt(op2._endian + b'23i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_23i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:11])
+            mid_nids = list(out[11:23])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_chexa(eid, pid, nids)
+            n += ntotal
+        op2.card_count['CHEXA'] = op2.card_count.get('CHEXA', 0) + nelements
+        return n
+
+    def read_cpental(self, data: bytes, n: int) -> int:
+        """
+        CPENTAL(7108,71,9943) - NX laminated solid CPENTA (referencing PCOMPS)
+        18 words per element: [eid, pid, flag, g1..g15]
+        """
+        op2: OP2Geom = self.op2
+        ntotal = 18 * self.size
+        nelements = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'CPENTAL ndata={len(data)-n} ntotal={ntotal}'
+        struct_18i = Struct(mapfmt(op2._endian + b'18i', self.size))
+        for unused_i in range(nelements):
+            edata = data[n:n + ntotal]
+            out = struct_18i.unpack(edata)
+            eid, pid, _flag = out[:3]
+            nids = list(out[3:9])
+            mid_nids = list(out[9:18])
+            if any(mid_nids):
+                nids = [nid if nid > 0 else None for nid in nids + mid_nids]
+            op2.add_cpenta(eid, pid, nids)
+            n += ntotal
+        op2.card_count['CPENTA'] = op2.card_count.get('CPENTA', 0) + nelements
+        return n
 
     def read_cpyram15(self, data: bytes, n: int) -> int:
         """15 fields"""
@@ -798,7 +784,7 @@ class GEOM2:
                 raise RuntimeError(f'invalid f value...f={f}')
             elem = CBAR.add_op2_data(data_in)
             try:
-                offt = BAR_FE_MAP[fe]
+                offt = _map_offt(fe)
             except Exception:
                 print(elem)
                 raise
@@ -1148,7 +1134,7 @@ class GEOM2:
 
             elem = CBEAM.add_op2_data(data_in, f)
             try:
-                offt = BAR_FE_MAP[fe]
+                offt = _map_offt(fe)
             except Exception:
                 print(elem)
                 raise

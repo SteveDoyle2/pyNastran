@@ -5,7 +5,9 @@ from numpy import allclose, asarray, vstack
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.result_objects.table_object import append_sort1_sort2
-from pyNastran.op2.result_objects.op2_objects import BaseElement
+from pyNastran.op2.result_objects.op2_objects import (
+    BaseElement, get_times_dtype, get_sort_element_sizes, set_as_sort1,
+)
 from pyNastran.f06.f06_formatting import write_floats_13e, write_float_12e
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import slice_eids_by_index
 
@@ -52,25 +54,22 @@ class ElementTableArray(BaseElement):  # displacement style table
             ntimes = self.data.shape[0]
 
             i = 0
-            if self.is_sort1:
-                for itime in range(ntimes):
-                    for ieid, eid in enumerate(self.element):
-                        t1 = self.data[itime, ieid, :]
-                        t2 = table.data[itime, ieid, :]
-                        (tx1, ty1, tz1, rx1, ry1, rz1) = t1
-                        (tx2, ty2, tz2, rx2, ry2, rz2) = t2
-                        if not np.allclose(t1, t2):
-                        #if not np.array_equal(t1, t2):
-                            msg += '%s\n  (%s, %s, %s, %s, %s, %s)\n  (%s, %s, %s, %s, %s, %s)\n' % (
-                                eid,
-                                tx1, ty1, tz1, rx1, ry1, rz1,
-                                tx2, ty2, tz2, rx2, ry2, rz2)
-                            i += 1
-                        if i > 10:
-                            print(msg)
-                            raise ValueError(msg)
-            else:
-                raise NotImplementedError(self.is_sort2)
+            for itime in range(ntimes):
+                for ieid, eid in enumerate(self.element):
+                    t1 = self.data[itime, ieid, :]
+                    t2 = table.data[itime, ieid, :]
+                    (tx1, ty1, tz1, rx1, ry1, rz1) = t1
+                    (tx2, ty2, tz2, rx2, ry2, rz2) = t2
+                    if not np.allclose(t1, t2):
+                    #if not np.array_equal(t1, t2):
+                        msg += '%s\n  (%s, %s, %s, %s, %s, %s)\n  (%s, %s, %s, %s, %s, %s)\n' % (
+                            eid,
+                            tx1, ty1, tz1, rx1, ry1, rz1,
+                            tx2, ty2, tz2, rx2, ry2, rz2)
+                        i += 1
+                    if i > 10:
+                        print(msg)
+                        raise ValueError(msg)
             if i > 0:
                 print(msg)
                 raise ValueError(msg)
@@ -112,12 +111,8 @@ class ElementTableArray(BaseElement):  # displacement style table
 
         nmajor = self.ntimes
         nminor = self.ntotal
-        if self.is_sort1:
-            assert nmajor == ntimes, 'ntimes=%s expected=%s' % (nmajor, ntimes)
-            assert nminor == ntotal, 'ntotal=%s expected=%s' % (nminor, nelements)
-        else:
-            assert nmajor == nelements, 'nelements=%s expected=%s' % (nmajor, nelements)
-            assert nminor == ntotal, 'ntotal=%s expected=%s' % (nminor, ntimes)
+        assert nmajor == ntimes, 'ntimes=%s expected=%s' % (nmajor, ntimes)
+        assert nminor == ntotal, 'ntotal=%s expected=%s' % (nminor, nelements)
 
         msg.append('  isubcase = %s\n' % self.isubcase)
         if self.nonlinear_factor not in (None, np.nan):  # transient
@@ -147,6 +142,10 @@ class ElementTableArray(BaseElement):  # displacement style table
     def headers(self):
         return ['t1', 't2', 't3', 'r1', 'r2', 'r3']
 
+    def finalize(self) -> None:
+        """it's required that the object be in SORT1"""
+        set_as_sort1(self)
+
     def _reset_indices(self) -> None:
         self.itotal = 0
         self.ielement = 0
@@ -156,33 +155,28 @@ class ElementTableArray(BaseElement):  # displacement style table
         #print('_nelements=%s ntimes=%s sort1?=%s ntotal=%s -> _nelements=%s' % (
             #self._nelements, self.ntimes, self.is_sort1,
             #self.ntotal, self._nelements // self.ntimes))
+        if self.is_built:
+            return
 
         self.nelements //= self.ntimes
         self.itime = 0
+        self.ielement = 0
         self.itotal = 0
 
-        if self.is_sort1:
-            ntimes = self.ntimes
-            nelements = self.ntotal
-            nx = ntimes
-            ny = self.ntotal
-            #print("ntimes=%s nelements=%s" % (ntimes, nelements))
-        if self.is_sort2:
-            unused_ntotal = self.ntotal
-            nelements = self.ntimes
-            ntimes = self.ntotal
-            nx = nelements
-            ny = ntimes
-            #print("ntotal=%s nelements=%s ntimes=%s" % (ntotal, nelements, ntimes))
+        ntimes, nelements, ntotal = get_sort_element_sizes(self, debug=False)
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = ntotal
 
-        self._times = np.zeros(ntimes, dtype=self._times_dtype)
+        dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         #self.types = np.array(self.nelements, dtype='|S1')
 
-        self.element = np.zeros(nelements, dtype='int32')
+        self.element = np.zeros(nelements, dtype=idtype)
         self.element_data_type = np.empty(nelements, dtype='|U8')
 
         #[t1, t2, t3, r1, r2, r3]
-        self.data = np.zeros((nx, ny, 6), self.data_type())
+        self.data = np.zeros((ntimes, nelements, 6), self.data_type())
 
     def add_sort1(self, dt, eid, etype, v1, v2, v3, v4, v5, v6):
         """unvectorized method for adding SORT1 transient data"""
@@ -194,32 +188,23 @@ class ElementTableArray(BaseElement):  # displacement style table
         # the times/freqs
         self._times[self.itime] = dt
         self.element[self.itotal] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
         self.element_data_type[self.itotal] = etype
         self.data[self.itime, self.itotal, :] = [v1, v2, v3, v4, v5, v6]
         self.itotal += 1
 
     def add_sort2(self, dt, eid, etype, v1, v2, v3, v4, v5, v6):
         assert self.is_sort2, self
-        msg = "dt=%s eid=%s etype=%s v1=%s v2=%s v3=%s\n" % (dt, eid, etype, v1, v2, v3)
-        msg += "                     v4=%s v5=%s v6=%s" % (v4, v5, v6)
-        self._times[self.itotal] = dt
-
-        if 1:  # this is needed for SORT1 tables
-            inode = self.itime
-            self.element[self.itime] = eid
-            self.element_data_type[self.itime, :] = etype
-            self.data[self.itime, self.itotal, :] = [v1, v2, v3, v4, v5, v6]
-            # itotal - the node number
-            # itime - the time/frequency step
-        else:
-            self.element[self.itime] = eid
-            self.element_data_type[self.itime] = etype
-            self.data[self.itotal, self.itime, :] = [v1, v2, v3, v4, v5, v6]
-            # itotal - the time/frequency step
-            # itime - the node number
-
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime, ielement = self.itotal, self.itime
+        self._times[itime] = dt
+        self.element[ielement] = eid
+        if isinstance(etype, bytes):
+            etype = etype.decode('latin1').strip()
+        self.element_data_type[ielement] = etype
+        self.data[itime, ielement, :] = [v1, v2, v3, v4, v5, v6]
         self.itotal += 1
-        #self.itime += 1
 
 
 class RealElementTableArray(ElementTableArray):  # displacement style table
@@ -362,13 +347,10 @@ class RealElementTableArray(ElementTableArray):  # displacement style table
             header.append('')
 
         is_sort2 = not is_sort1
-        if self.is_sort1 or self.nonlinear_factor in (None, np.nan):
-            if is_sort2 and self.nonlinear_factor is not None:
-                page_num = self._write_sort1_as_sort2(f06_file, page_num, page_stamp, header, words)
-            else:
-                page_num = self._write_sort1_as_sort1(f06_file, page_num, page_stamp, header, words)
+        if is_sort2 and self.nonlinear_factor not in (None, np.nan):
+            page_num = self._write_sort1_as_sort2(f06_file, page_num, page_stamp, header, words)
         else:
-            page_num = self._write_sort2_as_sort2(f06_file, page_num, page_stamp, header, words)
+            page_num = self._write_sort1_as_sort1(f06_file, page_num, page_stamp, header, words)
         return page_num - 1
 
     def extract_xyplot(self, element_ids, index):

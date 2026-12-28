@@ -600,6 +600,35 @@ def section_shear_center(beam_type: str, dim: list[float],
     return offset
 
 
+def _rects_area_inertia(
+    rects: list[tuple[float, float, float, float]],
+) -> tuple[float, float, float, float]:
+    """Compute centroidal ``(A, I1, I2, I12)`` for non-overlapping ``(y0, y1, z0, z1)`` rectangles."""
+    A = 0.0
+    sy = 0.0
+    sz = 0.0
+    for y0, y1, z0, z1 in rects:
+        a = (y1 - y0) * (z1 - z0)
+        A += a
+        sy += a * 0.5 * (y0 + y1)
+        sz += a * 0.5 * (z0 + z1)
+    yc = sy / A
+    zc = sz / A
+    I1 = 0.0
+    I2 = 0.0
+    I12 = 0.0
+    for y0, y1, z0, z1 in rects:
+        dy = y1 - y0
+        dz = z1 - z0
+        a = dy * dz
+        y = 0.5 * (y0 + y1) - yc
+        z = 0.5 * (z0 + z1) - zc
+        I1 += a * (dy * dy / 12.0 + y * y)
+        I2 += a * (dz * dz / 12.0 + z * z)
+        I12 += a * y * z
+    return A, I1, I2, I12
+
+
 def A_I1_I2_I12(prop, beam_type: str,
                 dim: list[float]) -> tuple[float, float, float, float]:
     r"""
@@ -621,23 +650,7 @@ def A_I1_I2_I12(prop, beam_type: str,
 
     .. math:: I_2 = \frac{1}{12} h b^3
     """
-    if beam_type == 'ROD':
-        A, I1, I2, I12 = rod_section(prop.type, beam_type, dim, prop)
-    elif beam_type == 'TUBE':
-        A, I1, I2, I12 = tube_section(prop.type, beam_type, dim, prop)
-
-    elif beam_type == 'BAR':
-        A, I1, I2, I12 = bar_section(prop.type, beam_type, dim, prop)
-    elif beam_type == 'BOX':
-        A, I1, I2, I12 = box_section(prop.type, beam_type, dim, prop)
-    elif beam_type == 'L':
-        A, I1, I2, I12 = l_section(prop.type, beam_type, dim, prop)
-    elif beam_type == 'T':
-        A, I1, I2, I12 = t_section(prop.type, beam_type, dim, prop)
-    else:  # pragma: no cover
-        msg = 'A_I1_I2_I12; beam_type=%s is not supported for %s class...' % (
-            beam_type, prop.type)
-        raise NotImplementedError(msg)
+    A, I1, I2, I12 = _bar_areaL(prop.type, beam_type, dim, prop)
     if len(prop.dim) == 1 or not isinstance(prop.dim[0], (list, tuple, np.ndarray)):
         # a tapered PBEAML station area differs from the length-averaged Area()
         assert A == prop.Area(), prop
@@ -722,6 +735,286 @@ def _bar_areaL(class_name: str, beam_type: str, dim: list[float],
         raise NotImplementedError(msg)
     assert A > 0, 'beam_type=%r dim=%r A=%s\n%s' % (beam_type, dim, A, prop)
     return A, I1, I2, I12
+
+
+def _rectangle_torsion_vectorized(
+    a: np.ndarray, b: np.ndarray, b4_term: bool=True,
+) -> np.ndarray:
+    """Vectorized Roark torsion constant of solid a x b rectangles."""
+    hi = np.maximum(a, b)
+    lo = np.minimum(a, b)
+    factor = (1. - (lo / hi) ** 4 / 12.) if b4_term else 1.
+    return hi * lo ** 3 * (1. / 3. - 0.21 * (lo / hi) * factor)
+
+
+def section_torsion_constant_vectorized(
+    beam_type: str, dims: np.ndarray,
+) -> np.ndarray:
+    """Vectorized Saint-Venant torsion constant J for ``dims`` of shape ``(n, ndim)``."""
+    d = dims.T
+    if beam_type == 'ROD':
+        return np.pi * d[0] ** 4 / 2.
+    if beam_type == 'TUBE':
+        return np.pi * (d[0] ** 4 - d[1] ** 4) / 2.
+    if beam_type == 'TUBE2':
+        return np.pi * (d[0] ** 4 - (d[0] - d[1]) ** 4) / 2.
+    if beam_type == 'BAR':
+        return _rectangle_torsion_vectorized(d[0], d[1])
+    if beam_type == 'BOX':
+        b, h, t_horizontal, t_vertical = d
+        bm = b - t_vertical
+        hm = h - t_horizontal
+        return 4. * (bm * hm) ** 2 / (2. * bm / t_horizontal + 2. * hm / t_vertical)
+    if beam_type == 'BOX1':
+        b, h, t_top, t_bottom, t_left, t_right = d
+        bm = b - 0.5 * (t_left + t_right)
+        hm = h - 0.5 * (t_top + t_bottom)
+        circ = bm / t_top + bm / t_bottom + hm / t_left + hm / t_right
+        return 4. * (bm * hm) ** 2 / circ
+    if beam_type == 'I':
+        h, b_bottom, b_top, t_web, t_bottom, t_top = d
+        h_web = h - 0.5 * (t_bottom + t_top)
+        return (b_bottom * t_bottom ** 3 + b_top * t_top ** 3 + h_web * t_web ** 3) / 3.
+    if beam_type == 'I1':
+        b_out, t_web, h_inner, h = d
+        t_flange = 0.5 * (h - h_inner)
+        return (2. * (b_out + t_web) * t_flange ** 3 + (h_inner + t_flange) * t_web ** 3) / 3.
+    if beam_type == 'CHAN':
+        b, h, t_web, t_flange = d
+        return (2. * (b - 0.5 * t_web) * t_flange ** 3 + (h - t_flange) * t_web ** 3) / 3.
+    if beam_type == 'CHAN1':
+        b_flange, t_web, h_inner, h = d
+        t_flange = 0.5 * (h - h_inner)
+        return (2. * _rectangle_torsion_vectorized(b_flange, t_flange, b4_term=False) +
+                _rectangle_torsion_vectorized(h, t_web, b4_term=False))
+    if beam_type == 'CHAN2':
+        t_upright, t_base, h, b = d
+        return (2. * (h - 0.5 * t_base) * t_upright ** 3 + (b - t_upright) * t_base ** 3) / 3.
+    if beam_type in ('T', 'T2'):
+        b, h, t_flange, t_web = d
+        return (b * t_flange ** 3 + (h - 0.5 * t_flange) * t_web ** 3) / 3.
+    if beam_type == 'T1':
+        h1, b2, t1, t2 = d
+        return (h1 * t1 ** 3 + (b2 + 0.5 * t1) * t2 ** 3) / 3.
+    if beam_type == 'L':
+        b, h, t1, t2 = d
+        return ((b - 0.5 * t2) * t1 ** 3 + (h - 0.5 * t1) * t2 ** 3) / 3.
+    if beam_type == 'CROSS':
+        w_horizontal, t_vertical, h_vertical, t_horizontal = d
+        return (h_vertical * t_vertical ** 3 + w_horizontal * t_horizontal ** 3) / 3.
+    if beam_type == 'H':
+        w_web, t_flanges, h_flange, t_web = d
+        return (2. * _rectangle_torsion_vectorized(h_flange, 0.5 * t_flanges, b4_term=False) +
+                _rectangle_torsion_vectorized(w_web, t_web, b4_term=False))
+    if beam_type == 'Z':
+        b_flange, t_web, h_web, h = d
+        t_flange = 0.5 * (h - h_web)
+        return (2. * (b_flange + t_web) * t_flange ** 3 + h_web * t_web ** 3) / 3.
+    if beam_type == 'HAT':
+        h, t, w_top, w_lip = d
+        length = (w_top - t) + 2. * (h - t) + 2. * (w_lip + 0.5 * t)
+        return length * t ** 3 / 3.
+    if beam_type == 'HAT1':
+        w_box, h, w_mid, t, h_box = d
+        wm = w_mid - t
+        hm = h - 0.5 * t - 0.5 * h_box
+        circ = wm / t + wm / h_box + 2. * hm / t
+        return 4. * (wm * hm) ** 2 / circ + (w_box - w_mid) * (h_box + t) ** 3 / 3.
+    raise NotImplementedError(f'J for beam_type={beam_type!r} is not supported')
+
+
+def _bar_areaL_vectorized(
+    beam_type: str, dims: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized centroidal ``(A, I1, I2, I12)`` for ``dims`` of shape ``(n, ndim)``."""
+    n = dims.shape[0]
+    zeros = np.zeros(n, dtype='float64')
+    d = dims.T
+
+    if beam_type == 'ROD':
+        r = d[0]
+        A = np.pi * r ** 2
+        I1 = A * r ** 2 / 4.
+        return A, I1, I1.copy(), zeros
+    if beam_type == 'TUBE':
+        ro, ri = d[0], d[1]
+        assert np.all(ro > ri), f'TUBE; r_outer <= r_inner'
+        A = np.pi * (ro ** 2 - ri ** 2)
+        I1 = np.pi * (ro ** 4 - ri ** 4) / 4.
+        return A, I1, I1.copy(), zeros
+    if beam_type == 'TUBE2':
+        ro, thick = d[0], d[1]
+        ri = ro - thick
+        assert np.all(ro > ri), f'TUBE2; r_outer <= r_inner'
+        A = np.pi * (ro ** 2 - ri ** 2)
+        I1 = np.pi * (ro ** 4 - ri ** 4) / 4.
+        return A, I1, I1.copy(), zeros
+    if beam_type == 'BAR':
+        b, h = d[0], d[1]
+        return b * h, b * h ** 3 / 12., h * b ** 3 / 12., zeros
+    if beam_type == 'BOX':
+        b, h, t1, t2 = d
+        bi = b - 2. * t2
+        hi = h - 2. * t1
+        assert np.all(bi > 0.) and np.all(hi > 0.), 'BOX; invalid dims'
+        A = b * h - bi * hi
+        return A, (b * h ** 3 - bi * hi ** 3) / 12., (h * b ** 3 - hi * bi ** 3) / 12., zeros
+    if beam_type == 'BOX1':
+        w, h, t_top, t_bot, t_r, t_l = d
+        return _rects_area_inertia([
+            (h - t_top, h, 0.0, w),
+            (0.0, t_bot, 0.0, w),
+            (t_bot, h - t_top, 0.0, t_l),
+            (t_bot, h - t_top, w - t_r, w),
+        ])
+    if beam_type == 'I':
+        h, a, b, tw, ta, tb = d
+        hw = h - (ta + tb)
+        assert np.all(hw > 0.), 'I; required dim1 > dim5 + dim6'
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, ta, -0.5 * a, 0.5 * a),
+            (ta, h - tb, -0.5 * tw, 0.5 * tw),
+            (h - tb, h, -0.5 * b, 0.5 * b),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'I1':
+        d1, d2, d3, d4 = d
+        w1 = d1 + d2
+        A, I1, I2, _ = _rects_area_inertia([
+            (-0.5 * d4, -0.5 * d3, -0.5 * w1, 0.5 * w1),
+            (-0.5 * d3, 0.5 * d3, -0.5 * d2, 0.5 * d2),
+            (0.5 * d3, 0.5 * d4, -0.5 * w1, 0.5 * w1),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'CHAN':
+        b, h, tw, tf = d
+        assert np.all(b > tw) and np.all(h > 2. * tf), 'CHAN; invalid dims'
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, h, 0.0, tw),
+            (0.0, tf, tw, b),
+            (h - tf, h, tw, b),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'CHAN1':
+        bf, tw, h_inner, h = d
+        assert np.all(h > h_inner), 'CHAN1; required dim4 > dim3'
+        tf = 0.5 * (h - h_inner)
+        w_all = bf + tw
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, h, 0.0, tw),
+            (0.0, tf, tw, w_all),
+            (h - tf, h, tw, w_all),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'CHAN2':
+        t_up, t_base, h, w = d
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, t_base, 0.0, w),
+            (t_base, h, 0.0, t_up),
+            (t_base, h, w - t_up, w),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'T':
+        b, h, tf, tw = d
+        A, I1, I2, _ = _rects_area_inertia([
+            (h - tf, h, -0.5 * b, 0.5 * b),
+            (0.0, h - tf, -0.5 * tw, 0.5 * tw),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'T1':
+        h1, w2, w1, h2 = d
+        A, I1, I2, _ = _rects_area_inertia([
+            (-0.5 * h1, 0.5 * h1, 0.0, w1),
+            (-0.5 * h2, 0.5 * h2, -w2, 0.0),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'T2':
+        b, h, tf, tw = d
+        assert np.all(h > tf) and np.all(b > tw), 'T2; invalid dims'
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, tf, -0.5 * b, 0.5 * b),
+            (tf, h, -0.5 * tw, 0.5 * tw),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'L':
+        b, h, t1, t2 = d
+        return _rects_area_inertia([
+            (0.0, t1, 0.0, b),
+            (t1, h, 0.0, t2),
+        ])
+    if beam_type == 'CROSS':
+        w2, w1, h1, h2 = d
+        arm = 0.5 * w2
+        A, I1, I2, _ = _rects_area_inertia([
+            (-0.5 * h1, 0.5 * h1, -0.5 * w1, 0.5 * w1),
+            (-0.5 * h2, 0.5 * h2, 0.5 * w1, 0.5 * w1 + arm),
+            (-0.5 * h2, 0.5 * h2, -(0.5 * w1 + arm), -0.5 * w1),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'H':
+        w2, w1, h1, h2 = d
+        tf = 0.5 * w1
+        A, I1, I2, _ = _rects_area_inertia([
+            (-0.5 * h1, 0.5 * h1, 0.5 * w2, 0.5 * w2 + tf),
+            (-0.5 * h1, 0.5 * h1, -(0.5 * w2 + tf), -0.5 * w2),
+            (-0.5 * h2, 0.5 * h2, -0.5 * w2, 0.5 * w2),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'Z':
+        bflange, bweb, hweb, hall = d
+        tf = 0.5 * (hall - hweb)
+        return _rects_area_inertia([
+            (-0.5 * hall, 0.5 * hall, -0.5 * bweb, 0.5 * bweb),
+            (0.5 * hall - tf, 0.5 * hall, -(0.5 * bweb + bflange), -0.5 * bweb),
+            (-0.5 * hall, -0.5 * hall + tf, 0.5 * bweb, 0.5 * bweb + bflange),
+        ])
+    if beam_type == 'HEXA':
+        wtri, wall, hbox = d
+        wbox = wall - 2. * wtri
+        assert np.all(wbox > 0.), 'HEXA; required dim2 > 2 * dim1'
+        A = hbox * (wbox + wtri)
+        I1 = (2.0 * wbox + wtri) * hbox ** 3 / 24.0
+        I2 = hbox * wbox ** 3 / 12.0 + 2.0 * (
+            hbox * wtri ** 3 / 36.0 + 0.5 * hbox * wtri * (0.5 * wbox + wtri / 3.0) ** 2
+        )
+        return A, I1, I2, zeros
+    if beam_type == 'HAT':
+        h, t, wa, brim = d
+        assert np.all(wa > 2. * t) and np.all(h > 2. * t), 'HAT; invalid dims'
+        A, I1, I2, _ = _rects_area_inertia([
+            (h - t, h, -0.5 * wa, 0.5 * wa),
+            (0.0, h - t, -0.5 * wa, -0.5 * wa + t),
+            (0.0, h - t, 0.5 * wa - t, 0.5 * wa),
+            (0.0, t, -0.5 * wa - brim, -0.5 * wa),
+            (0.0, t, 0.5 * wa, 0.5 * wa + brim),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'HAT1':
+        b1, h, b2, t2, t1 = d
+        assert np.all(h - t1 - t2 > 0.), 'HAT1; required dim2 > dim4 + dim5'
+        A, I1, I2, _ = _rects_area_inertia([
+            (0.0, t1, -0.5 * b1, 0.5 * b1),
+            (t1, t1 + t2, -0.5 * b1, -0.5 * b2),
+            (t1, t1 + t2, 0.5 * b2, 0.5 * b1),
+            (t1, h - t2, -0.5 * b2, -0.5 * b2 + t2),
+            (t1, h - t2, 0.5 * b2 - t2, 0.5 * b2),
+            (h - t2, h, -0.5 * b2, 0.5 * b2),
+        ])
+        return A, I1, I2, zeros
+    if beam_type == 'DBOX':
+        w, h, z_mid, t_l, t_m, t_r, t_tl, t_bl, t_tr, t_br = d
+        wleft = z_mid - t_l - 0.5 * t_m
+        assert np.all(wleft > 0.), 'DBOX; invalid wleft'
+        return _rects_area_inertia([
+            (0.0, h, 0.0, t_l),
+            (0.0, h, z_mid - 0.5 * t_m, z_mid + 0.5 * t_m),
+            (0.0, h, w - t_r, w),
+            (h - t_tl, h, t_l, z_mid - 0.5 * t_m),
+            (0.0, t_bl, t_l, z_mid - 0.5 * t_m),
+            (h - t_tr, h, z_mid + 0.5 * t_m, w - t_r),
+            (0.0, t_br, z_mid + 0.5 * t_m, w - t_r),
+        ])
+    raise NotImplementedError(f'areaL; beam_type={beam_type!r} is not supported')
 
 
 def rod_section(class_name, beam_type, dim, prop):
@@ -830,7 +1123,13 @@ def box1_section(class_name: str, beam_type: str, dim, prop):
     w4 = dim5  # right
     A2 = h3 * (w3 + w4)
     A = A1 + A2
-    I1 = I2 = I12 = None
+    rects = [
+        (dim2 - h1, dim2, 0.0, w1),
+        (0.0, h2, 0.0, w1),
+        (h2, dim2 - h1, 0.0, w3),
+        (h2, dim2 - h1, w1 - w4, w1),
+    ]
+    _, I1, I2, I12 = _rects_area_inertia(rects)
     return A, I1, I2, I12
 
 
@@ -842,7 +1141,14 @@ def cross_section(class_type: str, beam_type: str, dim, prop):
     h2 = dim4
     w2 = dim1
     A = h1 * w1 + h2 * w2
-    I1 = I2 = I12 = None
+    arm = 0.5 * w2
+    rects = [
+        (-0.5 * h1, 0.5 * h1, -0.5 * w1, 0.5 * w1),
+        (-0.5 * h2, 0.5 * h2, 0.5 * w1, 0.5 * w1 + arm),
+        (-0.5 * h2, 0.5 * h2, -(0.5 * w1 + arm), -0.5 * w1),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -854,7 +1160,14 @@ def h_section(class_name: str, beam_type: str, dim, prop):
     h2 = dim4
     w2 = dim1
     A = h1 * w1 + h2 * w2
-    I1 = I2 = I12 = None
+    tf = 0.5 * w1
+    rects = [
+        (-0.5 * h1, 0.5 * h1, 0.5 * w2, 0.5 * w2 + tf),
+        (-0.5 * h1, 0.5 * h1, -(0.5 * w2 + tf), -0.5 * w2),
+        (-0.5 * h2, 0.5 * h2, -0.5 * w2, 0.5 * w2),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -904,7 +1217,12 @@ def t1_section(class_name: str, beam_type: str, dim, prop):
     h2 = dim4
     w2 = dim2
     A = h1 * w1 + h2 * w2
-    I1 = I2 = I12 = None
+    rects = [
+        (-0.5 * h1, 0.5 * h1, 0.0, w1),
+        (-0.5 * h2, 0.5 * h2, -w2, 0.0),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -935,7 +1253,12 @@ def t2_section(class_name: str, beam_type: str, dim, prop):
     assert hall - tflange > 0, f'bweb={hall-tflange} hall(dim2)={hall} tflange(dim3)={tflange}'
     assert ball - tweb > 0, f'bflange={bflange} ball(dim1)={ball} tweb(dim4)={tweb}'
     A = tweb * hall + tflange * bflange
-    I1 = I2 = I12 = None
+    rects = [
+        (0.0, tflange, -0.5 * ball, 0.5 * ball),
+        (tflange, hall, -0.5 * tweb, 0.5 * tweb),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -959,7 +1282,13 @@ def zee_section(class_name: str, beam_type: str, dim, prop):
     hall = dim4
     tflange = hall - hweb # actually 2*tflange
     A = bflange * tflange + hall * bweb
-    I1 = I2 = I12 = None
+    tf = 0.5 * tflange
+    rects = [
+        (-0.5 * hall, 0.5 * hall, -0.5 * bweb, 0.5 * bweb),
+        (0.5 * hall - tf, 0.5 * hall, -(0.5 * bweb + bflange), -0.5 * bweb),
+        (-0.5 * hall, -0.5 * hall + tf, 0.5 * bweb, 0.5 * bweb + bflange),
+    ]
+    _, I1, I2, I12 = _rects_area_inertia(rects)
     return A, I1, I2, I12
 
 
@@ -983,7 +1312,11 @@ def hexa_section(class_name: str, beam_type: str, dim, prop):
     A = hbox * wbox + hbox * wtri
     #print('hbox=%s wbox=%s hbox*wbox=%s 2*wtri*hbox=%s A=%s' % (
         #hbox, wbox, hbox*wbox, 2*wtri*hbox, A))
-    I1 = I2 = I12 = None
+    I1 = (2.0 * wbox + wtri) * hbox ** 3 / 24.0
+    I2 = hbox * wbox ** 3 / 12.0 + 2.0 * (
+        hbox * wtri ** 3 / 36.0 + 0.5 * hbox * wtri * (0.5 * wbox + wtri / 3.0) ** 2
+    )
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1077,7 +1410,16 @@ def hat1_section(class_name: str, beam_type: str, dim, prop):
     #h1 = w  # upper, horizontal lower bar (see HAT)
     #w1 = w0 - w3
     #A = 2. * (h0 * w0 + h1 * w1 + h2 * w2 + h3 * w3)
-    I1 = I2 = I12 = None
+    rects = [
+        (0.0, t1, -0.5 * b1, 0.5 * b1),
+        (t1, t1 + t2, -0.5 * b1, -0.5 * b2),
+        (t1, t1 + t2, 0.5 * b2, 0.5 * b1),
+        (t1, h - t2, -0.5 * b2, -0.5 * b2 + t2),
+        (t1, h - t2, 0.5 * b2 - t2, 0.5 * b2),
+        (h - t2, h, -0.5 * b2, 0.5 * b2),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1117,7 +1459,7 @@ def i_section(class_name: str, beam_type: str, dim, prop):
     #ys = tb * hf * b**3/(tb * b**3 + ta * a**a)
     #yna = yc - ys
     i1 = (
-       1 / 12 * (h*tb**3 + a*ta**3 + tw*hw**3)
+       1 / 12 * (b*tb**3 + a*ta**3 + tw*hw**3)
        + (hf-yc)**2*b*tb+yc**2*a*ta
        + (yc - 0.5*(hw+ta))**2*hw*tw
     )
@@ -1167,7 +1509,13 @@ def i1_section(class_name: str, beam_type: str, dim, prop):
     h2 = dim3
 
     A = 2. * (h1 * w1) + h2 * w2
-    I1 = I2 = I12 = None
+    rects = [
+        (-0.5 * dim4, -0.5 * h2, -0.5 * w1, 0.5 * w1),
+        (-0.5 * h2, 0.5 * h2, -0.5 * w2, 0.5 * w2),
+        (0.5 * h2, 0.5 * dim4, -0.5 * w1, 0.5 * w1),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1324,7 +1672,13 @@ def chan1_section(class_name: str, beam_type: str, dim, prop):
     #print(f'h_all={h_all} h_inner={h_inner} tweb={tweb} tflange={tflange} bflange={bflange}')
     A2 = dim2 * dim3 + (h_all - dim3) * (dim1 + dim2)
     assert np.allclose(A, A2), 'A=%s A2=%s' % (A, A2)
-    I1 = I2 = I12 = None
+    rects = [
+        (0.0, h_all, 0.0, tweb),
+        (0.0, tflange, tweb, w_all),
+        (h_all - tflange, h_all, tweb, w_all),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1356,7 +1710,13 @@ def chan2_section(class_name: str, beam_type: str, dim, prop):
     A3 = 2 * dim1 * dim3 + (dim4 - 2 * dim1) * dim2
     assert np.allclose(A, A2), 'A=%s A2=%s A3=%s' % (A, A2, A3)
     assert np.allclose(A, A3), 'A=%s A2=%s A3=%s' % (A, A2, A3)
-    I1 = I2 = I12 = None
+    rects = [
+        (0.0, hlower, 0.0, wlower),
+        (hlower, dim3, 0.0, wupper),
+        (hlower, dim3, wlower - wupper, wlower),
+    ]
+    _, I1, I2, _ = _rects_area_inertia(rects)
+    I12 = 0.0
     return A, I1, I2, I12
 
 
@@ -1447,7 +1807,10 @@ def dbox_section(class_name: str, beam_type: str, dim, prop):
     Iy5 = A5 * dim9 ** 2
     Iy6 = A6 * htotal ** 2
     Iy7 = A7 * dim10 ** 2
-    dI1 = A1 * dy1 + A2 * dy2 + A3 * dy3 + A4 * dy4 + A5 * dy5 + A6 * dy6 + A7 * dy7
+    dI1 = (
+        A1 * dy1 ** 2 + A2 * dy2 ** 2 + A3 * dy3 ** 2 + A4 * dy4 ** 2 +
+        A5 * dy5 ** 2 + A6 * dy6 ** 2 + A7 * dy7 ** 2
+    )
     I1 = (Iy1 + Iy2 + Iy3 + Iy4 + Iy5 + Iy6 + Iy7) / 12. + dI1
 
     # 1/12 * b^3 * h = 1/12 * A * b^2
@@ -1458,10 +1821,16 @@ def dbox_section(class_name: str, beam_type: str, dim, prop):
     Iz5 = A5 * wright ** 2
     Iz6 = A6 * dim6 ** 2
     Iz7 = A7 * wright ** 2
-    dI2 = A1 * dz1 + A2 * dz2 + A3 * dz3 + A4 * dz4 + A5 * dz5 + A6 * dz6 + A7 * dz7
+    dI2 = (
+        A1 * dz1 ** 2 + A2 * dz2 ** 2 + A3 * dz3 ** 2 + A4 * dz4 ** 2 +
+        A5 * dz5 ** 2 + A6 * dz6 ** 2 + A7 * dz7 ** 2
+    )
     I2 = (Iz1 + Iz2 + Iz3 + Iz4 + Iz5 + Iz6 + Iz7) / 12. + dI2
 
-    I12 = None
+    I12 = (
+        A1 * dy1 * dz1 + A2 * dy2 * dz2 + A3 * dy3 * dz3 + A4 * dy4 * dz4 +
+        A5 * dy5 * dz5 + A6 * dy6 * dz6 + A7 * dy7 * dz7
+    )
     return A, I1, I2, I12
 
 

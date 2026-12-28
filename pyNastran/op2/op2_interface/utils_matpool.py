@@ -10,7 +10,7 @@ from cpylog import SimpleLogger
 from pyNastran.nptyping_interface import NDArrayNint
 from pyNastran.op2.result_objects.matrix import Matrix, sparse_symmetric_to_rectangular
 from pyNastran.op2.op2_interface.utils import reshape_bytes_block
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import coo_matrix, get_coo_type
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2 import OP2
@@ -402,7 +402,8 @@ def read_matpool_dmig_4(op2: OP2, data: bytes,
             col_nids_array, col_dofs_array,
             row_nids_array, row_dofs_array,
             matrix_shape, dtype, is_symmetric, log,
-            apply_symmetry=op2.apply_symmetry)
+            apply_symmetry=op2.apply_symmetry,
+            use_sparray=getattr(op2, 'use_sparray', None))
         str(m)
         log.info(f'created MATPOOL {matrix_name_str}')
         op2.matrices[matrix_name_str] = m
@@ -861,7 +862,8 @@ def read_matpool_dmig(op2: OP2, data: bytes,
             col_nids_array, col_dofs_array,
             row_nids_array, row_dofs_array,
             matrix_shape, dtype, is_symmetric, log,
-            apply_symmetry=op2.apply_symmetry)
+            apply_symmetry=op2.apply_symmetry,
+            use_sparray=getattr(op2, 'use_sparray', None))
         str(m)
         log.info(f'created MATPOOL {matrix_name_str}')
         op2.matrices[matrix_name_str] = m
@@ -1238,7 +1240,8 @@ def read_matpool_dmig_8(op2: OP2, data: bytes,
             col_nids_array, col_dofs_array,
             row_nids_array, row_dofs_array,
             matrix_shape, dtype, is_symmetric, log,
-            apply_symmetry=op2.apply_symmetry)
+            apply_symmetry=op2.apply_symmetry,
+            use_sparray=getattr(op2, 'use_sparray', None))
         str(m)
         op2.matrices[matrix_name_str] = m
 
@@ -1288,7 +1291,8 @@ def _cast_matrix_matpool(table_name: str,
                          matrix_shape: int | str,
                          dtype: str, is_symmetric: bool,
                          log: SimpleLogger,
-                         apply_symmetry: bool=False) -> Matrix:
+                         apply_symmetry: bool=False,
+                         use_sparray: bool | None=None) -> Matrix:
     """helper method for _read_matpool_matrix"""
     #op2 = op2_reader.op2
     # matrix_shape is the integer form from the op2 (6=symmetric), so a
@@ -1332,8 +1336,9 @@ def _cast_matrix_matpool(table_name: str,
     #print(j1)
     #print(j2)
     #print(mrows, ncols)
+    coo_cls = get_coo_type(use_sparray)
     try:
-        matrix = coo_matrix(
+        matrix = coo_cls(
             (real_imag_array, (j2, j1)),
             shape=(mrows, ncols), dtype=dtype)
     except ValueError:

@@ -769,10 +769,11 @@ class ComplexPlateArray(OES_Object):
             'CTRIAR' : 62,
             'CQUADR' : 77,
             'CQUAD8' : 77,
+            'CQUAD4-144' : 77,
 
             # not checked...
             'CTRIA3' : 15,  # 17 if has VM
-            #'CQUAD4' : 15,  # CQUAD4-33: 17 if has VM
+            'CQUAD4' : 15,  # CQUAD4-33: 17 if has VM
 
             #'CQUAD4_BILINEAR' : 62,
         }
@@ -788,6 +789,7 @@ class ComplexPlateArray(OES_Object):
         ELEMENT_NAME_TO_ELEMENT_TYPE = {
             'CTRIA3' : 74,
             'CQUAD4' : 33,
+            'CQUAD4-144' : 144,
 
             'CQUADR' : 82,
             'CQUAD8' : 64,

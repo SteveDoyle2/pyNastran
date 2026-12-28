@@ -51,11 +51,14 @@ from pyNastran.utils.mathematics import get_abs_max
 from pyNastran.femutils.utils import abs_nan_min_max, hypot_nanstd
 from pyNastran.op2.stress_reduction import von_mises_2d, von_mises_3d, max_shear, principal_2d
 from pyNastran.op2.tools.result_transforms import (
+    PLY, MATERIAL, ELEMENT,
     PLATE_NCORNER_BY_ELEMENT_TYPE, COMPOSITE_NCORNER_BY_ELEMENT_TYPE,
-    ResultGeometry, get_coord_axes,
-    get_plate_element_axes_from_geometry, get_plate_material_axes, get_plate_transform,
+    ResultGeometry, get_coord_axes, normalize_transform_target,
+    get_plate_element_axes_from_geometry, get_plate_material_axes,
+    get_plate_axes_rotation, get_plate_transform,
     transform_composite_data,
-    transform_plate_stress_data, get_solid_material_axes, transform_solid_stress_data)
+    transform_plate_stress_data,
+    get_solid_element_axes, get_solid_material_axes, transform_solid_stress_data)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.op2.op2 import OP2
@@ -586,25 +589,31 @@ class PlateStressStrainData(_StressStrainData):
         fiber.node_data = curvature_to_fiber_data(self.node_data, z_node, self.is_von_mises)
         return fiber
 
-    def transform_to_coord(self, cid: int,
+    def transform_to_material(self, geometry: ResultGeometry) -> PlateStressStrainData:
+        """Transforms xx, yy, xy, and theta from the element frame to the shell material frame."""
+        return self.transform_to_coord(MATERIAL, geometry)
+
+    def transform_to_coord(self, cid: int | str,
                            geometry: ResultGeometry) -> PlateStressStrainData:
         """
         Transforms the xx, yy, xy, and theta results from the element frame
-        into coordinate system cid (projected onto each element).
+        into the material frame ('Material'), element frame ('Element'), or
+        coordinate system cid (projected onto each element).
 
         Parameters
         ----------
-        cid : int
-            the target coordinate system (0=basic)
+        cid : int | str
+            the target frame: an int cid (0=basic), 'Global', 'Coord N',
+            'Material' (shell THETA/MCID frame), or 'Element' (native OP2 frame)
         geometry : ResultGeometry
-            the coords/nodes/connectivity
+            the coords/nodes/connectivity/THETA/MCID
 
         Returns
         -------
         transformed : PlateStressStrainData
-            a copy; the centroidal values are rotated using the target axes
-            at the element centroid and the corner values use the target
-            axes at the node
+            a copy; for coordinate system targets, centroidal values use the
+            target axes at the element centroid and corner values use the
+            target axes at the node
 
         Notes
         -----
@@ -613,14 +622,33 @@ class PlateStressStrainData(_StressStrainData):
         projection rules.
 
         The rotation is in-plane about the element normal; a shell never
-        gets out-of-plane stress.  Elements where the cid x-axis is
+        gets out-of-plane stress.  Elements where the target x-axis is
         (nearly) normal to the element are NaN.  Principal values, von
         Mises, and max shear are invariant; get them from the original
         object (a derived von Mises of a NaN row isn't defined).
         """
-        coord = geometry.coords[cid]
+        target = normalize_transform_target(cid)
+        if target == ELEMENT:
+            return copy.copy(self)
         element_axes, centroid = get_plate_element_axes_from_geometry(
             geometry, self.element_id, self.element_ncorner)
+        if target == MATERIAL:
+            material_axes, _centroid = get_plate_material_axes(
+                geometry, self.element_id, self.element_ncorner)
+            cos, sin = get_plate_axes_rotation(element_axes, material_axes)
+            transformed = copy.copy(self)
+            transformed.centroid_data = transform_plate_stress_data(
+                self.centroid_data, cos, sin, self.is_stress)
+            if len(self.element_node):
+                ielement = _index_of(self.element_id, self.element_node[:, 0])
+                transformed.node_data = transform_plate_stress_data(
+                    self.node_data, cos[ielement], sin[ielement], self.is_stress)
+            return transformed
+        if not isinstance(target, int):
+            raise ValueError(f'unsupported plate transform target={cid!r}; '
+                             "expected an int cid, 'Element', 'Material', 'Global', or 'Coord N'")
+
+        coord = geometry.coords[target]
         cos, sin, flip = get_plate_transform(element_axes, coord, centroid)
         transformed = copy.copy(self)
         transformed.centroid_data = transform_plate_stress_data(
@@ -791,16 +819,22 @@ class SolidStressStrainData(_StressStrainData):
             raise RuntimeError(f'no real solid {word} results found for subcase={subcase_id}')
         return cls(cases, element_id=element_id)
 
-    def transform_to_coord(self, cid: int,
+    def transform_to_element(self, geometry: ResultGeometry) -> SolidStressStrainData:
+        """Transforms xx..xz from the PSOLID CORDM frame into the solid element frame."""
+        return self.transform_to_coord(ELEMENT, geometry)
+
+    def transform_to_coord(self, cid: int | str,
                            geometry: ResultGeometry) -> SolidStressStrainData:
         """
         Transforms the xx, yy, zz, xy, yz, and xz results from the PSOLID
-        CORDM frame into coordinate system cid.
+        CORDM frame into the solid element frame ('Element'), material frame
+        ('Material'), or coordinate system cid.
 
         Parameters
         ----------
-        cid : int
-            the target coordinate system (0=basic)
+        cid : int | str
+            the target frame: an int cid (0=basic), 'Global', 'Coord N',
+            'Element' (solid element frame), or 'Material' (native CORDM frame)
         geometry : ResultGeometry
             the coords/nodes/connectivity/CORDM
 
@@ -813,13 +847,32 @@ class SolidStressStrainData(_StressStrainData):
 
         Notes
         -----
-        TODO: CORDM=-1 (element frame) isn't supported; those components
-        are NaN.  Principal values, von Mises, and max shear are invariant;
-        get them from the original object.
+        Principal values, von Mises, and max shear are invariant; get them
+        from the original object.
         """
-        coord = geometry.coords[cid]
+        target = normalize_transform_target(cid)
+        if target == MATERIAL:
+            return copy.copy(self)
         centroid = geometry.element_centroid(self.element_id)
         transformed = copy.copy(self)
+        if target == ELEMENT:
+            target_axes, target_valid = get_solid_element_axes(geometry, self.element_id)
+            transformed.centroid_data = _transform_solid_to_axes(
+                self.centroid_data, geometry, target_axes, target_valid,
+                self.element_id, centroid, self.is_stress)
+            if len(self.element_node):
+                node_target_axes, node_target_valid = get_solid_element_axes(
+                    geometry, self.element_node[:, 0])
+                transformed.node_data = _transform_solid_to_axes(
+                    self.node_data, geometry, node_target_axes, node_target_valid,
+                    self.element_node[:, 0], geometry.node_xyz(self.element_node[:, 1]),
+                    self.is_stress)
+            return transformed
+        if not isinstance(target, int):
+            raise ValueError(f'unsupported solid transform target={cid!r}; '
+                             "expected an int cid, 'Material', 'Element', 'Global', or 'Coord N'")
+
+        coord = geometry.coords[target]
         transformed.centroid_data = _transform_solid(
             self.centroid_data, geometry, coord, self.element_id, centroid, self.is_stress)
         if len(self.element_node):
@@ -963,20 +1016,31 @@ class CompositeStressStrainData(_StressStrainData):
             raise RuntimeError(f'no real composite {word} results found for subcase={subcase_id}')
         return cls(cases, element_id=element_id)
 
-    def transform_to_coord(self, cid: int,
+    def transform_to_material(self, geometry: ResultGeometry) -> CompositeStressStrainData:
+        """Transforms ply results from each ply frame into the laminate 0-deg material frame."""
+        return self.transform_to_coord(MATERIAL, geometry)
+
+    def transform_to_element(self, geometry: ResultGeometry) -> CompositeStressStrainData:
+        """Transforms ply results from each ply frame into the shell element frame."""
+        return self.transform_to_coord(ELEMENT, geometry)
+
+    def transform_to_coord(self, cid: int | str,
                            geometry: ResultGeometry) -> CompositeStressStrainData:
         """
-        Transforms the ply results from the ply frame into coordinate
-        system cid projected onto each element.
+        Transforms the ply results from the ply frame into the laminate
+        material frame ('Material'), shell element frame ('Element'), ply
+        frame ('Ply'), or coordinate system cid projected onto each element.
 
-        The projected cid x-axis replaces the ply 1-axis: o11/o22/t12 become
-        the cid xx/yy/xy, t1z/t2z become xz/yz, and the angle is measured
-        from the projected x-axis.
+        The target x-axis replaces the ply 1-axis: o11/o22/t12 become the
+        target xx/yy/xy, t1z/t2z become xz/yz, and the angle is measured
+        from the target x-axis.
 
         Parameters
         ----------
-        cid : int
-            the target coordinate system (0=basic)
+        cid : int | str
+            the target frame: an int cid (0=basic), 'Global', 'Coord N',
+            'Ply' (native ply frame), 'Material' (laminate 0-deg THETA/MCID
+            frame), or 'Element' (shell element frame)
         geometry : ResultGeometry
             needs the element THETA/MCID, property ids, and ply angles
 
@@ -997,11 +1061,27 @@ class CompositeStressStrainData(_StressStrainData):
         out-of-plane stress is created.  Principal values, von Mises, and
         max shear are invariant; get them from the original object.
         """
-        material_axes, centroid = get_plate_material_axes(
-            geometry, self.element_id, self.element_ncorner)
-        cos, sin, flip = get_plate_transform(material_axes, geometry.coords[cid], centroid)
-
+        target = normalize_transform_target(cid)
+        if target == PLY:
+            return copy.copy(self)
         ply_theta = self.get_ply_theta(geometry)
+        if target == MATERIAL:
+            cos = np.ones(len(self.element_id), dtype='float64')
+            sin = np.zeros(len(self.element_id), dtype='float64')
+            flip = None
+        elif target == ELEMENT:
+            element_axes, _centroid = get_plate_element_axes_from_geometry(
+                geometry, self.element_id, self.element_ncorner)
+            material_axes, _centroid = get_plate_material_axes(
+                geometry, self.element_id, self.element_ncorner)
+            cos, sin = get_plate_axes_rotation(material_axes, element_axes)
+            flip = None
+        elif isinstance(target, int):
+            material_axes, centroid = get_plate_material_axes(
+                geometry, self.element_id, self.element_ncorner)
+            cos, sin, flip = get_plate_transform(material_axes, geometry.coords[target], centroid)
+        else:  # pragma: no cover
+            raise ValueError(f'unsupported composite transform target={cid!r}')
 
         transformed = copy.copy(self)
         transformed.centroid_data = transform_composite_data(
@@ -1471,14 +1551,26 @@ def _index_of(ids: np.ndarray, values: np.ndarray) -> np.ndarray:
     return isort[np.searchsorted(ids, values, sorter=isort)]
 
 
+def _transform_solid_to_axes(data: np.ndarray, geometry: ResultGeometry,
+                             target_axes: np.ndarray, target_valid: np.ndarray,
+                             row_eids: np.ndarray, row_xyz: np.ndarray,
+                             is_stress: bool) -> np.ndarray:
+    """helper for SolidStressStrainData.transform_to_coord"""
+    material_axes, is_valid = get_solid_material_axes(geometry, row_eids, row_xyz)
+    valid = is_valid & target_valid
+    data2 = transform_solid_stress_data(
+        data, material_axes, target_axes, is_stress)
+    if not valid.all():
+        warnings.warn('solid element frame is unavailable for some elements')
+        data2[:, ~valid, :6] = np.nan
+    return data2
+
+
 def _transform_solid(data: np.ndarray, geometry: ResultGeometry, coord,
                      row_eids: np.ndarray, row_xyz: np.ndarray,
                      is_stress: bool) -> np.ndarray:
     """helper for SolidStressStrainData.transform_to_coord"""
-    material_axes, is_valid = get_solid_material_axes(geometry, row_eids, row_xyz)
-    data2 = transform_solid_stress_data(
-        data, material_axes, get_coord_axes(coord, row_xyz), is_stress)
-    if not is_valid.all():
-        warnings.warn('CORDM=-1 (element frame) solid results cannot be transformed')
-        data2[:, ~is_valid, :6] = np.nan
-    return data2
+    target_axes = get_coord_axes(coord, row_xyz)
+    target_valid = np.ones(len(row_eids), dtype='bool')
+    return _transform_solid_to_axes(
+        data, geometry, target_axes, target_valid, row_eids, row_xyz, is_stress)

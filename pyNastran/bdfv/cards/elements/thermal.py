@@ -1502,7 +1502,17 @@ class PCONV(VectorizedBaseCard):
               free_convection_type,
               table_id, characteristic_length,
               grid_inlet, coord_e, e) -> None:
-        assert len(self.pconv_id) == 0
+        if len(self.pconv_id) != 0:
+            pconv_id = np.hstack([self.pconv_id, pconv_id])
+            material_id = np.hstack([self.material_id, material_id])
+            form = np.hstack([self.form, form])
+            exponent_free_convection = np.hstack([self.exponent_free_convection, exponent_free_convection])
+            free_convection_type = np.hstack([self.free_convection_type, free_convection_type])
+            table_id = np.hstack([self.table_id, table_id])
+            characteristic_length = np.hstack([self.characteristic_length, characteristic_length])
+            grid_inlet = np.hstack([self.grid_inlet, grid_inlet])
+            coord_e = np.hstack([self.coord_e, coord_e])
+            e = np.vstack([self.e, e])
         self.pconv_id = pconv_id
         self.material_id = material_id
         self.form = form

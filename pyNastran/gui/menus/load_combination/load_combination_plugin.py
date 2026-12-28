@@ -3,7 +3,7 @@ defines the LoadCombinationPlugin: Tools -> Load Case Combination...
 
 A GUI plugin (``pyNastran.gui.plugins.module.Module``) registered in
 ``pyNastran/gui/plugins/__init__.py``; it's only in the Tools menu while a
-nastran or nastran3 model is loaded.
+nastran or nastranv model is loaded.
 """
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 class LoadCombinationPlugin(Module):
     """opens the Load Case Combination dialog (made on first use)"""
-    formats = ('nastran', 'nastran3')
+    formats = ('nastran', 'nastranv')
 
     def __init__(self, gui: MainWindow):
         super().__init__(gui)

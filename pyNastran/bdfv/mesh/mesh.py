@@ -10,9 +10,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
@@ -244,18 +241,7 @@ class Mesh:
             diag = np.linalg.norm(mesh.xyz.max(axis=0) - mesh.xyz.min(axis=0))
             tol = 1e-8 * max(diag, 1.0)
 
-        tree = cKDTree(mesh.xyz)
-        pairs = tree.query_pairs(tol, output_type='ndarray')
-        nnodes = mesh.nnodes
-        graph = coo_matrix(
-            (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
-            shape=(nnodes, nnodes))
-        unused_ncomponents, label = connected_components(graph, directed=False)
-
-        # representative node = lowest index in each group
-        rep = np.full(label.max() + 1, nnodes, dtype='int64')
-        np.minimum.at(rep, label, np.arange(nnodes))
-        old_to_rep = rep[label]
+        old_to_rep = _equivalence_node_map(mesh.xyz, tol)
         for etype, nodes in mesh.elements.items():
             mesh.elements[etype] = old_to_rep[nodes]
         mesh._collapse_degenerate()
@@ -458,3 +444,90 @@ def _next_id(cards: list) -> int:
         if ids is not None and len(ids):
             max_id = max(max_id, int(np.max(ids)))
     return max_id + 1
+
+
+def _equivalence_node_map(xyz: np.ndarray, tol: float) -> np.ndarray:
+    """
+    Maps each node index to the lowest node index in its connected component
+    of points within ``tol`` of each other.
+    """
+    nnodes = len(xyz)
+    try:
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        from scipy.spatial import cKDTree
+    except ModuleNotFoundError:
+        return _equivalence_node_map_numpy(xyz, tol)
+
+    tree = cKDTree(xyz)
+    pairs = tree.query_pairs(tol, output_type='ndarray')
+    graph = coo_matrix(
+        (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])),
+        shape=(nnodes, nnodes))
+    unused_ncomponents, label = connected_components(graph, directed=False)
+
+    rep = np.full(label.max() + 1, nnodes, dtype='int64')
+    np.minimum.at(rep, label, np.arange(nnodes))
+    return rep[label]
+
+
+def _equivalence_node_map_numpy(xyz: np.ndarray, tol: float) -> np.ndarray:
+    """Pure-NumPy spatial-hash + union-find fallback when scipy is unavailable."""
+    nnodes = len(xyz)
+    parent = list(range(nnodes))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra < rb:
+            parent[rb] = ra
+        elif rb < ra:
+            parent[ra] = rb
+
+    tol2 = tol * tol
+    if tol <= 0.0:
+        cells: dict[tuple[float, float, float], list[int]] = {}
+        for i, pt in enumerate(xyz):
+            cells.setdefault((float(pt[0]), float(pt[1]), float(pt[2])), []).append(i)
+        for idxs in cells.values():
+            first = idxs[0]
+            for j in idxs[1:]:
+                union(first, j)
+        return np.array([find(i) for i in range(nnodes)], dtype='int64')
+
+    grid_coords = np.floor(xyz / tol).astype('int64')
+    buckets: dict[tuple[int, int, int], list[int]] = {}
+    for i, c in enumerate(grid_coords):
+        buckets.setdefault((int(c[0]), int(c[1]), int(c[2])), []).append(i)
+
+    # half-space neighbor offsets (including (0, 0, 0)) so each pair of buckets is checked once
+    offsets = [
+        (dx, dy, dz)
+        for dx in (-1, 0, 1)
+        for dy in (-1, 0, 1)
+        for dz in (-1, 0, 1)
+        if (dx, dy, dz) >= (0, 0, 0)
+    ]
+    for key, idxs_a in buckets.items():
+        pts_a = xyz[idxs_a]
+        for dx, dy, dz in offsets:
+            nkey = (key[0] + dx, key[1] + dy, key[2] + dz)
+            idxs_b = buckets.get(nkey)
+            if idxs_b is None:
+                continue
+            pts_b = xyz[idxs_b]
+            diff = pts_a[:, np.newaxis, :] - pts_b[np.newaxis, :, :]
+            d2 = np.einsum('ijk,ijk->ij', diff, diff)
+            if dx == 0 and dy == 0 and dz == 0:
+                ia, ib = np.where(np.triu(d2 <= tol2, k=1))
+            else:
+                ia, ib = np.where(d2 <= tol2)
+            for a, b in zip(ia, ib):
+                union(idxs_a[int(a)], idxs_b[int(b)])
+
+    return np.array([find(i) for i in range(nnodes)], dtype='int64')

@@ -3362,3 +3362,377 @@ class LOADCYH(VectorizedBaseCard):
             for s, lid in zip(scales, load_ids):
                 list_fields += [s, lid]
             bdf_file.write(print_card(list_fields))
+
+
+class NOLIN1(VectorizedBaseCard):
+    """
+    Nonlinear transient load as a tabular function: P_i(t) = S * T(u_j(t)).
+
+    +--------+-----+----+----+-----+----+----+-----+
+    |    1   |  2  |  3 |  4 |  5  |  6 |  7 |  8  |
+    +========+=====+====+====+=====+====+====+=====+
+    | NOLIN1 | SID | GI | CI |  S  | GJ | CJ | TID |
+    +--------+-----+----+----+-----+----+----+-----+
+    """
+    _id_name = 'load_id'
+
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.gi = np.array([], dtype='int32')
+        self.ci = np.array([], dtype='int32')
+        self.s = np.array([], dtype='float64')
+        self.gj = np.array([], dtype='int32')
+        self.cj = np.array([], dtype='int32')
+        self.tid = np.array([], dtype='int32')
+
+    def add(self, sid: int, gi: int, ci: int, s: float,
+            gj: int, cj: int, tid: int,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a NOLIN1 card"""
+        self.cards.append((sid, gi, ci, s, gj, cj, tid, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        gi = integer(card, 2, 'gi')
+        ci = integer_or_blank(card, 3, 'ci', default=0)
+        s = double(card, 4, 's')
+        gj = integer(card, 5, 'gj')
+        cj = integer_or_blank(card, 6, 'cj', default=0)
+        tid = integer(card, 7, 'tid')
+        assert len(card) <= 8, f'len(NOLIN1 card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, gi, ci, s, gj, cj, tid, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype=idtype)
+        gi = np.zeros(ncards, dtype=idtype)
+        ci = np.zeros(ncards, dtype='int32')
+        s = np.zeros(ncards, dtype='float64')
+        gj = np.zeros(ncards, dtype=idtype)
+        cj = np.zeros(ncards, dtype='int32')
+        tid = np.zeros(ncards, dtype=idtype)
+        for icard, card in enumerate(self.cards):
+            sidi, gii, cii, si, gji, cji, tidi, ifile, comment = card
+            load_id[icard] = sidi
+            gi[icard] = gii
+            ci[icard] = cii
+            s[icard] = si
+            gj[icard] = gji
+            cj[icard] = cji
+            tid[icard] = tidi
+        self._save(load_id, gi, ci, s, gj, cj, tid)
+        self.cards = []
+
+    def _save(self, load_id: np.ndarray, gi: np.ndarray, ci: np.ndarray,
+              s: np.ndarray, gj: np.ndarray, cj: np.ndarray,
+              tid: np.ndarray) -> None:
+        assert len(self.load_id) == 0
+        self.load_id = load_id
+        self.gi = gi
+        self.ci = ci
+        self.s = s
+        self.gj = gj
+        self.cj = cj
+        self.tid = tid
+        self.n = len(load_id)
+
+    def __apply_slice__(self, load: NOLIN1, i: np.ndarray) -> None:
+        load.load_id = self.load_id[i]
+        load.gi = self.gi[i]
+        load.ci = self.ci[i]
+        load.s = self.s[i]
+        load.gj = self.gj[i]
+        load.cj = self.cj[i]
+        load.tid = self.tid[i]
+        load.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.gi)
+        used_dict['node_id'].append(self.gj)
+        used_dict['tabled_id'].append(self.tid[self.tid > 0])
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        """No-op: GI/GJ may be GRID, SPOINT, or EPOINT."""
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(self.load_id.max(), self.gi.max(), self.gj.max(), self.tid.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        gis = array_str(self.gi, size=size)
+        cis = array_default_int(self.ci, default=0, size=size)
+        ss = array_float(self.s, size=size, is_double=is_double)
+        gjs = array_str(self.gj, size=size)
+        cjs = array_default_int(self.cj, default=0, size=size)
+        tids = array_str(self.tid, size=size)
+        for sid, gi, ci, s, gj, cj, tid in zip(load_ids, gis, cis, ss, gjs, cjs, tids):
+            list_fields = ['NOLIN1', sid, gi, ci, s, gj, cj, tid]
+            bdf_file.write(print_card(list_fields))
+
+
+class NOLIN2(VectorizedBaseCard):
+    """
+    Nonlinear transient load as the product of two variables:
+    P_i(t) = S * X_j(t) * X_k(t).
+
+    +--------+-----+----+----+-----+----+----+----+----+
+    |    1   |  2  |  3 |  4 |  5  |  6 |  7 |  8 |  9 |
+    +========+=====+====+====+=====+====+====+====+====+
+    | NOLIN2 | SID | GI | CI |  S  | GJ | CJ | GK | CK |
+    +--------+-----+----+----+-----+----+----+----+----+
+    """
+    _id_name = 'load_id'
+
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.gi = np.array([], dtype='int32')
+        self.ci = np.array([], dtype='int32')
+        self.s = np.array([], dtype='float64')
+        self.gj = np.array([], dtype='int32')
+        self.cj = np.array([], dtype='int32')
+        self.gk = np.array([], dtype='int32')
+        self.ck = np.array([], dtype='int32')
+
+    def add(self, sid: int, gi: int, ci: int, s: float,
+            gj: int, cj: int, gk: int, ck: int,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a NOLIN2 card"""
+        self.cards.append((sid, gi, ci, s, gj, cj, gk, ck, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        gi = integer(card, 2, 'gi')
+        ci = integer_or_blank(card, 3, 'ci', default=0)
+        s = double(card, 4, 's')
+        gj = integer(card, 5, 'gj')
+        cj = integer_or_blank(card, 6, 'cj', default=0)
+        gk = integer(card, 7, 'gk')
+        ck = integer_or_blank(card, 8, 'ck', default=0)
+        assert len(card) <= 9, f'len(NOLIN2 card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, gi, ci, s, gj, cj, gk, ck, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype=idtype)
+        gi = np.zeros(ncards, dtype=idtype)
+        ci = np.zeros(ncards, dtype='int32')
+        s = np.zeros(ncards, dtype='float64')
+        gj = np.zeros(ncards, dtype=idtype)
+        cj = np.zeros(ncards, dtype='int32')
+        gk = np.zeros(ncards, dtype=idtype)
+        ck = np.zeros(ncards, dtype='int32')
+        for icard, card in enumerate(self.cards):
+            sidi, gii, cii, si, gji, cji, gki, cki, ifile, comment = card
+            load_id[icard] = sidi
+            gi[icard] = gii
+            ci[icard] = cii
+            s[icard] = si
+            gj[icard] = gji
+            cj[icard] = cji
+            gk[icard] = gki
+            ck[icard] = cki
+        self._save(load_id, gi, ci, s, gj, cj, gk, ck)
+        self.cards = []
+
+    def _save(self, load_id: np.ndarray, gi: np.ndarray, ci: np.ndarray,
+              s: np.ndarray, gj: np.ndarray, cj: np.ndarray,
+              gk: np.ndarray, ck: np.ndarray) -> None:
+        assert len(self.load_id) == 0
+        self.load_id = load_id
+        self.gi = gi
+        self.ci = ci
+        self.s = s
+        self.gj = gj
+        self.cj = cj
+        self.gk = gk
+        self.ck = ck
+        self.n = len(load_id)
+
+    def __apply_slice__(self, load: NOLIN2, i: np.ndarray) -> None:
+        load.load_id = self.load_id[i]
+        load.gi = self.gi[i]
+        load.ci = self.ci[i]
+        load.s = self.s[i]
+        load.gj = self.gj[i]
+        load.cj = self.cj[i]
+        load.gk = self.gk[i]
+        load.ck = self.ck[i]
+        load.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.gi)
+        used_dict['node_id'].append(self.gj)
+        used_dict['node_id'].append(self.gk)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        """No-op: GI/GJ/GK may be GRID, SPOINT, or EPOINT."""
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(self.load_id.max(), self.gi.max(), self.gj.max(), self.gk.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        gis = array_str(self.gi, size=size)
+        cis = array_default_int(self.ci, default=0, size=size)
+        ss = array_float(self.s, size=size, is_double=is_double)
+        gjs = array_str(self.gj, size=size)
+        cjs = array_default_int(self.cj, default=0, size=size)
+        gks = array_str(self.gk, size=size)
+        cks = array_default_int(self.ck, default=0, size=size)
+        for sid, gi, ci, s, gj, cj, gk, ck in zip(
+                load_ids, gis, cis, ss, gjs, cjs, gks, cks):
+            list_fields = ['NOLIN2', sid, gi, ci, s, gj, cj, gk, ck]
+            bdf_file.write(print_card(list_fields))
+
+
+class _NOLIN34(VectorizedBaseCard):
+    """Base class for NOLIN3/NOLIN4 (variable raised to a power)."""
+    _id_name = 'load_id'
+
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.gi = np.array([], dtype='int32')
+        self.ci = np.array([], dtype='int32')
+        self.s = np.array([], dtype='float64')
+        self.gj = np.array([], dtype='int32')
+        self.cj = np.array([], dtype='int32')
+        self.a = np.array([], dtype='float64')
+
+    def add(self, sid: int, gi: int, ci: int, s: float,
+            gj: int, cj: int, a: float,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a NOLIN3/NOLIN4 card"""
+        self.cards.append((sid, gi, ci, s, gj, cj, a, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        sid = integer(card, 1, 'sid')
+        gi = integer(card, 2, 'gi')
+        ci = integer_or_blank(card, 3, 'ci', default=0)
+        s = double(card, 4, 's')
+        gj = integer(card, 5, 'gj')
+        cj = integer_or_blank(card, 6, 'cj', default=0)
+        a = double(card, 7, 'a')
+        assert len(card) <= 8, f'len({self.type} card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, gi, ci, s, gj, cj, a, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype=idtype)
+        gi = np.zeros(ncards, dtype=idtype)
+        ci = np.zeros(ncards, dtype='int32')
+        s = np.zeros(ncards, dtype='float64')
+        gj = np.zeros(ncards, dtype=idtype)
+        cj = np.zeros(ncards, dtype='int32')
+        a = np.zeros(ncards, dtype='float64')
+        for icard, card in enumerate(self.cards):
+            sidi, gii, cii, si, gji, cji, ai, ifile, comment = card
+            load_id[icard] = sidi
+            gi[icard] = gii
+            ci[icard] = cii
+            s[icard] = si
+            gj[icard] = gji
+            cj[icard] = cji
+            a[icard] = ai
+        self._save(load_id, gi, ci, s, gj, cj, a)
+        self.cards = []
+
+    def _save(self, load_id: np.ndarray, gi: np.ndarray, ci: np.ndarray,
+              s: np.ndarray, gj: np.ndarray, cj: np.ndarray,
+              a: np.ndarray) -> None:
+        assert len(self.load_id) == 0
+        self.load_id = load_id
+        self.gi = gi
+        self.ci = ci
+        self.s = s
+        self.gj = gj
+        self.cj = cj
+        self.a = a
+        self.n = len(load_id)
+
+    def __apply_slice__(self, load: _NOLIN34, i: np.ndarray) -> None:
+        load.load_id = self.load_id[i]
+        load.gi = self.gi[i]
+        load.ci = self.ci[i]
+        load.s = self.s[i]
+        load.gj = self.gj[i]
+        load.cj = self.cj[i]
+        load.a = self.a[i]
+        load.n = len(i)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['node_id'].append(self.gi)
+        used_dict['node_id'].append(self.gj)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        """No-op: GI/GJ may be GRID, SPOINT, or EPOINT."""
+        pass
+
+    @property
+    def max_id(self) -> int:
+        return max(self.load_id.max(), self.gi.max(), self.gj.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        gis = array_str(self.gi, size=size)
+        cis = array_default_int(self.ci, default=0, size=size)
+        ss = array_float(self.s, size=size, is_double=is_double)
+        gjs = array_str(self.gj, size=size)
+        cjs = array_default_int(self.cj, default=0, size=size)
+        as_ = array_float(self.a, size=size, is_double=is_double)
+        card_name = self.type
+        for sid, gi, ci, s, gj, cj, a in zip(load_ids, gis, cis, ss, gjs, cjs, as_):
+            list_fields = [card_name, sid, gi, ci, s, gj, cj, a]
+            bdf_file.write(print_card(list_fields))
+
+
+class NOLIN3(_NOLIN34):
+    """
+    Nonlinear transient load as a positive variable raised to a power:
+    P_i(t) = S * X_j(t)^A for X_j > 0; 0 for X_j <= 0.
+    """
+    pass
+
+
+class NOLIN4(_NOLIN34):
+    """
+    Nonlinear transient load as a negative variable raised to a power:
+    P_i(t) = -S * (-X_j(t))^A for X_j < 0; 0 for X_j >= 0.
+    """
+    pass

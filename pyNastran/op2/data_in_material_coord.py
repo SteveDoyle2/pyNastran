@@ -1,6 +1,7 @@
 """
 Defines:
  - data_in_material_coord(bdf, op2, in_place=False)
+ - data_in_coord(bdf, op2, coord='Material', in_place=False)
 
 """
 from __future__ import annotations
@@ -11,6 +12,15 @@ import numpy as np
 from numpy.linalg import norm  # type: ignore
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.tools.result_transforms import (
+    PLY, MATERIAL, ELEMENT,
+    PLATE_NCORNER_BY_ELEMENT_TYPE, COMPOSITE_NCORNER_BY_ELEMENT_TYPE,
+    ResultGeometry, normalize_transform_target, get_coord_axes,
+    get_plate_element_axes_from_geometry, get_plate_material_axes,
+    get_plate_axes_rotation, get_plate_transform,
+    rotate_tensor_2d, transform_plate_force_data,
+    get_solid_element_axes, get_solid_material_axes, transform_solid_stress_data,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from cpylog import SimpleLogger
@@ -725,3 +735,296 @@ def _transform_shell_strain(
     if 'quad8' in vec_name:
         for i in [2, 3, 4, 5, 6, 7, 8, 9]:
             new_vector.data[:, i, :] = 0
+
+
+composite_stress_vectors = [
+    'cquad4_composite_stress', 'cquad8_composite_stress', 'cquadr_composite_stress',
+    'ctria3_composite_stress', 'ctria6_composite_stress', 'ctriar_composite_stress',
+]
+composite_strain_vectors = [
+    'cquad4_composite_strain', 'cquad8_composite_strain', 'cquadr_composite_strain',
+    'ctria3_composite_strain', 'ctria6_composite_strain', 'ctriar_composite_strain',
+]
+solid_stress_vectors = ['ctetra_stress', 'cpenta_stress', 'chexa_stress', 'cpyram_stress']
+solid_strain_vectors = ['ctetra_strain', 'cpenta_strain', 'chexa_strain', 'cpyram_strain']
+
+
+def data_in_coord(bdf: BDF | ResultGeometry,
+                  op2: OP2,
+                  coord: int | str=MATERIAL,
+                  in_place: bool=False,
+                  debug: bool=False) -> OP2:
+    """
+    Transforms OP2 stress, strain, and plate force tables into a target
+    coordinate frame using ``pyNastran.op2.tools.result_transforms``.
+
+    Supports both standard ``BDF`` and vectorized ``bdfv.BDF`` models (or a
+    pre-built ``ResultGeometry``).
+
+    Parameters
+    ----------
+    bdf : BDF | bdfv.BDF | ResultGeometry
+        the geometry model
+    op2 : OP2
+        the results model
+    coord : int | str; default='Material'
+        target frame:
+         - int cid (0=basic), 'Global', or 'Coord N'
+         - 'Material' : shell THETA/MCID frame (laminate 0-deg for composites;
+                        native PSOLID CORDM frame for solids)
+         - 'Element'  : native element frame for plates; solid element frame
+                        (CORDM=-1) for solids; shell element frame for composites
+         - 'Ply'      : native ply frame for composites (no-op for other types)
+    in_place : bool; default=False
+        modify ``op2`` in place if True, else return a deep copy
+    debug : bool; default=False
+        unused (kept for signature parity with ``data_in_material_coord``)
+
+    Returns
+    -------
+    op2_new : OP2
+        the transformed OP2 object
+    """
+    target = normalize_transform_target(coord)
+    geometry = bdf if isinstance(bdf, ResultGeometry) else ResultGeometry.from_bdf(bdf)
+    if isinstance(target, int) and target not in geometry.coords:
+        raise KeyError(f'coord id={target} not found in geometry.coords={geometry.coord_ids}')
+
+    if in_place:
+        op2_new = op2
+    else:
+        op2_new = copy.deepcopy(op2)
+        if hasattr(bdf, 'log'):
+            op2_new.log = bdf.log
+
+    # 1. Plate forces (native frame: Element)
+    if target not in {ELEMENT, PLY}:
+        for vec_name in force_vectors:
+            op2_vectors = getattr(op2_new.op2_results.force, vec_name)
+            for vector in op2_vectors.values():
+                _transform_plate_force_vector(vector, geometry, target)
+                if vector.data_frame is not None:
+                    vector.build_dataframe()
+
+    # 2. Plate stress / strain (native frame: Element)
+    if target not in {ELEMENT, PLY}:
+        for is_stress, vec_names in ((True, stress_vectors), (False, strain_vectors)):
+            res_obj = op2_new.op2_results.stress if is_stress else op2_new.op2_results.strain
+            for vec_name in vec_names:
+                op2_vectors = getattr(res_obj, vec_name)
+                for vector in op2_vectors.values():
+                    _transform_plate_stress_vector(vector, geometry, target, is_stress)
+                    if vector.data_frame is not None:
+                        vector.build_dataframe()
+
+    # 3. Composite plate stress / strain (native frame: Ply)
+    if target != PLY:
+        for is_stress, vec_names in ((True, composite_stress_vectors),
+                                     (False, composite_strain_vectors)):
+            res_obj = op2_new.op2_results.stress if is_stress else op2_new.op2_results.strain
+            for vec_name in vec_names:
+                op2_vectors = getattr(res_obj, vec_name)
+                for vector in op2_vectors.values():
+                    if vector.is_complex or vector.table_name_str in {'OESCP', 'OESTRCP'}:
+                        continue
+                    _transform_composite_vector(vector, geometry, target, is_stress)
+                    if vector.data_frame is not None:
+                        vector.build_dataframe()
+
+    # 4. Solid stress / strain (native frame: Material = PSOLID CORDM)
+    if target not in {MATERIAL, PLY}:
+        for is_stress, vec_names in ((True, solid_stress_vectors),
+                                     (False, solid_strain_vectors)):
+            res_obj = op2_new.op2_results.stress if is_stress else op2_new.op2_results.strain
+            for vec_name in vec_names:
+                op2_vectors = getattr(res_obj, vec_name, None)
+                if not op2_vectors:
+                    continue
+                for vector in op2_vectors.values():
+                    if vector.is_complex:
+                        continue
+                    _transform_solid_vector(vector, geometry, target, is_stress)
+                    if vector.data_frame is not None:
+                        vector.build_dataframe()
+
+    return op2_new
+
+
+def _get_plate_row_transform(geometry: ResultGeometry,
+                             row_eids: np.ndarray,
+                             row_nids: np.ndarray | None,
+                             ncorner_val: int,
+                             target: int | str,
+                             ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray]:
+    """Gets (cos, sin, flip, is_found) for each row of a plate OP2 table."""
+    nrow = len(row_eids)
+    ielem = geometry.element_index(row_eids, allow_missing=True)
+    is_found = (row_eids > 0) & (ielem >= 0)
+    cos = np.ones(nrow, dtype='float64')
+    sin = np.zeros(nrow, dtype='float64')
+    flip = np.ones(nrow, dtype='float64') if isinstance(target, int) else None
+    if not np.any(is_found):
+        return cos, sin, flip, is_found
+
+    eids_found = row_eids[is_found]
+    ueids, inv = np.unique(eids_found, return_inverse=True)
+    ncorner = np.full(len(ueids), ncorner_val, dtype='int64')
+    element_axes, centroid = get_plate_element_axes_from_geometry(geometry, ueids, ncorner)
+
+    if target == MATERIAL:
+        material_axes, _c = get_plate_material_axes(geometry, ueids, ncorner)
+        ucos, usin = get_plate_axes_rotation(element_axes, material_axes)
+        cos[is_found] = ucos[inv]
+        sin[is_found] = usin[inv]
+    else:
+        assert isinstance(target, int), target
+        coord = geometry.coords[target]
+        xyz = centroid[inv]
+        if row_nids is not None:
+            nids_found = row_nids[is_found]
+            is_node = nids_found > 0
+            if np.any(is_node):
+                xyz = xyz.copy()
+                xyz[is_node] = geometry.node_xyz(nids_found[is_node])
+        cos_f, sin_f, flip_f = get_plate_transform(element_axes[inv], coord, xyz)
+        cos[is_found] = cos_f
+        sin[is_found] = sin_f
+        assert flip is not None
+        flip[is_found] = flip_f
+    return cos, sin, flip, is_found
+
+
+def _transform_plate_force_vector(vector, geometry: ResultGeometry, target: int | str) -> None:
+    ncorner = PLATE_NCORNER_BY_ELEMENT_TYPE.get(vector.element_type)
+    if ncorner is None or vector.data.shape[2] != 8:
+        return
+    if hasattr(vector, 'element_node') and vector.element_node is not None:
+        row_eids = vector.element_node[:, 0]
+        row_nids = vector.element_node[:, 1]
+    else:
+        row_eids = vector.element
+        row_nids = None
+    cos, sin, flip, is_found = _get_plate_row_transform(
+        geometry, row_eids, row_nids, ncorner, target)
+    if not np.any(is_found):
+        return
+    vector.data = transform_plate_force_data(vector.data, cos, sin, flip)
+
+
+def _transform_plate_stress_vector(vector, geometry: ResultGeometry,
+                                   target: int | str, is_stress: bool) -> None:
+    ncorner = PLATE_NCORNER_BY_ELEMENT_TYPE.get(vector.element_type)
+    if ncorner is None:
+        return
+    row_eids = vector.element_node[:, 0]
+    row_nids = vector.element_node[:, 1]
+    cos, sin, flip, is_found = _get_plate_row_transform(
+        geometry, row_eids, row_nids, ncorner, target)
+    if not np.any(is_found):
+        return
+
+    shear_factor = 1.0 if is_stress else 0.5
+    cosi = cos[np.newaxis, :]
+    sini = sin[np.newaxis, :]
+    flipi = 1.0 if flip is None else flip[np.newaxis, :]
+    i0 = 1 if vector.data.shape[2] > 3 else 0
+    sxx, syy, sxy = rotate_tensor_2d(
+        vector.data[:, :, i0], vector.data[:, :, i0 + 1],
+        vector.data[:, :, i0 + 2] * shear_factor, cosi, sini)
+    sxy = sxy * flipi
+    vector.data[:, :, i0] = sxx
+    vector.data[:, :, i0 + 1] = syy
+    vector.data[:, :, i0 + 2] = sxy / shear_factor
+    if not vector.is_complex and vector.data.shape[2] > 4:
+        vector.data[:, :, 4] = np.degrees(0.5 * np.arctan2(2 * sxy, sxx - syy))
+
+
+def _transform_composite_vector(vector, geometry: ResultGeometry,
+                                target: int | str, is_stress: bool) -> None:
+    ncorner_val = COMPOSITE_NCORNER_BY_ELEMENT_TYPE.get(vector.element_type)
+    if ncorner_val is None or vector.data.shape[2] < 6:
+        return
+    row_eids = vector.element_layer[:, 0]
+    row_plys = vector.element_layer[:, 1]
+    ielem = geometry.element_index(row_eids, allow_missing=True)
+    is_found = (row_eids > 0) & (ielem >= 0)
+    if not np.any(is_found):
+        return
+
+    ueids, inv = np.unique(row_eids[is_found], return_inverse=True)
+    ncorner = np.full(len(ueids), ncorner_val, dtype='int64')
+    if target == MATERIAL:
+        ucos = np.ones(len(ueids), dtype='float64')
+        usin = np.zeros(len(ueids), dtype='float64')
+        uflip = np.ones(len(ueids), dtype='float64')
+    elif target == ELEMENT:
+        element_axes, _c = get_plate_element_axes_from_geometry(geometry, ueids, ncorner)
+        material_axes, _c = get_plate_material_axes(geometry, ueids, ncorner)
+        ucos, usin = get_plate_axes_rotation(material_axes, element_axes)
+        uflip = np.ones(len(ueids), dtype='float64')
+    else:
+        assert isinstance(target, int), target
+        material_axes, centroid = get_plate_material_axes(geometry, ueids, ncorner)
+        ucos, usin, uflip = get_plate_transform(material_axes, geometry.coords[target], centroid)
+
+    row_pids = geometry.element_pid[ielem[is_found]]
+    ply_theta = np.array([
+        geometry.property_ply_theta.get(int(pid), {}).get(int(ply), np.nan)
+        for pid, ply in zip(row_pids.tolist(), row_plys[is_found].tolist())
+    ], dtype='float64')
+
+    psi = np.arctan2(usin[inv], ucos[inv])
+    phi = psi - np.radians(ply_theta)
+    cosi = np.cos(phi)[np.newaxis, :]
+    sini = np.sin(phi)[np.newaxis, :]
+    flipi = uflip[inv][np.newaxis, :]
+    shear_factor = 1.0 if is_stress else 0.5
+
+    d = vector.data[:, is_found, :]
+    s11, s22, s12 = rotate_tensor_2d(
+        d[:, :, 0], d[:, :, 1], d[:, :, 2] * shear_factor, cosi, sini)
+    s12 = s12 * flipi
+    t1z = d[:, :, 3]
+    t2z = d[:, :, 4]
+    d2 = d.copy()
+    d2[:, :, 0] = s11
+    d2[:, :, 1] = s22
+    d2[:, :, 2] = s12 / shear_factor
+    d2[:, :, 3] = cosi * t1z + sini * t2z
+    d2[:, :, 4] = (-sini * t1z + cosi * t2z) * flipi
+    d2[:, :, 5] = np.degrees(0.5 * np.arctan2(2 * s12, s11 - s22))
+    vector.data[:, is_found, :] = d2
+
+
+def _transform_solid_vector(vector, geometry: ResultGeometry,
+                            target: int | str, is_stress: bool) -> None:
+    row_eids = vector.element_node[:, 0]
+    row_nids = vector.element_node[:, 1]
+    ielem = geometry.element_index(row_eids, allow_missing=True)
+    is_found = (row_eids > 0) & (ielem >= 0)
+    if not np.any(is_found):
+        return
+
+    eids_f = row_eids[is_found]
+    nids_f = row_nids[is_found]
+    ueids, inv = np.unique(eids_f, return_inverse=True)
+    centroid = geometry.element_centroid(ueids)
+    row_xyz = centroid[inv].copy()
+    is_node = nids_f > 0
+    if np.any(is_node):
+        row_xyz[is_node] = geometry.node_xyz(nids_f[is_node])
+
+    material_axes, is_valid = get_solid_material_axes(geometry, eids_f, row_xyz)
+    if target == ELEMENT:
+        target_axes, target_valid = get_solid_element_axes(geometry, eids_f)
+    else:
+        assert isinstance(target, int), target
+        target_axes = get_coord_axes(geometry.coords[target], row_xyz)
+        target_valid = np.ones(len(eids_f), dtype='bool')
+
+    valid = is_valid & target_valid
+    data2 = transform_solid_stress_data(
+        vector.data[:, is_found, :], material_axes, target_axes, is_stress)
+    if not np.all(valid):
+        data2[:, ~valid, :6] = np.nan
+    vector.data[:, is_found, :] = data2

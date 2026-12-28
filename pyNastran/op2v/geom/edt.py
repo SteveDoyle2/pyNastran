@@ -74,7 +74,7 @@ class EDT:
             (4401, 44, 168) : ['CAERO3', self._read_caero3],
             (4501, 45, 169) : ['CAERO4', self._read_caero4],
             (5001, 50, 175) : ['CAERO5', self._read_caero5],
-            (6201, 62, 143) : ['CLOAD', self._read_fake],
+            (6201, 62, 143) : ['CLOAD', self._read_cload],
             (6401, 64, 307) : ['CSSCHD', self._read_csschd],
             (104, 1, 81) : ['DEFORM', self._read_deform],
             (2702, 27, 387) : ['DIVERG', self._read_diverg],
@@ -98,6 +98,9 @@ class EDT:
             (4901, 49, 173) : ['SPLINE3', self._read_spline3],
             (6501, 65, 308) : ['SPLINE4', self._read_spline4],
             (6601, 66, 309) : ['SPLINE5', self._read_spline5],
+            (1247, 12, 667) : ['MONPNT2', self._read_monpnt2],
+            (13204, 132, 1009) : ['ABSTRCT', self._read_fake],
+            (13604, 136, 1018) : ['ABSNMVS', self._read_fake],
             (2402, 24, 342) : ['TRIM', self._read_trim],
             (7201, 72, 573) : ['UXVEC', self._read_uxvec],
             (7108, 822, 51) : ['BOLT', self._read_fake],
@@ -267,6 +270,31 @@ class EDT:
         op2.add_mkaero1(machs, ks)
         return len(data)
 
+    def _read_cload(self, data: bytes, n: int) -> int:
+        """CLOAD(6201,62,143)"""
+        op2 = self.op2
+        ints = np.frombuffer(data[n:], op2.idtype8)
+        floats = np.frombuffer(data[n:], op2.fdtype8)
+        ncards = 0
+        i = 0
+        nints = len(ints)
+        while i < nints:
+            sid = int(ints[i])
+            scale = float(floats[i + 1])
+            i += 2
+            scale_factors = []
+            load_ids = []
+            while i + 1 < nints and not (ints[i] == -1 and ints[i + 1] == -1):
+                scale_factors.append(float(floats[i]))
+                load_ids.append(int(ints[i + 1]))
+                i += 2
+            assert i + 1 < nints and ints[i] == -1 and ints[i + 1] == -1, (sid, i, nints)
+            i += 2
+            op2.add_cload(sid, scale, scale_factors, load_ids)
+            ncards += 1
+        op2.increase_card_count('CLOAD', ncards)
+        return len(data)
+
     def _read_csschd(self, data: bytes, n: int) -> int:
         csschd
     def _read_diverg(self, data: bytes, n: int) -> int:
@@ -280,8 +308,8 @@ class EDT:
         Word 3 repeats until -1 occurs
         """
         op2 = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
@@ -300,8 +328,8 @@ class EDT:
                 3, 14400.0, 15600.0, 16800.0, 18000.0, 19200.0, 20400.0, -1)
         """
         op2 = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
@@ -322,11 +350,11 @@ class EDT:
         """
         op2 = self.op2
         #assert len(data) == 76, len(data)
-        nvalues = (len(data) - n) // 4
+        nvalues = (len(data) - n) // self.size
         nrows = nvalues // 16
         assert nrows > 0, nrows
-        ints = np.frombuffer(data[12:], dtype=op2.idtype).reshape(nrows, 16)
-        floats = np.frombuffer(data[12:], dtype=op2.fdtype).reshape(nrows, 16)
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8).reshape(nrows, 16)
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8).reshape(nrows, 16)
         irows, icols = np.where(ints != -1)
         uirows = np.unique(irows)
         for irow in uirows:
@@ -613,13 +641,13 @@ class EDT:
 
         """
         op2 = self.op2
-        assert len(data) == 36, len(data)
-        struct = Struct(op2._endian + b'i 3f 2i')
+        assert len(data) == 36 * self.factor, len(data)
+        struct = Struct(mapfmt(op2._endian + b'i 3f 2i', self.size))
         out = struct.unpack(data[n:])
         acsid, velocity, cref, rho_ref, sym_xz, sym_xy = out
         op2.add_aero(velocity, cref, rho_ref,
                      acsid=acsid, sym_xz=sym_xz, sym_xy=sym_xy)
-        n = 36
+        n = 36 * self.factor
         return n
 
     def _read_aeros(self, data: bytes, n: int) -> int:
@@ -1487,10 +1515,15 @@ class EDT:
 
         """
         op2 = self.op2
-        struct1 = Struct(op2._endian + b'i8s')
-        struct2 =Struct(op2._endian + b'8sf')
-        struct_end = Struct(op2._endian + b'3i')
-        ntotal = 12
+        if self.size == 4:
+            struct1 = Struct(op2._endian + b'i8s')
+            struct2 = Struct(op2._endian + b'8sf')
+            struct_end = Struct(op2._endian + b'3i')
+        else:
+            struct1 = Struct(op2._endian + b'q16s')
+            struct2 = Struct(op2._endian + b'16sd')
+            struct_end = Struct(op2._endian + b'3q')
+        ntotal = 12 * self.factor
         while n < len(data):
             edata = data[n:n+ntotal]
             aelink_id, label_bytes = struct1.unpack(edata)
@@ -1531,13 +1564,16 @@ class EDT:
 
         """
         op2 = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        #floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        size = self.size
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
-            name_bytes = data[n+i0*4:n+i0*4+8]
-            list_type_bytes = data[n+i0*4+8:n+i0*4+16]
+            name_bytes = data[n + i0 * size:n + (i0 + 2) * size]
+            list_type_bytes = data[n + (i0 + 2) * size:n + (i0 + 4) * size]
+            if size == 8:
+                name_bytes = reshape_bytes_block(name_bytes)
+                list_type_bytes = reshape_bytes_block(list_type_bytes)
             lists = ints[i0+4:i1].tolist()
             assert ints[i1] == -1, ints[i1]
             name = name_bytes.rstrip().decode('ascii')
@@ -1607,16 +1643,22 @@ class EDT:
 
         """
         op2 = self.op2
-        ntotal = 48 # 4 * 12
+        size = self.size
+        ntotal = 48 * self.factor # 4 * 12
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        #structi = Struct(op2._endian + b'4i f 8s 8s 3i f') # msc
-        structi = Struct(op2._endian + b'5if 8s 8s 2i')
+        if size == 4:
+            structi = Struct(op2._endian + b'5if 8s 8s 2i')
+        else:
+            structi = Struct(op2._endian + b'5qd 16s 16s 2q')
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
             eid, caero, box1, box2, setg, dz, method_bytes, usage_bytes, nelements, melements = out
+            if size == 8:
+                method_bytes = reshape_bytes_block(method_bytes)
+                usage_bytes = reshape_bytes_block(usage_bytes)
             method = method_bytes.rstrip().decode('ascii')
             usage = usage_bytes.rstrip().decode('ascii')
             #if nelements == 0:
@@ -1966,13 +2008,14 @@ class EDT:
 
         """
         op2 = self.op2
-        #ntotal = 4 * 24 # 4 * 24
-        ntotal = 92 # 4 * 23
+        ntotal = 92 * self.factor # 4 * 23
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        #structi = Struct(op2._endian + b'8s 56s i 8s i 3f i')  # msc
-        structi = Struct(op2._endian + b'8s 56s i 8s i 3f')  # nx
+        if self.size == 4:
+            structi = Struct(op2._endian + b'8s 56s i 8s i 3f')  # nx
+        else:
+            structi = Struct(op2._endian + b'16s 112s q 16s q 3d')  # nx 64-bit
         monpnt1s = []
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
@@ -2034,6 +2077,14 @@ class EDT:
         return n, monpnt1s
 
     def _read_monpnt2(self, data: bytes, n: int) -> int:
+        """Reads the MONPNT2 card (MSC fixed-width or NX variable-length)"""
+        ndatai = len(data) - n
+        ntotal_msc = 23 * self.size
+        if ndatai > 0 and ndatai % ntotal_msc == 0:
+            return self._read_monpnt2_msc(data, n)
+        return self._read_monpnt2_nx(data, n)
+
+    def _read_monpnt2_msc(self, data: bytes, n: int) -> int:
         """
         Record 59 - MONPNT2(8204,82,621)
         Word Name Type Description
@@ -2050,8 +2101,10 @@ class EDT:
         ndatai = len(data) - n
         ncards = ndatai // ntotal
         assert ndatai % ntotal == 0
-        structi = Struct(op2._endian + b'8s 56s 8s8s8s i')  # msc
-        monpnts = []
+        if self.size == 4:
+            structi = Struct(op2._endian + b'8s 56s 8s8s8s i')  # msc
+        else:
+            structi = Struct(op2._endian + b'16s 112s 16s16s16s q')
         for unused_i in range(ncards):
             edata = data[n:n + ntotal]
             out = structi.unpack(edata)
@@ -2063,12 +2116,57 @@ class EDT:
             nddl_item = reshape_bytes_block_size(item_bytes, self.size)
             monpnt = MONPNT2(name, label, table, Type, nddl_item, eid, comment='')
             op2._add_methods.add_monpnt_object(monpnt)
-            str(monpnt)
-            #print(monpnt)
             n += ntotal
-            monpnts.append(monpnt)
-        #op2.to_nx(' because MONPNT3-NX was found')
-        return n # , monpnt1s
+        return n
+
+    def _read_monpnt2_nx(self, data: bytes, n: int) -> int:
+        """MONPNT2(1247,12,667) - NX format"""
+        op2 = self.op2
+        assert self.size in (4, 8), self.size
+        if self.size == 4:
+            struct0 = Struct(op2._endian + b'8s 56s')
+            structi = op2.struct_i
+            struct1i = Struct(op2._endian + b'8s 8s 8s')
+            struct2i = op2.struct_2i
+        else:
+            struct0 = Struct(op2._endian + b'16s 112s')
+            structi = op2.struct_q
+            struct1i = Struct(op2._endian + b'16s 16s 16s')
+            struct2i = op2.struct_2q
+        nlabel = 56 * self.factor
+        ntotal0 = 16 * self.size
+        ntotal1 = 6 * self.size
+        ntotal2 = 2 * self.size
+        while n < len(data):
+            edata = data[n:n+ntotal0]
+            n += ntotal0
+            name_bytes, label_bytes = struct0.unpack(edata)
+            label_bytes_strip2 = label_bytes.rstrip(b'\x00').ljust(nlabel)
+            name = reshape_bytes_block_size(name_bytes, self.size)
+            label = reshape_bytes_block_size(label_bytes_strip2, self.size)
+            tables, element_types, nddl_items, all_eids = [], [], [], []
+            while n < len(data):
+                edatai = data[n:n+ntotal1]
+                table_bytes, eltype_bytes, item_bytes = struct1i.unpack(edatai)
+                tables.append(reshape_bytes_block_size(table_bytes, self.size))
+                element_types.append(reshape_bytes_block_size(eltype_bytes, self.size))
+                nddl_items.append(reshape_bytes_block_size(item_bytes, self.size))
+                n += ntotal1
+                eids = []
+                while True:
+                    eid, = structi.unpack(data[n:n+self.size])
+                    n += self.size
+                    if eid == -1:
+                        break
+                    eids.append(eid)
+                all_eids.append(eids)
+                value1, value2 = struct2i.unpack(data[n:n+ntotal2])
+                if (value1, value2) == (-2, -2):
+                    n += ntotal2
+                    break
+            monpnt = MONPNT2(name, label, tables, element_types, nddl_items, all_eids, comment='')
+            op2._add_methods.add_monpnt_object(monpnt)
+        return n
 
     def _read_monpnt3(self, data: bytes, n: int) -> int:
         """
@@ -2309,19 +2407,23 @@ class EDT:
                  4, 'K       ', 1, 2, 4, 'L       ', 3,         0.001, 0, -1)
         """
         op2 = self.op2
-        ints = np.frombuffer(data[n:], op2.idtype).copy()
-        floats = np.frombuffer(data[n:], op2.fdtype).copy()
+        size = self.size
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
         istart, iend = get_minus1_start_end(ints)
 
         for (i0, i1) in zip(istart, iend):
             sid = ints[i0]
             assert ints[i1] == -1, ints[i1]
-            method_bytes = data[n+i0*4+4:n+i0*4+12]
+            method_bytes = data[n + (i0 + 1) * size:n + (i0 + 3) * size]
 
             density = ints[i0+3]
             mach = ints[i0+4]
             reduced_freq_velocity = ints[i0+5]
-            imethod_bytes = data[n+i0*4+24:n+i0*4+32]
+            imethod_bytes = data[n + (i0 + 6) * size:n + (i0 + 8) * size]
+            if size == 8:
+                method_bytes = reshape_bytes_block(method_bytes)
+                imethod_bytes = reshape_bytes_block(imethod_bytes)
             nvalue = ints[i0+8]  # nvalue
             fmax = None
             if ints[i0+10] == -1:

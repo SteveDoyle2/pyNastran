@@ -1527,5 +1527,72 @@ class TestZaeroLaxMode(unittest.TestCase):
             model.cross_reference()
 
 
+class TestZaeroMirroredNodes(unittest.TestCase):
+    """Tests ZAERO SET1 mirrored (negative) and unmirrored (positive) node xref."""
+
+    @staticmethod
+    def _make_model(set_ids: list[int], nids: list[int], log=None) -> BDF:
+        model = BDF(mode='zaero', debug=None, log=log)
+        for nid in nids:
+            model.add_grid(nid, [float(nid), 1.0, 0.0])
+        model.add_set1(10, set_ids)
+        return model
+
+    def test_cross_reference_mirrored_and_unmirrored(self):
+        # All positive nodes exist and negative nodes have matching positive nodes:
+        # succeeds and preserves original negative NIDs through get_ids/uncross_reference/write_card.
+        model = self._make_model([1, -2, 3, -1], [1, 2, 3])
+        set1 = model.sets[10]
+        set1.cross_reference_set(model, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(set1.get_ids(), [1, -2, 3, -1])
+        self.assertEqual(set1.ids_ref[0].nid, 1)
+        self.assertEqual(set1.ids_ref[1], -2)
+        self.assertEqual(set1.ids_ref[2].nid, 3)
+        self.assertEqual(set1.ids_ref[3], -1)
+        self.assertIn('-2', set1.write_card())
+        set1.uncross_reference()
+        self.assertEqual(set1.ids, [1, -2, 3, -1])
+
+        # NID=0 is invalid in cross_reference
+        model0 = self._make_model([1, 0, -2], [1, 2])
+        with self.assertRaises(ValueError):
+            model0.sets[10].cross_reference_set(model0, 'Node', msg=', required by SPLINE1 eid=1')
+
+        # Missing both unmirrored (>0) and mirrored (<0): KeyError breaks into both groups
+        model_missing = self._make_model([1, 99, -2, -88], [1, 2])
+        with self.assertRaises(KeyError) as cm:
+            model_missing.sets[10].cross_reference_set(
+                model_missing, 'Node', msg=', required by SPLINE1 eid=1')
+        err = str(cm.exception)
+        self.assertIn('unmirrored nids=[99]', err)
+        self.assertIn('mirrored nids=[-88]', err)
+
+    def test_safe_cross_reference_mirrored_and_unmirrored(self):
+        # Quiet path when all positive nodes and positive counterparts of negative nodes exist
+        log, msgs = _warning_logger()
+        model = self._make_model([1, -2, -1], [1, 2], log=log)
+        set1 = model.sets[10]
+        set1.safe_cross_reference(model, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(msgs, [])
+        self.assertEqual(set1.get_ids(), [1, -2, -1])
+
+        # NID=0 is an error even in safe_cross_reference
+        log0, msgs0 = _warning_logger()
+        model0 = self._make_model([1, 0], [1], log=log0)
+        with self.assertRaises(ValueError):
+            model0.sets[10].safe_cross_reference(
+                model0, 'Node', msg=', required by SPLINE1 eid=1')
+
+        # Missing unmirrored and mirrored nodes: single grouped warning split into both
+        log_m, msgs_m = _warning_logger()
+        model_m = self._make_model([1, 10, 20, -2, -30, -40], [1, 2], log=log_m)
+        model_m.sets[10].safe_cross_reference(
+            model_m, 'Node', msg=', required by SPLINE1 eid=1')
+        self.assertEqual(len(msgs_m), 1, msgs_m)
+        self.assertIn('unmirrored nids=[10, 20]', msgs_m[0])
+        self.assertIn('mirrored nids=[-40, -30]', msgs_m[0])
+        self.assertEqual(model_m.sets[10].get_ids(), [1, 10, 20, -2, -30, -40])
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

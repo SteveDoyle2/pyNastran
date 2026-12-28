@@ -80,6 +80,12 @@ table_name_to_table_code = {
 
     # spc/mpc forces
     'OQG1' : 3,
+
+    # contact / glue forces (nx)
+    'OQGCF1': 63,
+    'OQGCF2': 63,
+    'OQGGF1': 67,
+    'OQGGF2': 67,
 }
 
 def slice_nids_by_index(

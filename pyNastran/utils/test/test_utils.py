@@ -64,6 +64,7 @@ class TestUtils(unittest.TestCase):
         """tests int_version"""
         assert int_version('numpy', '1.20.0rc1') == [1, 20, 0], int_version('numpy', '1.20.0rc1')
         assert int_version('scipy', '1.6.0rc2') == [1, 6, 0], int_version('scipy', '1.6.0rc2')
+        assert int_version('scipy', '2.0.0rc1') == [2, 0, 0], int_version('scipy', '2.0.0rc1')
         assert int_version('matplotlib', '3.3.3') == [3, 3, 3], int_version('matplotlib', '3.3.3')
         assert int_version('matplotlib', '3.5.0b1'), int_version('matplotlib', '3.5.0')
         assert int_version('matplotlib', '3.9.1.post1'), int_version('matplotlib', '3.9.1')

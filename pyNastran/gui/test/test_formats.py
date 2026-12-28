@@ -89,14 +89,14 @@ class TestFormats(unittest.TestCase):
     @unittest.skipIf(not IS_TABLES, 'PyTables is required to read the .h5 format')
     def test_h5_format(self) -> None:
         """
-        .h5 is shared by nastran (pyNastran BDF/OP2), fluent and nastran3
+        .h5 is shared by nastran (pyNastran BDF/OP2), fluent and nastranv
         (MSC); the file says which.  Tests (exact string checks):
          - BDF/OP2 h5 exports tag the root with format='pynastran' (GUI format nastran)
          - the fluent h5 cache is tagged format='fluent'
          - an untagged (older) file is identified by its groups: BDF h5
            ('minor_attributes'), fluent ('/format' dataset), MSC h5 ('/NASTRAN')
          - a missing or non-HDF5 .h5 gets None from get_h5_format and
-           nastran3 from determine_format (the old extension mapping)
+           nastranv from determine_format (the old extension mapping)
         """
         model_path = os.path.join(pyNastran.__path__[0], '..', 'models')
         bdf_filename = os.path.join(model_path, 'sol_101_elements', 'static_solid_shell_bar.bdf')
@@ -120,7 +120,7 @@ class TestFormats(unittest.TestCase):
                 (bdf_h5_filename, 'nastran'),
                 (op2_h5_filename, 'nastran'),
                 (fluent_h5_filename, 'fluent'),
-                (msc_h5_filename, 'nastran3'),
+                (msc_h5_filename, 'nastranv'),
             ]
             for h5_filename in [bdf_h5_filename, op2_h5_filename]:
                 with tables.open_file(h5_filename, 'r') as h5_file:
@@ -138,7 +138,7 @@ class TestFormats(unittest.TestCase):
             missing_h5_filename = os.path.join(dirname, 'tmp_missing.h5')
             for h5_filename in [bad_h5_filename, missing_h5_filename]:
                 self.assertIsNone(get_h5_format(h5_filename), h5_filename)
-                self.assertEqual(determine_format(h5_filename), 'nastran3', h5_filename)
+                self.assertEqual(determine_format(h5_filename), 'nastranv', h5_filename)
 
 
 if __name__ == '__main__':  # pragma: no cover

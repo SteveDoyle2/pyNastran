@@ -8,7 +8,7 @@ import numpy as np
 #from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, integer_or_blank, double_or_blank,
+    integer, integer_or_blank, integer_or_string, double_or_blank,
 )
 from pyNastran.bdf.bdf_interface.assign_type_force import force_double_or_blank
 from pyNastran.femutils.coord_transforms import (
@@ -29,8 +29,11 @@ from pyNastran.bdf.cards.coordinate_systems import (
     transform_spherical_to_rectangular,
 )
 # ------------------------------------------------------------------------------
-from pyNastran.bdfv.cards.base_card import parse_check
-from pyNastran.bdfv.cards.base_card import VectorizedBaseCard
+from pyNastran.bdfv.cards.base_card import (
+    VectorizedBaseCard, parse_check, save_ifile_comment,
+    make_idim, hslice_by_idim,
+)
+from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
     get_print_card_size, array_float, array_str, array_default_int)
 if TYPE_CHECKING:  # pragma: no cover
@@ -444,6 +447,125 @@ class COORD(VectorizedBaseCard):
         self.n += 1
         return self.n - 1
 
+    def _flush_pending_cards(self) -> None:
+        """flushes pending cards1/cards2 into arrays without running setup()"""
+        ncoords1 = len(self.cards1)
+        ncoords2 = len(self.cards2)
+        ncoords = ncoords1 + ncoords2
+        if ncoords == 0:
+            return
+        i0 = len(self.icoord)
+        idtype = self.model.idtype
+        self.coord_type = np.hstack([self.coord_type, np.zeros(ncoords, dtype='|U1')])
+        self.icoord = np.hstack([self.icoord, np.zeros(ncoords, dtype='int8')])
+        self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
+        self.coord_id = np.hstack([self.coord_id, np.full(ncoords, -1, dtype='int32')])
+        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype='int32')])
+        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        self.e1 = np.vstack([self.e1, null])
+        self.e2 = np.vstack([self.e2, null])
+        self.e3 = np.vstack([self.e3, null])
+        self.origin = np.vstack([self.origin, null])
+        self.z_axis = np.vstack([self.z_axis, null])
+        self.xz_plane = np.vstack([self.xz_plane, null])
+        self.is_resolved = np.hstack([self.is_resolved, np.zeros(ncoords, dtype='bool')])
+        self.i = np.vstack([self.i, null])
+        self.j = np.vstack([self.j, null])
+        self.k = np.vstack([self.k, null])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+
+        icard = i0
+        for card in self.cards1:
+            (icoord, coord_type, cid), (g1, g2, g3), ifilei, comment = card
+            self.coord_id[icard] = cid
+            self.icoord[icard] = icoord
+            self.coord_type[icard] = coord_type
+            self.nodes[icard, :] = [g1, g2, g3]
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            icard += 1
+        for card in self.cards2:
+            (icoord, coord_type, cid), (rid, origin, zaxis, xzplane), ifilei, comment = card
+            self.coord_id[icard] = cid
+            self.icoord[icard] = icoord
+            self.coord_type[icard] = coord_type
+            self.ref_coord_id[icard] = rid
+            self.e1[icard, :] = origin
+            self.e2[icard, :] = zaxis
+            self.e3[icard, :] = xzplane
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+            icard += 1
+        self.cards1 = []
+        self.cards2 = []
+        self.n = len(self.coord_id)
+
+    def _save_cord1(self, coord_id: np.ndarray, coord_type: str,
+                    nodes: np.ndarray) -> None:
+        """vectorized CORD1x loader (e.g., from OP2)"""
+        ncoords = len(coord_id)
+        if ncoords == 0:
+            return
+        if self.cards1 or self.cards2:
+            self._flush_pending_cards()
+        idtype = self.model.idtype
+        coord_id = np.asarray(coord_id, dtype='int32')
+        nodes = np.asarray(nodes, dtype=idtype).reshape(ncoords, 3)
+        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
+        self.icoord = np.hstack([self.icoord, np.ones(ncoords, dtype='int8')])
+        self.nodes = np.vstack([self.nodes, nodes])
+        self.coord_id = np.hstack([self.coord_id, coord_id])
+        self.ref_coord_id = np.hstack([self.ref_coord_id, np.full(ncoords, -1, dtype='int32')])
+        self.e1 = np.vstack([self.e1, null])
+        self.e2 = np.vstack([self.e2, null])
+        self.e3 = np.vstack([self.e3, null])
+        self.origin = np.vstack([self.origin, null])
+        self.z_axis = np.vstack([self.z_axis, null])
+        self.xz_plane = np.vstack([self.xz_plane, null])
+        self.is_resolved = np.hstack([self.is_resolved, np.zeros(ncoords, dtype='bool')])
+        self.i = np.vstack([self.i, null])
+        self.j = np.vstack([self.j, null])
+        self.k = np.vstack([self.k, null])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+        for cid in coord_id.tolist():
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+        self.n = len(self.coord_id) + len(self.cards1) + len(self.cards2)
+
+    def _save_cord2(self, coord_id: np.ndarray, coord_type: str,
+                    ref_coord_id: np.ndarray,
+                    e1: np.ndarray, e2: np.ndarray, e3: np.ndarray) -> None:
+        """vectorized CORD2x loader (e.g., from OP2)"""
+        ncoords = len(coord_id)
+        if ncoords == 0:
+            return
+        if self.cards1 or self.cards2:
+            self._flush_pending_cards()
+        idtype = self.model.idtype
+        coord_id = np.asarray(coord_id, dtype='int32')
+        ref_coord_id = np.asarray(ref_coord_id, dtype='int32')
+        e1 = np.asarray(e1, dtype='float64').reshape(ncoords, 3)
+        e2 = np.asarray(e2, dtype='float64').reshape(ncoords, 3)
+        e3 = np.asarray(e3, dtype='float64').reshape(ncoords, 3)
+        null = np.full((ncoords, 3), np.nan, dtype='float64')
+        self.coord_type = np.hstack([self.coord_type, np.full(ncoords, coord_type, dtype='|U1')])
+        self.icoord = np.hstack([self.icoord, np.full(ncoords, 2, dtype='int8')])
+        self.nodes = np.vstack([self.nodes, np.full((ncoords, 3), -1, dtype=idtype)])
+        self.coord_id = np.hstack([self.coord_id, coord_id])
+        self.ref_coord_id = np.hstack([self.ref_coord_id, ref_coord_id])
+        self.e1 = np.vstack([self.e1, e1])
+        self.e2 = np.vstack([self.e2, e2])
+        self.e3 = np.vstack([self.e3, e3])
+        self.origin = np.vstack([self.origin, null])
+        self.z_axis = np.vstack([self.z_axis, null])
+        self.xz_plane = np.vstack([self.xz_plane, null])
+        self.is_resolved = np.hstack([self.is_resolved, np.zeros(ncoords, dtype='bool')])
+        self.i = np.vstack([self.i, null])
+        self.j = np.vstack([self.j, null])
+        self.k = np.vstack([self.k, null])
+        self.T = np.vstack([self.T, np.full((ncoords, 3, 3), np.nan, dtype='float64')])
+        for cid in coord_id.tolist():
+            self.xyz_to_global_transform[cid] = np.full((3, 3), np.nan, dtype='float64')
+        self.n = len(self.coord_id) + len(self.cards1) + len(self.cards2)
+
     def parse_cards(self) -> None:
         if self.n == 0:
             return
@@ -451,6 +573,15 @@ class COORD(VectorizedBaseCard):
         ncoords2 = len(self.cards2)
         ncoords = ncoords1 + ncoords2
         if ncoords == 0:
+            if np.all(self.is_resolved):
+                return
+            self.sort()
+            ucoords = np.unique(self.coord_id)
+            if len(self.coord_id) != len(ucoords):
+                is_last = np.append(self.coord_id[1:] != self.coord_id[:-1], True)
+                i = np.flatnonzero(is_last)
+                self.__apply_slice__(self, i)
+            self.setup()
             return
         assert ncoords > 0, ncoords
 
@@ -598,6 +729,8 @@ class COORD(VectorizedBaseCard):
         self.xyz_to_global_transform = {
             0: np.eye(3, dtype='float64')
         }
+        self.is_resolved[:] = False
+        self._set_global_coord()
 
         grid = model.grid
         nresolved = self.is_resolved.sum()
@@ -1273,31 +1406,12 @@ class COORD(VectorizedBaseCard):
         else:
             raise NotImplementedError(coord_type)
 
-        xyz_cid0 = xyz_cid.copy()
-
-        ## TODO: vectorize this
-        for i, xyzi in enumerate(xyz_cidr):
-            #print(xyzi.shape, beta.shape)
-            xyzi @ beta
-            xyz_cid0[i, :] = xyzi @ beta
-            #xyz_cid0 = xyz_cidr @ beta + origin
-
-        xyz_cid0 += origin
-        #nnodes = xyz_cidr.shape[0]
-
-        xyz_cid0_new = xyz_cidr @ beta + origin
-        for xyz, xyz_new in zip(xyz_cid0, xyz_cid0_new):
-            assert np.allclose(xyz, xyz_new)
-        #if nnodes > 1:
-            ## why is this shape wrong?
-            #xyz_cid0_new = np.einsum('ij,ijk->ik', xyz_cidr, beta[np.newaxis, :, :])
-            #asdf
+        xyz_cid0 = xyz_cidr @ beta + origin
         return xyz_cid0
 
     def transform_global_xyz_to_local_coord_id(self, xyz_cid0: np.ndarray, local_coord_id: int) -> np.ndarray:
         xyz_cid0 = np.atleast_2d(xyz_cid0)
 
-        xyz_cid = np.full(xyz_cid0.shape, np.nan, dtype=xyz_cid0.dtype)
         Ti = self.xyz_to_global_transform[local_coord_id]
         assert Ti.shape == (3, 3), Ti.shape
         T = Ti.T
@@ -1307,10 +1421,8 @@ class COORD(VectorizedBaseCard):
         origin = self.origin[icid, :]
 
         xyz_local = xyz_cid0 - origin # [np.newaxis, :]
-        assert xyz_local.shape == xyz_cid.shape
-        for i, xyzr in enumerate(xyz_local):
-            xyzi_cid = xyzr @ T # reversed?
-            xyz_cid[i, :] = xyzi_cid
+        assert xyz_local.shape == xyz_cid0.shape
+        xyz_cid = xyz_local @ T
 
         coord_type = self.coord_type[icid]
         if coord_type == 'R':
@@ -1414,3 +1526,219 @@ def _default_cord2_axes(origin: np.ndarray | list[float],
     if xzplane is None:
         xzplane = np.array([1., 0., 0.], dtype='float64')
     return origin, zaxis, xzplane
+
+
+class MATCID(VectorizedBaseCard):
+    """
+    Material Coordinate System for Solid Elements
+
+    Format (alternative 1):
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        |   1    |   2   |    3   |  4    |  5    |  6   |  7   |   8  |  9   |
+        +========+=======+========+=======+=======+======+======+======+======+
+        | MATCID |  CID  | EID1   | EID2  | EID3  | EID4 | EID5 | EID6 | EID7 |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        |        | EID8  | EID9   | -etc- |       |      |      |      |      |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+
+    Format (alternative 2):
+        +--------+-------+--------+--------+------+------+------+------+------+
+        | MATCID |  CID  | EID1   | "THRU" | EID2 |      |      |      |      |
+        +--------+-------+--------+--------+------+------+------+------+------+
+
+    Format (alternative 3):
+        +--------+-------+--------+--------+-------+------+------+------+------+
+        | MATCID |  CID  | EID1   | "THRU" | EID2  | "BY" |  N   |      |      |
+        +--------+-------+--------+--------+-------+------+------+------+------+
+
+    Format (alternative 4):
+        +--------+-------+--------+-------+-------+------+------+------+------+
+        | MATCID |  CID  | "ALL"  |       |       |      |      |      |      |
+        +--------+-------+--------+-------+-------+------+------+------+------+
+    """
+    _id_name = 'coord_id'
+
+    @VectorizedBaseCard.clear_check
+    def clear(self) -> None:
+        self.coord_id = np.array([], dtype='int32')
+        self.start = np.array([], dtype='int32')
+        self.end = np.array([], dtype='int32')
+        self.by = np.array([], dtype='int32')
+        self.is_all = np.array([], dtype='bool')
+        self.nelement = np.array([], dtype='int32')
+        self.element_id = np.array([], dtype='int32')
+
+    def add(self, cid: int,
+            eids=None,
+            start: int | None=None,
+            end: int | None=None,
+            by: int | None=1,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a MATCID card"""
+        is_all = False
+        if eids is not None:
+            eids_list = [int(eid) for eid in eids]
+            start_i = -1
+            end_i = -1
+            by_i = 1
+        else:
+            eids_list = []
+            if start == 1 and end == -1 and (by is None or by == 1):
+                is_all = True
+                start_i = 1
+                end_i = -1
+                by_i = 1
+            else:
+                assert isinstance(start, integer_types) and isinstance(end, integer_types), (
+                    f'MATCID cid={cid}: start={start}, end={end}, by={by}')
+                start_i = int(start)
+                end_i = int(end)
+                by_i = 1 if by is None else int(by)
+        self.cards.append((cid, eids_list, start_i, end_i, by_i, is_all, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a MATCID card from ``BDF.add_card(...)``"""
+        cid = integer(card, 1, 'cid')
+        field2 = integer_or_string(card, 2, 'ALL/eid1')
+        if field2 == 'ALL':
+            self.cards.append((cid, [], 1, -1, 1, True, ifile, comment))
+            self.n += 1
+            return self.n - 1
+
+        assert isinstance(field2, integer_types) and field2 > 0, f'MATCID field2={field2!r}'
+        n_fields = len(card)
+        if n_fields == 3:
+            self.cards.append((cid, [int(field2)], -1, -1, 1, False, ifile, comment))
+            self.n += 1
+            return self.n - 1
+
+        thru_eid2 = integer_or_string(card, 3, 'THRU/eid2')
+        if isinstance(thru_eid2, str):
+            assert thru_eid2 == 'THRU', f'MATCID thru_eid2={thru_eid2!r}'
+            start = integer(card, 2, 'start')
+            end = integer(card, 4, 'end')
+            assert end >= start, f'MATCID start={start}, end={end}'
+            by = 1
+            if n_fields > 5:
+                by_str = integer_or_string(card, 5, 'BY')
+                assert by_str == 'BY', f'MATCID field5={by_str!r}'
+                by = integer_or_blank(card, 6, 'by', default=1)
+                assert by > 0, f'MATCID by={by}'
+            self.cards.append((cid, [], start, end, by, False, ifile, comment))
+        else:
+            eids = [integer(card, i, f'eid{i - 1}') for i in range(2, n_fields)
+                    if card.field(i) is not None]
+            self.cards.append((cid, eids, -1, -1, 1, False, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        coord_id = np.zeros(ncards, dtype=idtype)
+        start = np.full(ncards, -1, dtype=idtype)
+        end = np.full(ncards, -1, dtype=idtype)
+        by = np.ones(ncards, dtype=idtype)
+        is_all = np.zeros(ncards, dtype='bool')
+        nelement = np.zeros(ncards, dtype='int32')
+        eids_list: list[int] = []
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (cid, eidsi, starti, endi, byi, is_alli, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            coord_id[icard] = cid
+            start[icard] = starti
+            end[icard] = endi
+            by[icard] = byi
+            is_all[icard] = is_alli
+            nelement[icard] = len(eidsi)
+            eids_list.extend(eidsi)
+            if commenti:
+                comment[icard] = commenti
+
+        element_id = np.array(eids_list, dtype=idtype)
+        self._save(coord_id, start, end, by, is_all, nelement, element_id,
+                   ifile=ifile, comment=comment)
+        self.cards = []
+
+    def _save(self, coord_id: np.ndarray,
+              start: np.ndarray, end: np.ndarray, by: np.ndarray,
+              is_all: np.ndarray,
+              nelement: np.ndarray, element_id: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(coord_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.coord_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            start = np.hstack([self.start, start])
+            end = np.hstack([self.end, end])
+            by = np.hstack([self.by, by])
+            is_all = np.hstack([self.is_all, is_all])
+            nelement = np.hstack([self.nelement, nelement])
+            element_id = np.hstack([self.element_id, element_id])
+        save_ifile_comment(self, ifile, comment)
+        self.coord_id = coord_id
+        self.start = start
+        self.end = end
+        self.by = by
+        self.is_all = is_all
+        self.nelement = nelement
+        self.element_id = element_id
+        self.n = len(coord_id)
+
+    @property
+    def ielement(self) -> np.ndarray:
+        return make_idim(self.n, self.nelement)
+
+    def __apply_slice__(self, card: MATCID, i: np.ndarray) -> None:
+        self._slice_comment(card, i)
+        card.n = len(i)
+        card.ifile = self.ifile[i]
+        card.coord_id = self.coord_id[i]
+        card.start = self.start[i]
+        card.end = self.end[i]
+        card.by = self.by[i]
+        card.is_all = self.is_all[i]
+        card.nelement = self.nelement[i]
+        card.element_id = hslice_by_idim(i, self.ielement, self.element_id)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['coord_id'].append(self.coord_id)
+        if len(self.element_id):
+            used_dict['element_id'].append(self.element_id)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        cids = self.model.coord.coord_id
+        geom_check(self, missing, coord=(cids, self.coord_id))
+
+    @property
+    def max_id(self) -> int:
+        vals = [self.coord_id.max(), self.start.max(), self.end.max(), self.by.max()]
+        if len(self.element_id):
+            vals.append(self.element_id.max())
+        return max(vals)
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        for cid, start, end, by, is_all, (ie0, ie1) in zip(
+                self.coord_id, self.start, self.end, self.by, self.is_all, self.ielement):
+            if is_all:
+                list_fields = ['MATCID', int(cid), 'ALL']
+            elif ie1 > ie0:
+                list_fields = ['MATCID', int(cid)] + self.element_id[ie0:ie1].tolist()
+            else:
+                list_fields = ['MATCID', int(cid), int(start), 'THRU', int(end)]
+                if by != 1:
+                    list_fields.extend(['BY', int(by)])
+            bdf_file.write(print_card(list_fields))
+        return

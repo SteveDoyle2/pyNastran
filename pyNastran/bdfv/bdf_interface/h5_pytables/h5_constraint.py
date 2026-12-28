@@ -8,6 +8,55 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
 
 
+def _load_h5_spc1(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/CONSTRAINT/SPC1 group.
+
+    May contain:
+    - SPC1_G (Group): IDENTITY (SID, C, G_POS, G_LEN, DOMAIN_ID) + G (ID)
+    - SPC1_THRU (Table): SID, C, FIRST, SECOND, DOMAIN_ID
+    """
+    if 'SPC1_G' in group:
+        spc1_g = group['SPC1_G']
+        identity = spc1_g['IDENTITY'].read()
+        g_table = spc1_g['G'].read() if (identity['G_LEN'] > 0).any() else None
+        for row in identity:
+            sid = int(row['SID'])
+            comp = int(row['C'])
+            n = int(row['G_LEN'])
+            if g_table is not None and n > 0:
+                i0 = int(row['G_POS'])
+                nids = g_table['ID'][i0:i0 + n].tolist()
+            else:
+                nids = []
+            model.add_spc1(sid, comp, nids)
+    if 'SPC1_THRU' in group:
+        thrus = group['SPC1_THRU'].read()
+        for row in thrus:
+            sid = int(row['SID'])
+            comp = int(row['C'])
+            first = int(row['FIRST'])
+            second = int(row['SECOND'])
+            nids = list(range(first, second + 1))
+            model.add_spc1(sid, comp, nids)
+
+
+def _load_h5_spcd(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/CONSTRAINT/SPCD table.
+
+    Columns: SID, G, C, D, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        model.add_spcd(
+            int(row['SID']),
+            [int(row['G'])],
+            [int(row['C'])],
+            [float(row['D'])],
+        )
+
+
 def load_h5_constraint(model: BDF, input_group: Group):
     log = model.log
     for h5_element in input_group._f_iter_nodes():
@@ -19,17 +68,9 @@ def load_h5_constraint(model: BDF, input_group: Group):
 
             # groups
             if name == 'SPC1':
-                #assert len(h5_element.dtype) == 8, h5_element.dtype
-                grids = h5_element['SPC1_G']
-                thrus = h5_element['SPC1_THRU'].read()
-                log.warning(f'skipping SPC1 grids={grids} thrus={thrus}')
-                #print(grids.dtype)
-                #print(thrus.dtype)
-                # thrus:
-                #  ('SID', '<i8'), ('C', '<i8'), ('FIRST', '<i8'),
-                #  ('SECOND', '<i8'), ('DOMAIN_ID', '<i8')]
-                #for h5_elementi in h5_element._f_iter_nodes():
-                #    print(f'loading {h5_elementi}')
+                _load_h5_spc1(model, h5_element)
+            elif name == 'SPCD':
+                _load_h5_spcd(model, h5_element)
             elif name == 'SPCADD':
                 identity = h5_element['IDENTITY'].read()
                 spcs = h5_element['S'].read()

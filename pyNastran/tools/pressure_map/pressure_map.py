@@ -557,7 +557,7 @@ def pressure_map(
     sref: float = 1.0,
     cref: float = 1.0,
     bref: float = 1.0,
-    # only used for LCP
+    # only used for LCP (alias for groups)
     # {
     #   'fuse': {'regions': [11], 'nodes': [1, 2, 3]},
     #   'wing': {'regions': [12], 'nodes': [4, 5, 6]},
@@ -571,6 +571,7 @@ def pressure_map(
     log: Optional[SimpleLogger] = None,
     panel_map_method: str = "nearest_aerobox_refined_3d",
     panel_groups: dict[str, dict] | None = None,
+    groups: dict[str, dict] | None = None,
     map_directions: str = "yz",
 ) -> BDF:
     """
@@ -702,8 +703,27 @@ def pressure_map(
         panel_model only: 'nearest_aerobox_centroid', 'nearest_aerobox_refined',
         or 'nearest_aerobox_refined_3d'; see ``pressure_map_to_panel_model``
     panel_groups : dict[str, dict] | None; default=None
-        panel_model only: aero regions + panels mapped in a frame rotated
-        about x (e.g., V-tails); see ``pressure_map_to_panel_model``
+        panel_model only (legacy alias for ``groups``; unlike ``groups``,
+        puts any unassigned regions/panels into a ``'default'`` group).
+        See ``pressure_map_to_panel_model``.
+    groups : dict[str, dict] | None; default=None
+        Unified per-component grouping supported by every method.
+        None / {} runs a single pass over the whole model.  Otherwise
+        each group is mapped independently so components don't bleed onto
+        each other; unassigned aero regions or structural elements are
+        dropped with a warning:
+          - ``full_model`` (cart3d/fluent/tecplot):
+            ``{name: {'regions': [...], 'eids': [...]}}``
+          - ``full_model`` (fld):
+            ``{name: {'aero': PathLike | FLD, 'eids': [...]}}``
+            (``aero_filename`` may be None when every group gives ``'aero'``)
+          - ``panel_model``:
+            ``{name: {'regions': [...], 'eids': [...], 'x_rotation': deg}}``
+          - ``LCP``:
+            ``{name: {'regions': [...], 'nodes': [...]}}``
+        For ``full_model`` and ``panel_model``, if ``eids_structure``,
+        ``eid_csv_filename``, and ``eid_load_id`` are all omitted, the
+        union of ``'eids'`` across ``groups`` is used.
     map_directions : str; default='yz'
         panel_model only: which box passes to run.  'z' maps only Fz onto
         z-panels, 'y' only Fy onto y-panels; the other component is
@@ -746,10 +766,19 @@ def pressure_map(
     assert isinstance(sref, float), sref
     assert isinstance(bref, float), bref
     assert isinstance(cref, float), cref
+    if groups is not None:
+        assert isinstance(groups, dict), (method, groups)
     if method == "LCP":
-        if load_control_nids is None:
+        if groups and load_control_nids:
+            raise ValueError("pass either groups or load_control_nids, not both")
+        if groups is not None:
+            load_control_nids = groups
+        elif load_control_nids is None:
             load_control_nids = {}  # total
         assert isinstance(load_control_nids, dict), (method, load_control_nids)
+    elif method == "panel_model":
+        if groups and panel_groups:
+            raise ValueError("pass either groups or panel_groups, not both")
 
     if regions_to_include is None:
         regions_to_include = []
@@ -763,24 +792,35 @@ def pressure_map(
 
     structure_eids = np.array([], dtype=idtype)
     if method != "LCP":
-        structure_eids = get_structural_eids_from_csv_load_id(
-            structure_model, eids_structure, eid_csv_filename, eid_load_id, idtype=idtype
+        has_eids_arg = (
+            len(eids_structure) > 0 or len(str(eid_csv_filename)) > 0 or abs(eid_load_id) > 0
         )
+        if not has_eids_arg and groups:
+            structure_eids = _get_structure_eids_from_groups(
+                structure_model, groups, idtype=idtype
+            )
+        else:
+            structure_eids = get_structural_eids_from_csv_load_id(
+                structure_model, eids_structure, eid_csv_filename, eid_load_id, idtype=idtype
+            )
 
-    aero_model, unused_variables = get_aero_model(
-        aero_filename,
-        aero_format,
-        aero_xyz_scale=aero_xyz_scale,
-        stop_on_failure=stop_on_failure,
-        xyz_units_in=xyz_units_in,
-        xyz_units_out=xyz_units_out,
-        qinf=qinf,
-        reference_point=reference_point,
-        pressure_units=pressure_units,
-        # log only: the logged aero sum matches what gets mapped
-        regions_to_remove=regions_to_remove,
-        regions_to_include=regions_to_include,
-    )
+    if aero_format == "fld" and groups and (aero_filename is None or str(aero_filename) == ""):
+        aero_model = None
+    else:
+        aero_model, unused_variables = get_aero_model(
+            aero_filename,
+            aero_format,
+            aero_xyz_scale=aero_xyz_scale,
+            stop_on_failure=stop_on_failure,
+            xyz_units_in=xyz_units_in,
+            xyz_units_out=xyz_units_out,
+            qinf=qinf,
+            reference_point=reference_point,
+            pressure_units=pressure_units,
+            # log only: the logged aero sum matches what gets mapped
+            regions_to_remove=regions_to_remove,
+            regions_to_include=regions_to_include,
+        )
     log = structure_model.log
     log.info(f"qinf ({pressure_units}) = {qinf:.3f}")
     _check_force_to_pressure_tol(force_to_pressure_tol)
@@ -802,6 +842,9 @@ def pressure_map(
             pressure_units=pressure_units,
             pressure_sid=pressure_sid,
             xyz_units=xyz_units_out,
+            xyz_units_in=xyz_units_in,
+            aero_xyz_scale=aero_xyz_scale,
+            groups=groups,
             fdtype=fdtype,
         )
     elif method == "panel_model":
@@ -831,6 +874,7 @@ def pressure_map(
             fdtype=fdtype,
             panel_map_method=panel_map_method,
             panel_groups=panel_groups,
+            groups=groups,
             map_directions=map_directions,
         )
     # elif method == 'strip_model':
@@ -858,6 +902,7 @@ def pressure_map(
             regions_to_remove=regions_to_remove,
             xyz_units=xyz_units_out,
             force_to_pressure_tol=force_to_pressure_tol,
+            groups=groups,
             # idtype=idtype,
             fdtype=fdtype,
         )
@@ -921,6 +966,29 @@ def pressure_map(
             cp_signed_sid=cp_signed_sid,
         )
     return pressure_model
+
+
+def _get_structure_eids_from_groups(
+    structure_model: BDF,
+    groups: dict[str, dict],
+    idtype: str = "int32",
+) -> np.ndarray:
+    """Collects the sorted union of valid structural element ids across groups.
+
+    Missing element ids (not in structure_model.elements) are omitted here so
+    each method's group validator reports them with its standard warning.
+    """
+    all_model_eids = structure_model.elements
+    eids_set: set[int] = set()
+    for name, group in groups.items():
+        if "eids" not in group:
+            raise ValueError(f"group {name!r} is missing required key 'eids'")
+        for eid in group["eids"]:
+            eid_int = int(eid)
+            if eid_int in all_model_eids:
+                eids_set.add(eid_int)
+    eids = np.array(sorted(eids_set), dtype=idtype)
+    return eids
 
 
 def _load_structure(
@@ -1401,6 +1469,7 @@ def pressure_map_to_panel_model(
     fdtype: str = "float64",
     panel_map_method: str = "nearest_aerobox_refined_3d",
     panel_groups: dict[str, dict] | None = None,
+    groups: dict[str, dict] | None = None,
 ) -> BDF:
     """
     Maps pressure from an aero model to a structural model. assumes:
@@ -1460,6 +1529,8 @@ def pressure_map_to_panel_model(
            over the wing), the nearest box in 3D is used instead.
     """
     assert panel_map_method in PANEL_MAP_METHODS, panel_map_method
+    if groups and panel_groups:
+        raise ValueError("pass either groups or panel_groups, not both")
     aero_format = aero_model.__class__.__name__.lower()
     assert aero_format in {"cart3d", "fluent", "tecplot"}, aero_format
     assert aero_format in {"cart3d", "fluent", "tecplot"}, aero_format
@@ -1565,8 +1636,25 @@ def pressure_map_to_panel_model(
 
     aero_tri_region = aero_dict["tri_region"]
     aero_quad_region = aero_dict["quad_region"]
-    groups = _setup_panel_groups(
-        panel_groups, structure_eids, aero_tri_region, aero_quad_region, log
+    if groups:
+        raw_groups = groups
+        include_default = False
+        is_grouped = True
+    elif panel_groups:
+        raw_groups = panel_groups
+        include_default = True
+        is_grouped = True
+    else:
+        raw_groups = None
+        include_default = True
+        is_grouped = False
+    resolved_groups = _setup_panel_groups(
+        raw_groups,
+        structure_eids,
+        aero_tri_region,
+        aero_quad_region,
+        log,
+        include_default=include_default,
     )
 
     bdf_model_out = BDF(log=structure_model.log)
@@ -1575,7 +1663,7 @@ def pressure_map_to_panel_model(
     # and summed.
     total_structure_force = np.zeros(3, dtype=fdtype)
     total_structure_moment = np.zeros(3, dtype=fdtype)
-    for group_name, group in groups.items():
+    for group_name, group in resolved_groups.items():
         itri = group["itri"]
         iquad = group["iquad"]
         ieid = group["ieid"]
@@ -1649,7 +1737,7 @@ def pressure_map_to_panel_model(
         group_moment = rotation.T @ group_moment
         total_structure_force += group_force
         total_structure_moment += group_moment
-        if panel_groups:
+        if is_grouped:
             group_aero_force = qinf * (
                 aero_tri_force_coeff_per_q[itri].sum(axis=0)
                 + aero_quad_force_coeff_per_q[iquad].sum(axis=0)
@@ -1736,6 +1824,7 @@ def _setup_panel_groups(
     aero_tri_region: np.ndarray,
     aero_quad_region: np.ndarray,
     log: SimpleLogger,
+    include_default: bool = True,
 ) -> dict[str, dict]:
     """Validates panel_groups and adds the 'default' group (everything else).
 
@@ -1815,12 +1904,25 @@ def _setup_panel_groups(
     groups = {}
     default_regions = sorted(all_regions - used_regions)
     default_eids = all_eids - used_eids
-    if default_regions or default_eids:
-        groups["default"] = {
-            "regions": default_regions,
-            "eids": default_eids,
-            "x_rotation": 0.0,
-        }
+    if not panel_groups or include_default:
+        if default_regions or default_eids:
+            groups["default"] = {
+                "regions": default_regions,
+                "eids": default_eids,
+                "x_rotation": 0.0,
+            }
+    else:
+        if default_regions:
+            log.warning(
+                f"panel groups: aero regions={default_regions} are not in any group; "
+                f"their load is not mapped"
+            )
+        if default_eids:
+            missing_preview = sorted(default_eids)[:5]
+            log.warning(
+                f"panel groups: {len(default_eids)} structural eids are not in any group; "
+                f"they get no load (e.g., {missing_preview})"
+            )
     groups.update(user_groups)
 
     for group in groups.values():
@@ -3737,8 +3839,65 @@ def map_panel_force_moment_centroid(
 #     del area
 
 
+def _setup_fld_groups(
+    groups: dict[str, dict],
+    fld_model: FLD | None,
+    structure_eids: np.ndarray,
+    log: SimpleLogger,
+) -> dict[str, dict]:
+    """Validates FLD groups: ``{name: {'aero': PathLike | FLD, 'eids': [...]}}``.
+
+    Unassigned structural eids are dropped with a warning.  Duplicate eids
+    across groups raise ValueError.
+    """
+    allowed_keys = {"aero", "eids"}
+    all_eids = set(structure_eids.tolist())
+    used_eids: set[int] = set()
+    resolved: dict[str, dict] = {}
+    for name, group in groups.items():
+        unknown = set(group) - allowed_keys
+        if unknown:
+            raise ValueError(
+                f"fld group {name!r} has unknown keys {sorted(unknown)}; "
+                f"allowed={sorted(allowed_keys)}"
+            )
+        if "eids" not in group:
+            raise ValueError(f"fld group {name!r} is missing required key 'eids'")
+        aero_src = group.get("aero", fld_model)
+        if aero_src is None or (isinstance(aero_src, str) and len(aero_src) == 0):
+            raise ValueError(
+                f"fld group {name!r} has no 'aero' source and no default aero_filename was given"
+            )
+        eids = {int(eid) for eid in group["eids"]}
+        duplicate_eids = eids & used_eids
+        if duplicate_eids:
+            raise ValueError(
+                f"fld group {name!r} has {len(duplicate_eids)} eids in more than one group; "
+                f"e.g., {sorted(duplicate_eids)[:5]}"
+            )
+        used_eids |= eids
+
+        missing_eids = sorted(eids - all_eids)
+        if missing_eids:
+            log.warning(
+                f"fld group {name!r} has {len(missing_eids)} eids that aren't mapped "
+                f"structural elements; e.g., {missing_eids[:5]}"
+            )
+        valid_eids = eids & all_eids
+        ieid = np.where(np.isin(structure_eids, list(valid_eids)))[0]
+        resolved[name] = {"aero": aero_src, "ieid": ieid}
+
+    unassigned_eids = all_eids - used_eids
+    if unassigned_eids:
+        log.warning(
+            f"fld groups: {len(unassigned_eids)} structural eids are not in any group; "
+            f"they get no load (e.g., {sorted(unassigned_eids)[:5]})"
+        )
+    return resolved
+
+
 def pressure_map_fld_to_structure_model(
-    fld_model: FLD,
+    fld_model: FLD | None,
     structure_model: BDF,
     structure_eids: np.ndarray,
     reference_point: np.ndarray | None = None,
@@ -3747,6 +3906,9 @@ def pressure_map_fld_to_structure_model(
     pressure_units: str = "",
     pressure_sid: int = 1,
     xyz_units: str = "",
+    xyz_units_in: str = "???",
+    aero_xyz_scale: float = 1.0,
+    groups: dict[str, dict] | None = None,
     fdtype: str = "float64",
 ) -> BDF:
     """
@@ -3758,9 +3920,10 @@ def pressure_map_fld_to_structure_model(
 
     Parameters
     ----------
-    fld_model : FLD
+    fld_model : FLD | None
         ``fld_model.xyzp`` is (npoints, 4) = [x, y, z, p], with xyz already
-        in structure units (``get_aero_model`` applies aero_xyz_scale)
+        in structure units (``get_aero_model`` applies aero_xyz_scale).
+        May be None when ``groups`` supplies ``'aero'`` for every group.
     structure_model : BDF
         cross-referenced structural model
     structure_eids : (nelements,) int np.ndarray
@@ -3777,6 +3940,14 @@ def pressure_map_fld_to_structure_model(
         PLOAD2 load id
     xyz_units : str; default=''
         label for the log; not a conversion
+    xyz_units_in : str; default='???'
+        label for per-group FLD loading log; not a conversion
+    aero_xyz_scale : float; default=1.0
+        scale applied when loading per-group ``'aero'`` FLD sources
+    groups : dict[str, dict] | None; default=None
+        None / {} -> single pass using ``fld_model`` onto all ``structure_eids``.
+        Otherwise ``{name: {'aero': PathLike | FLD, 'eids': [...]}}`` maps each
+        group's FLD point cloud only onto its own elements (preventing bleedover).
     fdtype : str; default='float64'
         float type
 
@@ -3803,50 +3974,221 @@ def pressure_map_fld_to_structure_model(
     log = structure_model.log
     if reference_point is None:
         reference_point = np.zeros(3, dtype=fdtype)
-    xyzp = fld_model.xyzp
-    assert xyzp.ndim == 2 and xyzp.shape[1] == 4, xyzp.shape
-    aero_xyz = xyzp[:, :3]
-    aero_pressure = xyzp[:, 3]
-    npoints = len(aero_xyz)
-    if npoints == 0:
-        raise RuntimeError("FLD model has no points")
-    log.info(f"aero fld: npoints={npoints} pressure: min={aero_pressure.min():g} "
-             f"max={aero_pressure.max():g}")
 
     out = get_mapped_structure(structure_model, structure_eids, fdtype=fdtype)
     structure_eids, structure_areas, structure_centroids, structure_normals = out
-    ishell = structure_areas > 0.0
-    nskip = int((~ishell).sum())
-    if nskip:
-        log.warning(f"skipping {nskip} non-shell elements (no area)")
-    structure_eids = structure_eids[ishell]
-    structure_areas = structure_areas[ishell]
-    structure_centroids = structure_centroids[ishell, :]
-    structure_normals = structure_normals[ishell, :]
-    if len(structure_eids) == 0:
-        raise RuntimeError("no shell elements to map the fld pressure onto")
 
-    tree = _get_tree(aero_xyz)
-    deq, ieq = tree.query(structure_centroids, k=1)
-    log.info(f"fld nearest-point distance: min={deq.min():g} max={deq.max():g} {xyz_units}")
-    pressure = qinf * aero_pressure[ieq]
+    is_grouped = bool(groups)
+    if is_grouped:
+        resolved_groups = _setup_fld_groups(groups, fld_model, structure_eids, log)
+    else:
+        if fld_model is None:
+            raise ValueError("fld_model must be provided when groups is empty")
+        resolved_groups = {
+            "total": {"aero": fld_model, "ieid": np.arange(len(structure_eids))},
+        }
 
     bdf_model_out = BDF(log=log)
-    comment = f"Pressure; qinf={qinf} {pressure_units} (fld nearest point)"
-    for eid, pressurei in zip(structure_eids, pressure):
-        bdf_model_out.add_pload2(pressure_sid, eids=[eid], pressure=pressurei, comment=comment)
-        comment = ""
+    total_force = np.zeros(3, dtype=fdtype)
+    total_moment = np.zeros(3, dtype=fdtype)
+    total_elements = 0
+    # fld_model passed in was already scaled by pressure_map -> get_aero_model
+    scaled_fld_ids: set[int] = {id(fld_model)} if fld_model is not None else set()
 
-    structure_force, structure_moment = _sum_pressure_force_moment(
-        pressure, structure_areas, structure_normals, structure_centroids, reference_point
-    )
+    for group_name, group in resolved_groups.items():
+        ieid = group["ieid"]
+        if len(ieid) == 0:
+            log.warning(f"fld group {group_name!r} has no structural elements; skipping")
+            continue
+
+        group_eids = structure_eids[ieid]
+        group_areas = structure_areas[ieid]
+        group_centroids = structure_centroids[ieid, :]
+        group_normals = structure_normals[ieid, :]
+
+        ishell = group_areas > 0.0
+        nskip = int((~ishell).sum())
+        if nskip:
+            log.warning(f"skipping {nskip} non-shell elements (no area)")
+        group_eids = group_eids[ishell]
+        group_areas = group_areas[ishell]
+        group_centroids = group_centroids[ishell, :]
+        group_normals = group_normals[ishell, :]
+        if len(group_eids) == 0:
+            if is_grouped:
+                log.warning(
+                    f"fld group {group_name!r} has no shell elements to map onto; skipping"
+                )
+                continue
+            raise RuntimeError("no shell elements to map the fld pressure onto")
+
+        aero_src = group["aero"]
+        if isinstance(aero_src, FLD) and id(aero_src) in scaled_fld_ids:
+            group_fld = aero_src
+        else:
+            group_fld, _ = get_aero_model(
+                aero_src,
+                "fld",
+                aero_xyz_scale=aero_xyz_scale,
+                xyz_units_in=xyz_units_in,
+                xyz_units_out=xyz_units,
+                qinf=qinf,
+                reference_point=reference_point,
+                pressure_units=pressure_units,
+                log=log,
+            )
+            scaled_fld_ids.add(id(group_fld))
+
+        xyzp = group_fld.xyzp
+        assert xyzp.ndim == 2 and xyzp.shape[1] == 4, xyzp.shape
+        aero_xyz = xyzp[:, :3]
+        aero_pressure = xyzp[:, 3]
+        npoints = len(aero_xyz)
+        if npoints == 0:
+            raise RuntimeError(f"FLD model has no points (group={group_name!r})")
+        log.info(
+            f"aero fld (group={group_name!r}): npoints={npoints} pressure: "
+            f"min={aero_pressure.min():g} max={aero_pressure.max():g}"
+        )
+
+        tree = _get_tree(aero_xyz)
+        deq, ieq = tree.query(group_centroids, k=1)
+        log.info(
+            f"fld nearest-point distance (group={group_name!r}): "
+            f"min={deq.min():g} max={deq.max():g} {xyz_units}"
+        )
+        pressure = qinf * aero_pressure[ieq]
+
+        group_label = f"group={group_name}; " if is_grouped else ""
+        comment = f"Pressure; {group_label}qinf={qinf} {pressure_units} (fld nearest point)"
+        for eid, pressurei in zip(group_eids, pressure):
+            bdf_model_out.add_pload2(pressure_sid, eids=[eid], pressure=pressurei, comment=comment)
+            comment = ""
+
+        group_force, group_moment = _sum_pressure_force_moment(
+            pressure, group_areas, group_normals, group_centroids, reference_point
+        )
+        total_force += group_force
+        total_moment += group_moment
+        total_elements += len(group_eids)
+        if is_grouped:
+            log.info(
+                f"mapped structure sum (group={group_name!r}; sid={pressure_sid}; "
+                f"{len(group_eids)} elements; "
+                f"reference_point={np.asarray(reference_point).tolist()} {xyz_units}):\n"
+                f"  F = [{group_force[0]:g}, {group_force[1]:g}, {group_force[2]:g}]\n"
+                f"  M = [{group_moment[0]:g}, {group_moment[1]:g}, {group_moment[2]:g}]"
+            )
+
     log.info(
-        f"mapped structure sum (sid={pressure_sid}; {len(structure_eids)} elements; "
+        f"mapped structure sum (sid={pressure_sid}; {total_elements} elements; "
         f"reference_point={np.asarray(reference_point).tolist()} {xyz_units}):\n"
-        f"  F = [{structure_force[0]:g}, {structure_force[1]:g}, {structure_force[2]:g}]\n"
-        f"  M = [{structure_moment[0]:g}, {structure_moment[1]:g}, {structure_moment[2]:g}]"
+        f"  F = [{total_force[0]:g}, {total_force[1]:g}, {total_force[2]:g}]\n"
+        f"  M = [{total_moment[0]:g}, {total_moment[1]:g}, {total_moment[2]:g}]"
     )
     return bdf_model_out
+
+
+def _setup_structure_groups(
+    groups: dict[str, dict] | None,
+    structure_eids: np.ndarray,
+    aero_region: np.ndarray,
+    log: SimpleLogger,
+) -> dict[str, dict]:
+    """Validates full_model groups: ``{name: {'regions': [...], 'eids': [...]}}``.
+
+    None / {} -> single ``'total'`` group with all aero elements and all
+    ``structure_eids``.  Otherwise each group maps only its own aero regions
+    onto only its own structural elements (preventing bleedover between
+    components); unassigned aero regions or structural eids are dropped with
+    a warning.
+    """
+    all_regions = set(np.unique(aero_region).tolist())
+    if not groups:
+        return {
+            "total": {
+                "regions": sorted(all_regions),
+                "iaero": np.arange(len(aero_region)),
+                "ieid": np.arange(len(structure_eids)),
+            }
+        }
+
+    allowed_keys = {"regions", "eids"}
+    all_eids = set(structure_eids.tolist())
+    used_eids: set[int] = set()
+    region_counts: dict[int, int] = {}
+    resolved: dict[str, dict] = {}
+
+    for name, group in groups.items():
+        unknown = set(group) - allowed_keys
+        if unknown:
+            raise ValueError(
+                f"structure group {name!r} has unknown keys {sorted(unknown)}; "
+                f"allowed={sorted(allowed_keys)}"
+            )
+        if "regions" not in group or "eids" not in group:
+            raise ValueError(
+                f"structure group {name!r} must have 'regions' and 'eids' keys"
+            )
+        regions = {int(r) for r in group["regions"]}
+        eids = {int(eid) for eid in group["eids"]}
+        if len(regions) == 0:
+            raise ValueError(f"structure group {name!r} has no regions")
+
+        duplicate_eids = eids & used_eids
+        if duplicate_eids:
+            raise ValueError(
+                f"structure group {name!r} has {len(duplicate_eids)} eids in more than one group; "
+                f"e.g., {sorted(duplicate_eids)[:5]}"
+            )
+        used_eids |= eids
+
+        missing_regions = sorted(regions - all_regions)
+        if missing_regions:
+            log.warning(
+                f"structure group {name!r} has missing aero regions; {missing_regions}"
+            )
+        valid_regions = sorted(regions & all_regions)
+        if len(valid_regions) == 0:
+            raise ValueError(
+                f"structure group {name!r} has no aero regions in the aero model; "
+                f"aero regions={sorted(all_regions)}"
+            )
+        for r in valid_regions:
+            region_counts[r] = region_counts.get(r, 0) + 1
+
+        missing_eids = sorted(eids - all_eids)
+        if missing_eids:
+            log.warning(
+                f"structure group {name!r} has {len(missing_eids)} eids that aren't mapped "
+                f"structural elements; e.g., {missing_eids[:5]}"
+            )
+        valid_eids = eids & all_eids
+        resolved[name] = {
+            "regions": valid_regions,
+            "iaero": np.where(np.isin(aero_region, valid_regions))[0],
+            "ieid": np.where(np.isin(structure_eids, list(valid_eids)))[0],
+        }
+
+    unassigned_regions = sorted(all_regions - set(region_counts))
+    if unassigned_regions:
+        log.warning(
+            f"structure groups: aero regions={unassigned_regions} are not in any group; "
+            f"their load is not mapped"
+        )
+    duplicate_regions = sorted(r for r, count in region_counts.items() if count > 1)
+    if duplicate_regions:
+        log.warning(
+            f"structure groups: aero regions={duplicate_regions} are in more than one group; "
+            f"their load is mapped more than once"
+        )
+    unassigned_eids = all_eids - used_eids
+    if unassigned_eids:
+        log.warning(
+            f"structure groups: {len(unassigned_eids)} structural eids are not in any group; "
+            f"they get no load (e.g., {sorted(unassigned_eids)[:5]})"
+        )
+    return resolved
 
 
 def pressure_map_to_structure_model(
@@ -3871,6 +4213,7 @@ def pressure_map_to_structure_model(
     regions_to_remove=None,
     xyz_units: str = "",
     force_to_pressure_tol: float | None = None,
+    groups: dict[str, dict] | None = None,
     # idtype: str='int32',
     fdtype: str = "float64",
 ) -> BDF:
@@ -3950,6 +4293,7 @@ def pressure_map_to_structure_model(
     aero_cp_centroid = aero_dict["Cp_centroid"]
     aero_area = aero_dict["area"]
     aero_normal = aero_dict["normal"]
+    aero_region = np.hstack([aero_dict["tri_region"], aero_dict["quad_region"]])
     naero_elem = len(aero_area)
 
     # aero totals: F = qinf*Cp*A*n, M about reference_point
@@ -3965,68 +4309,100 @@ def pressure_map_to_structure_model(
     nstructure_elem = len(structure_eids)
     assert len(structure_centroids) == len(structure_eids)
 
+    is_grouped = bool(groups)
+    resolved_groups = _setup_structure_groups(groups, structure_eids, aero_region, log)
+
     log.info(f"pressure_map_to_structure_model; type={map_type!r} location={map_location!r}")
-    if map_location == "centroid":
-        tree = _get_tree(aero_centroid)
-        unused_deq, ieq = tree.query(structure_centroids, k=1)
-        slots = np.where(ieq < naero_elem)
-        iaero_elem = ieq[slots]
-        istructure = None
-        # tree = _get_tree(structure_centroids)
-        # unused_deq, ieq = tree.query(aero_centroid, k=1)
-        # slots = np.where(ieq < nstructure_elem)
-        # iaero_elem = None
-        # istructure = ieq[slots]
-
-    elif map_location == "node":
-        # candidate nodes: only those on the mapped shell elements
-        wetted_nids, wetted_xyz = get_wetted_structure_nodes(
-            structure_model, structure_eids, structure_nodes, structure_xyz
-        )
-    else:  # pragma: no cover
-        raise RuntimeError(map_location)
-
-    # mapped_structure_elements = structure_nodes[istructure]
-
     bdf_model_out = BDF(log=structure_model.log)
+    total_structure_force = np.zeros(3, dtype=fdtype)
+    total_structure_moment = np.zeros(3, dtype=fdtype)
+
     if map_type == "pressure":
-        # TODO: can only happen with map_location=centroid?
-        aero_pressure_centroid = aero_cp_centroid[iaero_elem] * qinf
-        # mapped_structure_elements = structure_nodes[istructure]
-        assert nstructure_elem == len(aero_pressure_centroid), (
-            nstructure_elem,
-            len(aero_pressure_centroid),
-        )
-        map_pressure_centroid(
-            bdf_model_out,
-            aero_pressure_centroid,
-            structure_eids,
-            qinf,
-            pressure_units,
-            pressure_sid=pressure_sid,
-        )
-        # Cp PLOAD2s for display/validation (pressure / qinf)
-        if cp_sid:
-            cp_centroid = aero_cp_centroid[iaero_elem]
-            comment_cp = "Cp (map_pressure_centroid)"
-            for eid, cp in zip(structure_eids, cp_centroid):
-                bdf_model_out.add_pload2(cp_sid, eids=[eid], pressure=cp, comment=comment_cp)
-                comment_cp = ""
-        # structure totals from the PLOAD2 pressures just written
-        structure_force, structure_moment = _sum_pressure_force_moment(
-            aero_pressure_centroid,
-            structure_areas,
-            structure_normals,
-            structure_centroids,
-            reference_point,
-        )
+        title = "Force/Moment Balance: Aero vs Mapped Structure (full_model)"
+        for group_name, group in resolved_groups.items():
+            iaero = group["iaero"]
+            ieid = group["ieid"]
+            if len(ieid) == 0:
+                log.warning(
+                    f"structure group {group_name!r} has {len(iaero)} aero elements, "
+                    f"but no structural elements; its aero load is not mapped"
+                )
+                continue
+            local_aero_centroid = aero_centroid[iaero, :]
+            local_aero_cp = aero_cp_centroid[iaero]
+            local_aero_area = aero_area[iaero]
+            local_aero_normal = aero_normal[iaero, :]
+            local_eids = structure_eids[ieid]
+            local_areas = structure_areas[ieid]
+            local_centroids = structure_centroids[ieid, :]
+            local_normals = structure_normals[ieid, :]
+
+            tree = _get_tree(local_aero_centroid)
+            unused_deq, ieq = tree.query(local_centroids, k=1)
+            slots = np.where(ieq < len(iaero))
+            iaero_elem = ieq[slots]
+
+            local_pressure = local_aero_cp[iaero_elem] * qinf
+            assert len(local_eids) == len(local_pressure), (
+                len(local_eids),
+                len(local_pressure),
+            )
+            map_pressure_centroid(
+                bdf_model_out,
+                local_pressure,
+                local_eids,
+                qinf,
+                pressure_units,
+                pressure_sid=pressure_sid,
+            )
+            # Cp PLOAD2s for display/validation (pressure / qinf)
+            if cp_sid:
+                cp_centroid = local_aero_cp[iaero_elem]
+                group_label = f"; group={group_name}" if is_grouped else ""
+                comment_cp = f"Cp{group_label} (map_pressure_centroid)"
+                for eid, cp in zip(local_eids, cp_centroid):
+                    bdf_model_out.add_pload2(
+                        cp_sid, eids=[eid], pressure=cp, comment=comment_cp
+                    )
+                    comment_cp = ""
+
+            group_struct_force, group_struct_moment = _sum_pressure_force_moment(
+                local_pressure, local_areas, local_normals, local_centroids, reference_point
+            )
+            total_structure_force += group_struct_force
+            total_structure_moment += group_struct_moment
+
+            if is_grouped:
+                group_aero_force, group_aero_moment = _sum_pressure_force_moment(
+                    qinf * local_aero_cp,
+                    local_aero_area,
+                    local_aero_normal,
+                    local_aero_centroid,
+                    reference_point,
+                )
+                _log_force_moment_balance(
+                    log,
+                    f"Force/Moment Balance: Aero vs Mapped Structure (full_model; group={group_name})",
+                    group_aero_force,
+                    group_aero_moment,
+                    group_struct_force,
+                    group_struct_moment,
+                    reference_point,
+                    qinf,
+                    sref,
+                    bref,
+                    cref,
+                    xyz_units=xyz_units,
+                    pressure_units=pressure_units,
+                )
+
         _log_force_moment_balance(
             log,
-            "Force/Moment Balance: Aero vs Mapped Structure (full_model)",
+            title,
             aero_force,
             aero_moment,
-            structure_force,
-            structure_moment,
+            total_structure_force,
+            total_structure_moment,
             reference_point,
             qinf,
             sref,
@@ -4035,108 +4411,152 @@ def pressure_map_to_structure_model(
             xyz_units=xyz_units,
             pressure_units=pressure_units,
         )
-    # elif map_type == 'force_moment':
-    #     map_force_moment_centroid(
-    #         bdf_model_out,
-    #         aero_Cp_centroidal, iaero,
-    #         structure_nodes, istructure,
-    #         pressure_sid=pressure_sid,
-    #         force_sid=force_sid,
-    #         moment_sid=moment_sid,
-    #         qinf=qinf,
-    #     )
     elif map_type == "force":
-        # aero element force vectors (drag included)
-        aero_force_i = (qinf * aero_cp_centroid * aero_area)[:, np.newaxis] * aero_normal
-
         if force_to_pressure_tol is None:
-            # every aero force -> FORCE card at the nearest wetted node
-            nids, node_force = map_force_nodes(
-                bdf_model_out,
-                aero_force_i,
-                aero_centroid,
-                wetted_nids,
-                wetted_xyz,
-                qinf,
-                pressure_units=pressure_units,
-                force_sid=force_sid,
-            )
-            log.info(
-                f"mapped {naero_elem} aero element forces to {len(nids)} "
-                f"of {len(wetted_nids)} structural nodes"
-            )
-            pload_force = np.zeros(3)
-            pload_moment = np.zeros(3)
-            title = "Force/Moment Balance: Aero vs Mapped Structure (full_model, force)"
+            mode_label = "full_model, force"
         else:
-            # PLOAD2 where the element force is normal to the shell within
-            # force_to_pressure_tol, else FORCE at the nearest wetted node
-            tri_xyz, tri_ielem = get_shell_triangles(
-                structure_model, structure_eids, structure_nodes, structure_xyz
-            )
-            out = map_force_to_pressure(
-                bdf_model_out,
-                aero_force_i,
-                aero_centroid,
-                structure_eids,
-                structure_areas,
-                structure_centroids,
-                structure_normals,
-                wetted_nids,
-                wetted_xyz,
-                force_to_pressure_tol,
-                qinf,
-                tri_xyz,
-                tri_ielem,
-                aero_normal=aero_normal,
-                aero_area=aero_area,
-                pressure_units=pressure_units,
-                force_sid=force_sid,
-                cp_signed_sid=cp_signed_sid,
-            )
-            cp_signed = out["cp_signed"]
-            log.info(
-                f"Cp_signed (sid={cp_signed_sid}): min={cp_signed.min():g} max={cp_signed.max():g}"
-                if len(cp_signed)
-                else f"Cp_signed (sid={cp_signed_sid}): no PLOAD2 elements"
-            )
-            irow = out["pressure_rows"]
-            nids = out["force_nids"]
-            node_force = out["node_force"]
-            dropped = out["dropped_force"]
-            aero_force_mag = np.linalg.norm(aero_force)
-            dropped_pct = (
-                100.0 * np.linalg.norm(dropped) / aero_force_mag if aero_force_mag > 0 else 0.0
-            )
-            log.info(
-                f"force_to_pressure_tol={force_to_pressure_tol}: "
-                f"{len(irow)} of {nstructure_elem} elements -> PLOAD2; "
-                f"{out['naero_force']} of {naero_elem} aero elements -> "
-                f"{len(nids)} FORCE cards"
-            )
-            log.info(f"dropped in-plane force = {dropped} ({dropped_pct:.3g}% of |F_aero|)")
-            # PLOAD2 totals from the pressures just written
-            pload_force, pload_moment = _sum_pressure_force_moment(
-                out["pressure"],
-                structure_areas[irow],
-                structure_normals[irow, :],
-                structure_centroids[irow, :],
-                reference_point,
-            )
-            title = "Force/Moment Balance: Aero vs Mapped Structure (full_model, force+pressure)"
+            mode_label = "full_model, force+pressure"
+        title = f"Force/Moment Balance: Aero vs Mapped Structure ({mode_label})"
 
-        # structure totals: PLOAD2s (if any) + FORCE cards (M taken at the nodes)
-        structure_force = pload_force + node_force.sum(axis=0)
-        structure_moment = pload_moment + np.cross(
-            wetted_xyz[np.searchsorted(wetted_nids, nids)] - reference_point, node_force
-        ).sum(axis=0)
+        for group_name, group in resolved_groups.items():
+            iaero = group["iaero"]
+            ieid = group["ieid"]
+            if len(ieid) == 0:
+                log.warning(
+                    f"structure group {group_name!r} has {len(iaero)} aero elements, "
+                    f"but no structural elements; its aero load is not mapped"
+                )
+                continue
+
+            local_aero_centroid = aero_centroid[iaero, :]
+            local_aero_cp = aero_cp_centroid[iaero]
+            local_aero_area = aero_area[iaero]
+            local_aero_normal = aero_normal[iaero, :]
+            local_eids = structure_eids[ieid]
+            local_areas = structure_areas[ieid]
+            local_centroids = structure_centroids[ieid, :]
+            local_normals = structure_normals[ieid, :]
+
+            # candidate nodes: only those on this group's mapped shell elements
+            wetted_nids, wetted_xyz = get_wetted_structure_nodes(
+                structure_model, local_eids, structure_nodes, structure_xyz
+            )
+            # aero element force vectors (drag included)
+            aero_force_i = (qinf * local_aero_cp * local_aero_area)[:, np.newaxis] * local_aero_normal
+
+            if force_to_pressure_tol is None:
+                # every aero force -> FORCE card at the nearest wetted node
+                nids, node_force = map_force_nodes(
+                    bdf_model_out,
+                    aero_force_i,
+                    local_aero_centroid,
+                    wetted_nids,
+                    wetted_xyz,
+                    qinf,
+                    pressure_units=pressure_units,
+                    force_sid=force_sid,
+                )
+                log.info(
+                    f"mapped {len(iaero)} aero element forces to {len(nids)} "
+                    f"of {len(wetted_nids)} structural nodes"
+                    + (f" (group={group_name!r})" if is_grouped else "")
+                )
+                pload_force = np.zeros(3, dtype=fdtype)
+                pload_moment = np.zeros(3, dtype=fdtype)
+            else:
+                # PLOAD2 where the element force is normal to the shell within
+                # force_to_pressure_tol, else FORCE at the nearest wetted node
+                tri_xyz, tri_ielem = get_shell_triangles(
+                    structure_model, local_eids, structure_nodes, structure_xyz
+                )
+                out = map_force_to_pressure(
+                    bdf_model_out,
+                    aero_force_i,
+                    local_aero_centroid,
+                    local_eids,
+                    local_areas,
+                    local_centroids,
+                    local_normals,
+                    wetted_nids,
+                    wetted_xyz,
+                    force_to_pressure_tol,
+                    qinf,
+                    tri_xyz,
+                    tri_ielem,
+                    aero_normal=local_aero_normal,
+                    aero_area=local_aero_area,
+                    pressure_units=pressure_units,
+                    force_sid=force_sid,
+                    cp_signed_sid=cp_signed_sid,
+                )
+                cp_signed = out["cp_signed"]
+                log.info(
+                    f"Cp_signed (sid={cp_signed_sid}): min={cp_signed.min():g} max={cp_signed.max():g}"
+                    if len(cp_signed)
+                    else f"Cp_signed (sid={cp_signed_sid}): no PLOAD2 elements"
+                )
+                irow = out["pressure_rows"]
+                nids = out["force_nids"]
+                node_force = out["node_force"]
+                dropped = out["dropped_force"]
+                group_aero_force_mag = np.linalg.norm(aero_force_i.sum(axis=0))
+                dropped_pct = (
+                    100.0 * np.linalg.norm(dropped) / group_aero_force_mag
+                    if group_aero_force_mag > 0
+                    else 0.0
+                )
+                log.info(
+                    f"force_to_pressure_tol={force_to_pressure_tol}: "
+                    f"{len(irow)} of {len(local_eids)} elements -> PLOAD2; "
+                    f"{out['naero_force']} of {len(iaero)} aero elements -> "
+                    f"{len(nids)} FORCE cards"
+                    + (f" (group={group_name!r})" if is_grouped else "")
+                )
+                log.info(f"dropped in-plane force = {dropped} ({dropped_pct:.3g}% of |F_aero|)")
+                # PLOAD2 totals from the pressures just written
+                pload_force, pload_moment = _sum_pressure_force_moment(
+                    out["pressure"],
+                    local_areas[irow],
+                    local_normals[irow, :],
+                    local_centroids[irow, :],
+                    reference_point,
+                )
+
+            group_struct_force = pload_force + node_force.sum(axis=0)
+            group_struct_moment = pload_moment + np.cross(
+                wetted_xyz[np.searchsorted(wetted_nids, nids)] - reference_point, node_force
+            ).sum(axis=0)
+            total_structure_force += group_struct_force
+            total_structure_moment += group_struct_moment
+
+            if is_grouped:
+                group_aero_force = aero_force_i.sum(axis=0)
+                group_aero_moment = np.cross(
+                    local_aero_centroid - reference_point, aero_force_i
+                ).sum(axis=0)
+                _log_force_moment_balance(
+                    log,
+                    f"Force/Moment Balance: Aero vs Mapped Structure ({mode_label}; group={group_name})",
+                    group_aero_force,
+                    group_aero_moment,
+                    group_struct_force,
+                    group_struct_moment,
+                    reference_point,
+                    qinf,
+                    sref,
+                    bref,
+                    cref,
+                    xyz_units=xyz_units,
+                    pressure_units=pressure_units,
+                )
+
         _log_force_moment_balance(
             log,
             title,
             aero_force,
             aero_moment,
-            structure_force,
-            structure_moment,
+            total_structure_force,
+            total_structure_moment,
             reference_point,
             qinf,
             sref,

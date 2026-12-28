@@ -12,7 +12,9 @@ from pyNastran.op2.op2_interface.op2_classes import (
     ComplexRodForceArray, ComplexRodStressArray, ComplexRodStrainArray,
 
     RealCBarForceArray, RealBarStressArray, RealBarStrainArray,
+    ComplexCBarForceArray, ComplexBarStressArray, ComplexBarStrainArray,
     RealCBeamForceArray, RealBeamStressArray, RealBeamStrainArray,
+    ComplexCBeamForceArray, ComplexBeamStressArray, ComplexBeamStrainArray,
 
     RealSpringForceArray, RealSpringStressArray, RealSpringStrainArray,
     ComplexSpringForceArray, ComplexSpringStressArray, ComplexSpringStrainArray,
@@ -24,17 +26,32 @@ from pyNastran.op2.op2_interface.op2_classes import (
     ComplexShearStressArray, ComplexShearStrainArray, ComplexCShearForceArray,
 
     RealPlateStressArray, RealPlateStrainArray, RealPlateForceArray, RealPlateBilinearForceArray,
-    ComplexPlateStressArray, ComplexPlateStrainArray,
+    ComplexPlateStressArray, ComplexPlateStrainArray, ComplexPlateForceArray, ComplexPlate2ForceArray,
     #ComplexPlateVMStressArray, ComplexPlateVMStrainArray,
 
     RealCompositePlateStressArray, RealCompositePlateStrainArray,
 
-
     RealSolidStressArray, RealSolidStrainArray,
+    ComplexSolidStressArray, ComplexSolidStrainArray,
+
+    RealChbdyHeatFluxArray, RealHeatFlux_2D_3DArray,
 )
+from pyNastran.op2.tables.oes_stressStrain.complex.oes_composite_plates import (
+    ComplexLayeredCompositeStressArray, ComplexLayeredCompositeStrainArray,
+)
+from pyNastran.op2.tables.oef_forces.oef_force_objects import (
+    oef_real_data_code, oef_complex_data_code, ELEMENT_NAME_TO_ELEMENT_TYPE,
+)
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    oes_real_data_code, oes_complex_data_code,
+    set_static_case, set_modal_case, set_transient_case, set_post_buckling_case,
+    set_freq_case, set_complex_modes_case,
+    set_element_case, set_element_node_xxb_case,
+)
+from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import set_element_node_fiber_case
 from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 #from pyNastran2.op2.op2_interface.h5_pytables.utils import get_analysis_code_times
-from .utils import break_domain_by_case, get_analysis_code_times # get_name
+from .utils import break_domain_by_case, get_analysis_code_times, get_subcase_key # get_name
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
     from tables import Table
@@ -153,63 +170,27 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
                     cresult_name, iresult, results, domains, group, index, version,
                     ids, model, subcases=None)
 
-            elif name == 'QUAD4':
-                cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
+            elif name in {'QUAD4', 'QUAD8', 'QUADR', 'TRIA3', 'TRIA6', 'TRIAR', 'QUAD4_CN', 'QUAD_CN'}:
+                if name in {'QUAD4', 'QUAD4_CN', 'QUAD_CN'}:
+                    cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
+                elif name == 'QUAD8':
+                    cresult_name = f'{stress_strain}.cquad8_{stress_strain}'
+                elif name == 'QUADR':
+                    cresult_name = f'{stress_strain}.cquadr_{stress_strain}'
+                elif name == 'TRIA3':
+                    cresult_name = f'{stress_strain}.ctria3_{stress_strain}'
+                elif name == 'TRIA6':
+                    cresult_name = f'{stress_strain}.ctria6_{stress_strain}'
+                elif name == 'TRIAR':
+                    cresult_name = f'{stress_strain}.ctriar_{stress_strain}'
                 if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUAD8':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquad8_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUADR':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquadr_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'TRIA3':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctria3_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'TRIA6':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctria6_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'TRIAR':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctriar_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-
-            elif name == 'QUAD4_CN':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
-                iresult = _real_shell_element(
-                    cresult_name, name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
+                    iresult = _real_shell_force(
+                        cresult_name, name, iresult, results, domains, group, index, version,
+                        ids, model, subcases=None)
+                else:
+                    iresult = _real_shell_element(
+                        cresult_name, name, iresult, results, domains, group, index, version,
+                        ids, model, subcases=None)
 
             elif name == 'QUAD4_COMP':
                 cresult_name = f'{stress_strain}.cquad4_composite_{stress_strain}'
@@ -235,7 +216,7 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
             elif name == 'TETRA':
                 if stress_strain == 'force':
                     log.warning(f'skipping {name} {stress_strain}')
-                    return
+                    continue
                 cresult_name = f'{stress_strain}.ctetra_{stress_strain}'
                 iresult = _real_solid_element(
                     cresult_name, iresult, results, domains, group, index, version,
@@ -243,7 +224,7 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
             elif name == 'PENTA':
                 if stress_strain == 'force':
                     log.warning(f'skipping {name} {stress_strain}')
-                    return
+                    continue
                 cresult_name = f'{stress_strain}.cpenta_{stress_strain}'
                 iresult = _real_solid_element(
                     cresult_name, iresult, results, domains, group, index, version,
@@ -251,7 +232,7 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
             elif name == 'HEXA':
                 if stress_strain == 'force':
                     log.warning(f'skipping {name} {stress_strain}')
-                    return
+                    continue
                 cresult_name = f'{stress_strain}.chexa_{stress_strain}'
                 iresult = _real_solid_element(
                     cresult_name, iresult, results, domains, group, index, version,
@@ -273,9 +254,15 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
                     ids, model, subcases=None)
 
             elif name == 'BAR_CPLX':
-                pass
+                cresult_name = f'{stress_strain}.cbar_{stress_strain}'
+                iresult = _complex_bar_element(
+                    cresult_name, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
             elif name == 'BEAM_CPLX':
-                pass
+                cresult_name = f'{stress_strain}.cbeam_{stress_strain}'
+                iresult = _complex_beam_element(
+                    cresult_name, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
             elif name == 'CONROD_CPLX':
                 cresult_name = f'{stress_strain}.conrod_{stress_strain}'
                 iresult = load_complex_element(
@@ -291,6 +278,11 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
                 iresult = load_complex_element(
                     cresult_name, iresult, results, domains, group, index, version,
                     ids, model, subcases=None)
+            elif name == 'VISC_CPLX':
+                cresult_name = f'{stress_strain}.cvisc_{stress_strain}'
+                iresult = load_complex_element(
+                    cresult_name, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
             elif name == 'SHEAR_CPLX':
                 cresult_name = f'{stress_strain}.cshear_{stress_strain}'
                 iresult = load_complex_element(
@@ -302,80 +294,35 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
                     cresult_name, iresult, results, domains, group, index, version,
                     ids, model, subcases=None)
 
-            elif name == 'TRIA3_CPLX':
+            elif name in {'TRIA3_CPLX', 'TRIA6_CPLX', 'TRIAR_CPLX',
+                          'QUAD4_CPLX', 'QUAD8_CPLX', 'QUADR_CPLX',
+                          'QUAD4_CN_CPLX', 'QUAD_CN_CPLX'}:
+                if name in {'QUAD4_CPLX', 'QUAD4_CN_CPLX', 'QUAD_CN_CPLX'}:
+                    cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
+                elif name == 'QUAD8_CPLX':
+                    cresult_name = f'{stress_strain}.cquad8_{stress_strain}'
+                elif name == 'QUADR_CPLX':
+                    cresult_name = f'{stress_strain}.cquadr_{stress_strain}'
+                elif name == 'TRIA3_CPLX':
+                    cresult_name = f'{stress_strain}.ctria3_{stress_strain}'
+                elif name == 'TRIA6_CPLX':
+                    cresult_name = f'{stress_strain}.ctria6_{stress_strain}'
+                elif name == 'TRIAR_CPLX':
+                    cresult_name = f'{stress_strain}.ctriar_{stress_strain}'
                 if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctria3_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'TRIA6_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctria6_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'TRIAR_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.ctriar_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUAD4_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUAD8_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquad8_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUADR_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquadr_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-
-            # elif name == 'QUAD_CN':
-            #     if stress_strain == 'force':
-            #         log.warning(f'skipping {name} {stress_strain}')
-            #         return
-            #     log.warning(f'skipping {name} {stress_strain}')
-            #     cresult_name = f'cquad_{stress_strain}'
-            #     iresult = _real_shell_element(
-            #         cresult_name, iresult, results, domains, group, index, version,
-            #         ids, model, subcases=None)
-            elif name == 'QUAD4_CN_CPLX':
-                if stress_strain == 'force':
-                    log.warning(f'skipping {name} {stress_strain}')
-                    return
-                cresult_name = f'{stress_strain}.cquad4_{stress_strain}'
-                iresult = _complex_shell_stress(
-                    cresult_name, iresult, results, domains, group, index, version,
-                    ids, model, subcases=None)
-            elif name == 'QUAD_CN_CPLX':
-                log.warning(f'skipping {name} {stress_strain}')
+                    iresult = _complex_shell_force(
+                        cresult_name, name, iresult, results, domains, group, index, version,
+                        ids, model, subcases=None)
+                else:
+                    iresult = _complex_shell_stress(
+                        cresult_name, iresult, results, domains, group, index, version,
+                        ids, model, subcases=None)
 
             elif name in {'TRIA3_COMP_CPLX', 'TRIAR_COMP_CPLX',
                           'QUAD4_COMP_CPLX', 'QUADR_COMP_CPLX'}:
                 if stress_strain == 'force':
                     log.warning(f'skipping {name} {stress_strain}')
-                    return
+                    continue
 
                 if name == 'TRIA3_COMP_CPLX':
                     cresult_name = f'{stress_strain}.ctria3_composite_{stress_strain}'
@@ -390,17 +337,24 @@ def read_elemental_stress_strain(model: OP2, domains: np.ndarray,
                     cresult_name, iresult, results, domains, group, index, version,
                     ids, model, subcases=None)
 
-            elif name == 'HEXA_CPLX':
-                log.warning(f'skipping {name} {stress_strain}')
-            elif name == 'PENTA_CPLX':
-                log.warning(f'skipping {name} {stress_strain}')
-            elif name == 'TETRA_CPLX':
-                log.warning(f'skipping {name} {stress_strain}')
+            elif name in {'HEXA_CPLX', 'PENTA_CPLX', 'TETRA_CPLX'}:
+                if stress_strain == 'force':
+                    log.warning(f'skipping {name} {stress_strain}')
+                    continue
+                if name == 'HEXA_CPLX':
+                    cresult_name = f'{stress_strain}.chexa_{stress_strain}'
+                elif name == 'PENTA_CPLX':
+                    cresult_name = f'{stress_strain}.cpenta_{stress_strain}'
+                elif name == 'TETRA_CPLX':
+                    cresult_name = f'{stress_strain}.ctetra_{stress_strain}'
+                iresult = _complex_solid_element(
+                    cresult_name, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
 
-            elif name == 'GRAD_FLUX':
-                log.warning(f'skipping {name} {stress_strain}')
-            elif name == 'HBDYE':
-                log.warning(f'skipping {name} {stress_strain}')
+            elif name in {'GRAD_FLUX', 'HBDYE'}:
+                iresult = _thermal_element_force(
+                    name, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
             else:
                 log.warning(h5_node_)
                 #raise NotImplementedError(name)
@@ -442,14 +396,23 @@ def load_complex_element(result_name: str,
         class_obj = ComplexDamperForceArray
         table_name = 'OEF1'
 
+    elif result_name == 'force.cvisc_force':
+        class_obj = ComplexViscForceArray
+        table_name = 'OEF1'
+    elif result_name == 'force.cshear_force':
+        class_obj = ComplexCShearForceArray
+        table_name = 'OEF1'
     elif result_name == 'stress.cshear_stress':
         class_obj = ComplexShearStressArray
         table_name = 'OES1'
+    elif result_name == 'strain.cshear_strain':
+        class_obj = ComplexShearStrainArray
+        table_name = 'OSTR1'
     else:  # pragma: no cover
         raise RuntimeError(result_name)
 
     element_name, stress_strain = get_element_name_from_result_name(result_name)
-    #is_strain = ('STRAIN' == stress_strain)
+    is_strain = ('STRAIN' == stress_strain)
     is_force = ('FORCE' == stress_strain)
 
     basename = result_name + ' (complex)'
@@ -464,7 +427,7 @@ def load_complex_element(result_name: str,
     #names = group.dtype.names
 
     if is_force:
-        if result_name == 'force.conrod_force':
+        if result_name in {'force.conrod_force', 'force.crod_force', 'force.ctube_force', 'force.cvisc_force'}:
             #('EID', 'AFR', 'AFI', 'TRQR', 'TRQI', 'DOMAIN_ID')
             assert version == 0, version
             nresults = 2
@@ -477,6 +440,28 @@ def load_complex_element(result_name: str,
             nresults = 1
             F = real_imag_to_complex(group['FR'], group['FI'])
             DATA = hstack_shape(nelements, F)
+        elif result_name == 'force.cshear_force':
+            assert version == 0, version
+            nresults = 16
+            DATA = hstack_shape(
+                nelements,
+                real_imag_to_complex(group['F41R'], group['F41I']),
+                real_imag_to_complex(group['F21R'], group['F21I']),
+                real_imag_to_complex(group['F12R'], group['F12I']),
+                real_imag_to_complex(group['F32R'], group['F32I']),
+                real_imag_to_complex(group['F23R'], group['F23I']),
+                real_imag_to_complex(group['F43R'], group['F43I']),
+                real_imag_to_complex(group['F34R'], group['F34I']),
+                real_imag_to_complex(group['F14R'], group['F14I']),
+                real_imag_to_complex(group['KF1R'], group['KF1I']),
+                real_imag_to_complex(group['S12R'], group['S12I']),
+                real_imag_to_complex(group['KF2R'], group['KF2I']),
+                real_imag_to_complex(group['S23R'], group['S23I']),
+                real_imag_to_complex(group['KF3R'], group['KF3I']),
+                real_imag_to_complex(group['S34R'], group['S34I']),
+                real_imag_to_complex(group['KF4R'], group['KF4I']),
+                real_imag_to_complex(group['S41R'], group['S41I']),
+            )
         else:  # pragma: no cover
             raise NotImplementedError(result_name)
     elif 'crod_' in result_name or 'conrod_' in result_name:
@@ -509,9 +494,7 @@ def load_complex_element(result_name: str,
         EID, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
-            #element = []
             datas = []
             idomain = []
             nelement = []
@@ -534,35 +517,60 @@ def load_complex_element(result_name: str,
 
             if is_freq:
                 freq = freq_data
-                assert isinstance(element_name, str), element_name
-                if not hasattr(class_obj, 'add_freq_case'):
-                    model.log.warning(f'skipping {result_name} - add_freq_case')
-                    continue
-
-                assert isinstance(element_name, str), f'element_name={element_name} and should be a string; type={str(type(element_name))}'
-                res = class_obj.add_freq_case(
-                    table_name, element_name,
-                    elementi, data, isubcase,
-                    freq,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                if hasattr(class_obj, 'add_freq_case'):
+                    res = class_obj.add_freq_case(
+                        table_name, element_name,
+                        elementi, data, isubcase,
+                        freq,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + 2 * nresults
+                    if is_force:
+                        data_code = oef_complex_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_complex_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, is_strain)
+                    _set_element_type(data_code, element_name)
+                    res = set_freq_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), freq)
 
             elif is_complex_modes:
-                if not hasattr(class_obj, 'add_complex_modes_case'):
-                    model.log.warning(f'skipping {result_name} - add_complex_modes_case')
-                    continue
-                modes, eigr, eigi = complex_modes
-                res = class_obj.add_complex_modes_case(
-                    table_name, elementi, data, isubcase,
-                    modes, eigr, eigi,
-                    element_name,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                modes, eigrs, eigis = complex_modes
+                if hasattr(class_obj, 'add_complex_modes_case'):
+                    res = class_obj.add_complex_modes_case(
+                        table_name, elementi, data, isubcase,
+                        modes, eigrs, eigis,
+                        element_name,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + 2 * nresults
+                    if is_force:
+                        data_code = oef_complex_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_complex_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, is_strain)
+                    _set_element_type(data_code, element_name)
+                    res = set_complex_modes_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), modes, eigrs, eigis)
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = res
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, res)
 
     return iresult
 
@@ -723,7 +731,6 @@ def _real_element(result_name: str,
         EID, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -746,45 +753,106 @@ def _real_element(result_name: str,
             #assert data.shape == (ntimes, nelements, 9), data.shape
 
             if is_static:
-                disp = class_obj.add_static_case(
-                    table_name, element_name, elementi, data, isubcase,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                if hasattr(class_obj, 'add_static_case'):
+                    disp = class_obj.add_static_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + data.shape[2]
+                    if stress_strain == 'FORCE':
+                        data_code = oef_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, stress_strain == 'STRAIN')
+                    _set_element_type(data_code, element_name)
+                    disp = set_static_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data))
             elif is_transient:
                 times = transient_data
-                #if not hasattr(class_obj, 'add_transient_case'):
-                    #model.log.warning(f'skipping {result_name} - add_transient_case')
-                    #continue
-                disp = class_obj.add_transient_case(
-                    table_name, element_name, elementi, data, isubcase,
-                    times,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                if hasattr(class_obj, 'add_transient_case') and class_obj is not RealViscForceArray:
+                    disp = class_obj.add_transient_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        times,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + data.shape[2]
+                    if stress_strain == 'FORCE':
+                        data_code = oef_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, stress_strain == 'STRAIN')
+                    _set_element_type(data_code, element_name)
+                    disp = set_transient_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), times)
             elif is_modes:
                 modes, eigenvalues, freqs = modes_data
-                #if not hasattr(class_obj, 'add_modal_case'):
-                    #model.log.warning(f'skipping {result_name} - add_modal_case')
-                    #continue
-                disp = class_obj.add_modal_case(
-                    table_name, element_name, elementi, data, isubcase,
-                    modes, eigenvalues, freqs,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                if hasattr(class_obj, 'add_modal_case') and class_obj not in {RealCShearForceArray, RealViscForceArray}:
+                    disp = class_obj.add_modal_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        modes, eigenvalues, freqs,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + data.shape[2]
+                    if stress_strain == 'FORCE':
+                        data_code = oef_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, stress_strain == 'STRAIN')
+                    _set_element_type(data_code, element_name)
+                    disp = set_modal_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), modes, eigenvalues, freqs)
             elif is_post_buckling:
-                if not hasattr(class_obj, 'add_post_buckling_case'):
-                    model.log.warning(f'skipping {result_name} - add_post_buckling_case')
-                    continue
                 modes, eigrs, eigis = buckling_data
-                disp = class_obj.add_post_buckling_case(
-                    table_name, element_name, elementi, data, isubcase,
-                    modes, eigrs, eigis,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                if hasattr(class_obj, 'add_post_buckling_case'):
+                    disp = class_obj.add_post_buckling_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        modes, eigrs, eigis,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                else:
+                    num_wide = 1 + data.shape[2]
+                    if stress_strain == 'FORCE':
+                        data_code = oef_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                    else:
+                        data_code = oes_real_data_code(
+                            table_name, element_name, num_wide,
+                            is_sort1=True, is_random=False, random_code=0,
+                            title='', subtitle='', label='', is_msc=True)
+                        _set_stress_strain_bits(data_code, stress_strain == 'STRAIN')
+                    _set_element_type(data_code, element_name)
+                    disp = set_post_buckling_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), modes, eigrs, eigis)
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _bar_element(result_name: str,
@@ -874,7 +942,6 @@ def _bar_element(result_name: str,
         EID, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -931,9 +998,7 @@ def _bar_element(result_name: str,
                     random_code=0, title='', subtitle='', label='')
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _beam_element(result_name: str,
@@ -1034,7 +1099,6 @@ def _beam_element(result_name: str,
         EID, element_nodes, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1085,22 +1149,15 @@ def _beam_element(result_name: str,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             elif is_post_buckling:
-                #if not hasattr(class_obj, 'add_post_buckling_case'):
-                    #model.log.warning(f'skipping {result_name} - add_post_buckling_case')
-                    #continue
-                #model.log.warning(f'skipping {result_name} - add_buckling_case')
-                #continue
                 modes, eigrs, eigis = buckling_data
-                disp = class_obj.add_modal_case(
+                disp = class_obj.add_post_buckling_case(
                     table_name, element_name, element_node, xxb, data, isubcase,
                     modes, eigrs, eigis,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _real_shell_element(result_name: str,
@@ -1215,34 +1272,35 @@ def _real_shell_element(result_name: str,
             group['FD2'], X2, Y2, TXY2, angle, major, minor, ovm,
         ], axis=1)
         assert DATA.shape[0] == nlength, f'DATA.shape={DATA.shape}; nlength={nlength}'
-    elif is_cen_slash and 'stress' in result_name or 'strain' in result_name:
-        # ('EID', 'TERM', 'GRID', 'MX', 'MY', 'MXY', 'BMX', 'BMY', 'BMXY', 'TX', 'TY', 'DOMAIN_ID')
-        assert group_name in {'QUAD4_CN', 'QUAD8', 'TRIA6'}, f'group_name={group_name}\n{group.dtype.names}\n{group}'
-        GRID = group['GRID']
-        neid_, nnodes = GRID.shape
-        eids = np.column_stack([EID for i in range(nnodes)]).ravel()
-        element_node = np.column_stack([eids, GRID.ravel()])
+    elif is_cen_slash and ('stress' in result_name or 'strain' in result_name):
+        assert group_name in {'QUAD_CN', 'QUAD4_CN', 'QUAD8', 'QUADR', 'TRIA6', 'TRIAR'}, (
+            f'group_name={group_name}\n{group.dtype.names}\n{group}')
+        grid = group['GRID'].copy()
+        grid[:, 0] = 0
+        neid_, nnodes = grid.shape
+        # 2 fiber rows per (elem, node): shape (nelements, 4*nnodes) -> reshaped to (2*nelements*nnodes, 2)
+        en = np.zeros((nelements, nnodes, 2, 2), dtype=EID.dtype)
+        en[:, :, :, 0] = EID[:, np.newaxis, np.newaxis]
+        en[:, :, :, 1] = grid[:, :, np.newaxis]
+        element_node = en.reshape((nelements, 4 * nnodes))
 
         X1 = group['X1']
         Y1 = group['Y1']
-        TXY1 = group['TXY1']  # TODO: is this XY1 or TXY1?
+        TXY1 = group['TXY1']
         X2 = group['X2']
         Y2 = group['Y2']
         TXY2 = group['TXY2']
-        FIBER = np.column_stack([
-            group['FD1'].ravel(),
-            group['FD2'].ravel(),
-        ])
-        X1f = X1.flatten()
-        angle = np.nan * X1f
-        major = np.nan * X1f
-        minor = np.nan * X1f
-        ovm = np.nan * X1f
-        # TODO: not 100%
+        FIBER = np.stack([group['FD1'], group['FD2']], axis=2)
+        assert FIBER.shape[0] == nlength, f'fiber.shape={FIBER.shape}; nlength={nlength}'
+        angle = np.nan * X1
+        major = np.nan * X1
+        minor = np.nan * X1
+        ovm = np.nan * X1
         DATA = np.stack([
-            group['FD1'].ravel(), X1.ravel(), Y1.ravel(), TXY1.ravel(), angle, major, minor, ovm,
-            group['FD2'].ravel(), X2.ravel(), Y2.ravel(), TXY2.ravel(), angle, major, minor, ovm,
-        ], axis=1)
+            group['FD1'], X1, Y1, TXY1, angle, major, minor, ovm,
+            group['FD2'], X2, Y2, TXY2, angle, major, minor, ovm,
+        ], axis=2)
+        assert DATA.shape[0] == nlength, f'DATA.shape={DATA.shape}; nlength={nlength}'
     elif is_cen_slash and result_name in {'force.cquad4_force'}:
         # ('EID', 'TERM', 'GRID', 'MX', 'MY', 'MXY', 'BMX', 'BMY', 'BMXY', 'TX', 'TY', 'DOMAIN_ID')
         raise NotImplementedError(group.dtype.names)
@@ -1302,9 +1360,6 @@ def _real_shell_element(result_name: str,
     elif nnodes == 1 and element_name in {'CQUAD8', 'CQUADR', 'CTRIA6', 'CTRIAR'}:
         element_name += '_LINEAR'
         raise RuntimeError(element_name)
-    elif element_name in {'CQUAD8', 'CTRIA6'}:
-        model.log.warning(f'skipping shell {element_name} {stress_strain}')
-        return iresult
 
     #assert element_node.shape[1] == 4, element_node.shape
     mode, eigr, eigi, data_by_group = _get_data_by_group_fiber_element(
@@ -1312,7 +1367,6 @@ def _real_shell_element(result_name: str,
         element_node, FIBER, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1378,13 +1432,17 @@ def _real_shell_element(result_name: str,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             elif is_post_buckling:
-                model.log.warning(f'skipping {result_name} - add_buckling_case')
-                continue
+                modes, eigrs, eigis = buckling_data
+                data_code = class_obj._add_case(
+                    table_name, element_name, isubcase,
+                    True, False, True, 0, '', '', '')
+                disp = set_post_buckling_case(
+                    class_obj, True, isubcase, data_code,
+                    set_element_node_fiber_case, (nnodes, element_nodei, fiber_distance, data),
+                    modes, eigrs, eigis)
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _real_solid_element(result_name: str,
@@ -1470,7 +1528,6 @@ def _real_solid_element(result_name: str,
         element_node, element_cid, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1526,13 +1583,9 @@ def _real_solid_element(result_name: str,
                     modes, eigrs, eigis,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
-                #model.log.warning(f'skipping {result_name} - add_post_buckling_case')
-                continue
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _real_composite_shell(result_name: str,
@@ -1598,7 +1651,6 @@ def _real_composite_shell(result_name: str,
         element_layer, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1647,20 +1699,14 @@ def _real_composite_shell(result_name: str,
                     random_code=0, title='', subtitle='', label='')
             elif is_post_buckling:
                 modes, eigrs, eigis = buckling_data
-                #if not hasattr(class_obj, 'add_post_buckling_case'):
-                    #model.log.warning(f'skipping {result_name} - add_post_buckling_case')
-                    #continue
                 disp = class_obj.add_post_buckling_case(
                     table_name, elementi, data, isubcase,
                     element_name, modes, eigrs, eigis,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
-                continue
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _complex_composite_shell(result_name: str,
@@ -1675,19 +1721,20 @@ def _complex_composite_shell(result_name: str,
                              subcases: Optional[list[int]]=None) -> int:
     if result_name in {'stress.ctria3_composite_stress', 'stress.ctria6_composite_stress', 'stress.ctriar_composite_stress',
                        'stress.cquad4_composite_stress', 'stress.cquad8_composite_stress', 'stress.cquadr_composite_stress'}:
-        #class_obj = RealCompositePlateStressArray
+        class_obj = ComplexLayeredCompositeStressArray
         table_name = 'OES1C'
+        is_strain = False
     elif result_name in {'strain.ctria3_composite_strain', 'strain.ctria6_composite_strain', 'strain.ctriar_composite_strain',
                          'strain.cquad4_composite_strain', 'strain.cquad8_composite_strain', 'strain.cquadr_composite_strain'}:
-        #class_obj = RealCompositePlateStrainArray
+        class_obj = ComplexLayeredCompositeStrainArray
         table_name = 'OSTR1C'
+        is_strain = True
     else:  # pragma: no cover
         raise RuntimeError(result_name)
 
-    element_name, composite, stress_strain = result_name.upper().split('_')
-    #is_strain = ('STRAIN' == stress_strain)
+    element_name, composite, stress_strain = result_name.upper().split('.')[1].split('_')
 
-    basename = result_name + ' (real)'
+    basename = result_name + ' (complex)'
     # TODO: check real/imaginary or magnitude/phase
     #'ID', 'X', 'Y', 'Z', 'RX', 'RY', 'RZ', 'DOMAIN_ID',
     #'DOMAIN_ID', 'POSITION', 'LENGTH'
@@ -1729,7 +1776,6 @@ def _complex_composite_shell(result_name: str,
         element_layer, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1752,54 +1798,41 @@ def _complex_composite_shell(result_name: str,
             assert data.shape == (ntimes, nelements, 5), data.shape
             assert element_layeri.shape == (nelements, 2), element_layeri.shape
 
+            comp_etype_map = {
+                'CQUAD4': 95,
+                'CQUAD8': 96,
+                'CTRIA3': 97,
+                'CTRIA6': 98,
+                'CQUADR': 232,
+                'CTRIAR': 233,
+            }
             if is_freq:
                 freq = freq_data
-                #model.log.warning(f'skipping {result_name} - add_freq_case')
-                #nelements_, nlayers_, two_ = element_layeri.shape
-                #element_layeri = element_layeri.reshape(nelements_*nlayers_, 2)
-                model.log.warning(f'skipping {result_name} - add_freq_case')
-                return
-                disp = class_obj.add_freq_case(
-                    table_name, element_name,
-                    element_layeri, data, isubcase, freq,
-                    is_sort1=True, is_random=False, is_msc=True,
-                    random_code=0, title='', subtitle='', label='')
+                num_wide = 11
+                data_code = oes_complex_data_code(
+                    table_name, element_name, num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_stress_strain_bits(data_code, is_strain)
+                data_code['element_type'] = comp_etype_map[element_name]
+                disp = set_freq_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_layer_case, (element_layeri, data), freq)
             elif is_complex_modes:
-                model.log.warning(f'skipping {result_name} - add_complex_modes_case')
-                continue
-            #if is_static:
-                #disp = class_obj.add_static_case(
-                    #table_name, elementi, data, isubcase, # freq,
-                    #element_name,
-                    #is_sort1=True, is_random=False, is_msc=True,
-                    #random_code=0, title='', subtitle='', label='')
-            #elif is_transient:
-                #times = transient_data
-                ##if not hasattr(class_obj, 'add_transient_case'):
-                    ##model.log.warning(f'skipping {result_name} - add_transient_case')
-                    ##continue
-                #disp = class_obj.add_transient_case(
-                    #table_name, elementi, data, isubcase,
-                    #element_name, times,
-                    #is_sort1=True, is_random=False, is_msc=True,
-                    #random_code=0, title='', subtitle='', label='')
-
-            #elif is_modes:
-                ##model.log.warning(f'skipping {result_name} - add_modal_case')
-                #modes, eigns, cycles = modes_data
-                #disp = class_obj.add_modal_case(
-                    #table_name, elementi, data, isubcase,
-                    #element_name, modes, eigns, cycles,
-                    #is_sort1=True, is_random=False, is_msc=True,
-                    #random_code=0, title='', subtitle='', label='')
-            #elif is_buckling:
-                #model.log.warning(f'skipping {result_name} - add_buckling_case')
-                #continue
+                modes, eigrs, eigis = complex_modes
+                num_wide = 11
+                data_code = oes_complex_data_code(
+                    table_name, element_name, num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_stress_strain_bits(data_code, is_strain)
+                data_code['element_type'] = comp_etype_map[element_name]
+                disp = set_complex_modes_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_layer_case, (element_layeri, data), modes, eigrs, eigis)
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
 
 def _complex_shell_stress(result_name: str,
@@ -1813,11 +1846,11 @@ def _complex_shell_stress(result_name: str,
                           model: OP2,
                           subcases: Optional[list[int]]=None) -> int:
     if result_name in {'stress.ctria3_stress', 'stress.ctria6_stress', 'stress.ctriar_stress',
-                       'stress.cquad8_stress', 'stress.cquadr_stress'}:
+                       'stress.cquad4_stress', 'stress.cquad8_stress', 'stress.cquadr_stress'}:
         class_obj = ComplexPlateStressArray
         table_name = 'OES1'
     elif result_name in {'strain.ctria3_strain', 'strain.ctria6_strain', 'strain.ctriar_strain',
-                         'strain.cquad8_strain', 'strain.cquadr_strain'}:
+                         'strain.cquad4_strain', 'strain.cquad8_strain', 'strain.cquadr_strain'}:
         class_obj = ComplexPlateStrainArray
         table_name = 'OSTR1'
     else:  # pragma: no cover
@@ -1934,7 +1967,6 @@ def _complex_shell_stress(result_name: str,
         element_node, FIBER, DATA)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             #element = []
             datas = []
@@ -1977,30 +2009,814 @@ def _complex_shell_stress(result_name: str,
 
             #nelements_, nlayers_, two_ = element_nodei.shape
             #element_nodei = element_nodei.reshape(nelements_*nlayers_, 2)
+            if nnodes == 5 and element_name == 'CQUAD4':
+                element_name_use = 'CQUAD4-144'
+            else:
+                element_name_use = element_name
             if is_freq:
                 freq = freq_data
-                #model.log.warning(f'skipping {result_name} - add_freq_case')
                 disp = class_obj.add_freq_case(
-                    table_name, element_name,
+                    table_name, element_name_use,
                     element_nodei, fiber, data, isubcase, freq,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
             elif is_complex_modes:
-                #model.log.warning(f'skipping {result_name} - add_complex_modes_case')
                 modes, eigrs, eigis = complex_modes
-                #model.log.warning(f'skipping {result_name} - add_freq_case')
                 disp = class_obj.add_complex_modes_case(
-                    table_name, element_name, element_nodei, fiber, data, isubcase,
+                    table_name, element_name_use, element_nodei, fiber, data, isubcase,
                     modes, eigrs, eigis,
                     is_sort1=True, is_random=False, is_msc=True,
                     random_code=0, title='', subtitle='', label='')
-                continue
             else:  # pragma: no cover
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            model.get_result(result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
     return iresult
+
+_EXTRA_ELEMENT_TYPES = {
+    'CQUAD4-144': 144,
+    'CQUAD144': 144,
+    'CQUAD4': 33,
+    'CQUAD8': 64,
+    'CQUADR': 82,
+    'CTRIA3': 74,
+    'CTRIA6': 75,
+    'CTRIAR': 70,
+    'CBAR-34': 34,
+    'CBAR': 34,
+    'CBEAM': 2,
+    'CHEXA': 67,
+    'CPENTA': 68,
+    'CTETRA': 39,
+    'CHBDYE': 107,
+    'CSHEAR': 4,
+    'CVISC': 24,
+}
+
+
+def _set_stress_strain_bits(data_code: dict, is_strain: bool) -> None:
+    if is_strain:
+        data_code['s_code'] = 10
+        data_code['stress_bits'] = [0, 1, 0, 1, 0]
+    else:
+        data_code['s_code'] = 0
+        data_code['stress_bits'] = [0, 0, 0, 0, 0]
+
+
+def _set_element_type(data_code: dict, element_name: str) -> None:
+    if data_code.get('element_type') is None:
+        ename = element_name.upper()
+        etype = ELEMENT_NAME_TO_ELEMENT_TYPE.get(ename, _EXTRA_ELEMENT_TYPES.get(ename))
+        if etype is not None:
+            data_code['element_type'] = etype
+
+
+def _store_result(model: OP2, result_name: str, isubcase: int,
+                  analysis_code: int, data_analysis: dict, disp) -> None:
+    key = get_subcase_key(isubcase, analysis_code, data_analysis)
+    if key not in model.subcase_key[isubcase]:
+        model.subcase_key[isubcase].append(key)
+    model.get_result(result_name)[key] = disp
+
+
+def _set_element_layer_case(cls, data_code, is_sort1: bool, isubcase: int,
+                            element_layer: np.ndarray, data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element_layer = element_layer
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj.nelements = ntotal
+    obj._times = times
+    return obj
+
+
+def _set_element_node_case(cls, data_code, is_sort1: bool, isubcase: int,
+                           element_node: np.ndarray, data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element_node = element_node
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj.nelements = ntotal
+    obj._times = times
+    return obj
+
+
+def _set_complex_plate2_force_case(cls, data_code, is_sort1: bool, isubcase: int,
+                                   element: np.ndarray, element_node: np.ndarray,
+                                   data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element = element
+    obj.element_node = element_node
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj.nelements = len(element)
+    obj._times = times
+    return obj
+
+
+def _set_complex_beam_case(cls, data_code, is_sort1: bool, isubcase: int,
+                           element_node: np.ndarray, xxb: np.ndarray,
+                           data: np.ndarray, times: np.ndarray):
+    ntimes, nelement_nnodes = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.nnodes = 11
+    obj.element = element_node[:, 0]
+    obj.xxb = xxb
+    obj.sd = xxb
+    obj.element_node = element_node
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = nelement_nnodes
+    obj.nelements = len(np.unique(element_node[:, 0]))
+    obj._times = times
+    return obj
+
+
+def _set_complex_solid_case(cls, data_code, is_sort1: bool, isubcase: int,
+                            element_node: np.ndarray, element_cid: np.ndarray,
+                            data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element_node = element_node
+    obj.element_cid = element_cid
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj.nelements = len(element_cid)
+    obj._times = times
+    return obj
+
+
+def _set_chbdy_case(cls, data_code, is_sort1: bool, isubcase: int,
+                    element: np.ndarray, element_data_type: np.ndarray,
+                    data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.element = element
+    obj.element_data_type = element_data_type
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj.nelements = ntotal
+    obj._times = times
+    return obj
+
+
+def _real_shell_force(result_name: str,
+                      group_name: str,
+                      iresult: int,
+                      results: dict[int, Function],
+                      domains_df: pd.DataFrame,
+                      group: Table,
+                      index: Table,
+                      version: int,
+                      ids: np.ndarray,
+                      model: OP2,
+                      subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    element_name, _ = get_element_name_from_result_name(result_name)
+    table_name = 'OEF1'
+    basename = result_name + ' (real)'
+    EID = group['EID']
+    nelements = len(EID)
+    is_bilinear = 'GRID' in group.dtype.names
+
+    if not is_bilinear:
+        class_obj = RealPlateForceArray
+        DATA = np.stack([
+            group['MX'], group['MY'], group['MXY'],
+            group['BMX'], group['BMY'], group['BMXY'],
+            group['TX'], group['TY'],
+        ], axis=1)
+        mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+            basename, domains_df, index, EID, DATA)
+        for isubcase, data_analysis in sorted(data_by_group.items()):
+            for analysis_code, grp in data_analysis.items():
+                datas, idomain, nelement = [], [], []
+                for itime, (idomaini, elementi, datai) in grp.items():
+                    idomain.append(idomaini)
+                    nelement.append(len(elementi))
+                    datas.append(datai)
+                assert max(nelement) == min(nelement)
+                (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+                 static_data, modes_data, freq_data, buckling_data,
+                 transient_data, complex_modes) = get_analysis_code_times(
+                    analysis_code, mode, eigr, eigi, idomain)
+                data = np.stack(datas, axis=0)
+                if is_static:
+                    disp = class_obj.add_static_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                elif is_transient:
+                    disp = class_obj.add_transient_case(
+                        table_name, element_name, elementi, data, isubcase, transient_data,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                elif is_modes:
+                    modes, eigenvalues, freqs = modes_data
+                    disp = class_obj.add_modal_case(
+                        table_name, element_name, elementi, data, isubcase,
+                        modes, eigenvalues, freqs,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label='')
+                elif is_post_buckling:
+                    modes, eigrs, eigis = buckling_data
+                    data_code = oef_real_data_code(
+                        table_name, element_name, 9,
+                        is_sort1=True, is_random=False, random_code=0,
+                        title='', subtitle='', label='', is_msc=True)
+                    _set_element_type(data_code, element_name)
+                    disp = set_post_buckling_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), modes, eigrs, eigis)
+                else:  # pragma: no cover
+                    raise NotImplementedError(analysis_code)
+                _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+        return iresult
+
+    class_obj = RealPlateBilinearForceArray
+    grid = group['GRID'].copy()
+    grid[:, 0] = 0
+    nnodes = grid.shape[1]
+    en = np.zeros((nelements, nnodes, 2), dtype=EID.dtype)
+    en[:, :, 0] = EID[:, np.newaxis]
+    en[:, :, 1] = grid
+    DATA = np.stack([
+        group['MX'], group['MY'], group['MXY'],
+        group['BMX'], group['BMY'], group['BMXY'],
+        group['TX'], group['TY'],
+    ], axis=2)  # (nelements, nnodes, 8)
+    elem_name_use = 'CQUAD4-144' if (nnodes == 5 and element_name == 'CQUAD4') else element_name
+    num_wide = 2 + 9 * nnodes
+
+    mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+        basename, domains_df, index, en, DATA)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nelement = [], [], []
+            for itime, (idomaini, eni, datai) in grp.items():
+                idomain.append(idomaini)
+                nelement.append(len(eni))
+                datas.append(datai)
+            assert max(nelement) == min(nelement)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            ntimes = len(datas)
+            nelem_i = len(eni)
+            element_nodei = eni.reshape(nelem_i * nnodes, 2)
+            data = np.stack(datas, axis=0).reshape(ntimes, nelem_i * nnodes, 8)
+            data_code = oef_real_data_code(
+                table_name, elem_name_use, num_wide,
+                is_sort1=True, is_random=False, random_code=0,
+                title='', subtitle='', label='', is_msc=True)
+            _set_element_type(data_code, elem_name_use)
+            if is_static:
+                disp = set_static_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_node_case, (element_nodei, data))
+            elif is_transient:
+                disp = set_transient_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_node_case, (element_nodei, data), transient_data)
+            elif is_modes:
+                modes, eigenvalues, freqs = modes_data
+                disp = set_modal_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_node_case, (element_nodei, data), modes, eigenvalues, freqs)
+            elif is_post_buckling:
+                modes, eigrs, eigis = buckling_data
+                disp = set_post_buckling_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_element_node_case, (element_nodei, data), modes, eigrs, eigis)
+            else:  # pragma: no cover
+                raise NotImplementedError(analysis_code)
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+    return iresult
+
+
+def _complex_shell_force(result_name: str,
+                         group_name: str,
+                         iresult: int,
+                         results: dict[int, Function],
+                         domains_df: pd.DataFrame,
+                         group: Table,
+                         index: Table,
+                         version: int,
+                         ids: np.ndarray,
+                         model: OP2,
+                         subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    element_name, _ = get_element_name_from_result_name(result_name)
+    table_name = 'OEF1'
+    basename = result_name + ' (complex)'
+    EID = group['EID']
+    nelements = len(EID)
+    is_bilinear = 'GRID' in group.dtype.names
+
+    MX = real_imag_to_complex(group['MXR'], group['MXI'])
+    MY = real_imag_to_complex(group['MYR'], group['MYI'])
+    MXY = real_imag_to_complex(group['MXYR'], group['MXYI'])
+    BMX = real_imag_to_complex(group['BMXR'], group['BMXI'])
+    BMY = real_imag_to_complex(group['BMYR'], group['BMYI'])
+    BMXY = real_imag_to_complex(group['BMXYR'], group['BMXYI'])
+    TX = real_imag_to_complex(group['TXR'], group['TXI'])
+    TY = real_imag_to_complex(group['TYR'], group['TYI'])
+
+    if not is_bilinear:
+        class_obj = ComplexPlateForceArray
+        DATA = np.stack([MX, MY, MXY, BMX, BMY, BMXY, TX, TY], axis=1)
+        mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+            basename, domains_df, index, EID, DATA)
+        for isubcase, data_analysis in sorted(data_by_group.items()):
+            for analysis_code, grp in data_analysis.items():
+                datas, idomain, nelement = [], [], []
+                for itime, (idomaini, elementi, datai) in grp.items():
+                    idomain.append(idomaini)
+                    nelement.append(len(elementi))
+                    datas.append(datai)
+                assert max(nelement) == min(nelement)
+                (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+                 static_data, modes_data, freq_data, buckling_data,
+                 transient_data, complex_modes) = get_analysis_code_times(
+                    analysis_code, mode, eigr, eigi, idomain)
+                data = np.stack(datas, axis=0)
+                data_code = oef_complex_data_code(
+                    table_name, element_name, 17,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_element_type(data_code, element_name)
+                if is_freq:
+                    disp = set_freq_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), freq_data)
+                elif is_complex_modes:
+                    modes, eigrs, eigis = complex_modes
+                    disp = set_complex_modes_case(
+                        class_obj, True, isubcase, data_code,
+                        set_element_case, (elementi, data), modes, eigrs, eigis)
+                else:  # pragma: no cover
+                    raise NotImplementedError(analysis_code)
+                _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+        return iresult
+
+    class_obj = ComplexPlate2ForceArray
+    grid = group['GRID'].copy()
+    grid[:, 0] = 0
+    nnodes = grid.shape[1]
+    en = np.zeros((nelements, nnodes, 2), dtype=EID.dtype)
+    en[:, :, 0] = EID[:, np.newaxis]
+    en[:, :, 1] = grid
+    DATA = np.stack([MX, MY, MXY, BMX, BMY, BMXY, TX, TY], axis=2)  # (nelements, nnodes, 8)
+    elem_name_use = 'CQUAD4-144' if (nnodes == 5 and element_name == 'CQUAD4') else element_name
+    num_wide = 2 + 17 * nnodes
+
+    mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+        basename, domains_df, index, en, DATA)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nelement = [], [], []
+            for itime, (idomaini, eni, datai) in grp.items():
+                idomain.append(idomaini)
+                nelement.append(len(eni))
+                datas.append(datai)
+            assert max(nelement) == min(nelement)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            ntimes = len(datas)
+            nelem_i = len(eni)
+            element_i = eni[:, 0, 0]
+            element_nodei = eni.reshape(nelem_i * nnodes, 2)
+            data = np.stack(datas, axis=0).reshape(ntimes, nelem_i * nnodes, 8)
+            data_code = oef_complex_data_code(
+                table_name, elem_name_use, num_wide,
+                is_sort1=True, is_random=False, random_code=0,
+                title='', subtitle='', label='', is_msc=True)
+            _set_element_type(data_code, elem_name_use)
+            if is_freq:
+                disp = set_freq_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_plate2_force_case, (element_i, element_nodei, data), freq_data)
+            elif is_complex_modes:
+                modes, eigrs, eigis = complex_modes
+                disp = set_complex_modes_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_plate2_force_case, (element_i, element_nodei, data),
+                    modes, eigrs, eigis)
+            else:  # pragma: no cover
+                raise NotImplementedError(analysis_code)
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+    return iresult
+
+
+def _complex_bar_element(result_name: str,
+                         iresult: int,
+                         results: dict[int, Function],
+                         domains_df: pd.DataFrame,
+                         group: Table,
+                         index: Table,
+                         version: int,
+                         ids: np.ndarray,
+                         model: OP2,
+                         subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    element_name, stress_strain = get_element_name_from_result_name(result_name)
+    is_force = (stress_strain == 'FORCE')
+    is_strain = (stress_strain == 'STRAIN')
+    EID = group['EID']
+    nelements = len(EID)
+    basename = result_name + ' (complex)'
+
+    if is_force:
+        class_obj = ComplexCBarForceArray
+        table_name = 'OEF1'
+        num_wide = 17
+        DATA = hstack_shape(
+            nelements,
+            real_imag_to_complex(group['BM1AR'], group['BM1AI']),
+            real_imag_to_complex(group['BM2AR'], group['BM2AI']),
+            real_imag_to_complex(group['BM1BR'], group['BM1BI']),
+            real_imag_to_complex(group['BM2BR'], group['BM2BI']),
+            real_imag_to_complex(group['TS1R'], group['TS1I']),
+            real_imag_to_complex(group['TS2R'], group['TS2I']),
+            real_imag_to_complex(group['AFR'], group['AFI']),
+            real_imag_to_complex(group['TRQR'], group['TRQI']),
+        )
+    else:
+        class_obj = ComplexBarStrainArray if is_strain else ComplexBarStressArray
+        table_name = 'OSTR1' if is_strain else 'OES1'
+        num_wide = 19
+        DATA = hstack_shape(
+            nelements,
+            real_imag_to_complex(group['X1AR'], group['X1AI']),
+            real_imag_to_complex(group['X2AR'], group['X2AI']),
+            real_imag_to_complex(group['X3AR'], group['X3AI']),
+            real_imag_to_complex(group['X4AR'], group['X4AI']),
+            real_imag_to_complex(group['AXR'], group['AXI']),
+            real_imag_to_complex(group['X1BR'], group['X1BI']),
+            real_imag_to_complex(group['X2BR'], group['X2BI']),
+            real_imag_to_complex(group['X3BR'], group['X3BI']),
+            real_imag_to_complex(group['X4BR'], group['X4BI']),
+        )
+
+    mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+        basename, domains_df, index, EID, DATA)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nelement = [], [], []
+            for itime, (idomaini, elementi, datai) in grp.items():
+                idomain.append(idomaini)
+                nelement.append(len(elementi))
+                datas.append(datai)
+            assert max(nelement) == min(nelement)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            data = np.stack(datas, axis=0)
+            if is_force:
+                data_code = oef_complex_data_code(
+                    table_name, 'CBAR-34', num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+            else:
+                data_code = oes_complex_data_code(
+                    table_name, 'CBAR-34', num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_stress_strain_bits(data_code, is_strain)
+            _set_element_type(data_code, 'CBAR-34')
+            if is_freq:
+                disp = set_freq_case(
+                    class_obj, True, isubcase, data_code,
+                    set_element_case, (elementi, data), freq_data)
+            elif is_complex_modes:
+                modes, eigrs, eigis = complex_modes
+                disp = set_complex_modes_case(
+                    class_obj, True, isubcase, data_code,
+                    set_element_case, (elementi, data), modes, eigrs, eigis)
+            else:  # pragma: no cover
+                raise NotImplementedError(analysis_code)
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+    return iresult
+
+
+def _complex_beam_element(result_name: str,
+                          iresult: int,
+                          results: dict[int, Function],
+                          domains_df: pd.DataFrame,
+                          group: Table,
+                          index: Table,
+                          version: int,
+                          ids: np.ndarray,
+                          model: OP2,
+                          subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    element_name, stress_strain = get_element_name_from_result_name(result_name)
+    is_force = (stress_strain == 'FORCE')
+    is_strain = (stress_strain == 'STRAIN')
+    EID = group['EID']
+    GRID = group['GRID']
+    SD = group['SD']
+    nelements, nstations = GRID.shape
+    basename = result_name + ' (complex)'
+
+    en = np.zeros((nelements, nstations, 2), dtype=EID.dtype)
+    en[:, :, 0] = EID[:, np.newaxis]
+    en[:, :, 1] = GRID
+
+    if is_force:
+        class_obj = ComplexCBeamForceArray
+        table_name = 'OEF1'
+        num_wide = 177
+        DATA = np.stack([
+            SD.astype(np.complex128),
+            real_imag_to_complex(group['BM1R'], group['BM1I']),
+            real_imag_to_complex(group['BM2R'], group['BM2I']),
+            real_imag_to_complex(group['TS1R'], group['TS1I']),
+            real_imag_to_complex(group['TS2R'], group['TS2I']),
+            real_imag_to_complex(group['AFR'], group['AFI']),
+            real_imag_to_complex(group['TTRQR'], group['TTRQI']),
+            real_imag_to_complex(group['WTRQR'], group['WTRQI']),
+        ], axis=2)  # (nelements, nstations, 8)
+    else:
+        class_obj = ComplexBeamStrainArray if is_strain else ComplexBeamStressArray
+        table_name = 'OSTR1' if is_strain else 'OES1'
+        num_wide = 111
+        DATA = np.stack([
+            real_imag_to_complex(group['XCR'], group['XCI']),
+            real_imag_to_complex(group['XDR'], group['XDI']),
+            real_imag_to_complex(group['XER'], group['XEI']),
+            real_imag_to_complex(group['XFR'], group['XFI']),
+        ], axis=2)  # (nelements, nstations, 4)
+
+    mode, eigr, eigi, data_by_group = _get_data_by_group_fiber_element(
+        basename, domains_df, index, en, SD, DATA)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nelement = [], [], []
+            for itime, (idomaini, eni, sdi, datai) in grp.items():
+                idomain.append(idomaini)
+                nelement.append(len(eni))
+                datas.append(datai)
+            assert max(nelement) == min(nelement)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            ntimes = len(datas)
+            nelem_i = len(eni)
+            # Keep only active stations (where grid > 0 or first/last station)
+            grid_flat = eni[:, :, 1].ravel()
+            sd_flat = sdi.ravel()
+            en_flat = eni.reshape(nelem_i * nstations, 2)
+            active = (grid_flat > 0) | (sd_flat > 0.0)
+            if not np.any(active):
+                active = np.ones(len(grid_flat), dtype=bool)
+            element_nodei = en_flat[active]
+            xxbi = sd_flat[active]
+            nactive = len(element_nodei)
+            nres = DATA.shape[2]
+            data = np.stack(datas, axis=0).reshape(ntimes, nelem_i * nstations, nres)[:, active, :]
+            assert data.shape == (ntimes, nactive, nres), data.shape
+            if is_force:
+                data_code = oef_complex_data_code(
+                    table_name, 'CBEAM', num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+            else:
+                data_code = oes_complex_data_code(
+                    table_name, 'CBEAM', num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_stress_strain_bits(data_code, is_strain)
+            _set_element_type(data_code, 'CBEAM')
+            if is_freq:
+                disp = set_freq_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_beam_case, (element_nodei, xxbi, data), freq_data)
+            elif is_complex_modes:
+                modes, eigrs, eigis = complex_modes
+                disp = set_complex_modes_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_beam_case, (element_nodei, xxbi, data),
+                    modes, eigrs, eigis)
+            else:  # pragma: no cover
+                raise NotImplementedError(analysis_code)
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+    return iresult
+
+
+def _complex_solid_element(result_name: str,
+                           iresult: int,
+                           results: dict[int, Function],
+                           domains_df: pd.DataFrame,
+                           group: Table,
+                           index: Table,
+                           version: int,
+                           ids: np.ndarray,
+                           model: OP2,
+                           subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    element_name, stress_strain = get_element_name_from_result_name(result_name)
+    is_strain = (stress_strain == 'STRAIN')
+    class_obj = ComplexSolidStrainArray if is_strain else ComplexSolidStressArray
+    table_name = 'OSTR1' if is_strain else 'OES1'
+    basename = result_name + ' (complex)'
+
+    EID = group['EID']
+    CID = group['CID']
+    GRID = group['GRID']
+    nelements, nnodes = GRID.shape
+    element_cid = np.column_stack([EID, CID])
+
+    en = np.zeros((nelements, nnodes, 2), dtype=EID.dtype)
+    en[:, :, 0] = EID[:, np.newaxis]
+    en[:, :, 1] = GRID
+
+    DATA = np.stack([
+        real_imag_to_complex(group['XR'], group['XI']),
+        real_imag_to_complex(group['YR'], group['YI']),
+        real_imag_to_complex(group['ZR'], group['ZI']),
+        real_imag_to_complex(group['TXYR'], group['TXYI']),
+        real_imag_to_complex(group['TYZR'], group['TYZI']),
+        real_imag_to_complex(group['TZXR'], group['TZXI']),
+    ], axis=2)  # (nelements, nnodes, 6)
+    num_wide = 4 + 13 * nnodes
+
+    mode, eigr, eigi, data_by_group = _get_data_by_group_fiber_element(
+        basename, domains_df, index, en, element_cid, DATA)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nelement = [], [], []
+            for itime, (idomaini, eni, cidi, datai) in grp.items():
+                idomain.append(idomaini)
+                nelement.append(len(eni))
+                datas.append(datai)
+            assert max(nelement) == min(nelement)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            ntimes = len(datas)
+            nelem_i = len(eni)
+            element_nodei = eni.reshape(nelem_i * nnodes, 2)
+            data = np.stack(datas, axis=0).reshape(ntimes, nelem_i * nnodes, 6)
+            data_code = oes_complex_data_code(
+                table_name, element_name, num_wide,
+                is_sort1=True, is_random=False, random_code=0,
+                title='', subtitle='', label='', is_msc=True)
+            _set_stress_strain_bits(data_code, is_strain)
+            _set_element_type(data_code, element_name)
+            if is_freq:
+                disp = set_freq_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_solid_case, (element_nodei, cidi, data), freq_data)
+            elif is_complex_modes:
+                modes, eigrs, eigis = complex_modes
+                disp = set_complex_modes_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_complex_solid_case, (element_nodei, cidi, data),
+                    modes, eigrs, eigis)
+            else:  # pragma: no cover
+                raise NotImplementedError(analysis_code)
+            _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+    return iresult
+
+
+def _thermal_element_force(name: str,
+                           iresult: int,
+                           results: dict[int, Function],
+                           domains_df: pd.DataFrame,
+                           group: Table,
+                           index: Table,
+                           version: int,
+                           ids: np.ndarray,
+                           model: OP2,
+                           subcases: Optional[list[int]]=None) -> int:
+    assert version == 0, version
+    EID = group['EID']
+    nelements = len(EID)
+    table_name = 'OEF1'
+
+    if name == 'HBDYE':
+        result_name = 'thermal_load.chbdye_thermal_load'
+        class_obj = RealChbdyHeatFluxArray
+        element_name = 'CHBDYE'
+        num_wide = 8
+        DATA = hstack_shape(
+            nelements,
+            group['FAPPLIED'], group['FREECONV'], group['FORCECON'],
+            group['FRAD'], group['FTOTAL'],
+        )
+        mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+            result_name, domains_df, index, EID, DATA)
+        for isubcase, data_analysis in sorted(data_by_group.items()):
+            for analysis_code, grp in data_analysis.items():
+                datas, idomain, nelement = [], [], []
+                for itime, (idomaini, elementi, datai) in grp.items():
+                    idomain.append(idomaini)
+                    nelement.append(len(elementi))
+                    datas.append(datai)
+                assert max(nelement) == min(nelement)
+                (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+                 static_data, modes_data, freq_data, buckling_data,
+                 transient_data, complex_modes) = get_analysis_code_times(
+                    analysis_code, mode, eigr, eigi, idomain)
+                data = np.stack(datas, axis=0)
+                element_data_type = np.full(len(elementi), 'AREA4   ', dtype='<U8')
+                data_code = oef_real_data_code(
+                    table_name, element_name, num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_element_type(data_code, element_name)
+                data_code['thermal'] = 1
+                if is_static:
+                    disp = set_static_case(
+                        class_obj, True, isubcase, data_code,
+                        _set_chbdy_case, (elementi, element_data_type, data))
+                elif is_transient:
+                    disp = set_transient_case(
+                        class_obj, True, isubcase, data_code,
+                        _set_chbdy_case, (elementi, element_data_type, data), transient_data)
+                else:  # pragma: no cover
+                    raise NotImplementedError(analysis_code)
+                _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+        return iresult
+
+    elif name == 'GRAD_FLUX':
+        # Determine element type from model if available (default CHEXA)
+        element_name = 'CHEXA'
+        if hasattr(model, 'chexa') and len(model.chexa):
+            element_name = 'CHEXA'
+        elif hasattr(model, 'cpenta') and len(model.cpenta):
+            element_name = 'CPENTA'
+        elif hasattr(model, 'ctetra') and len(model.ctetra):
+            element_name = 'CTETRA'
+        elif hasattr(model, 'cquad4') and len(model.cquad4):
+            element_name = 'CQUAD4'
+        elif hasattr(model, 'ctria3') and len(model.ctria3):
+            element_name = 'CTRIA3'
+        result_name = f'thermal_load.{element_name.lower()}_thermal_load'
+        class_obj = RealHeatFlux_2D_3DArray
+        num_wide = 10
+        DATA = hstack_shape(
+            nelements,
+            group['XGRAD'], group['YGRAD'], group['ZGRAD'],
+            group['XFLUX'], group['YFLUX'], group['ZFLUX'],
+        )
+        mode, eigr, eigi, data_by_group = _get_data_by_group_element(
+            result_name, domains_df, index, EID, DATA)
+        for isubcase, data_analysis in sorted(data_by_group.items()):
+            for analysis_code, grp in data_analysis.items():
+                datas, idomain, nelement = [], [], []
+                for itime, (idomaini, elementi, datai) in grp.items():
+                    idomain.append(idomaini)
+                    nelement.append(len(elementi))
+                    datas.append(datai)
+                assert max(nelement) == min(nelement)
+                (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+                 static_data, modes_data, freq_data, buckling_data,
+                 transient_data, complex_modes) = get_analysis_code_times(
+                    analysis_code, mode, eigr, eigi, idomain)
+                data = np.stack(datas, axis=0)
+                element_data_type = np.full(len(elementi), f'{element_name:<8s}', dtype='<U8')
+                data_code = oef_real_data_code(
+                    table_name, element_name, num_wide,
+                    is_sort1=True, is_random=False, random_code=0,
+                    title='', subtitle='', label='', is_msc=True)
+                _set_element_type(data_code, element_name)
+                data_code['thermal'] = 1
+                if is_static:
+                    disp = set_static_case(
+                        class_obj, True, isubcase, data_code,
+                        _set_chbdy_case, (elementi, element_data_type, data))
+                elif is_transient:
+                    disp = set_transient_case(
+                        class_obj, True, isubcase, data_code,
+                        _set_chbdy_case, (elementi, element_data_type, data), transient_data)
+                else:  # pragma: no cover
+                    raise NotImplementedError(analysis_code)
+                _store_result(model, result_name, isubcase, analysis_code, data_analysis, disp)
+        return iresult
+    else:  # pragma: no cover
+        raise NotImplementedError(name)
+
 
 def _get_data_by_group_element(basename: str,
                                domains_df: pd.Dataframe,
@@ -2016,38 +2832,17 @@ def _get_data_by_group_element(basename: str,
     INDEX_POSITION = index['POSITION']
     INDEX_LENGTH = index['LENGTH']
 
-    #DOMAIN = group['DOMAIN_ID']
-    # what are the subcases...
-    #udomains = np.unique(DOMAIN)
-    #all_data = np.stack([X, Y, Z, RX, RY, RZ], axis=1, out=None)
-
-    #idi, subcase, step, analysis, time_freq_eigr, eigi, mode, design_cycle,
-    #random, se, afpm, trmc, instance, module, substep, impfid
-    #DOMAIN_ID = domains_df[:, 0] # ['ID']
-    #DOMAIN_ID = domains_df['ID']
+    data_by_group: dict[int, dict[int, dict[int, Any]]] = {}
     grouped_df = break_domain_by_case(domains_df, INDEX_DOMAIN)
     for grouped_dfi in grouped_df:
         no_domain, idomain, dfi = get_idomain(grouped_dfi, INDEX_DOMAIN)
         if no_domain:
             continue
 
-        #idomain = []
-    #for domain, position, length in zip(INDEX_DOMAIN, INDEX_POSITION, INDEX_LENGTH):
-        #idomain = (DOMAIN_ID == domain)
-        #mycase = domains_df.loc[idomain]
         position = INDEX_POSITION[idomain]
         length = INDEX_LENGTH[idomain]
-        # ID=1; Analysis=0 -> eigenvalues
-        #    ID  SUBCASE  STEP  ANALYSIS  TIME_FREQ_EIGR  EIGI  MODE  DESIGN_CYCLE  RANDOM  SE  AFPM  TRMC  INSTANCE  MODULE
-        # 0   1        0     0         0    0.000000e+00   0.0     0             0       0   0     0     0         0       0
-        # 1   2        1     0         2   -3.087735e-10   0.0     1             0       0   0     0     0         0       0
-        # 2   3        1     0         2   -2.082743e-10   0.0     2             0       0   0     0     0         0       0
-        # 3   4        1     0         2   -1.514309e-10   0.0     3             0       0   0     0     0         0       0
         subcase = dfi['SUBCASE']
         analysis_code = dfi['ANALYSIS']
-        eigr = dfi['TIME_FREQ_EIGR']
-        eigi = dfi['EIGI']
-        mode = dfi['MODE']
 
         step = dfi['STEP'].values[0]
         design_cycle = dfi['DESIGN_CYCLE'].values[0]
@@ -2066,74 +2861,29 @@ def _get_data_by_group_element(basename: str,
         assert inst == 0, inst
         assert module == 0, module
 
-        #iresults = np.full(len(idomain), np.nan, dtype='int32')
-        #is_modes = np.abs(mode).max() != 0
-        #is_freq = np.abs(eigr).max() != 0 or np.abs(eigi).max() != 0
-        #assert is_modes or is_freq
-        #assert is_modes ^ is_freq, f'is_modes={is_modes} is_freq={is_freq} are both True/False...'  # xor
-
-        data_by_group = _preallocate_data_by_group(subcase, analysis_code)
-        for itime, subcasei, analysis_codei, modei, eigri, eigii, idomaini, positioni, lengthi in zip(
-                count(), subcase, analysis_code, mode, eigr, eigi, idomain, position, length):
-            #nelementsi = lengthi
+        for itime, subcasei, analysis_codei, df_idx, positioni, lengthi in zip(
+                count(), subcase, analysis_code, dfi.index, position, length):
             i0 = positioni
             i1 = positioni + lengthi
-            #name = get_name(basename, is_freq, subcasei, analysis_codei, modei, eigri, eigii)
-
-            #print('  ', name)
-            #print(itime, domain, positioni, lengthi)
-
-            # make it so we can determine the other "times"
-            #iresults[itime] = iresult
-            #_domain = DOMAIN[i0]
-
             elementi = EID[i0:i1]
             datai = DATA[i0:i1]
-            #print(elementi[:, 0])
-            #op2.displacements[subcasei]
-            #DataByGroup =
-            data_by_group[subcasei][analysis_codei][itime] = (idomaini, elementi, datai)
+            data_by_group.setdefault(subcasei, {}).setdefault(analysis_codei, {})[itime] = (
+                df_idx, elementi, datai)
+    return domains_df['MODE'], domains_df['TIME_FREQ_EIGR'], domains_df['EIGI'], data_by_group
 
-            #results[iresult] = RealVectorTable(
-                #name, itime, iresult, iresults,
-                #_domain, position, length,
-                #NID[i0:i1],
-                #TX[i0:i1], TY[i0:i1], TZ[i0:i1],
-                #RX[i0:i1], RY[i0:i1], RZ[i0:i1],
-                #DOMAIN[i0:i1], location='node')
-            #iresult += 1
-    return mode, eigr, eigi, data_by_group
 
-def get_idomain(grouped_dfi: pd.DataFrame, INDEX_DOMAIN: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    no_domain = True
+def get_idomain(grouped_dfi: pd.DataFrame, INDEX_DOMAIN: np.ndarray) -> tuple[bool, np.ndarray, pd.DataFrame]:
     indexi, dfi = grouped_dfi
-    DOMAINs = dfi['ID']
-    #print(indexi)
-    #print(dfi)
-    #print('---------------------')
-    idomain = np.searchsorted(DOMAINs, INDEX_DOMAIN)
+    DOMAINs = dfi['ID'].values
+    in_index = np.isin(DOMAINs, INDEX_DOMAIN)
+    if not np.any(in_index):
+        return True, np.array([], dtype=np.int64), dfi
+    dfi_matched = dfi.loc[in_index]
+    matched_domains = dfi_matched['ID'].values
+    idx_map = {int(d): i for i, d in enumerate(INDEX_DOMAIN)}
+    idomain = np.array([idx_map[int(d)] for d in matched_domains], dtype=np.int64)
+    return False, idomain, dfi_matched
 
-    # doesn't handle lower out of range
-    exists = (idomain < len(INDEX_DOMAIN))
-
-    # condition #2 out of range
-    #exists2 = ((idomain < len(INDEX_DOMAIN) & (DOMAINs.values[idomain] == INDEX_DOMAIN))
-
-    #  why doesn't this work???
-    #exists2 = np.array([idomaini if existi for idomaini, existi in zip(idomain, exists)])
-    exists2 = []
-    for idomaini, existi in zip(idomain, exists):
-        if existi:
-            exists2.append(idomaini)
-    exists2 = np.array(exists2, dtype='bool')
-
-    if not np.all(exists):
-        #if np.any(exists2):
-            #raise RuntimeError(idomain)
-        return no_domain, idomain, dfi
-
-    no_domain = False
-    return no_domain, idomain, dfi
 
 def _get_data_by_group_fiber_element(basename: str,
                                      domains_df: pd.Dataframe, index: Group,
@@ -2149,40 +2899,17 @@ def _get_data_by_group_fiber_element(basename: str,
     assert len(DATA) == total_length, f'{basename} DATA.shape={DATA.shape} total_length={total_length}'
 
     ntotal = 0
-
-    #DOMAIN = group['DOMAIN_ID']
-    # what are the subcases...
-    #udomains = np.unique(DOMAIN)
-    #all_data = np.stack([X, Y, Z, RX, RY, RZ], axis=1, out=None)
-
-    #idi, subcase, step, analysis, time_freq_eigr, eigi, mode, design_cycle,
-    #random, se, afpm, trmc, instance, module, substep, impfid
-    #DOMAIN_ID = domains_df[:, 0] # ['ID']
-    #DOMAIN_ID = domains_df['ID']
+    data_by_group: dict[int, dict[int, dict[int, Any]]] = {}
     grouped_df = break_domain_by_case(domains_df, INDEX_DOMAIN)
     for grouped_dfi in grouped_df:
-        domains: np.ndarray = grouped_dfi[1]['ID'].values
         no_domain, idomain, dfi = get_idomain(grouped_dfi, INDEX_DOMAIN)
         if no_domain:
             continue
 
-        #idomain = []
-    #for domain, position, length in zip(INDEX_DOMAIN, INDEX_POSITION, INDEX_LENGTH):
-        #idomain = (DOMAIN_ID == domain)
-        #mycase = domains_df.loc[idomain]
         position = INDEX_POSITION[idomain]
         length = INDEX_LENGTH[idomain]
-        # ID=1; Analysis=0 -> eigenvalues
-        #    ID  SUBCASE  STEP  ANALYSIS  TIME_FREQ_EIGR  EIGI  MODE  DESIGN_CYCLE  RANDOM  SE  AFPM  TRMC  INSTANCE  MODULE
-        # 0   1        0     0         0    0.000000e+00   0.0     0             0       0   0     0     0         0       0
-        # 1   2        1     0         2   -3.087735e-10   0.0     1             0       0   0     0     0         0       0
-        # 2   3        1     0         2   -2.082743e-10   0.0     2             0       0   0     0     0         0       0
-        # 3   4        1     0         2   -1.514309e-10   0.0     3             0       0   0     0     0         0       0
         subcase = dfi['SUBCASE']
         analysis_code = dfi['ANALYSIS']
-        eigr = dfi['TIME_FREQ_EIGR']
-        eigi = dfi['EIGI']
-        mode = dfi['MODE']
 
         step = dfi['STEP'].values[0]
         design_cycle = dfi['DESIGN_CYCLE'].values[0]
@@ -2201,50 +2928,18 @@ def _get_data_by_group_fiber_element(basename: str,
         assert inst == 0, inst
         assert module == 0, module
 
-        #iresults = np.full(len(idomain), np.nan, dtype='int32')
-        #is_modes = np.abs(mode).max() != 0
-        #is_freq = np.abs(eigr).max() != 0 or np.abs(eigi).max() != 0
-        #assert is_modes or is_freq
-        #assert is_modes ^ is_freq, f'is_modes={is_modes} is_freq={is_freq} are both True/False...'  # xor
-        data_by_group = _preallocate_data_by_group(subcase, analysis_code)
-
-        for itime, subcasei, analysis_codei, modei, eigri, eigii, idomaini, positioni, lengthi in zip(
-                count(), subcase, analysis_code, mode, eigr, eigi, idomain, position, length):
-            #nelementsi = lengthi
+        for itime, subcasei, analysis_codei, df_idx, positioni, lengthi in zip(
+                count(), subcase, analysis_code, dfi.index, position, length):
             i0 = positioni
             i1 = positioni + lengthi
-            #name = get_name(basename, is_freq, subcasei, analysis_codei, modei, eigri, eigii)
-
-            #print('  ', name)
-            #print(itime, domain, positioni, lengthi)
-
-            # make it so we can determine the other "times"
-            #iresults[itime] = iresult
-            #_domain = DOMAIN[i0]
-
             elementi = EID[i0:i1]
-            #print(f'i0={i0} i1={i1}')
-            #print(elementi[:, 0])
-            #print(f'element[0]={elementi[0,0]} element[-1]={elementi[-1,0]}; '
-                  #f'min={elementi[:,0].min()}; max={elementi[:,0].max()}')
-            #print()
             fiberi = FIBER[i0:i1]
             datai = DATA[i0:i1]
-            #op2.displacements[subcasei]
-
-            data_by_group[subcasei][analysis_codei][itime] = (idomaini, elementi, fiberi, datai)
+            data_by_group.setdefault(subcasei, {}).setdefault(analysis_codei, {})[itime] = (
+                df_idx, elementi, fiberi, datai)
             ntotal += len(elementi)
-
-            #results[iresult] = RealVectorTable(
-                #name, itime, iresult, iresults,
-                #_domain, position, length,
-                #NID[i0:i1],
-                #TX[i0:i1], TY[i0:i1], TZ[i0:i1],
-                #RX[i0:i1], RY[i0:i1], RZ[i0:i1],
-                #DOMAIN[i0:i1], location='node')
-            #iresult += 1
     assert ntotal == total_length, f'total_length={total_length} ntotal={ntotal}'
-    return mode, eigr, eigi, data_by_group
+    return domains_df['MODE'], domains_df['TIME_FREQ_EIGR'], domains_df['EIGI'], data_by_group
 
 def _preallocate_data_by_group(subcase: pd.Series,
                                analysis_code: int) -> dict[int, dict[int, dict[Any, Any]]]:

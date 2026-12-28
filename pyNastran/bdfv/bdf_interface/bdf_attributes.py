@@ -18,6 +18,7 @@ from pyNastran.bdfv.cards.elements.bar import BAROR, CBAR, CBARAO, PBAR, PBARL, 
 from pyNastran.bdfv.cards.elements.bush import (
     CBUSH, PBUSH, PBUSHT, CBUSH1D, PBUSH1D, CBUSH2D, PBUSH2D)
 from pyNastran.bdfv.cards.elements.fast import CFAST, PFAST
+from pyNastran.bdfv.cards.elements.weld import CWELD, PWELD
 from pyNastran.bdfv.cards.elements.genel import GENEL
 from pyNastran.bdfv.cards.elements.spring import CELAS1, CELAS2, CELAS3, CELAS4, PELAS, PELAST
 from pyNastran.bdfv.cards.elements.damper import (
@@ -30,7 +31,7 @@ from pyNastran.bdfv.cards.elements.beam import (
 from pyNastran.bdfv.cards.elements.shear import CSHEAR, PSHEAR
 from pyNastran.bdfv.cards.elements.shell import (
     CQUAD4, CTRIA3, CQUAD8, CTRIA6, CTRIAR, CQUADR, CQUAD,
-    # SNORM,
+    SNORM,
     CAABSF, # acoustic shells
 )
 from pyNastran.bdfv.cards.elements.shell_properties import (
@@ -44,7 +45,7 @@ from pyNastran.bdfv.cards.elements.shell_axi import (
     CTRAX3, CTRAX6)
 
 from pyNastran.bdfv.cards.elements.plate_stress_strain import (
-    PPLANE,
+    PPLANE, PGPLSN,
     CPLSTS3, CPLSTS4, CPLSTS6, CPLSTS8,
     CPLSTN3, CPLSTN4, CPLSTN6, CPLSTN8,
 )
@@ -57,6 +58,10 @@ from pyNastran.bdfv.cards.elements.solid import (
 from pyNastran.bdfv.cards.elements.acoustic import (
     CHACAB, CHACBR, PACBAR, PACABS, PAABSF1, PMIC,
     ACMODL, AMLREG, MICPNT,
+    ACADAPT, ACORDER, ACDUCT, ACNDUCT, PACDUCT,
+    ACFAN, PACFAN, ACRADS, ACSPO2, PACSPO2, ACTEMP,
+    ACTRAD, PACTRAD, ACTRTM, PACTRTM, ACUPOLE,
+    ACVPO4, PACVPO4, ACVSTT, ATVBULK, ATVFS, VATVBK, VATVFS,
 )
 from pyNastran.bdfv.cards.elements.mass import CONM1, CONM2, MASSSET
 from pyNastran.bdfv.cards.elements.cmass import PMASS, CMASS1, CMASS2, CMASS3, CMASS4
@@ -65,7 +70,7 @@ from pyNastran.bdfv.cards.elements.thermal import (
     CHBDYE, CHBDYP, CHBDYG,
     CONV, PCONV, CONVM, PCONVM, PHBDY)
 from pyNastran.bdfv.cards.elements.radiation import (
-    RADCAV, RADLST, # RADMTX,
+    RADCAV, RADLST, RADMTX,
     VIEW, VIEW3D)
 from pyNastran.bdfv.cards.elements.bolt import (
     BOLT, BOLTLD, BOLTFOR, BOLTFRC, BOLTSEQ)
@@ -80,7 +85,7 @@ from pyNastran.bdfv.cards.loads.static_loads import (
     MOMENT, MOMENT1, MOMENT2,
     TEMP, TEMPD, TEMPP1, TEMPRB, # DTEMP, DTEMP,
     SPCD, DEFORM,
-    RFORCE, RFORCE1,
+    RFORCE, RFORCE1, RFORCE2,
     GRAV, ACCEL, ACCEL1,
 )
 from pyNastran.bdfv.cards.loads.static_pressure_loads import (
@@ -93,10 +98,11 @@ from pyNastran.bdfv.cards.loads.dynamic_loads import (
     DAREA, TLOAD1, TLOAD2, RLOAD1, RLOAD2, TIC, QVECT,
     RANDPS, DELAY, DPHASE, TF, ACSRCE,
     RANDT1, LOADCYN, LOADCYH,
+    NOLIN1, NOLIN2, NOLIN3, NOLIN4,
 )
 
 from pyNastran.bdfv.cards.loads.thermal_loads import (
-    QHBDY, QBDY1, QBDY2, QBDY3, QVOL, TEMPBC, TEMPB3, RADBC, RADM)
+    QHBDY, QBDY1, QBDY2, QBDY3, QVOL, TEMPBC, TEMPB3, TEMPAX, RADBC, RADM)
 
 from pyNastran.bdf.cards.materials import NXSTRAT
 
@@ -109,7 +115,7 @@ from pyNastran.bdfv.cards.materials import (
 from pyNastran.bdfv.cards.materials_dep import (
     MATS1, # MATS3,
     #MATS8, # MSC
-    MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9)
+    MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9, MATT11)
 
 from pyNastran.bdfv.cards.contact import (
     BSURF, BSURFS, BCPROP, BCPROPS,
@@ -117,14 +123,18 @@ from pyNastran.bdfv.cards.contact import (
     BCONP, BFRIC, BLSEG, BCRPARA, BEDGE,
     BCBODY, BCBODY1,
     BOUTPUT,
+    NLCNTL, NLCNTL2, NLCNTLG, NLARCL, SLVCNTL,
+    BCTPAR2, IMPERF, IMPRADD, NLRGAP, OUTMGT,
 )
 from pyNastran.bdfv.cards.superelements import (
     SETREE, SENQSET, SEBULK, SEBNDRY, SECONCT, SEELT, SEEXCLD,
-    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT,
+    SELABEL, SELOAD, SELOC, SEMPLN, CSUPER, CSUPEXT, DYNRED, EXTRN,
+    SESUP, ROTSE, SEDAMP, SENAME,
 )
-from pyNastran.bdfv.cards.coord import COORD
+from pyNastran.bdfv.cards.coord import COORD, MATCID
 from pyNastran.bdfv.cards.rotor import (
-    ROTORG
+    ROTORG, ROTORB, ROTORD, ROTPARM, OMEGA1,
+    CBEAR, PBEAR, CBEAR2, PBEAR2,
 )
 from pyNastran.bdfv.cards.constraints import (
     SPC, SPC1, SPCADD,
@@ -138,7 +148,7 @@ from pyNastran.bdfv.cards.elements.rigid import (
     RROD,
     RBE1, RBE2, RBE3,
     RSPLINE,
-    #RSSCON,
+    RSSCON,
 )
 from pyNastran.bdfv.cards.monitor import (
     MONPNT1, MONPNT2, MONPNT3, MONDSP1)
@@ -199,7 +209,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.cards.contact.contact_common import BCPARA
     from pyNastran.bdf.cards.contact.nx_contact import BCTPARA, BCTPARM
     from pyNastran.bdf.cards.contact.nx_glue import BGPARM
-    from pyNastran.bdf.cards.elements.shell import SNORM
     from pyNastran.bdf.cards.dynamic import DAMPING, RCROSS, RCROSSC
     from pyNastran.bdf.cards.optimization_nx import GROUP
     from pyNastran.bdf.cards.bdf_sets import RVDOF, RVDOF1
@@ -269,6 +278,7 @@ class BDFAttributes:
         self.epoint = EPOINT(self)
         self.point = POINT(self)
         self.coord = COORD(self)
+        self.matcid = MATCID(self)
 
         # bolts
         self.boltld = BOLTLD(self)
@@ -317,6 +327,16 @@ class BDFAttributes:
         self.bedge = BEDGE(self)       #  contact region defined by edges
         self.bcbody = BCBODY(self)
         self.bcbody1 = BCBODY1(self)
+        self.nlcntl = NLCNTL(self)
+        self.nlcntl2 = NLCNTL2(self)
+        self.nlcntlg = NLCNTLG(self)
+        self.nlarcl = NLARCL(self)
+        self.slvcntl = SLVCNTL(self)
+        self.bctpar2 = BCTPAR2(self)
+        self.imperf = IMPERF(self)
+        self.impradd = IMPRADD(self)
+        self.nlrgap = NLRGAP(self)
+        self.outmgt = OUTMGT(self)
         self.bctpara: dict[int, BCTPARA] = {}
         self.bctparm: dict[int, BCTPARM] = {}
         self.bcpara: dict[int, BCPARA] = {}  # MSC contact parameters (pyNastran.bdf objects)
@@ -419,12 +439,22 @@ class BDFAttributes:
 
         self.cbush1d = CBUSH1D(self)
         self.pbush1d = PBUSH1D(self)
-        #self.cbush2d = CBUSH2D(self)
-        #self.pbush2d = PBUSH2D(self)
+        self.cbush2d = CBUSH2D(self)
+        self.pbush2d = PBUSH2D(self)
 
         # fast
         self.cfast = CFAST(self)
         self.pfast = PFAST(self)
+
+        # weld
+        self.cweld = CWELD(self)
+        self.pweld = PWELD(self)
+
+        # bearing
+        self.cbear = CBEAR(self)
+        self.pbear = PBEAR(self)
+        self.cbear2 = CBEAR2(self)
+        self.pbear2 = PBEAR2(self)
 
         # genel
         self.genel = GENEL(self)
@@ -454,7 +484,7 @@ class BDFAttributes:
         self.cshear = CSHEAR(self)
         self.pshear = PSHEAR(self)
 
-        #self.snorm = SNORM(self)
+        self.snorm = SNORM(self)
         self.ctria3 = CTRIA3(self)
         self.cquad4 = CQUAD4(self)
         self.ctria6 = CTRIA6(self)
@@ -472,6 +502,7 @@ class BDFAttributes:
         # planar shells
         self.plplane = PLPLANE(self)
         self.pplane = PPLANE(self)
+        self.pgplsn = PGPLSN(self)
 
         # plane stress
         # what are the properties?
@@ -540,6 +571,29 @@ class BDFAttributes:
         self.acmodl = ACMODL(self)
         self.amlreg = AMLREG(self)
         self.micpnt = MICPNT(self)
+        self.acadapt = ACADAPT(self)
+        self.acorder = ACORDER(self)
+        self.acduct = ACDUCT(self)
+        self.acnduct = ACNDUCT(self)
+        self.pacduct = PACDUCT(self)
+        self.acfan = ACFAN(self)
+        self.pacfan = PACFAN(self)
+        self.acrads = ACRADS(self)
+        self.acspo2 = ACSPO2(self)
+        self.pacspo2 = PACSPO2(self)
+        self.actemp = ACTEMP(self)
+        self.actrad = ACTRAD(self)
+        self.pactrad = PACTRAD(self)
+        self.actrtm = ACTRTM(self)
+        self.pactrtm = PACTRTM(self)
+        self.acupole = ACUPOLE(self)
+        self.acvpo4 = ACVPO4(self)
+        self.pacvpo4 = PACVPO4(self)
+        self.acvstt = ACVSTT(self)
+        self.atvbulk = ATVBULK(self)
+        self.atvfs = ATVFS(self)
+        self.vatvbk = VATVBK(self)
+        self.vatvfs = VATVFS(self)
 
         # acoustic objects (pyNastran.bdf cards; not vectorized)
         self.acmodpe: Optional[ACMODPE] = None     # NX: FEMAO coupling
@@ -550,7 +604,6 @@ class BDFAttributes:
         self.iplanes: dict[int, IPLANE] = {}       # by iplane id
 
         # misc objects (pyNastran.bdf cards; not vectorized)
-        self.normals: dict[int, SNORM] = {}        # SNORM (by nid)
         self.dampings: dict[int, DAMPING] = {}     # NX DAMPING (by sid)
         self.group: dict[int, GROUP] = {}          # NX GROUP (by group_id)
         self.rcrosses: dict[int, list[RCROSS | RCROSSC]] = {}  # by sid
@@ -590,7 +643,7 @@ class BDFAttributes:
 
         self.radcav = RADCAV(self)
         self.radlst = RADLST(self)
-        #self.radmtx = RADMTX(self)  #radiation matrix
+        self.radmtx = RADMTX(self)  # radiation matrix
         self.view = VIEW(self)
         self.view3d = VIEW3D(self)
 
@@ -598,7 +651,7 @@ class BDFAttributes:
         self.cload = CLOAD(self)
 
         # loads
-        self.load = LOAD(self)
+        self.load_card = LOAD(self)
         self.sload = SLOAD(self)
         self.force = FORCE(self)
         self.force1 = FORCE1(self)
@@ -618,12 +671,14 @@ class BDFAttributes:
         self.tempp1 = TEMPP1(self)
         self.temprb = TEMPRB(self)
         self.tempb3 = TEMPB3(self)
+        self.tempax = TEMPAX(self)
         #self.dtemp = DTEMP(self)  # has nodes
         self.lseq = LSEQ(self)    # static load sequence
         self.spcd = SPCD(self)   # enforced displacment; load
         self.deform = DEFORM(self) # encforced displacement; load
         self.rforce = RFORCE(self)    # rotational force
         self.rforce1 = RFORCE1(self)  # rotational force
+        self.rforce2 = RFORCE2(self)  # rotational force (rotor maneuver)
 
         # axisymmetric loads
         self.ploadx1 = PLOADX1(self)
@@ -649,6 +704,10 @@ class BDFAttributes:
         self.tload2 = TLOAD2(self)
         self.rload1 = RLOAD1(self)
         self.rload2 = RLOAD2(self)
+        self.nolin1 = NOLIN1(self)
+        self.nolin2 = NOLIN2(self)
+        self.nolin3 = NOLIN3(self)
+        self.nolin4 = NOLIN4(self)
         self.tic = TIC(self)  # initial conditions
         self.tf = TF(self)  # transfer function
 
@@ -691,6 +750,7 @@ class BDFAttributes:
         self.matt5 = MATT5(self)
         self.matt8 = MATT8(self)
         self.matt9 = MATT9(self)
+        self.matt11 = MATT11(self)
         #self.matt11 = MATT11(self)
 
         self.spc = SPC(self)
@@ -701,6 +761,16 @@ class BDFAttributes:
         self.bndgrid = BNDGRID(self)
 
         self.rotorg = ROTORG(self)
+        self.rotorb = ROTORB(self)
+        self.rotord = ROTORD(self)
+        self.rotparm = ROTPARM(self)
+        self.omega1 = OMEGA1(self)
+        self.dynred = DYNRED(self)
+        self.extrn = EXTRN(self)
+        self.sesup = SESUP(self)
+        self.rotse = ROTSE(self)
+        self.sedamp = SEDAMP(self)
+        self.sename = SENAME(self)
 
         self.spcadd = SPCADD(self)
         self.mpc = MPC(self)
@@ -714,7 +784,7 @@ class BDFAttributes:
         self.rbe3 = RBE3(self)
         self.rrod = RROD(self)
         self.rspline = RSPLINE(self)
-        #self.rsscon = RSSCON(self)  # not supported
+        self.rsscon = RSSCON(self)
 
         # modes
         self.methods = {}
@@ -913,8 +983,8 @@ class BDFAttributes:
         ]
         elements = self.spring_element_cards + self.damper_element_cards + [
             self.cvisc, self.cgap,
-            self.cbush, self.cbush1d, # self.cbush2d,
-            self.cfast,
+            self.cbush, self.cbush1d, self.cbush2d,
+            self.cfast, self.cweld, self.cbear, self.cbear2,
             self.crod, self.conrod, self.ctube,
             self.cbar,
             self.cbeam, self.cbeam3,
@@ -959,7 +1029,7 @@ class BDFAttributes:
     def shell_property_cards(self) -> list[VectorizedBaseCard]:
         properties = [
             self.pshell, self.pcomp, self.pcompg,
-            self.plplane, self.pplane,
+            self.plplane, self.pplane, self.pgplsn,
             # self.pshln1, self.pshln2,
         ]
         return properties
@@ -981,7 +1051,14 @@ class BDFAttributes:
     @property
     def acoustic_cards(self) -> list[VectorizedBaseCard]:
         """acoustic cards that aren't elements/properties/materials"""
-        return [self.acmodl, self.amlreg, self.micpnt]
+        return [
+            self.acmodl, self.amlreg, self.micpnt,
+            self.acadapt, self.acorder, self.acduct, self.acnduct, self.pacduct,
+            self.acfan, self.pacfan, self.acrads, self.acspo2, self.pacspo2,
+            self.actemp, self.actrad, self.pactrad, self.actrtm, self.pactrtm,
+            self.acupole, self.acvpo4, self.pacvpo4, self.acvstt,
+            self.atvbulk, self.atvfs, self.vatvbk, self.vatvfs,
+        ]
 
     @property
     def property_cards(self) -> list[VectorizedBaseCard]:
@@ -992,8 +1069,8 @@ class BDFAttributes:
             self.pelas, self.pelast,
             self.pdamp, self.pdamp5, self.pdampt,
             self.pbush, self.pbusht,
-            self.pbush1d, # self.pbush2d,
-            self.pfast,
+            self.pbush1d, self.pbush2d,
+            self.pfast, self.pweld, self.pbear, self.pbear2,
             self.pvisc, self.pgap,
             self.pmass,
         ]
@@ -1025,7 +1102,7 @@ class BDFAttributes:
     @property
     def thermal_material_dep_cards(self) -> list[VectorizedBaseCard]:
         materials = [
-            self.matt1, self.matt8, self.matt9,
+            self.matt1, self.matt8, self.matt9, self.matt11,
             self.mats1,
         ]
         return materials
@@ -1067,9 +1144,9 @@ class BDFAttributes:
             self.pload, self.pload1, self.pload2, self.pload4,
             self.grav, self.accel, self.accel1,
             self.sload,
-            self.temp, self.tempd, self.tempp1, self.temprb, self.tempb3,
+            self.temp, self.tempd, self.tempp1, self.temprb, self.tempb3, self.tempax,
             self.spcd, self.deform,
-            self.rforce, self.rforce1,
+            self.rforce, self.rforce1, self.rforce2,
             self.ploadx1,
         ]
         return loads
@@ -1077,7 +1154,7 @@ class BDFAttributes:
     @property
     def load_cards(self) -> list[VectorizedBaseCard]:
         loads = [
-            self.load, self.lseq, self.cload,
+            self.load_card, self.lseq, self.cload,
 
             #self.dtemp, # has nodes
             self.qhbdy, self.qbdy1, self.qbdy2, self.qbdy3,
@@ -1092,9 +1169,10 @@ class BDFAttributes:
             self.darea,
             self.tload1, self.tload2, # self.tload3,
             self.rload1, self.rload2, # self.rloadex
+            self.nolin1, self.nolin2, self.nolin3, self.nolin4,
 
             # rotors
-            self.rotorg,
+            self.rotorg, self.rotorb, self.rotord, self.rotparm, self.omega1,
 
             # random loads
             self.randps, self.acsrce, self.randt1,
@@ -1107,7 +1185,7 @@ class BDFAttributes:
     @property
     def dynamic_cards(self) -> list[VectorizedBaseCard]:
         cards = [
-            self.tic, self.delay, self.dphase, self.tf,
+            self.tic, self.delay, self.dphase, self.tf, self.dynred,
         ]
         return cards
 
@@ -1118,7 +1196,7 @@ class BDFAttributes:
             self.rrod,
             self.rbe1, self.rbe2, self.rbe3,
             self.rspline,
-            #self.rsscon,
+            self.rsscon,
         ]
         return rigid_elements
 
@@ -1144,7 +1222,7 @@ class BDFAttributes:
             self.conv, self.pconv,
             self.convm, self.pconvm,
             self.tempbc,
-            self.radbc, self.radm, self.radset, self.radcav, self.radlst, # self.radmtx,
+            self.radbc, self.radm, self.radset, self.radcav, self.radlst, self.radmtx,
             self.view, self.view3d,
         ]
         return boundary_conditions
@@ -1177,7 +1255,8 @@ class BDFAttributes:
             self.sebndry, self.seconct, self.seelt,
             self.seloc, self.sempln, self.selabel,
             self.seexcld, self.csuper, self.csupext,
-            self.seload,
+            self.seload, self.extrn,
+            self.sesup, self.rotse, self.sedamp, self.sename,
         ]
         return sesets
 
@@ -1253,7 +1332,9 @@ class BDFAttributes:
                 self.bgset, self.bctset,
                 self.bgadd, self.bctadd,
                 self.bconp, self.bfric, self.blseg, self.bcrpara, self.bedge,
-                self.bcbody, self.bcbody1]
+                self.bcbody, self.bcbody1,
+                self.nlcntl, self.nlcntl2, self.nlcntlg, self.nlarcl, self.slvcntl,
+                self.bctpar2, self.imperf, self.impradd, self.nlrgap, self.outmgt]
     @property
     def _cards_not_setup(self) -> list[VectorizedBaseCard]:
         cards = [
@@ -1280,7 +1361,7 @@ class BDFAttributes:
             # contact
             self.bctpara, self.bctparm, self.bcpara, self.bgparm,
             # misc
-            self.normals, self.dampings, self.group, self.rcrosses, self.rvdofs,
+            self.dampings, self.group, self.rcrosses, self.rvdofs,
         ]
         return cards
 
@@ -1288,8 +1369,8 @@ class BDFAttributes:
     def _cards_to_setup(self) -> list[VectorizedBaseCard]:
         cards = [
             self.grid, self.spoint, self.epoint, self.point,
-            self.coord,
-            #self.snorm,
+            self.coord, self.matcid,
+            self.snorm,
             self.suport, # self.suport1,
             self.cbarao,
             self.massset,
@@ -1427,6 +1508,7 @@ class BDFAttributes:
         self.is_optistruct = False
         self.is_mystran = False
         self.is_zaero = True
+        self._update_for_zaero()
 
     def set_as_mystran(self) -> None:
         self._nastran_format = 'mystran'
@@ -1662,7 +1744,7 @@ class BDFAttributes:
         if len(masses) == 0:
             element_ids = np.array([], dtype='int32')
             mass = np.array([], dtype='float64')
-            log.error(f'No elements found; mass={mass}')
+            log.debug(f'No elements found; mass={mass}')
             return element_ids, mass
 
         masses = np.hstack(masses)

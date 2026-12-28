@@ -1,8 +1,11 @@
 """
-Animated .gif options for ``headless.save_views(animation=...)``.
+Animated .gif, .mp4, and .webm options for ``headless.save_views(animation=...)``.
 """
 from __future__ import annotations
 import os
+import shutil
+import subprocess
+import tempfile
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -14,6 +17,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
 
 
+# supported animation file extensions (.gif uses imageio; .mp4/.webm use ffmpeg)
+VIDEO_EXTENSIONS = ('.mp4', '.webm')
+ANIMATION_EXTENSIONS = ('.gif',) + VIDEO_EXTENSIONS
+VIDEO_CODECS: dict[str, str] = {
+    '.mp4': 'libx264',
+    '.webm': 'libvpx-vp9',
+}
+
 # save_views(animation=...) profiles (see write_gif._get_scale_profile_info)
 ANIMATION_PROFILES = (
     '0 to scale', '0 to scale to 0', '-scale to scale', '-scale to scale to -scale',
@@ -22,35 +33,63 @@ ANIMATION_PROFILES = (
 
 # save_views(animation=...) options
 #   profile : the deflection cycle (ANIMATION_PROFILES; not for phase/time)
-#   time : the gif length in seconds (time steps: spread over it)
+#   time : the animation length in seconds (time steps: spread over it)
 #   fps : frames per second (scale/phase)
-#   nrepeat : 0 loops forever; n plays n times
+#   nrepeat : .gif only; 0 loops forever; n plays n times
 #   phase : animate a complex result through 0-360 degrees of phase
 #   animate_fringe : scale the fringe with the deflection (scale/phase)
 #   icase_disp_end : time steps from icase_disp to this case
 #   icase_fringe_end : time steps: the fringe goes from icase to this case
 #   delta : time steps: the icase stride (None: the next case with the same title)
+#   codec : .mp4/.webm ffmpeg video codec (None -> libx264 / libvpx-vp9)
 ANIMATION_DEFAULTS: dict[str, Any] = {
     'profile': 'sinusoidal: 0 to scale to -scale to 0',
     'time': 2.0, 'fps': 15, 'nrepeat': 0,
     'phase': False, 'animate_fringe': False,
     'icase_disp_end': None, 'icase_fringe_end': None, 'delta': None,
+    'codec': None,
 }
+
+
+def _animation_ext(filename: str) -> str:
+    """returns the animation extension (.gif, .mp4, or .webm); other extensions become .gif"""
+    ext = os.path.splitext(filename)[1].lower()
+    return ext if ext in ANIMATION_EXTENSIONS else '.gif'
+
+
+def _find_ffmpeg() -> Optional[str]:
+    """finds an ffmpeg executable (imageio-ffmpeg first, then PATH)"""
+    try:
+        import imageio_ffmpeg
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe:
+            return exe
+    except (ImportError, RuntimeError, OSError):
+        pass
+    return shutil.which('ffmpeg')
 
 
 def _check_animation(gui: MainWindow, animation: dict[str, Any],
                      icase: Optional[int], icase_disp: Optional[int],
-                     deflection_scale: Optional[float]) -> dict[str, Any]:
+                     deflection_scale: Optional[float],
+                     png_filename: str='') -> dict[str, Any]:
     """
     Checks ``save_views``' animation options (see ``ANIMATION_DEFAULTS``).
 
     Returns
     -------
     kwargs : dict
-        the ``gui.make_gif`` keywords (except the filename and magnify)
+        the ``gui.make_gif`` keywords (except the filename and magnify),
+        plus optional 'codec' for .mp4/.webm
     """
-    if not IS_IMAGEIO:
-        raise RuntimeError('animation requires imageio (pip install imageio)')
+    ext = _animation_ext(png_filename)
+    if ext == '.gif':
+        if not IS_IMAGEIO:
+            raise RuntimeError('animation requires imageio (pip install imageio)')
+    elif _find_ffmpeg() is None:
+        raise RuntimeError(
+            f'{ext} animation requires imageio-ffmpeg (pip install imageio-ffmpeg) '
+            'or ffmpeg on PATH')
     unknown = sorted(set(animation) - set(ANIMATION_DEFAULTS))
     if unknown:
         raise ValueError(f'animation keys {unknown} not in {list(ANIMATION_DEFAULTS)}')
@@ -111,6 +150,8 @@ def _check_animation(gui: MainWindow, animation: dict[str, Any],
                            'icase_fringe_delta': delta})
     elif options['phase']:
         kwargs.update({'animate_scale': False, 'animate_phase': True})
+    if options['codec'] is not None:
+        kwargs['codec'] = str(options['codec'])
     return kwargs
 
 
@@ -133,14 +174,79 @@ def _time_step_delta(gui: MainWindow, icase_disp: int) -> int:
     raise ValueError(f'no later step of the icase_disp={icase_disp} result; pass animation delta')
 
 
-def _save_animation(gui: MainWindow, gif_filename: str, kwargs: dict[str, Any],
+def _write_video(video_filename: str, png_filenames: list[str],
+                 fps: float, codec: Optional[str]=None) -> None:
+    """encodes PNG frames into an .mp4 or .webm video with ffmpeg"""
+    ffmpeg_exe = _find_ffmpeg()
+    if ffmpeg_exe is None:
+        ext = os.path.splitext(video_filename)[1].lower()
+        raise RuntimeError(
+            f'{ext} animation requires imageio-ffmpeg (pip install imageio-ffmpeg) '
+            'or ffmpeg on PATH')
+    ext = os.path.splitext(video_filename)[1].lower()
+    if ext not in VIDEO_CODECS:
+        raise ValueError(f'video extension={ext!r} not in {VIDEO_EXTENSIONS}')
+    codec = codec or VIDEO_CODECS[ext]
+    out_dir = os.path.dirname(os.path.abspath(video_filename))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    duration = 1.0 / float(fps)
+    list_filename = os.path.join(os.path.dirname(os.path.abspath(png_filenames[0])),
+                                 'frames.txt')
+    with open(list_filename, 'w', encoding='utf-8') as list_file:
+        for png_filename in png_filenames:
+            path = os.path.abspath(png_filename).replace('\\', '/').replace("'", "'\\''")
+            list_file.write(f"file '{path}'\n")
+            list_file.write(f'duration {duration:.8f}\n')
+        last_path = os.path.abspath(png_filenames[-1]).replace('\\', '/').replace("'", "'\\''")
+        list_file.write(f"file '{last_path}'\n")
+
+    cmd = [
+        ffmpeg_exe, '-y',
+        '-f', 'concat', '-safe', '0', '-i', list_filename,
+        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-r', f'{float(fps):g}',
+        '-c:v', codec,
+        '-pix_fmt', 'yuv420p',
+    ]
+    if ext == '.mp4':
+        cmd.extend(['-movflags', '+faststart'])
+    elif ext == '.webm' and codec == 'libvpx-vp9':
+        cmd.extend(['-b:v', '0', '-crf', '30'])
+    cmd.append(video_filename)
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if result.returncode != 0 or not os.path.exists(video_filename):
+        stderr = (result.stderr or '').strip()
+        raise RuntimeError(f'ffmpeg failed writing {video_filename}: {stderr}')
+
+
+def _save_animation(gui: MainWindow, anim_filename: str, kwargs: dict[str, Any],
                     magnify: int) -> None:
-    """writes one gif with ``gui.make_gif`` (the frames are deleted)"""
-    if os.path.exists(gif_filename):
-        os.remove(gif_filename)
-    gui.make_gif(gif_filename, magnify=magnify,
-                 make_images=True, delete_images=True, make_gif=True,
-                 animate_in_gui=False, stop_animation_after_cycle=True, **kwargs)
-    if not os.path.exists(gif_filename):
-        # make_gif logs its errors instead of raising
-        raise RuntimeError(f'the animation {gif_filename} was not written; see the log')
+    """writes one .gif, .mp4, or .webm animation (the PNG frames are deleted)"""
+    kwargs = dict(kwargs)
+    codec = kwargs.pop('codec', None)
+    if os.path.exists(anim_filename):
+        os.remove(anim_filename)
+    ext = os.path.splitext(anim_filename)[1].lower()
+    if ext == '.gif':
+        gui.make_gif(anim_filename, magnify=magnify,
+                     make_images=True, delete_images=True, make_gif=True,
+                     animate_in_gui=False, stop_animation_after_cycle=True, **kwargs)
+        if not os.path.exists(anim_filename):
+            # make_gif logs its errors instead of raising
+            raise RuntimeError(f'the animation {anim_filename} was not written; see the log')
+        return
+    if ext not in VIDEO_EXTENSIONS:
+        raise ValueError(f'animation extension={ext!r} not in {ANIMATION_EXTENSIONS}')
+    with tempfile.TemporaryDirectory() as tmpdir:
+        stub = os.path.join(tmpdir, 'frame.gif')
+        gui.make_gif(stub, magnify=magnify,
+                     make_images=True, delete_images=False, make_gif=False,
+                     animate_in_gui=False, stop_animation_after_cycle=True, **kwargs)
+        pngs = [os.path.join(tmpdir, fname) for fname in os.listdir(tmpdir)
+                if fname.startswith('frame_') and fname.endswith('.png')]
+        pngs.sort(key=lambda p: int(os.path.splitext(os.path.basename(p))[0].rsplit('_', 1)[-1]))
+        if not pngs:
+            raise RuntimeError(f'no animation frames were rendered for {anim_filename}')
+        fps = len(pngs) / float(kwargs['time'])
+        _write_video(anim_filename, pngs, fps=fps, codec=codec)

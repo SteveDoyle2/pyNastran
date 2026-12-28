@@ -34,6 +34,7 @@ from pyNastran import IS_CI
 from pyNastran.utils import (
     object_attributes, object_methods, ipython_info, PathLike)
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import (SortCodeError, DeviceCodeError,
@@ -43,6 +44,9 @@ from pyNastran.op2.writer.op2_writer import OP2Writer
 #from pyNastran.op2.op2_interface.op2_f06_common import Op2F06Attributes
 from pyNastran.op2.op2_interface.types import NastranKey
 from pyNastran.op2.op2_interface.op2_scalar import OP2_Scalar
+from pyNastran.op2.op2_interface.op2_directory import (
+    OP2Directory, OP2DataBlock, get_op2_directory,
+)
 from pyNastran.op2.op2_interface.transforms import (
     transform_displacement_to_global, transform_gpforce_to_globali,
     transform_displacement_global_to_local)
@@ -54,6 +58,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class OP2(OP2_Scalar, OP2Writer):
+    stop_on_op2_missed_table = False
     _properties = ['is_real', 'is_complex', 'is_random',
                    '_sort_method', 'is_sort1', 'is_sort2',
                    'matrix_tables', 'table_name_str']
@@ -63,7 +68,8 @@ class OP2(OP2_Scalar, OP2Writer):
                  log: Any=None,
                  debug_file: Optional[PathLike]=None,
                  mode: Optional[str]=None,
-                 revision: str='') -> None:
+                 revision: str='',
+                 use_sparray: Optional[bool]=None) -> None:
         """
         Initializes the OP2 object
 
@@ -103,7 +109,11 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # stop takes priority; previously controlled by is_release
         # a missed table refers to the not_implemented_error_or_skip method
-        self.stop_on_op2_missed_table = False
+        self.stop_on_op2_missed_table = type(self).stop_on_op2_missed_table
+
+        # raise NotImplementedError on unparsed geometry cards (unknown keys in
+        # _read_geom_4 or cards mapped to _read_fake / _read_fake_nx)
+        self.stop_on_unparsed_geom_card = False
 
         # you can pass a few more tests if you add the OP2 table name (i.e., OUGV1)
         # to the result key, but rarely do you want to do it
@@ -111,6 +121,12 @@ class OP2(OP2_Scalar, OP2Writer):
 
         # flag that you can disable
         self.read_matpool = True
+
+        # sparse matrix format: False -> scipy.sparse.*_matrix, True -> scipy.sparse.*_array
+        # automatically switches to sparray on scipy >= 2.2
+        self.use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
 
         self.encoding = None
         self.mode = mode
@@ -1121,8 +1137,7 @@ class OP2(OP2_Scalar, OP2Writer):
         not_results = (
             'eigenvalues', 'eigenvalues_fluid', 'params', 'gpdt', 'bgpdt',
             'eqexin', 'desvars', 'grid_point_weight', 'psds', 'monitor1', 'monitor3',
-            'cstm',
-            #'trmbu', 'trmbd',
+            'cstm', 'trmbu', 'trmbd',
         )
         for result_type in result_types:
             if result_type in not_results or result_type.startswith('responses.'):
@@ -1298,7 +1313,7 @@ class OP2(OP2_Scalar, OP2Writer):
         pval_steps = set()
 
         used_keys = set([])
-        print(f'keys_order = {keys}')
+        #print(f'keys_order = {keys}')
         for key in keys:
             try:
                 len(key)  # vg_vf_response uses a single integer
@@ -1811,6 +1826,7 @@ def _check_result_slice(result, log: SimpleLogger,
         'node_gridtype', 'node_element',
     ]
     skip_classes = [
+        'dict',
         'CampbellData',
         'FlutterResponse',
         'GridPointWeight',

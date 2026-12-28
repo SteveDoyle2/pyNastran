@@ -8,7 +8,7 @@ from numpy import zeros, searchsorted, allclose
 from pyNastran.utils.numpy_utils import integer_types, empty_array
 from pyNastran.op2.op2_interface.write_utils import write_caller
 from pyNastran.op2.result_objects.op2_objects import (
-    BaseElement, get_complex_times_dtype, get_sort_element_sizes)
+    BaseElement, get_complex_times_dtype, get_sort_element_sizes, set_as_sort1)
 from pyNastran.op2.result_objects.utils_pandas import (
     build_dataframe_transient_header,
     build_pandas_transient_elements, build_pandas_transient_element_node)
@@ -144,10 +144,7 @@ class ComplexRodForceArray(ComplexForceObject):
         #self.ntotal = 0
         self.nelements = 0  # result specific
 
-        if is_sort1:
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -189,21 +186,26 @@ class ComplexRodForceArray(ComplexForceObject):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
 
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype=idtype)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[axial_force, torque]
-        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype=cfdtype)
+        self.data = np.zeros((ntimes, nelements, 2), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -549,22 +551,27 @@ class ComplexCShearForceArray(ComplexForceObject):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        self.element = np.zeros(self.nelements, dtype=idtype)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[force41, force14, force21, force12, force32, force23, force43, force34,
         #kick_force1, kick_force2, kick_force3, kick_force4,
         #shear12, shear23, shear34, shear41]
-        self.data = np.zeros((self.ntimes, self.ntotal, 16), dtype=cfdtype)
+        self.data = np.zeros((ntimes, nelements, 16), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -1220,10 +1227,7 @@ class ComplexViscForceArray(ComplexForceObject):
         #self.ntotal = 0
         self.nelements = 0  # result specific
 
-        if is_sort1:
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -1281,20 +1285,25 @@ class ComplexViscForceArray(ComplexForceObject):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self.element = np.zeros(self.nelements, dtype=idtype)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[axial_force, torque]
-        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype=cfdtype)
+        self.data = np.zeros((ntimes, nelements, 2), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -1517,6 +1526,7 @@ class ComplexPlateForceArray(ComplexForceObject):
     def add_to_h5_array(self, arr, ntime_neid0: int, ntime_neid1: int, itime: int):
         #print(self.get_stats())
         data = self.data
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["MXR"][ntime_neid0:ntime_neid1] = data[itime, :, 0].real
         arr["MYR"][ntime_neid0:ntime_neid1] = data[itime, :, 1].real
         arr["MXYR"][ntime_neid0:ntime_neid1] = data[itime, :, 2].real
@@ -1557,14 +1567,12 @@ class ComplexPlateForceArray(ComplexForceObject):
             nelements = self.nelements
             ntotal = self.ntotal
         else:
-            self.ntimes, self.nelements = self.nelements, self.ntimes
-            #print(f'ComplexPlateForceArray {self.element_name}-{self.element_type}: ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-            ntimes = self.ntimes
-            nelements = self.nelements
+            nelements = self.ntimes
             ntimes = self.ntotal
-            ntotal = ntimes
-            #print(f'-> ntimes={ntimes} nelements={nelements} ntotal={ntotal}')
+            ntotal = nelements
             self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
         #self.ntimes = 0
         #self.nelements = 0
 
@@ -1942,7 +1950,7 @@ class ComplexPlate2ForceArray(ComplexForceObject):
         h5_table_dict = {  # force
             'EID': Int64Col(pos=0),
             'TERM': StringCol(4, pos=1),
-            'GRID': Float64Col(shape=(nnode,), pos=2),
+            'GRID': Int64Col(shape=(nnode,), pos=2),
             'MXR': Float64Col(shape=(nnode,), pos=3),
             'MYR': Float64Col(shape=(nnode,), pos=4),
             'MXYR': Float64Col(shape=(nnode,), pos=5),
@@ -1981,6 +1989,7 @@ class ComplexPlate2ForceArray(ComplexForceObject):
         element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nnode, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["TERM"][ntime_neid0:ntime_neid1] = 'CEN/'
         arr["GRID"][ntime_neid0:ntime_neid1] = element_node
         arr["MXR"][ntime_neid0:ntime_neid1] = data[itime, :, :, 0].real
@@ -2997,29 +3006,28 @@ class ComplexCBeamForceArray(ComplexForceObject):
             #self.ntimes, self.nelements, self.ntotal, self.subtitle))
         #nnodes = 11
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        #self.ntotal //= self.ntimes
+        if self.is_sort1:
+            self.nelements //= self.ntimes
+            ntimes = self.ntimes
+            ntotal = self.ntotal
+        else:
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
+            self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, self.analysis_fmt)
-        self.element = np.zeros(self.ntotal, idtype)
-        self.element_node = np.zeros((self.ntotal, 2), idtype)
+        self._times = np.zeros(ntimes, self.analysis_fmt)
+        self.element = np.zeros(ntotal, idtype)
+        self.element_node = np.zeros((ntotal, 2), idtype)
 
-        # the number is messed up because of the offset for the element's properties
-
-        #if not self.nelements * nnodes == self.ntotal:
-            #msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (
-                #self.ntimes, self.nelements, nnodes, self.nelements * nnodes, self.ntotal)
-            #raise RuntimeError(msg)
         #[sd, bm1, bm2, ts1, ts2, af, ttrq, wtrq]
-        self.data = np.zeros((self.ntimes, self.ntotal, 8), cfdtype)
+        self.data = np.zeros((ntimes, ntotal, 8), cfdtype)
 
     def finalize(self):
         sd = self.data[0, :, 0].real
@@ -3440,21 +3448,30 @@ class ComplexCBendForceArray(BaseElement):  # 69-CBEND
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self.element_node = np.zeros((self.nelements, 3), dtype=idtype)
+        self.element_node = np.zeros((nelements, 3), dtype=idtype)
 
         #[bending_moment_1a, bending_moment_2a, shear_1a, shear_2a, axial_a, torque_a
         # bending_moment_1b, bending_moment_2b, shear_1b, shear_2b, axial_b, torque_b]
-        self.data = np.zeros((self.ntimes, self.nelements, 12), dtype=cfdtype)
+        self.data = np.zeros((ntimes, nelements, 12), dtype=cfdtype)
+
+    def finalize(self):
+        """changes the table into SORT1"""
+        set_as_sort1(self)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -3686,10 +3703,7 @@ class ComplexSolidPressureForceArray(ComplexForceObject):
         #self.ntotal = 0
         self.nelements = 0  # result specific
 
-        if is_sort1:
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def _reset_indices(self) -> None:
         self.itotal = 0

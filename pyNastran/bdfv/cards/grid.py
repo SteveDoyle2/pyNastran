@@ -4,7 +4,8 @@ from itertools import zip_longest
 from collections import Counter, defaultdict
 from typing import Callable, Optional, Any, TYPE_CHECKING
 import numpy as np
-from pyNastran.bdf.field_writer_8 import set_blank_if_default, print_card_8
+from pyNastran.bdf.field_writer_8 import (
+    set_blank_if_default, print_card_8, array_float_8_ascii)
 from pyNastran.bdf.field_writer_16 import print_scientific_16
 from pyNastran.bdf.field_writer_double import print_scientific_double
 from pyNastran.bdf.cards.nodes import compress_xpoints
@@ -18,7 +19,7 @@ from pyNastran.bdf.bdf_interface.assign_type_force import (
 
 #from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.write_utils import (
-    array_str, array_float, array_default_int)
+    array_str, array_float, array_default_int, array_int_8_ascii)
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, parse_check, sort_duplicates, save_ifile_comment)
 from pyNastran.bdfv.cards.write_utils import get_print_card_size, update_field_size
@@ -644,25 +645,48 @@ class GRID(VectorizedBaseCard):
     def write_file_8(self, bdf_file: TextIOLike,
                      write_card_header: bool=False) -> None:
         coord_basic, extra_basic, is_basic = self._write_flags()
-        node_id_str = np.char.rjust(array_str(self.node_id, size=8), 8)
-        xyzs = array_float(self.xyz, size=8)
         has_comments = bool(self.comment)
+        n = len(self.node_id)
+        if n == 0:
+            return
+        if np.any(np.isnan(self.xyz)):
+            raise RuntimeError('nans found')
+
+        if not has_comments:
+            chunk = 65_536
+            width = 49 if is_basic else (57 if extra_basic else 73)
+            line_buf = np.full((min(n, chunk), width), 32, dtype=np.uint8)
+            line_buf[:, 0:4] = np.frombuffer(b'GRID', dtype=np.uint8)
+            line_buf[:, width - 1] = 10  # '\n'
+            for i0 in range(0, n, chunk):
+                i1 = min(i0 + chunk, n)
+                m = i1 - i0
+                lb = line_buf[:m]
+                lb[:, 8:16] = array_int_8_ascii(self.node_id[i0:i1])
+                lb[:, 24:48] = array_float_8_ascii(self.xyz[i0:i1]).reshape(m, 24)
+                if not is_basic:
+                    lb[:, 16:24] = array_int_8_ascii(self.cp[i0:i1], default=0)
+                    lb[:, 48:56] = array_int_8_ascii(self.cd[i0:i1], default=0)
+                    if not extra_basic:
+                        lb[:, 56:64] = array_int_8_ascii(self.ps[i0:i1], default=0)
+                        lb[:, 64:72] = array_int_8_ascii(self.seid[i0:i1], default=0)
+                bdf_file.write(lb.tobytes().decode('ascii'))
+            return
+
+        node_id_str = np.char.rjust(array_str(self.node_id, size=8), 8)
+        xyzs = array_float(self.xyz, size=8, nan_check=False)
 
         if is_basic:
             nid_list = node_id_str.tolist()
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, x, y, z in zip(nid_list, x_list, y_list, z_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}        {x}{y}{z}\n')
-            else:
-                lines = [f'GRID    {nid}        {x}{y}{z}\n'
-                         for nid, x, y, z in zip(nid_list, x_list, y_list, z_list)]
+            lines = []
+            for nid, x, y, z in zip(nid_list, x_list, y_list, z_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}        {x}{y}{z}\n')
             bdf_file.writelines(lines)
         elif extra_basic:  # cp=cd != 0, but seid=ps=0
             cps = np.char.rjust(array_default_int(self.cp, size=8, default=0), 8)
@@ -673,16 +697,12 @@ class GRID(VectorizedBaseCard):
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}\n')
-            else:
-                lines = [f'GRID    {nid}{cp}{x}{y}{z}{cd}\n'
-                         for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list)]
+            lines = []
+            for nid, cp, cd, x, y, z in zip(nid_list, cp_list, cd_list, x_list, y_list, z_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}\n')
             bdf_file.writelines(lines)
         else:
             # ps=seid != 0
@@ -698,18 +718,13 @@ class GRID(VectorizedBaseCard):
             x_list = xyzs[:, 0].tolist()
             y_list = xyzs[:, 1].tolist()
             z_list = xyzs[:, 2].tolist()
-            if has_comments:
-                lines = []
-                for nid, cp, cd, x, y, z, ps, seid in zip(
-                        nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list):
-                    comment = self.comment.get(nid, '')
-                    if comment:
-                        lines.append(comment)
-                    lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n')
-            else:
-                lines = [f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n'
-                         for nid, cp, cd, x, y, z, ps, seid in zip(
-                             nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list)]
+            lines = []
+            for nid, cp, cd, x, y, z, ps, seid in zip(
+                    nid_list, cp_list, cd_list, x_list, y_list, z_list, ps_list, seid_list):
+                comment = self.comment.get(nid, '')
+                if comment:
+                    lines.append(comment)
+                lines.append(f'GRID    {nid}{cp}{x}{y}{z}{cd}{ps}{seid}\n')
             bdf_file.writelines(lines)
         return
 
@@ -803,71 +818,43 @@ class GRID(VectorizedBaseCard):
         if not self._is_sorted:
             self.sort()
         xyz_cid0 = self._xyz_cid0
-        #assert xyz_cid0.shape[0] > 0, xyz_cid0.shape
 
         xyz = self.xyz
-        #self.model.log.info(f'xyz = {xyz_cid0.shape}')
         assert xyz.shape == xyz_cid0.shape, f'xyz.shape={xyz.shape} xyz_cid0.shape={xyz_cid0.shape}'
-        #icp = (self.cp > 0)
-        #cps_to_transform = self.cp[icp]
-        # TODO: filter?
-        ucp = np.unique(self.cp)
 
-        coord = self.model.coord
-        coord_types = coord.coord_type
-        coord_ids = coord.coord_id
-        origins = coord.origin
-        iaxes = coord.i
-        jaxes = coord.j
-        kaxes = coord.k
-        for cp in ucp:
-            if cp == 0:
-                continue
-            icp = np.where(self.cp == cp)[0]
-            #nnodes = len(icp)
+        nonzero = self.cp != 0
+        if np.any(nonzero):
+            cp_nz = self.cp[nonzero]
+            coord = self.model.coord
+            coord_ids = coord.coord_id
+            ncoord = len(coord_ids)
+            if ncoord == 0:
+                raise AssertionError(f'Coord={cp_nz[0]} not found; referenced by CP field of GRID')
 
-            icid = np.where(coord_ids == cp)[0]
-            assert len(icid) == 1, f'Coord={cp} not found; referenced by CP field of GRID'
-            #coord_type = np.asscalar(coord_types[icid])  #deprecated in numpy 1.16
-            coord_type = coord_types[icid].item()
+            icid = np.searchsorted(coord_ids, cp_nz)
+            invalid = (icid >= ncoord) | (coord_ids[np.minimum(icid, ncoord - 1)] != cp_nz)
+            if np.any(invalid):
+                bad_cp = cp_nz[invalid][0]
+                raise AssertionError(f'Coord={bad_cp} not found; referenced by CP field of GRID')
 
-            #assert coord_type in {'R'}, coord_type
-            assert coord_type in {'R', 'C', 'S'}, coord_type  # output coord
-            origin = origins[icid, :]
-            iaxis = iaxes[icid, :]
-            jaxis = jaxes[icid, :]
-            kaxis = kaxes[icid, :]
-            beta = np.vstack([iaxis, jaxis, kaxis])
-            assert origin.shape == (1, 3), origin.shape
-            #print('--------------------------')
-            #print(f'cp = {cp}')
-            #print(f'beta = {beta}')
-            #print(f'origin = {origin}')
-            if 0:
-                xyz_cid = xyz[icp, :] @ beta + origin
-                if coord_type == 'R':
-                    xyz_cid0i = xyz_cid
-                elif coord_type == 'C':
-                    xyz_cid0i = cylindrical_to_rectangular(xyz_cid)
-                elif coord_type == 'S':
-                    xyz_cid0i = spherical_to_rectangular(xyz_cid)
-                else:
-                    raise NotImplementedError(coord_type)
-            else:
-                # transform node from CORD2C into a rectangular frame
-                # then transform it to the global
-                if coord_type == 'R':
-                    xyz_cidr = xyz[icp, :]
-                elif coord_type == 'C':
-                    xyz_cidr = cylindrical_to_rectangular(xyz[icp, :])
-                elif coord_type == 'S':
-                    xyz_cidr = spherical_to_rectangular(xyz[icp, :])
-                else:
-                    raise NotImplementedError(coord_type)
-                xyz_cid0i = xyz_cidr @ beta + origin
-            xyz_cid0[icp, :] = xyz_cid0i
+            types_nz = coord.coord_type[icid]
+            xyz_nz = xyz[nonzero]
+            is_r = types_nz == 'R'
+            if not np.all(is_r):
+                is_c = types_nz == 'C'
+                if np.any(is_c):
+                    xyz_nz[is_c] = cylindrical_to_rectangular(xyz_nz[is_c])
+                is_s = types_nz == 'S'
+                if np.any(is_s):
+                    xyz_nz[is_s] = spherical_to_rectangular(xyz_nz[is_s])
+                valid_type = is_r | is_c | is_s
+                if not np.all(valid_type):
+                    bad_type = types_nz[~valid_type][0]
+                    raise AssertionError(bad_type)
+
+            # coord.T[icid] has rows [i, j, k] for each node's CP coord
+            xyz_cid0[nonzero] = np.einsum('ni,nij->nj', xyz_nz, coord.T[icid]) + coord.origin[icid]
         assert not np.any(np.isnan(xyz_cid0))
-        #assert xyz_cid0.shape[0] > 0, xyz_cid0.shape
         return xyz_cid0
 
 

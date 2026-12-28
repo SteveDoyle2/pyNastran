@@ -405,6 +405,9 @@ class DEQATN(BaseCard):
     def repr_fields(self) -> list[str]:
         return self.raw_fields()
 
+    def __repr__(self) -> str:
+        return self.comment + self.write_card()
+
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         msg = write_deqatn(self.equation_id, self.eqs,
                            size=size, is_double=is_double)

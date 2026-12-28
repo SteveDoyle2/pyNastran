@@ -314,6 +314,8 @@ class Writer:
         write_aero_in_flutter, write_aero_in_gust = self.find_aero_location()
         self._write_flutter(bdf_file, size, flfact_size, is_double, write_aero_in_flutter)
         self._write_gust(bdf_file, size, is_double, write_aero_in_gust)
+        if self.model.zaero.has_cards:
+            self.model.zaero.write_bdf(bdf_file, size=size, is_double=is_double)
 
         self._write_thermal(bdf_file, size, is_double)
         self._write_constraints(bdf_file, size, is_double)
@@ -479,10 +481,14 @@ class Writer:
         # bush
         model.cbush.write_file(bdf_file, size=size, is_double=is_double)
         model.cbush1d.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbush2d.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbear.write_file(bdf_file, size=size, is_double=is_double)
+        model.cbear2.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.cbush2d.write(size=size))
 
         # fast
         model.cfast.write_file(bdf_file, size=size, is_double=is_double)
+        model.cweld.write_file(bdf_file, size=size, is_double=is_double)
 
         # rod
         model.crod.write_file(bdf_file, size=size, is_double=is_double)
@@ -506,8 +512,7 @@ class Writer:
         model.ctriar.write_file(bdf_file, size=size, is_double=is_double)
         model.cquadr.write_file(bdf_file, size=size, is_double=is_double)
         model.cquad.write_file(bdf_file, size=size, is_double=is_double)
-        for (unused_nid, snorm) in sorted(model.normals.items()):
-            bdf_file.write(snorm.write_card(size, is_double))
+        model.snorm.write_file(bdf_file, size=size, is_double=is_double)
 
         # axisymmetric shells
         model.ctriax.write_file(bdf_file, size=size, is_double=is_double)
@@ -566,17 +571,17 @@ class Writer:
         cardlines
 
         """
-        if size == 8:
-            print_func = print_card_8
-        else:
-            print_func = print_card_16
-
         model = self.model
         if model.reject_cards:
             bdf_file.write('$REJECT_CARDS\n')
             for reject_card in model.reject_cards:
                 try:
-                    bdf_file.write(print_func(reject_card))
+                    max_len = max((len(str(field)) for field in reject_card
+                                   if field is not None), default=0)
+                    if max_len <= 8:
+                        bdf_file.write(print_card_8(reject_card))
+                    else:
+                        bdf_file.write(print_card_16(reject_card))
                 except RuntimeError:
                     if len(reject_card) > 0:
                         line0 = reject_card[0].upper()
@@ -618,6 +623,7 @@ class Writer:
         model.rbe2.write_file(bdf_file, size=size, is_double=is_double)
         model.rbe3.write_file(bdf_file, size=size, is_double=is_double)
         model.rspline.write_file(bdf_file, size=size, is_double=is_double)
+        model.rsscon.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.rsscon.write(size=size))
 
     def _write_nonstructural_mass(self, bdf_file: TextIOLike,
@@ -674,10 +680,14 @@ class Writer:
         model.pbush.write_file(bdf_file, size=size, is_double=is_double)
         model.pbusht.write_file(bdf_file, size=size, is_double=is_double)
         model.pbush1d.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbush2d.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbear.write_file(bdf_file, size=size, is_double=is_double)
+        model.pbear2.write_file(bdf_file, size=size, is_double=is_double)
         #bdf_file.write(model.pbush2d.write(size=size))
 
         # fast
         model.pfast.write_file(bdf_file, size=size, is_double=is_double)
+        model.pweld.write_file(bdf_file, size=size, is_double=is_double)
 
         # rod
         model.prod.write_file(bdf_file, size=size, is_double=is_double)
@@ -708,6 +718,7 @@ class Writer:
         # planar shells
         model.plplane.write_file(bdf_file, size=size, is_double=is_double)
         model.pplane.write_file(bdf_file, size=size, is_double=is_double)
+        model.pgplsn.write_file(bdf_file, size=size, is_double=is_double)
         model.pshln1.write_file(bdf_file, size=size, is_double=is_double)
         model.pshln2.write_file(bdf_file, size=size, is_double=is_double)
 
@@ -771,6 +782,7 @@ class Writer:
         model.matt5.write_file(bdf_file, size=size, is_double=is_double)
         model.matt8.write_file(bdf_file, size=size, is_double=is_double)
         model.matt9.write_file(bdf_file, size=size, is_double=is_double)
+        model.matt11.write_file(bdf_file, size=size, is_double=is_double)
 
         is_materials_dict = len(model.nxstrats)
         #is_materials = (self.materials or self.hyperelastic_materials or self.creep_materials or
@@ -838,6 +850,11 @@ class Writer:
             model.seloc, model.sempln, model.selabel,
             model.seexcld, model.csuper, model.csupext,
             model.seload,
+            model.extrn,
+            model.sesup,
+            model.rotse,
+            model.sedamp,
+            model.sename,
         ]
         if any(card.n > 0 for card in se_cards):
             bdf_file.write('$SUPERELEMENTS\n')
@@ -885,7 +902,7 @@ class Writer:
 
         model.radcav.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radlst.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
-        #model.radmtx.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
+        model.radmtx.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radbc.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radm.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
         model.radset.write_file(bdf_file, size=size, is_double=is_double, write_card_header=False)
@@ -1015,7 +1032,7 @@ class Writer:
         if any(load.n for load in model.load_cards):
             bdf_file.write('$LOADS\n')
             model.cload.write_file(bdf_file, size=size, is_double=is_double)
-            model.load.write_file(bdf_file, size=size, is_double=is_double)
+            model.load_card.write_file(bdf_file, size=size, is_double=is_double)
             model.grav.write_file(bdf_file, size=size, is_double=is_double)
             model.accel.write_file(bdf_file, size=size, is_double=is_double)
             model.accel1.write_file(bdf_file, size=size, is_double=is_double)
@@ -1043,6 +1060,7 @@ class Writer:
             model.tempp1.write_file(bdf_file, size=size, is_double=is_double)
             model.temprb.write_file(bdf_file, size=size, is_double=is_double)
             model.tempb3.write_file(bdf_file, size=size, is_double=is_double)
+            model.tempax.write_file(bdf_file, size=size, is_double=is_double)
 
             # dynamic thermal loads
             #bdf_file.write(model.dtemp.write(size=size))  # has nodes
@@ -1059,6 +1077,7 @@ class Writer:
             # rotational forces - static
             model.rforce.write_file(bdf_file, size=size, is_double=is_double)
             model.rforce1.write_file(bdf_file, size=size, is_double=is_double)
+            model.rforce2.write_file(bdf_file, size=size, is_double=is_double)
             #model.rforce2.write_file(bdf_file, size=size, is_double=is_double)
 
         if any(card.n for card in model.dynamic_cards):
@@ -1076,6 +1095,10 @@ class Writer:
             model.rload1.write_file(bdf_file, size=size, is_double=is_double)
             model.rload2.write_file(bdf_file, size=size, is_double=is_double)
             #model.rloadex.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin1.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin2.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin3.write_file(bdf_file, size=size, is_double=is_double)
+            model.nolin4.write_file(bdf_file, size=size, is_double=is_double)
 
             # random loads
             model.randps.write_file(bdf_file, size=size, is_double=is_double)
@@ -1139,6 +1162,7 @@ class Writer:
             # msc contact
             model.bcbody.write_file(bdf_file, size=size, is_double=is_double)
             model.bcbody1.write_file(bdf_file, size=size, is_double=is_double)
+            model.bctpar2.write_file(bdf_file, size=size, is_double=is_double)
 
             model.bcrpara.write_file(bdf_file, size=size, is_double=is_double)
             for (unused_id, bctparam) in sorted(model.bctparm.items()):
@@ -1178,6 +1202,8 @@ class Writer:
         if model.coord.coord_id.max() > 0:
             bdf_file.write('$COORDS\n')
             model.coord.write_file(bdf_file, size=size, is_double=is_double)
+        if model.matcid.n:
+            model.matcid.write_file(bdf_file, size=size, is_double=is_double)
         return
 
     def _write_dynamic(self, bdf_file: TextIOLike,
@@ -1219,17 +1245,31 @@ class Writer:
             #for (unused_id, rotor) in sorted(model.rotors.items()):
                 #bdf_file.write(rotor.write_card(size, is_double))
 
-        #model.rotord.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotord.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotparm.write_file(bdf_file, size=size, is_double=is_double)
+        model.omega1.write_file(bdf_file, size=size, is_double=is_double)
         #model.rotor.write_file(bdf_file, size=size, is_double=is_double)
         model.rotorg.write_file(bdf_file, size=size, is_double=is_double)
+        model.rotorb.write_file(bdf_file, size=size, is_double=is_double)
+        model.dynred.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntl.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntl2.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlcntlg.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlarcl.write_file(bdf_file, size=size, is_double=is_double)
+        model.slvcntl.write_file(bdf_file, size=size, is_double=is_double)
+        model.imperf.write_file(bdf_file, size=size, is_double=is_double)
+        model.impradd.write_file(bdf_file, size=size, is_double=is_double)
+        model.nlrgap.write_file(bdf_file, size=size, is_double=is_double)
+        model.outmgt.write_file(bdf_file, size=size, is_double=is_double)
 
     def _write_acoustic(self, bdf_file: TextIOLike,
                         size: int=8, is_double: bool=False) -> None:
         """Writes the acoustic cards that aren't elements/properties/materials"""
         model = self.model
         is_acoustic = (
-            model.acmodl.n or model.acmodpe is not None or
-            model.acplnw or model.amlreg.n or model.micpnt.n or model.panels or
+            any(card.n for card in model.acoustic_cards) or
+            model.acmodpe is not None or
+            model.acplnw or model.panels or
             model.iplanes or model.aloads or model.acoustic_loads)
         if not is_acoustic:
             return
@@ -1241,6 +1281,14 @@ class Writer:
             bdf_file.write(acplnw.write_card(size, is_double))
         model.amlreg.write_file(bdf_file, size=size, is_double=is_double)
         model.micpnt.write_file(bdf_file, size=size, is_double=is_double)
+        for card in (
+            model.acadapt, model.acorder, model.acduct, model.acnduct, model.pacduct,
+            model.acfan, model.pacfan, model.acrads, model.acspo2, model.pacspo2,
+            model.actemp, model.actrad, model.pactrad, model.actrtm, model.pactrtm,
+            model.acupole, model.acvpo4, model.pacvpo4, model.acvstt,
+            model.atvbulk, model.atvfs, model.vatvbk, model.vatvfs,
+        ):
+            card.write_file(bdf_file, size=size, is_double=is_double)
         for (unused_name, panel) in sorted(model.panels.items()):
             bdf_file.write(panel.write_card(size, is_double))
         for (unused_id, iplane) in sorted(model.iplanes.items()):

@@ -85,6 +85,11 @@ ELEMENT_NAME_TO_ELEMENT_TYPE = {
 
     'CBAR': 34,
 
+    'CQUAD4': 33,
+    'CTRIAR': 70,
+    'CTRIA3': 74,
+    'CQUADR': 82,
+
     'CELAS1': 11,
     'CELAS2': 12,
     'CELAS3': 13,
@@ -3519,6 +3524,7 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
         #element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element
         arr["MX"][ntime_neid0:ntime_neid1] = data[itime, :, 0]
         arr["MY"][ntime_neid0:ntime_neid1] = data[itime, :, 1]
         arr["MXY"][ntime_neid0:ntime_neid1] = data[itime, :, 2]
@@ -3527,6 +3533,52 @@ class RealPlateForceArray(RealForceObject):  # 33-CQUAD4, 74-CTRIA3
         arr["BMXY"][ntime_neid0:ntime_neid1] = data[itime, :, 5]
         arr["TX"][ntime_neid0:ntime_neid1] = data[itime, :, 6]
         arr["TY"][ntime_neid0:ntime_neid1] = data[itime, :, 7]
+
+    @classmethod
+    def add_static_case(cls, table_name, element_name, element, data, isubcase,
+                        is_sort1=True, is_random=False, is_msc=True,
+                        random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+
+        obj = set_static_case(cls, is_sort1, isubcase, data_code,
+                              set_element_case, (element, data))
+        return obj
+
+    @classmethod
+    def add_modal_case(cls, table_name, element_name, element, data, isubcase,
+                       modes, eigns, freqs,
+                       is_sort1=True, is_random=False, is_msc=True,
+                       random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+
+        obj = set_modal_case(cls, is_sort1, isubcase, data_code,
+                             set_element_case, (element, data),
+                             modes, eigns, freqs)
+        obj.is_built = True
+        return obj
+
+    @classmethod
+    def add_transient_case(cls, table_name, element_name, element, data, isubcase,
+                           times,
+                           is_sort1=True, is_random=False, is_msc=True,
+                           random_code=0, title='', subtitle='', label=''):
+        data_code = cls._set_case(table_name, element_name,
+                                  isubcase, is_sort1,
+                                  is_random, is_msc, random_code,
+                                  title, subtitle, label)
+        data_code['num_wide'] = 9
+        obj = set_transient_case(cls, is_sort1, isubcase, data_code,
+                                 set_element_case, (element, data), times)
+        obj.is_built = True
+        return obj
 
     def _get_msgs(self):
         raise NotImplementedError()
@@ -4000,7 +4052,7 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         h5_table_dict = {  # force
             'EID': Int64Col(pos=0),
             'TERM': StringCol(4, pos=1),
-            'GRID': Float64Col(shape=(nnode,), pos=2),
+            'GRID': Int64Col(shape=(nnode,), pos=2),
             'MX': Float64Col(shape=(nnode,), pos=3),
             'MY': Float64Col(shape=(nnode,), pos=4),
             'MXY': Float64Col(shape=(nnode,), pos=5),
@@ -4032,6 +4084,7 @@ class RealPlateBilinearForceArray(RealForceObject):  # 144-CQUAD4
         element_node = self.element_node[:, 1].reshape(neid, nnode)
         data = self.data.reshape(ntime, neid, nnode, nresult)
 
+        arr["EID"][ntime_neid0:ntime_neid1] = self.element_node[::nnode, 0]
         arr["TERM"][ntime_neid0:ntime_neid1] = 'CEN/'
         arr["GRID"][ntime_neid0:ntime_neid1] = element_node
         arr["MX"][ntime_neid0:ntime_neid1] = data[itime, :, :, 0]

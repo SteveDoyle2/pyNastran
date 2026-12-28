@@ -1818,6 +1818,82 @@ class TestShells(unittest.TestCase):
         assert np.allclose(jmat, jmat_expected), jmat
         assert np.allclose(normal, normal_expected), normal
 
+    def test_shell_mcid_cylindrical_spherical(self):
+        """tests CORD1C/CORD2C and CORD1S/CORD2S material_coordinate_system projection"""
+        model = BDF(debug=False, log=None, mode='nx')
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+
+        # Standard CORD2C and CORD2S at origin, z=(0,0,1), xz=(1,0,0)
+        model.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+
+        # Quad in z=0 plane centered at (0, 1.5, 0): local e_r = (0, 1, 0), NOT i = (1, 0, 0)
+        model.add_grid(1, [-0.5, 1.0, 0.0])
+        model.add_grid(2, [0.5, 1.0, 0.0])
+        model.add_grid(3, [0.5, 2.0, 0.0])
+        model.add_grid(4, [-0.5, 2.0, 0.0])
+        model.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=10)
+        model.add_ctria3(2, 1, [1, 2, 3], theta_mcid=10)
+
+        # Quad in x=1 plane centered at (1, 0.5, 0.5): normal=(1,0,0) == cord2s.i,
+        # but local e_R = (1, 0.5, 0.5)/norm projects cleanly onto (0, 1, 1)/sqrt(2)
+        model.add_grid(5, [1.0, 0.0, 0.0])
+        model.add_grid(6, [1.0, 1.0, 0.0])
+        model.add_grid(7, [1.0, 1.0, 1.0])
+        model.add_grid(8, [1.0, 0.0, 1.0])
+        model.add_cquad4(3, 1, [5, 6, 7, 8], theta_mcid=20)
+
+        # CORD1C / CORD1S via auxiliary grids
+        model.add_grid(101, [0.0, 0.0, 0.0])
+        model.add_grid(102, [0.0, 0.0, 1.0])
+        model.add_grid(103, [1.0, 0.0, 0.0])
+        model.add_cord1c(30, 101, 102, 103)
+        model.add_cord1s(40, 101, 102, 103)
+        model.add_cquad4(4, 1, [1, 2, 3, 4], theta_mcid=30)
+        model.add_cquad4(5, 1, [5, 6, 7, 8], theta_mcid=40)
+
+        # Degenerate cylinder wall at y=1: normal=(0,1,0) == local e_r -> ValueError
+        model.add_grid(9, [-0.5, 1.0, 1.0])
+        model.add_grid(10, [0.5, 1.0, 1.0])
+        model.add_cquad4(6, 1, [1, 2, 10, 9], theta_mcid=10)
+
+        # Degenerate centroid on cylindrical z-axis / spherical origin -> ValueError
+        model.add_grid(11, [-0.5, -0.5, 0.0])
+        model.add_grid(12, [0.5, -0.5, 0.0])
+        model.add_grid(13, [0.5, 0.5, 0.0])
+        model.add_grid(14, [-0.5, 0.5, 0.0])
+        model.add_cquad4(7, 1, [11, 12, 13, 14], theta_mcid=10)
+        model.add_cquad4(8, 1, [11, 12, 13, 14], theta_mcid=20)
+
+        model.cross_reference()
+
+        _, _, imat1, jmat1, _ = model.elements[1].material_coordinate_system()
+        assert np.allclose(imat1, [0., 1., 0.]), imat1
+        assert np.allclose(jmat1, [-1., 0., 0.]), jmat1
+
+        # CTRIA3 centroid = (1/6, 4/3, 0) -> e_r = (1, 8, 0) / sqrt(65)
+        _, _, imat2, _, _ = model.elements[2].material_coordinate_system()
+        e_r_tri = np.array([1., 8., 0.]) / np.hypot(1., 8.)
+        assert np.allclose(imat2, e_r_tri), imat2
+
+        sqrt2_2 = 2 ** 0.5 / 2
+        _, _, imat3, jmat3, _ = model.elements[3].material_coordinate_system()
+        assert np.allclose(imat3, [0., sqrt2_2, sqrt2_2]), imat3
+        assert np.allclose(jmat3, [0., -sqrt2_2, sqrt2_2]), jmat3
+
+        _, _, imat4, _, _ = model.elements[4].material_coordinate_system()
+        assert np.allclose(imat4, [0., 1., 0.]), imat4
+        _, _, imat5, _, _ = model.elements[5].material_coordinate_system()
+        assert np.allclose(imat5, [0., sqrt2_2, sqrt2_2]), imat5
+
+        with self.assertRaises(ValueError):
+            model.elements[6].material_coordinate_system()
+        with self.assertRaises(ValueError):
+            model.elements[7].material_coordinate_system()
+        with self.assertRaises(ValueError):
+            model.elements[8].material_coordinate_system()
+
     def test_quad_element_coord_skewed(self):
         """
         Quad element x-axis bisects the diagonals; THETA=0 material x is G1->G2

@@ -20,7 +20,8 @@ from pyNastran.bdfv.bdf_interface.geom_check import geom_check
 from pyNastran.bdfv.cards.base_card import (
     VectorizedBaseCard, hslice_by_idim, make_idim,
     parse_check)
-from pyNastran.bdfv.cards.write_utils import array_str, array_default_int, get_print_card_size
+from pyNastran.bdfv.cards.write_utils import (
+    array_str, array_float, array_default_int, get_print_card_size)
 from .static_loads import Load
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -1389,5 +1390,110 @@ class RADBC(VectorizedBaseCard):
             eids2 = collapse_thru_by(eids)
             list_fields = ['RADBC', nid, famb, control_nodei] + eids2
 
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class TEMPAX(Load):
+    """
+    Defines temperature sets for conical shell problems.
+
+    +--------+-----+------+-------+-------+-----+-------+------+----+
+    |    1   |  2  |   3  |   4   |   5   |  6  |   7   |  8   | 9  |
+    +========+=====+======+=======+=======+=====+=======+======+====+
+    | TEMPAX | SID | RID1 |  PHI1 |  T1   | SID | RID2  | PHI2 | T2 |
+    +--------+-----+------+-------+-------+-----+-------+------+----+
+    | TEMPAX |  4  |   7  |  30.0 | 105.3 |     |       |      |    |
+    +--------+-----+------+-------+-------+-----+-------+------+----+
+    """
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.ring = np.array([], dtype='int32')
+        self.phi = np.array([], dtype='float64')
+        self.temperature = np.array([], dtype='float64')
+
+    def add(self, sid: int, ring: int, phi: float, temperature: float,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a TEMPAX card"""
+        self.cards.append((sid, ring, phi, temperature, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        assert len(card) <= 9, f'len(TEMPAX card) = {len(card):d}\ncard={card}'
+        sid = integer(card, 1, 'sid')
+        ring = integer(card, 2, 'ring0')
+        phi = double(card, 3, 'phi0')
+        temperature = double(card, 4, 'T0')
+        self.cards.append((sid, ring, phi, temperature, ifile, comment))
+        self.n += 1
+
+        if card.field(5) is not None:
+            sid2 = integer(card, 5, 'sid2')
+            ring2 = integer(card, 6, 'ring1')
+            phi2 = double(card, 7, 'phi1')
+            temperature2 = double(card, 8, 'T1')
+            self.cards.append((sid2, ring2, phi2, temperature2, ifile, ''))
+            self.n += 1
+        return self.n - 1
+
+    @VectorizedBaseCard.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype=idtype)
+        ring = np.zeros(ncards, dtype=idtype)
+        phi = np.zeros(ncards, dtype='float64')
+        temperature = np.zeros(ncards, dtype='float64')
+        for icard, card in enumerate(self.cards):
+            sidi, ringi, phii, tempi, ifile, comment = card
+            load_id[icard] = sidi
+            ring[icard] = ringi
+            phi[icard] = phii
+            temperature[icard] = tempi
+        self._save(load_id, ring, phi, temperature)
+        self.cards = []
+
+    def _save(self, load_id: np.ndarray, ring: np.ndarray,
+              phi: np.ndarray, temperature: np.ndarray) -> None:
+        assert len(self.load_id) == 0
+        self.load_id = load_id
+        self.ring = ring
+        self.phi = phi
+        self.temperature = temperature
+        self.n = len(load_id)
+
+    def __apply_slice__(self, load: TEMPAX, i: np.ndarray) -> None:
+        load.load_id = self.load_id[i]
+        load.ring = self.ring[i]
+        load.phi = self.phi[i]
+        load.temperature = self.temperature[i]
+        load.n = len(i)
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        pass
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['load_id'].append(self.load_id)
+
+    def convert(self, temperature_scale: float=1.0, **kwargs) -> None:
+        self.temperature *= temperature_scale
+
+    @property
+    def max_id(self) -> int:
+        return max(self.load_id.max(), self.ring.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        rings = array_str(self.ring, size=size)
+        phis = array_float(self.phi, size=size, is_double=is_double)
+        temperatures = array_float(self.temperature, size=size, is_double=is_double)
+        for sid, ring, phi, temp in zip(load_ids, rings, phis, temperatures):
+            list_fields = ['TEMPAX', sid, ring, phi, temp]
             bdf_file.write(print_card(list_fields))
         return

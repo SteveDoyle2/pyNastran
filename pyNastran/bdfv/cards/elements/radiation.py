@@ -60,6 +60,25 @@ class RADCAV(VectorizedBaseCard):
         self.sets = np.array([], dtype='int32')
         self.n = 0
 
+    def add(self, icavity: int, sets: list[int],
+            ele_amb: int | None=None,
+            shadow: str='YES',
+            scale: float=0.0,
+            prtpch: int | None=None,
+            nefci: str | None=None,
+            rmax: float=0.1,
+            ncomp: int=32,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a RADCAV card"""
+        ele_ambient = 0 if ele_amb is None else ele_amb
+        prtpch_val = 0 if prtpch is None else prtpch
+        nefci_val = '' if nefci is None else str(nefci)
+        self.cards.append((icavity, list(sets), ele_ambient,
+                           shadow, scale, prtpch_val,
+                           nefci_val, rmax, ncomp, comment))
+        self.n += 1
+        return self.n - 1
+
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """
         Adds a RADCAV card from ``BDF.add_card(...)``
@@ -215,17 +234,20 @@ class RADLST(VectorizedBaseCard):
     _id_name = 'icavity'
     def clear(self) -> None:
         self.icavity = np.array([], dtype='int32')
-        self.ele_ambient = np.array([], dtype='int32')
-        self.shadow = np.array([], dtype='|U8')
-        self.scale = np.array([], dtype='float64')
-
-        self.prtpch = np.array([], dtype='int32')
-        self.nefci = np.array([], dtype='|U8')
-        self.rmax = np.array([], dtype='float64')
-        self.ncomp = np.array([], dtype='int32')
-        self.nset = np.array([], dtype='int32')
-        self.sets = np.array([], dtype='int32')
+        self.matrix_type = np.array([], dtype='int32')
+        self.element_ids = np.array([], dtype='int32')
+        self.nelement = np.array([], dtype='int32')
         self.n = 0
+
+    def add(self, icavity: int, eids: list[int],
+            matrix_type: int=1,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a RADLST card"""
+        if isinstance(eids, int):
+            eids = [eids]
+        self.cards.append((icavity, matrix_type, list(eids), comment))
+        self.n += 1
+        return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """
@@ -306,7 +328,7 @@ class RADLST(VectorizedBaseCard):
         print_card, size = get_print_card_size(size, self.max_id)
 
         icavitys = array_str(self.icavity, size=size)
-        matrix_types = array_default_int(self.ele_ambient, default=1, size=size)
+        matrix_types = array_default_int(self.matrix_type, default=1, size=size)
         element_ids = array_str(self.element_ids, size=size).tolist()
         for icavity, matrix_type, (ielement0, ielement1) in zip_longest(icavitys, matrix_types,
                                                                         self.ielement):
@@ -340,17 +362,20 @@ class RADMTX(VectorizedBaseCard):
     _id_name = 'icavity'
     def clear(self) -> None:
         self.icavity = np.array([], dtype='int32')
-        self.ele_ambient = np.array([], dtype='int32')
-        self.shadow = np.array([], dtype='|U8')
-        self.scale = np.array([], dtype='float64')
-
-        self.prtpch = np.array([], dtype='int32')
-        self.nefci = np.array([], dtype='|U8')
-        self.rmax = np.array([], dtype='float64')
-        self.ncomp = np.array([], dtype='int32')
-        self.nset = np.array([], dtype='int32')
-        self.sets = np.array([], dtype='int32')
+        self.index = np.array([], dtype='int32')
+        self.exchange_factors = np.array([], dtype='float64')
+        self.nexchange_factors = np.array([], dtype='int32')
         self.n = 0
+
+    def add(self, icavity: int, index: int,
+            exchange_factors: list[float],
+            ifile: int=0, comment: str='') -> int:
+        """Creates a RADMTX card"""
+        if isinstance(exchange_factors, (int, float)):
+            exchange_factors = [float(exchange_factors)]
+        self.cards.append((icavity, index, list(exchange_factors), comment))
+        self.n += 1
+        return self.n - 1
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         """
@@ -387,13 +412,13 @@ class RADMTX(VectorizedBaseCard):
             (icavityi, indexi, exchange_factorsi, comment) = card
             icavity[icard] = icavityi
             index[icard] = indexi
-            nexchange_factors[icard] = len(exchange_factors_list)
+            nexchange_factors[icard] = len(exchange_factorsi)
             exchange_factors_list.extend(exchange_factorsi)
         exchange_factors = np.array(exchange_factors_list, dtype='float64')
         self._save(icavity, index, exchange_factors, nexchange_factors)
         self.cards = []
 
-    def _save(self, icavity, index, exchange_factors, nexchange_factors) -> int:
+    def _save(self, icavity, index, exchange_factors, nexchange_factors) -> None:
         assert len(self.icavity) == 0
         self.icavity = icavity
         self.index = index
@@ -401,7 +426,7 @@ class RADMTX(VectorizedBaseCard):
         self.nexchange_factors = nexchange_factors
         self.n = len(icavity)
 
-    def __apply_slice__(self, radmtx: RADLST, i: np.ndarray) -> None:
+    def __apply_slice__(self, radmtx: RADMTX, i: np.ndarray) -> None:
         radmtx.icavity = self.icavity[i]
         radmtx.index = self.index[i]
         iexchange_factor = self.iexchange_factor
@@ -413,10 +438,13 @@ class RADMTX(VectorizedBaseCard):
     def iexchange_factor(self) -> np.ndarray:
         return make_idim(self.n, self.nexchange_factors)
 
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        """no node/coord/property/material references"""
+        pass
+
     @property
     def max_id(self) -> int:
-        #eid_max = 0 if len(self.element_ids) == 0 else self.element_ids.max()
-        return self.icavity.max()
+        return max(self.icavity.max(), self.index.max())
 
     @parse_check
     def write_file(self, bdf_file: TextIOLike,
@@ -426,12 +454,17 @@ class RADMTX(VectorizedBaseCard):
 
         icavitys = array_str(self.icavity, size=size)
         indexs = array_str(self.index, size=size)
-        exchange_factors = array_float(self.exchange_factors, size=size, is_double=False).tolist()
+        exchange_factors = array_float(self.exchange_factors, size=size, is_double=is_double).tolist()
         for icavity, index, (iex0, iex1) in zip_longest(icavitys, indexs, self.iexchange_factor):
             exchange_factorsi = exchange_factors[iex0:iex1]
             list_fields = ['RADMTX', icavity, index] + exchange_factorsi
             bdf_file.write(print_card(list_fields))
         return
+
+    def geom_check(self, missing: dict[str, np.ndarray]):
+        radcav = self.model.radcav
+        geom_check(self, missing,
+                   icavity=(np.unique(radcav.icavity), self.icavity) if radcav.n else None)
 
 
 class VIEW(VectorizedBaseCard):

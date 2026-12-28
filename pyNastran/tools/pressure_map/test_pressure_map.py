@@ -2793,5 +2793,236 @@ def _cart3d_tri_area(aero: Cart3D) -> np.ndarray:
         np.cross(xyz[:, 1] - xyz[:, 0], xyz[:, 2] - xyz[:, 0]), axis=1)
 
 
+class TestUnifiedGroups(unittest.TestCase):
+    """Unified `groups` parameter across full_model, fld, panel_model, and LCP."""
+
+    def _build_wing_fuse_bleedover_models(self, log: SimpleLogger) -> tuple[BDF, Cart3D]:
+        """Builds a fuselage shell (eid=1) and a wing shell (eid=2) with a Cart3D mesh.
+
+        The fuselage aero patch (region=1, Cp=-10) has a face closer to the wing
+        shell centroid than the wing aero patch (region=2, Cp=+2), so single-pass
+        mapping bleeds fuselage Cp onto the wing.  Grouped mapping isolates them.
+        """
+        structure = BDF(log=log)
+        structure.add_mat1(1, 3.0e7, None, 0.3)
+        structure.add_pshell(10, mid1=1, t=0.1, mid2=1, mid3=1)
+        # fuselage shell: eid=1, x=[0,1], y=[0,1], z=0, centroid=(0.5, 0.5, 0), +z normal
+        structure.add_grid(1, [0.0, 0.0, 0.0])
+        structure.add_grid(2, [1.0, 0.0, 0.0])
+        structure.add_grid(3, [1.0, 1.0, 0.0])
+        structure.add_grid(4, [0.0, 1.0, 0.0])
+        structure.add_cquad4(1, 10, [1, 2, 3, 4])
+        # wing shell: eid=2, x=[0,1], y=[1.1,2.1], z=0, centroid=(0.5, 1.6, 0), +z normal
+        structure.add_grid(5, [0.0, 1.1, 0.0])
+        structure.add_grid(6, [1.0, 1.1, 0.0])
+        structure.add_grid(7, [1.0, 2.1, 0.0])
+        structure.add_grid(8, [0.0, 2.1, 0.0])
+        structure.add_cquad4(2, 10, [5, 6, 7, 8])
+        structure.cross_reference()
+
+        # Aero tris (+z normals):
+        #  - region 1 (fuselage, Cp=-10): one tri over fuse, one tri near wing root (y=1.55)
+        #    so its centroid (0.5, 1.55, 0.01) is closer to wing centroid (0.5, 1.6, 0)
+        #    than the wing aero tri centroid (0.5, 1.9, 0.01)!
+        #  - region 2 (wing, Cp=+2): one tri over wing with centroid (0.5, 1.9, 0.01)
+        points = np.array([
+            # tri 0: fuse main (centroid 0.5, 0.5, 0.01)
+            [0.0, 0.0, 0.01], [1.0, 0.0, 0.01], [0.5, 1.5, 0.01],
+            # tri 1: fuse fairing near wing root (centroid 0.5, 1.55, 0.01)
+            [0.0, 1.45, 0.01], [1.0, 1.45, 0.01], [0.5, 1.75, 0.01],
+            # tri 2: wing (centroid 0.5, 1.9, 0.01)
+            [0.0, 1.8, 0.01], [1.0, 1.8, 0.01], [0.5, 2.1, 0.01],
+        ], dtype='float64')
+        elements = np.array([[0, 1, 2], [3, 4, 5], [6, 7, 8]], dtype='int32')
+        regions = np.array([1, 1, 2], dtype='int32')
+        cp = np.array([-10.0, -10.0, 2.0], dtype='float64')
+
+        aero = Cart3D(log=log)
+        aero.points = points
+        aero.elements = elements
+        aero.regions = regions
+        aero.loads = {'Cp': cp}
+        return structure, aero
+
+    def test_full_model_pressure_groups_no_bleedover(self):
+        """full_model pressure: single-pass bleeds fuselage onto wing; groups prevents it."""
+        log, msgs = _capture_log()
+        structure, aero = self._build_wing_fuse_bleedover_models(log)
+        qinf = 3.0
+
+        # Single-pass: fuselage fairing (Cp=-10) bleeds onto wing (eid=2)
+        out_single = pressure_map(
+            aero, structure, eid_load_id=-1, aero_format='cart3d',
+            method='full_model', map_type='pressure', qinf=qinf,
+            pressure_filename='', log=log)
+        p_single = {load.eids[0]: load.pressure for load in out_single.loads[1]}
+        self.assertAlmostEqual(p_single[1], -10.0 * qinf)
+        self.assertAlmostEqual(p_single[2], -10.0 * qinf)  # bleedover!
+
+        # Grouped (also omitting eid_load_id so eids are inferred from groups)
+        groups = {
+            'fuse': {'regions': [1], 'eids': [1]},
+            'wing': {'regions': [2], 'eids': [2]},
+        }
+        out_grouped = pressure_map(
+            aero, structure, aero_format='cart3d',
+            method='full_model', map_type='pressure', qinf=qinf,
+            groups=groups, pressure_filename='', log=log)
+        p_grouped = {load.eids[0]: load.pressure for load in out_grouped.loads[1]}
+        self.assertAlmostEqual(p_grouped[1], -10.0 * qinf)
+        self.assertAlmostEqual(p_grouped[2], 2.0 * qinf)  # isolated!
+        text = '\n'.join(msgs)
+        self.assertIn('(full_model; group=fuse)', text)
+        self.assertIn('(full_model; group=wing)', text)
+
+    def test_full_model_force_groups_no_bleedover(self):
+        """full_model force (with and without force_to_pressure_tol) isolates groups."""
+        for tol in (None, 0.05):
+            log = SimpleLogger(level='warning')
+            structure, aero = self._build_wing_fuse_bleedover_models(log)
+            qinf = 2.5
+            groups = {
+                'fuse': {'regions': [1], 'eids': [1]},
+                'wing': {'regions': [2], 'eids': [2]},
+            }
+            out = pressure_map(
+                aero, structure, aero_format='cart3d',
+                method='full_model', map_type='force', qinf=qinf,
+                force_to_pressure_tol=tol, groups=groups,
+                pressure_filename='', log=log)
+            loads = out.loads[2]
+            areas = _cart3d_tri_area(aero)
+            expected_fuse_fz = qinf * (-10.0) * (areas[0] + areas[1])
+            expected_wing_fz = qinf * 2.0 * areas[2]
+
+            if tol is None:
+                fuse_fz = sum(ld.scaled_vector[2] for ld in loads if ld.node in {1, 2, 3, 4})
+                wing_fz = sum(ld.scaled_vector[2] for ld in loads if ld.node in {5, 6, 7, 8})
+            else:
+                ploads = {ld.eids[0]: ld.pressure for ld in loads if ld.type == 'PLOAD2'}
+                self.assertEqual(set(ploads), {1, 2})
+                fuse_fz = ploads[1] * structure.elements[1].Area()
+                wing_fz = ploads[2] * structure.elements[2].Area()
+            self.assertAlmostEqual(fuse_fz, expected_fuse_fz, places=10)
+            self.assertAlmostEqual(wing_fz, expected_wing_fz, places=10)
+
+    def test_fld_groups_no_bleedover(self):
+        """FLD per-group point clouds isolate wing and fuselage and scale once."""
+        log = SimpleLogger(level='warning')
+        structure, _ = self._build_wing_fuse_bleedover_models(log)
+        aero_xyz_scale = 10.0
+        qinf = 2.0
+
+        def _write_fld(path: Path, rows: list[tuple[float, float, float, float]]) -> None:
+            lines = [
+                'FIELD: [loadcase_name] : [TABLE]',
+                'INDEP VAR: [x] : [Length] : [in] : [0]',
+                'INDEP VAR: [y] : [Length] : [in] : [0]',
+                'INDEP VAR: [z] : [Length] : [in] : [0]',
+                'DEP VAR: [pressure] : [Pressure] : [lbf/in^2(psi)] : [0]',
+                'START DATA',
+            ]
+            for x, y, z, p in rows:
+                lines.append(f'{x / aero_xyz_scale}, {y / aero_xyz_scale}, {z / aero_xyz_scale}, {p}')
+            lines.append('END DATA')
+            path.write_text('\n'.join(lines) + '\n')
+
+        with tempfile.TemporaryDirectory() as dirname:
+            dirname = Path(dirname)
+            fuse_fld = dirname / 'fuse.fld'
+            wing_fld = dirname / 'wing.fld'
+            # fuse_fld has a point right next to wing centroid (0.5, 1.55) with p=-10
+            _write_fld(fuse_fld, [(0.5, 0.5, 0.01, -10.0), (0.5, 1.55, 0.01, -10.0)])
+            _write_fld(wing_fld, [(0.5, 1.9, 0.01, 2.0)])
+
+            groups = {
+                'fuse': {'aero': fuse_fld, 'eids': [1]},
+                'wing': {'aero': wing_fld, 'eids': [2]},
+            }
+            out = pressure_map(
+                None, structure, aero_format='fld',
+                method='full_model', map_type='pressure',
+                aero_xyz_scale=aero_xyz_scale, qinf=qinf,
+                groups=groups, pressure_filename='', log=log)
+            p = {ld.eids[0]: ld.pressure for ld in out.loads[1]}
+            self.assertAlmostEqual(p[1], -10.0 * qinf, places=10)
+            self.assertAlmostEqual(p[2], 2.0 * qinf, places=10)
+
+    def test_panel_model_unified_groups_drops_unassigned(self):
+        """panel_model with `groups` drops unassigned regions/eids with a warning."""
+        log, msgs = _capture_log()
+        structure, aero = self._build_wing_fuse_bleedover_models(log)
+        # Only group the wing -> fuselage region & eid should be dropped with warning
+        out = pressure_map(
+            aero, structure, eid_load_id=-1, aero_format='cart3d',
+            method='panel_model', map_type='force_moment', qinf=1.0,
+            groups={'wing': {'regions': [2], 'eids': [2]}},
+            pressure_filename='', log=log)
+        mapped_eids = [ld.eids[0] for ld in out.loads[1]]
+        self.assertEqual(mapped_eids, [2])
+        text = '\n'.join(msgs)
+        self.assertIn('aero regions=[1] are not in any group', text)
+        self.assertIn('1 structural eids are not in any group', text)
+
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            pressure_map(
+                aero, structure, eid_load_id=-1, aero_format='cart3d',
+                method='panel_model', map_type='force_moment',
+                groups={'wing': {'regions': [2], 'eids': [2]}},
+                panel_groups={'fuse': {'regions': [1], 'eids': [1]}},
+                pressure_filename='', log=log)
+
+    def test_lcp_unified_groups(self):
+        """LCP accepts `groups` as a unified alias for `load_control_nids`."""
+        log = SimpleLogger(level='warning')
+        structure, aero = self._build_wing_fuse_bleedover_models(log)
+        groups = {
+            'fuse': {'regions': [1], 'nodes': [1]},
+            'wing': {'regions': [2], 'nodes': [5]},
+        }
+        out = pressure_map(
+            aero, structure, aero_format='cart3d', method='LCP',
+            groups=groups, qinf=2.0, pressure_filename='', log=log)
+        forces = {ld.node: ld.scaled_vector for ld in out.loads[2]}
+        areas = _cart3d_tri_area(aero)
+        self.assertAlmostEqual(forces[1][2], 2.0 * (-10.0) * (areas[0] + areas[1]), places=10)
+        self.assertAlmostEqual(forces[5][2], 2.0 * 2.0 * areas[2], places=10)
+
+        with self.assertRaisesRegex(ValueError, 'not both'):
+            pressure_map(
+                aero, structure, aero_format='cart3d', method='LCP',
+                groups=groups, load_control_nids=groups,
+                pressure_filename='', log=log)
+
+    def test_full_model_groups_validation_and_warnings(self):
+        """Invalid full_model groups raise; unassigned regions/eids warn."""
+        log, msgs = _capture_log()
+        structure, aero = self._build_wing_fuse_bleedover_models(log)
+
+        # Duplicate structural eid across groups -> ValueError
+        with self.assertRaisesRegex(ValueError, 'more than one group'):
+            pressure_map_to_structure_model(
+                aero, structure, np.array([1, 2], dtype='int32'), np.zeros(3),
+                groups={
+                    'a': {'regions': [1], 'eids': [1]},
+                    'b': {'regions': [2], 'eids': [1, 2]},
+                })
+
+        # Unknown key -> ValueError
+        with self.assertRaisesRegex(ValueError, 'unknown keys'):
+            pressure_map_to_structure_model(
+                aero, structure, np.array([1, 2], dtype='int32'), np.zeros(3),
+                groups={'a': {'regions': [1], 'eids': [1], 'bad': 1}})
+
+        # Unassigned region 1 and unassigned eid 1 -> warned and dropped
+        out = pressure_map_to_structure_model(
+            aero, structure, np.array([1, 2], dtype='int32'), np.zeros(3),
+            groups={'wing': {'regions': [2], 'eids': [2]}})
+        self.assertEqual([ld.eids[0] for ld in out.loads[1]], [2])
+        text = '\n'.join(msgs)
+        self.assertIn('aero regions=[1] are not in any group', text)
+        self.assertIn('1 structural eids are not in any group', text)
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

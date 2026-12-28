@@ -10,12 +10,18 @@ from pyNastran.femutils.utils import real_imag_to_complex
 from pyNastran.op2.op2_interface.op2_classes import (
     RealDisplacementArray, RealVelocityArray, RealAccelerationArray,
     RealLoadVectorArray, RealSPCForcesArray, RealMPCForcesArray, RealEigenvectorArray,
+    RealGridPointForcesArray, RealTemperatureArray,
 
     ComplexDisplacementArray, ComplexVelocityArray, ComplexAccelerationArray, ComplexEigenvectorArray,
     ComplexLoadVectorArray, ComplexSPCForcesArray, # ComplexMPCForcesArray
 )
-from .utils import break_domain_by_case, get_name, get_analysis_code_times
-from .stress_strain import get_idomain
+from pyNastran.op2.tables.ogf_gridPointForces.ogf_objects import ogpf_data_code
+from pyNastran.op2.result_objects.table_object import oug_data_code
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    set_static_case, set_modal_case, set_transient_case, set_post_buckling_case,
+)
+from .utils import break_domain_by_case, get_name, get_analysis_code_times, get_subcase_key
+from .stress_strain import get_idomain, _get_data_by_group_element
 
 from pyNastran.bdfv.bdf_interface.h5_pytables.utils import get_group_name, get_attributes
 if TYPE_CHECKING:  # pragma: no cover
@@ -53,8 +59,16 @@ def read_nodal_result(model: OP2, domains: np.ndarray,
 
             group = nodal[name].read()
             index = nodal_index[name].read()
-            if name in {'GRID_FORCE', 'GRID_WEIGHT', 'TEMPERATURE', 'KINETIC_ENERGY'}:
-                pass
+            if name == 'GRID_FORCE':
+                load_grid_point_forces(
+                    'grid_point_forces', iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
+            elif name == 'TEMPERATURE':
+                load_temperature(
+                    'temperatures', iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
+            elif name in {'GRID_WEIGHT', 'KINETIC_ENERGY'}:
+                model.log.debug(f'skipping nodal {name} (no OP2 class)')
             #--------------------------------------------------------------------------
             elif name == 'DISPLACEMENT':
                 basename = 'displacements'
@@ -79,9 +93,9 @@ def read_nodal_result(model: OP2, domains: np.ndarray,
                     ids, model, subcases=None)
             elif name == 'MPC_FORCE':
                 basename = 'mpc_forces'
-                #load_displacement(
-                    #basename, iresult, results, domains, group, index, version,
-                    #ids, model, subcases=None)
+                load_displacement(
+                    basename, iresult, results, domains, group, index, version,
+                    ids, model, subcases=None)
                 #--------------------------------------------------------------------------
             elif name == 'EIGENVECTOR':
                 basename = 'eigenvectors'
@@ -149,7 +163,7 @@ def load_displacement(result_name: str,
         table_name = 'OQG1'
     elif result_name == 'mpc_forces':
         class_obj = RealMPCForcesArray
-        table_name = 'OQG1' # OQG1/OQMG1?
+        table_name = 'OQG1'
     else:
         #table_name = 'OUGV1'
         raise RuntimeError(result_name)
@@ -174,7 +188,6 @@ def load_displacement(result_name: str,
         NID, TXYZ_RXYZ)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for analysis_code, group in data_analysis.items():
             node_gridtype = []
             datas = []
@@ -232,9 +245,12 @@ def load_displacement(result_name: str,
                     random_code=0, title='', subtitle='', label='')
             else:
                 raise NotImplementedError(analysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            getattr(model, result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            if result_name == 'mpc_forces':
+                disp.table_name = 'OQMG1'
+            key = get_subcase_key(isubcase, analysis_code, data_analysis)
+            if key not in model.subcase_key[isubcase]:
+                model.subcase_key[isubcase].append(key)
+            getattr(model, result_name)[key] = disp
     return iresult
 
 def load_eigenvector_complex(result_name: str,
@@ -291,7 +307,6 @@ def load_eigenvector_complex(result_name: str,
         NID, TXYZ_RXYZ)
 
     for isubcase, data_analysis in sorted(data_by_group.items()):
-        assert len(data_analysis) == 1, data_analysis
         for ianalysis_code, group in data_analysis.items():
             node_gridtype = []
             datas = []
@@ -347,10 +362,214 @@ def load_eigenvector_complex(result_name: str,
                     random_code=0, title='', subtitle='', label='')
             else:
                 raise NotImplementedError(ianalysis_code)
-            model.subcase_key[isubcase].append(isubcase)
-            getattr(model, result_name)[isubcase] = disp
-            #model.displacements[isubcase] = disp
+            key = get_subcase_key(isubcase, ianalysis_code, data_analysis)
+            if key not in model.subcase_key[isubcase]:
+                model.subcase_key[isubcase].append(key)
+            getattr(model, result_name)[key] = disp
     return iresult
+
+
+def _set_grid_point_forces_case(cls, data_code, is_sort1: bool, isubcase: int,
+                                node_element: np.ndarray, element_names: np.ndarray,
+                                data: np.ndarray, times: np.ndarray):
+    ntimes, ntotal = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.node_element = node_element
+    obj.element_names = element_names
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = ntotal
+    obj._ntotals = [ntotal]
+    obj._times = times
+    return obj
+
+
+def _set_temperature_case(cls, data_code, is_sort1: bool, isubcase: int,
+                          node_gridtype: np.ndarray, data: np.ndarray, times: np.ndarray):
+    ntimes, nnodes = data.shape[:2]
+    dt = times[0]
+    obj = cls(data_code, is_sort1, isubcase, dt)
+    obj.node_gridtype = node_gridtype
+    obj.data = data
+    obj.ntimes = ntimes
+    obj.ntotal = nnodes
+    obj._times = times
+    return obj
+
+
+def load_grid_point_forces(result_name: str,
+                           iresult: int,
+                           results: dict[int, Any],
+                           domains_df: pd.DataFrame,
+                           group: Table,
+                           index: Table,
+                           version: int,
+                           ids: np.ndarray,
+                           model: OP2,
+                           subcases: Optional[list[int]]=None) -> int:
+    assert version in {0, 1}, version
+    class_obj = RealGridPointForcesArray
+    table_name = 'OGPFB1'
+    node_element_all = np.column_stack([group['ID'], group['EID']])
+    elname_all = np.array([el.decode('latin1') for el in group['ELNAME']], dtype='<U8')
+    forces_all = np.stack([
+        group['F1'], group['F2'], group['F3'],
+        group['M1'], group['M2'], group['M3'],
+    ], axis=1)
+
+    INDEX_DOMAIN = index['DOMAIN_ID']
+    INDEX_POSITION = index['POSITION']
+    INDEX_LENGTH = index['LENGTH']
+    data_by_group: dict[int, dict[int, dict[int, Any]]] = {}
+    grouped_df = break_domain_by_case(domains_df, INDEX_DOMAIN)
+    for grouped_dfi in grouped_df:
+        no_domain, idomain, dfi = get_idomain(grouped_dfi, INDEX_DOMAIN)
+        if no_domain:
+            continue
+        position = INDEX_POSITION[idomain]
+        length = INDEX_LENGTH[idomain]
+        for itime, subcasei, analysis_codei, df_idx, positioni, lengthi in zip(
+                count(), dfi['SUBCASE'], dfi['ANALYSIS'], dfi.index, position, length):
+            i0 = positioni
+            i1 = positioni + lengthi
+            data_by_group.setdefault(subcasei, {}).setdefault(analysis_codei, {})[itime] = (
+                df_idx, node_element_all[i0:i1], elname_all[i0:i1], forces_all[i0:i1])
+
+    mode = domains_df['MODE']
+    eigr = domains_df['TIME_FREQ_EIGR']
+    eigi = domains_df['EIGI']
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            ne_list, en_list, datas, idomain, nrows = [], [], [], [], []
+            for itime, (idomaini, nei, eni, datai) in grp.items():
+                idomain.append(idomaini)
+                ne_list.append(nei)
+                en_list.append(eni)
+                datas.append(datai)
+                nrows.append(len(nei))
+            if max(nrows) != min(nrows):
+                # Align rows across time steps using ordered union of (nid, eid, elname)
+                row_keys: list[tuple[int, int, str]] = []
+                key_to_pos: dict[tuple[int, int, str], int] = {}
+                for nei, eni in zip(ne_list, en_list):
+                    for (nid_v, eid_v), ename_v in zip(nei, eni):
+                        rk = (int(nid_v), int(eid_v), str(ename_v))
+                        if rk not in key_to_pos:
+                            key_to_pos[rk] = len(row_keys)
+                            row_keys.append(rk)
+                n_all = len(row_keys)
+                ntimes = len(datas)
+                node_element_2d = np.array([[rk[0], rk[1]] for rk in row_keys], dtype=ne_list[0].dtype)
+                element_names_1d = np.array([rk[2] for rk in row_keys], dtype='<U8')
+                data = np.zeros((ntimes, n_all, 6), dtype=datas[0].dtype)
+                for t_idx, (nei, eni, datai) in enumerate(zip(ne_list, en_list, datas)):
+                    for r_idx, ((nid_v, eid_v), ename_v) in enumerate(zip(nei, eni)):
+                        pos = key_to_pos[(int(nid_v), int(eid_v), str(ename_v))]
+                        data[t_idx, pos, :] = datai[r_idx, :]
+            else:
+                node_element_2d = ne_list[0]
+                element_names_1d = en_list[0]
+                data = np.stack(datas, axis=0)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            if is_static:
+                obj = class_obj.add_static_case(
+                    table_name, node_element_2d, element_names_1d, data, isubcase,
+                    is_sort1=True, is_random=False, is_msc=True,
+                    random_code=0, title='', subtitle='', label='')
+            elif is_transient:
+                data_code = ogpf_data_code(
+                    table_name, is_real=True, is_sort1=True, is_random=False,
+                    random_code=0, title='', subtitle='', label='', is_msc=True)
+                obj = set_transient_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_grid_point_forces_case, (node_element_2d, element_names_1d, data),
+                    transient_data)
+            elif is_modes:
+                modes, eigenvalues, freqs = modes_data
+                data_code = ogpf_data_code(
+                    table_name, is_real=True, is_sort1=True, is_random=False,
+                    random_code=0, title='', subtitle='', label='', is_msc=True)
+                obj = set_modal_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_grid_point_forces_case, (node_element_2d, element_names_1d, data),
+                    modes, eigenvalues, freqs)
+            elif is_post_buckling:
+                modes, eigrs, eigis = buckling_data
+                data_code = ogpf_data_code(
+                    table_name, is_real=True, is_sort1=True, is_random=False,
+                    random_code=0, title='', subtitle='', label='', is_msc=True)
+                obj = set_post_buckling_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_grid_point_forces_case, (node_element_2d, element_names_1d, data),
+                    modes, eigrs, eigis)
+            else:
+                raise NotImplementedError(analysis_code)
+            if result_name == 'mpc_forces':
+                disp.table_name = 'OQMG1'
+            key = get_subcase_key(isubcase, analysis_code, data_analysis)
+            if key not in model.subcase_key[isubcase]:
+                model.subcase_key[isubcase].append(key)
+            getattr(model, result_name)[key] = obj
+    return iresult
+
+
+def load_temperature(result_name: str,
+                     iresult: int,
+                     results: dict[int, Any],
+                     domains_df: pd.DataFrame,
+                     group: Table,
+                     index: Table,
+                     version: int,
+                     ids: np.ndarray,
+                     model: OP2,
+                     subcases: Optional[list[int]]=None) -> int:
+    assert version in {0, 1}, version
+    class_obj = RealTemperatureArray
+    table_name = 'OUGV1'
+    NID = group['ID']
+    VAL = group['VALUE'].reshape(len(NID), 1)
+    mode, eigr, eigi, data_by_group = _get_data_by_group_node(
+        result_name, domains_df, index, NID, VAL)
+    for isubcase, data_analysis in sorted(data_by_group.items()):
+        for analysis_code, grp in data_analysis.items():
+            datas, idomain, nnode_gridtype = [], [], []
+            for itime, (idomaini, node_gridtypei, datai) in grp.items():
+                idomain.append(idomaini)
+                node_gridtype = node_gridtypei
+                nnode_gridtype.append(node_gridtypei.shape[0])
+                datas.append(datai)
+            assert max(nnode_gridtype) == min(nnode_gridtype)
+            (is_static, is_modes, is_freq, is_post_buckling, is_transient, is_complex_modes,
+             static_data, modes_data, freq_data, buckling_data,
+             transient_data, complex_modes) = get_analysis_code_times(
+                analysis_code, mode, eigr, eigi, idomain)
+            data = np.stack(datas, axis=0)
+            data_code = oug_data_code(
+                table_name, is_real=True, is_sort1=True, is_random=False,
+                table_code=1, random_code=0, title='', subtitle='', label='', is_msc=True)
+            data_code['thermal'] = 1
+            if is_static:
+                obj = set_static_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_temperature_case, (node_gridtype, data))
+            elif is_transient:
+                obj = set_transient_case(
+                    class_obj, True, isubcase, data_code,
+                    _set_temperature_case, (node_gridtype, data), transient_data)
+            else:
+                raise NotImplementedError(analysis_code)
+            if result_name == 'mpc_forces':
+                disp.table_name = 'OQMG1'
+            key = get_subcase_key(isubcase, analysis_code, data_analysis)
+            if key not in model.subcase_key[isubcase]:
+                model.subcase_key[isubcase].append(key)
+            getattr(model, result_name)[key] = obj
+    return iresult
+
 
 def _get_data_by_group_node(basename: str,
                             domains_df: pd.Dataframe, index: Group,
@@ -359,37 +578,17 @@ def _get_data_by_group_node(basename: str,
     INDEX_POSITION = index['POSITION']
     INDEX_LENGTH = index['LENGTH']
 
-    #DOMAIN = group['DOMAIN_ID']
-    # what are the subcases...
-    #udomains = np.unique(DOMAIN)
-    #all_data = np.stack([X, Y, Z, RX, RY, RZ], axis=1, out=None)
-
-    #idi, subcase, step, analysis, time_freq_eigr, eigi, mode, design_cycle,
-    #random, se, afpm, trmc, instance, module, substep, impfid
-    #DOMAIN_ID = domains_df[:, 0] # ['ID']
-    #DOMAIN_ID = domains_df['ID']
+    data_by_group: dict[int, dict[int, dict[int, Any]]] = {}
     grouped_df = break_domain_by_case(domains_df, INDEX_DOMAIN)
     for grouped_dfi in grouped_df:
         no_domain, idomain, dfi = get_idomain(grouped_dfi, INDEX_DOMAIN)
         if no_domain:
             continue
 
-    #for domain, position, length in zip(INDEX_DOMAIN, INDEX_POSITION, INDEX_LENGTH):
-        #idomain = (DOMAIN_ID == domain)
-        #mycase = domains_df.loc[idomain]
         position = INDEX_POSITION[idomain]
         length = INDEX_LENGTH[idomain]
-        # ID=1; Analysis=0 -> eigenvalues
-        #    ID  SUBCASE  STEP  ANALYSIS  TIME_FREQ_EIGR  EIGI  MODE  DESIGN_CYCLE  RANDOM  SE  AFPM  TRMC  INSTANCE  MODULE
-        # 0   1        0     0         0    0.000000e+00   0.0     0             0       0   0     0     0         0       0
-        # 1   2        1     0         2   -3.087735e-10   0.0     1             0       0   0     0     0         0       0
-        # 2   3        1     0         2   -2.082743e-10   0.0     2             0       0   0     0     0         0       0
-        # 3   4        1     0         2   -1.514309e-10   0.0     3             0       0   0     0     0         0       0
         subcase = dfi['SUBCASE']
         analysis_code = dfi['ANALYSIS']
-        eigr = dfi['TIME_FREQ_EIGR']
-        eigi = dfi['EIGI']
-        mode = dfi['MODE']
 
         step = dfi['STEP'].values[0]
         design_cycle = dfi['DESIGN_CYCLE'].values[0]
@@ -408,60 +607,18 @@ def _get_data_by_group_node(basename: str,
         assert inst == 0, inst
         assert module == 0, module
 
-        #is_static = False
-        #is_modes = np.abs(mode).max() != 0
-        #is_freq = np.abs(eigr).max() != 0 or np.abs(eigi).max() != 0
-
-        #analysis_codei = np.uniqu
-        #if analysis_code == 1:
-            #is_static = True
-        #else:
-            #raise NotImplementedError(analysis_code)
-
-        #iresults = np.full(len(idomain), np.nan, dtype='int32')
-        #assert is_modes or is_freq or is_static
-        #assert xor(is_static, is_modes, is_freq), f'is_static={is_static} is_modes={is_modes} is_freq={is_freq} are both True/False...'  # xor
-
-        data_by_group = {}
-        #data_by_group[subcase][analysis_codei]
-        for subcasei in subcase:
-            data_by_group[subcasei] = {}
-        for subcasei, analysis_codei in zip(subcase, analysis_code):
-            data_by_group[subcasei][analysis_codei] = {}
-
-        for itime, subcasei, analysis_codei, modei, eigri, eigii, idomaini, positioni, lengthi in zip(
-                count(), subcase, analysis_code, mode, eigr, eigi, idomain, position, length):
+        for itime, subcasei, analysis_codei, df_idx, positioni, lengthi in zip(
+                count(), subcase, analysis_code, dfi.index, position, length):
             nnodesi = lengthi
             i0 = positioni
             i1 = positioni + lengthi
-            #name = get_name(basename, is_freq, subcasei, analysis_codei, modei, eigri, eigii)
-            #print('  ', name)
-            #print(itime, domain, positioni, lengthi)
-
-            # make it so we can determine the other "times"
-            #iresults[itime] = iresult
-            #_domain = DOMAIN[i0]
-
             nodei = NID[i0:i1]
-            #gridtypei = np.zeros(nnodesi.shape, dtype=nodei.dtype)
             node_gridtype = np.ones((nnodesi, 2), dtype=nodei.dtype)
             node_gridtype[:, 0] = nodei
             datai = DATA[i0:i1]
-            #op2.displacements[subcasei]
-
-            #key = (modei, eigri, eigii)
-
-            data_by_group[subcasei][analysis_codei][itime] = (idomaini, node_gridtype, datai) # is_modes, is_freq,
-
-            #results[iresult] = RealVectorTable(
-                #name, itime, iresult, iresults,
-                #_domain, position, length,
-                #NID[i0:i1],
-                #TX[i0:i1], TY[i0:i1], TZ[i0:i1],
-                #RX[i0:i1], RY[i0:i1], RZ[i0:i1],
-                #DOMAIN[i0:i1], location='node')
-            #iresult += 1
-    return mode, eigr, eigi, data_by_group
+            data_by_group.setdefault(subcasei, {}).setdefault(analysis_codei, {})[itime] = (
+                df_idx, node_gridtype, datai)
+    return domains_df['MODE'], domains_df['TIME_FREQ_EIGR'], domains_df['EIGI'], data_by_group
 
 def xor(*values):
     assert len(values) > 0, values

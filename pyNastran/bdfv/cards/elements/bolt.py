@@ -183,14 +183,19 @@ class BOLT(VectorizedBaseCard):
 
     def add_nx(self, bolt_id: int,
                element_type: int,
-               eids: Optional[list]=None,  # element_type=1
+               eids: Optional[list]=None,  # element_type=1 or 3
                nids: Optional[list]=None,  # element_type=2
-               csid=None,  # element_type=2
-               idir=None,  # element_type=2
+               csid: Optional[int]=None,   # element_type=2 or 3
+               idir: Optional[int]=None,   # element_type=2 or 3
+               gp: Optional[int]=None,     # element_type=3
                ifile: int=0,
                comment: str='') -> int:
-        assert element_type == 1, element_type
-        card = ('nx', bolt_id, element_type, eids, ifile, comment)
+        assert element_type in {1, 2, 3}, element_type
+        csidi = 0 if csid is None else int(csid)
+        idiri = 0 if idir is None else int(idir)
+        gpi = 0 if gp is None else int(gp)
+        ids = nids if element_type == 2 else eids
+        card = ('nx', bolt_id, element_type, csidi, idiri, gpi, ids, ifile, comment)
         self.cards.append(card)
         self.n += 1
         return self.n - 1
@@ -242,27 +247,26 @@ class BOLT(VectorizedBaseCard):
             card = ('msc', bolt_id, gridc, top_bottom_dict, ifile, comment)
         elif self.model.is_nx:
             element_type = integer(card, 2, 'etype')
+            csid = 0
+            idir = 0
+            gp = 0
             if element_type == 1:
                 eids = read_ids_thru(card, ifield0=3, base_str='EID%d')
             elif element_type == 2:
                 csid = integer_or_blank(card, 3, 'csid', default=0)
                 idir = integer_or_blank(card, 4, 'idir', default=0)
                 assert idir in {0, 1, 2, 3}, idir
-                eids = read_ids_thru(card, ifield0=5, base_str='EID%d')
+                eids = read_ids_thru(card, ifield0=5, base_str='G%d')
                 assert len(card) >= 5, card
             elif element_type == 3:
                 csid = integer_or_blank(card, 3, 'csid', default=0)
                 idir = integer_or_blank(card, 4, 'idir', default=0)
-                nid = integer_or_blank(card, 5, 'nid/gp', default=0)
+                gp = integer_or_blank(card, 5, 'nid/gp', default=0)
                 assert idir in {0, 1, 2, 3}, idir
-
                 eids = read_ids_thru(card, ifield0=9, base_str='EID%d')
-                #fields = card[9:]
-                #eids = expand_thru_by(fields, set_fields=True, sort_fields=True, require_int=True, allow_blanks=False)
-                assert len(card) <= 15, card
             else:  # pragma: no cover
                 raise RuntimeError(element_type)
-            card = ('nx', bolt_id, element_type, eids, ifile, comment)
+            card = ('nx', bolt_id, element_type, csid, idir, gp, eids, ifile, comment)
         else:  # pragma: no cover
             raise RuntimeError(self.model._nastran_format)
 
@@ -362,23 +366,35 @@ class BOLT(VectorizedBaseCard):
         idtype = self.model.idtype
 
         ifile = np.zeros(ncards, dtype='int32')
-        bolt_id = np.zeros(ncards, dtype='int32')
+        bolt_id = np.zeros(ncards, dtype=idtype)
+        element_type = np.zeros(ncards, dtype='int32')
+        csid = np.zeros(ncards, dtype=idtype)
+        idir = np.zeros(ncards, dtype='int32')
+        gp = np.zeros(ncards, dtype=idtype)
         num_ids = np.zeros(ncards, dtype='int32')
         all_ids = []
+        comment = {}
         for icard, card in enumerate(self.cards):
             assert card[0] == 'nx', card
-            method, bolt_idi, etypei, eidsi, ifilei, comment = card
+            method, bolt_idi, etypei, csidi, idiri, gpi, eidsi, ifilei, commenti = card
             ifile[icard] = ifilei
             bolt_id[icard] = bolt_idi
+            element_type[icard] = etypei
+            csid[icard] = csidi
+            idir[icard] = idiri
+            gp[icard] = gpi
             ids2 = split_set3_ids(eidsi)
             num_ids[icard] = len(ids2)
             all_ids.extend(ids2)
+            if commenti:
+                comment[bolt_idi] = commenti
         ids = np.array(all_ids, dtype=idtype)
-        self._save_nx(bolt_id, num_ids, ids, ifile=ifile, comment=comment)
+        self._save_nx(bolt_id, element_type, csid, idir, gp, num_ids, ids,
+                      ifile=ifile, comment=comment)
         self.sort()
         self.cards = []
 
-    def _save_nx(self, bolt_id, num_ids, element_ids,
+    def _save_nx(self, bolt_id, element_type, csid, idir, gp, num_ids, element_ids,
                  ifile=None, comment=None):
         ncards = len(bolt_id)
         if ifile is None:
@@ -386,26 +402,37 @@ class BOLT(VectorizedBaseCard):
         if len(self.bolt_id) != 0:
             ifile = np.hstack([self.ifile, ifile])
             bolt_id = np.hstack([self.bolt_id, bolt_id])
+            element_type = np.hstack([self.element_type, element_type])
+            csid = np.hstack([self.csid, csid])
+            idir = np.hstack([self.idir, idir])
+            gp = np.hstack([self.gp, gp])
             num_ids = np.hstack([self.num_ids, num_ids])
             element_ids = np.hstack([self.element_ids, element_ids])
         save_ifile_comment(self, ifile, comment)
         self.bolt_id = bolt_id
+        self.element_type = element_type
+        self.csid = csid
+        self.idir = idir
+        self.gp = gp
         self.num_ids = num_ids
         self.element_ids = element_ids
         self.n = len(bolt_id)
 
     def __apply_slice__(self, bolt: BOLT, i: np.ndarray) -> None:
         bolt.n = len(i)
+        bolt.ifile = self.ifile[i]
         bolt.bolt_id = self.bolt_id[i]
 
         if hasattr(self, 'element_ids'):
             # nx
             assert self.num_ids.sum() == len(self.element_ids)
             ibolt = self.ibolt # [i, :]
+            bolt.element_type = self.element_type[i]
+            bolt.csid = self.csid[i]
+            bolt.idir = self.idir[i]
+            bolt.gp = self.gp[i]
             bolt.element_ids = hslice_by_idim(i, ibolt, self.element_ids)
             bolt.num_ids = self.num_ids[i]
-            #assert isinstance(prop.ndim, np.ndarray), prop.ndim
-            #assert prop.ndim.sum() == len(prop.dims), f'prop.ndim={prop.ndim} len(prop.dims)={len(prop.dims)}'
         else:
             # msc
             itop = self.itop # [i, :]
@@ -447,11 +474,18 @@ class BOLT(VectorizedBaseCard):
         bolt_id = array_str(self.bolt_id, size=size).tolist()
         if hasattr(self, 'element_ids'):
             ids_ = array_str(self.element_ids, size=size).tolist()
-            etype = 1
-            for sid, (ibolt0, ibolt1) in zip(bolt_id, self.ibolt):
+            for sid, etype, csidi, idiri, gpi, (ibolt0, ibolt1) in zip(
+                    bolt_id, self.element_type, self.csid, self.idir, self.gp, self.ibolt):
                 ids = ids_[ibolt0:ibolt1]
-
-                list_fields = ['BOLT', sid, etype] + ids
+                if etype == 1:
+                    list_fields = ['BOLT', sid, 1] + ids
+                elif etype == 2:
+                    list_fields = ['BOLT', sid, 2, int(csidi), int(idiri)] + ids
+                elif etype == 3:
+                    list_fields = ['BOLT', sid, 3, int(csidi), int(idiri), int(gpi),
+                                   None, None, None] + ids
+                else:  # pragma: no cover
+                    raise RuntimeError(f'BOLT sid={sid} unsupported etype={etype}')
                 bdf_file.write(print_card(list_fields))
         else:
             for sid, (itop0, itop1), (ibtm0, ibtm1) in zip(bolt_id, self.itop, self.ibtm):
@@ -530,6 +564,7 @@ class BOLTFOR(VectorizedBaseCard):
             bolt_idi, preload_forcei, bolt_idsi, comment = card
 
             bolt_id[icard] = bolt_idi
+            preload_force[icard] = preload_forcei
             ids2 = split_set3_ids(bolt_idsi)
             num_ids[icard] = len(ids2)
             all_ids.extend(ids2)

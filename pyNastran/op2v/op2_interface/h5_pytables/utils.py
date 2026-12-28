@@ -52,6 +52,12 @@ def get_name(basename: str, is_freq: bool, subcasei: int, analysis_codei: int,
     #name = f'Eigenvector_subcase={subcasei:d}; mode={modei:d}; freq={eigri:g} eigi={eigii:}'
     return name
 
+def get_subcase_key(isubcase: int, analysis_code: int, data_analysis: dict):
+    if len(data_analysis) == 1:
+        return isubcase
+    return (isubcase, analysis_code, 1, 0, 0, '', '')
+
+
 def get_analysis_code_times(analysis_code, mode, eigr, eigi, idomain):
     is_static = False
     is_modes = False
@@ -66,46 +72,46 @@ def get_analysis_code_times(analysis_code, mode, eigr, eigi, idomain):
     buckling_data = None
     transient_data = None
     complex_mode_data = None
+
+    mode_i = mode.loc[idomain].values
+    eigr_i = eigr.loc[idomain].values
+    eigi_i = eigi.loc[idomain].values
+
     if analysis_code == 1: # static
-        assert mode.max() == 0. and mode.min() == 0., mode
-        assert eigr.max() == 0. and eigr.min() == 0., eigr
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
+        assert mode_i.max() == 0 and mode_i.min() == 0, mode_i
+        assert eigr_i.max() == 0. and eigr_i.min() == 0., eigr_i
+        assert eigi_i.max() == 0. and eigi_i.min() == 0., eigi_i
 
         assert len(idomain) == 1, idomain
-        static_data = eigr.values
+        static_data = eigr_i
         is_static = True
     elif analysis_code == 2: # modes
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
-        modes = mode.values # [idomain].values
-        eigenvalues = eigr.values # loc[idomain].values
+        assert eigi_i.max() == 0. and eigi_i.min() == 0., eigi_i
+        modes = mode_i
+        eigenvalues = eigr_i
         freq = np.sqrt(np.abs(eigenvalues)) / (2 * np.pi)
         modes_data = (modes, eigenvalues, freq)
         is_modes = True
     elif analysis_code == 5: # frequency
-        assert mode.max() == 0. and mode.min() == 0., mode
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
-        freq = eigr.loc[idomain].values
-        freq_data = freq
+        assert mode_i.max() == 0 and mode_i.min() == 0, mode_i
+        assert eigi_i.max() == 0. and eigi_i.min() == 0., eigi_i
+        freq_data = eigr_i
         is_freq = True
     elif analysis_code in {6, 1006}: # transient
-        assert mode.max() == 0. and mode.min() == 0., mode
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
-        time = eigr.loc[idomain].values
-        transient_data = time
+        assert mode_i.max() == 0 and mode_i.min() == 0, mode_i
+        assert eigi_i.max() == 0. and eigi_i.min() == 0., eigi_i
+        transient_data = eigr_i
         is_transient = True
     #elif analysis_code == 7: # pre-buckling
     elif analysis_code == 8: # post-buckling
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
-        modes = mode.values # [idomain].values
-        eigenvalues = eigr.values # loc[idomain].values
+        assert eigi_i.max() == 0. and eigi_i.min() == 0., eigi_i
+        modes = mode_i
+        eigenvalues = eigr_i
         freq = np.sqrt(np.abs(eigenvalues)) / (2 * np.pi)
         buckling_data = (modes, eigenvalues, freq)
         is_post_buckling = True
     elif analysis_code == 9:  # complex eigenvalues
-        #assert mode.max() == 0. and mode.min() == 0., mode
-        assert eigr.max() == 0. and eigr.min() == 0., eigr
-        assert eigi.max() == 0. and eigi.min() == 0., eigi
-        complex_mode_data = (mode.values, eigr.values, eigi.values)
+        complex_mode_data = (mode_i, eigr_i, eigi_i)
         is_complex_modes = True
     else:
         raise NotImplementedError(analysis_code)

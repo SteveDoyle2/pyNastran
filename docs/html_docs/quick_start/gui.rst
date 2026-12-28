@@ -239,7 +239,7 @@ loaded.  Leave ``formats`` empty to always show the tool.
     from pyNastran.gui.plugins.module import Module
 
     class MyTool(Module):
-        formats = ('nastran', 'nastran3')  # () -> always shown
+        formats = ('nastran', 'nastranv')  # () -> always shown
 
         def get_tools_checkables(self):
             # (name, menu text, icon path, shortcut, tip, func)
@@ -272,7 +272,7 @@ Register the tool in either of these ways:
        my_tool = "my_package.my_tool:MyTool"
 
 The built-in **Shear, Moment, Torque...** tool works the same way; it is only
-shown for ``nastran``/``nastran3`` models.
+shown for ``nastran``/``nastranv`` models.
 
 =======
 Results

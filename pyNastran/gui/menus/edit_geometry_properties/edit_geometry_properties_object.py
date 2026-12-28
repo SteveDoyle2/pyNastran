@@ -15,6 +15,7 @@ from pyNastran.gui.gui_objects.coord_properties import CoordProperties
 from pyNastran.gui.gui_objects.alt_geometry_storage import AltGeometry
 from pyNastran.gui.qt_files.base_gui import BaseGui
 from pyNastran.gui.utils.vtk.point_scaling import set_point_scaling, validate_scale
+from pyNastran.gui.utils.vtk.shell_thickness import set_shell_thickness
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.gui import MainWindow
 
@@ -318,6 +319,17 @@ class EditGeometryPropertiesObject(BaseGui):
                 set_point_scaling(self.gui, name, scale=alt_prop.point_scale, render=False)
         if alt_prop.point_value and group.point_scale != alt_prop.point_scale:
             lines += self._set_point_scale(name, group, alt_prop)
+
+        if alt_prop.has_shell_thickness and (
+                group.show_shell_thickness != alt_prop.show_shell_thickness or
+                (group.show_shell_thickness and group.shell_scale != alt_prop.shell_scale)):
+            set_shell_thickness(
+                self.gui, name,
+                show=group.show_shell_thickness,
+                scale=group.shell_scale,
+                render=False,
+            )
+            changed = True
 
         if representation == 'bar' and bar_scale1 != bar_scale2 and bar_scale2 > 0.0:
             # bar_scale isn't copied by map_group1_results_to_group2, so

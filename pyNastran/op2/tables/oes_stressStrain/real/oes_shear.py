@@ -67,20 +67,25 @@ class RealShearArray(OES_Object):
         assert self.nelements > 0, 'nelements=%s' % self.nelements
         assert self.ntotal > 0, 'ntotal=%s' % self.ntotal
         #self.names = []
-        self.nelements //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #self.ntimes = 0
-        #self.nelements = 0
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         dtype, idtype, fdtype = get_times_dtype(self.nonlinear_factor, self.size, self.analysis_fmt)
-        _times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        element = np.zeros(self.nelements, dtype=idtype)
+        _times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        element = np.zeros(nelements, dtype=idtype)
 
         # [max_shear, avg_shear, margin]
-        data = np.zeros((self.ntimes, self.ntotal, 3), dtype=fdtype)
+        data = np.zeros((ntimes, nelements, 3), dtype=fdtype)
 
         if self.load_as_h5:
             #for key, value in sorted(self.data_code.items()):
@@ -241,6 +246,14 @@ class RealShearArray(OES_Object):
         self.element[self.ielement] = eid
         self.data[self.itime, self.ielement, :] = [max_shear, avg_shear, margin]
         self.ielement += 1
+
+    def add_sort2(self, dt, eid, max_shear, avg_shear, margin):
+        assert self.is_sort2, self
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [max_shear, avg_shear, margin]
+        self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

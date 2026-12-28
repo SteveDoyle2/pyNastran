@@ -81,6 +81,10 @@ class Table(GuiResultCommon):
         self.labelsize = labelsize
         self.ncolors = ncolors
         self.colormap = colormap
+        self.nlabels_default = nlabels
+        self.labelsize_default = labelsize
+        self.ncolors_default = ncolors
+        self.colormap_default = colormap
 
         if data_formats is not None:
             for data_format in data_formats:
@@ -211,8 +215,8 @@ class Table(GuiResultCommon):
         return 0.0
 
     def get_default_nlabels_labelsize_ncolors_colormap(self, i, name):
-        # TODO: do this right
-        return self.get_nlabels_labelsize_ncolors_colormap(i, name)
+        return (self.nlabels_default, self.labelsize_default,
+                self.ncolors_default, self.colormap_default)
 
     def get_default_legend_title(self, i, name):
         return self.titles_default[i]

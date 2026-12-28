@@ -32,17 +32,16 @@ if TYPE_CHECKING:  # pragma: no cover
 
 ELEMENT_TABLES = {'FORCE', 'STRESS', 'STRAIN'}
 ELEMENT_TYPES = {
-    #'CELAS1', 'CELAS2', 'CELAS3',
-    #'CBUSH', 'CBUSH1D', 'CGAP',
-    #'CONROD', 'CROD', 'CTUBE',
-    #'CBAR', 'CBEAM', 'CBEND',
-    #'CQUAD4', 'CTRIA3', 'CSHEAR',
-    'BEAM', 'QUAD4', # 'CQUAD144',
-    'CQUAD4',
+    'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4',
+    'CBUSH', 'CBUSH1D', 'CGAP',
+    'CONROD', 'CROD', 'CTUBE',
+    'CBAR', 'CBEAM', 'CBEND',
+    'CQUAD4', 'CQUAD8', 'CTRIA3', 'CTRIA6', 'CTRIAR', 'CSHEAR',
+    'BEAM', 'QUAD4', 'QUAD8', 'TRIA3', 'TRIA6',
     'CQUADR', 'CQUADX4', 'QUAD144',
-    #'CHEXA', 'CPYRAM', 'CPENTA', 'CTETRA',
-    #'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8',
-    #'CPLSTS3', 'CPLSTS4', 'CPLSTS6', 'CPLSTS8',
+    'CHEXA', 'CPYRAM', 'CPENTA', 'CTETRA',
+    'CPLSTN3', 'CPLSTN4', 'CPLSTN6', 'CPLSTN8',
+    'CPLSTS3', 'CPLSTS4', 'CPLSTS6', 'CPLSTS8',
 }
 class MONPNT1(VectorizedBaseCard):
     """

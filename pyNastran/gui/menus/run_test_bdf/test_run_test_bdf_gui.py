@@ -11,6 +11,12 @@ import unittest
 
 from qtpy.QtWidgets import QApplication
 
+try:
+    import scipy  # pylint: disable=unused-import
+    IS_SCIPY = True
+except ModuleNotFoundError:  # pragma: no cover
+    IS_SCIPY = False
+
 import pyNastran
 from pyNastran.bdf.test.test_bdf import parse_args
 from pyNastran.gui.headless import create_headless_gui
@@ -139,6 +145,7 @@ class TestRunTestBdf(unittest.TestCase):
         self.assertEqual(summary['exception'], 'pyNastran.bdf.errors.CrossReferenceError: There are errors')
         self.assertEqual(summary['message'], 'Failed: ' + summary['exception'])
 
+    @unittest.skipIf(not IS_SCIPY, 'No scipy')
     def test_run_test_bdf_gui(self):
         """
         Tests the Test BDF plugin with a real test_bdf run (exact statuses)
@@ -163,7 +170,7 @@ class TestRunTestBdf(unittest.TestCase):
 
             gui.on_load_geometry(bdf_filename, geometry_format='nastran')
             plugin = gui.modules['run_test_bdf']
-            self.assertEqual(plugin.formats, ('nastran', 'nastran3'))
+            self.assertEqual(plugin.formats, ('nastran', 'nastranv'))
             self.assertIn('test_bdf', gui.actions)
             window = plugin.set_menu()
             self.assertEqual(window.bdf_edit.text(), os.path.abspath(bdf_filename))

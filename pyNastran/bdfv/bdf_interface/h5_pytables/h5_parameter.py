@@ -77,13 +77,99 @@ def _decode_media_fmt(mediai: int, fmti: int) -> list[str]:
     return options
 
 
+_TSTEPNL_METHOD_MAP = {
+    1: 'AUTO',
+    2: 'TSTEP',
+    3: 'ADAPT',
+}
+
+_TSTEPNL_CONV_MAP = {
+    1: 'W',
+    2: 'P',
+    3: 'PW',
+    4: 'U',
+    5: 'UW',
+    6: 'UP',
+    7: 'UPW',
+}
+
+
+def _load_h5_tstep(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/PARAMETER/TSTEP group.
+
+    IDENTITY: SID, T_POS, T_LEN, DOMAIN_ID
+    T:        N, DT, NO
+    """
+    identity = group['IDENTITY'].read()
+    t_table = group['T'].read() if (identity['T_LEN'] > 0).any() else None
+    for row in identity:
+        sid = int(row['SID'])
+        n = int(row['T_LEN'])
+        if t_table is not None and n > 0:
+            i0 = int(row['T_POS'])
+            ts = t_table[i0:i0 + n]
+            N = ts['N'].tolist()
+            DT = ts['DT'].tolist()
+            NO = ts['NO'].tolist()
+        else:
+            N, DT, NO = [], [], []
+        model.add_tstep(sid, N, DT, NO)
+
+
+def _load_h5_tstepnl(model: BDF, data) -> None:
+    """
+    Loads the /NASTRAN/INPUT/PARAMETER/TSTEPNL table.
+
+    Columns: SID, NDT, DT, NO, METHOD, KSTEP, MAXITER, CONV, EPSU, EPSP, EPSW,
+             MAXDIV, MAXQN, MAXLS, FSTRESS, MAXBIS, ADJUST, MSTEP, RB, MAXR,
+             UTOL, RTOLB, MINITER, DOMAIN_ID
+    """
+    for row in data:
+        method_int = int(row['METHOD'])
+        method = _TSTEPNL_METHOD_MAP.get(method_int)
+        if method is None:
+            raise NotImplementedError(f'TSTEPNL sid={row["SID"]} method_int={method_int}')
+        conv_int = int(row['CONV'])
+        conv = _TSTEPNL_CONV_MAP.get(conv_int)
+        if conv is None:
+            raise NotImplementedError(f'TSTEPNL sid={row["SID"]} conv_int={conv_int}')
+        kstep = int(row['KSTEP'])
+        mstep = int(row['MSTEP'])
+        min_iter = int(row['MINITER'])
+        model.add_tstepnl(
+            int(row['SID']),
+            int(row['NDT']),
+            float(row['DT']),
+            int(row['NO']),
+            method=method,
+            kstep=kstep if kstep != 0 else None,
+            max_iter=int(row['MAXITER']),
+            conv=conv,
+            eps_u=float(row['EPSU']),
+            eps_p=float(row['EPSP']),
+            eps_w=float(row['EPSW']),
+            max_div=int(row['MAXDIV']),
+            max_qn=int(row['MAXQN']),
+            max_ls=int(row['MAXLS']),
+            fstress=float(row['FSTRESS']),
+            max_bisect=int(row['MAXBIS']),
+            adjust=int(row['ADJUST']),
+            mstep=mstep if mstep != 0 else None,
+            rb=float(row['RB']),
+            max_r=float(row['MAXR']),
+            utol=float(row['UTOL']),
+            rtol_b=float(row['RTOLB']),
+            min_iter=min_iter if min_iter != 0 else None,
+        )
+
+
 def _load_h5_parameter_group(model: BDF, group: Group, encoding: str):
     log = model.log
     assert log is not None, log
     group_name = get_group_name(group)
-    skip_names = {'TSTEP', } # , 'PVT',
-    if group_name in skip_names:
-        log.warning(f'skipping {group_name} in _load_h5_parameter_group')
+    if group_name == 'TSTEP':
+        _load_h5_tstep(model, group)
     elif group_name == 'CASECC':
         subcase_data = group['SUBCASE'].read()
         #print(f'subcase_data = {subcase_data}')
@@ -431,7 +517,7 @@ def load_h5_parameter(model: BDF, group: Group, encoding: str='latin1'):
         #if name in {'PVT'}:
             #model.log.warning(f'skipping {element_name} in load_h5_parameter')
         if name == 'TSTEPNL':
-            model.log.warning(f'skipping {name} in load_h5_parameter')
+            _load_h5_tstepnl(model, data)
         elif name == 'AEROS':
             #('ACSID', 'RCSID', 'REFC', 'REFB', 'REFS', 'SYMXZ', 'SYMXY', 'DOMAIN_ID')
             acsid = data['ACSID'][0]

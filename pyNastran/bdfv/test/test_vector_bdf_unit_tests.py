@@ -196,11 +196,185 @@ class TestBdfVectorizedH5(unittest.TestCase):
                 bdf_name,
             )
 
+    def test_h5_freq_cards(self):
+        """Compare FREQ/FREQ1/FREQ2/FREQ3/FREQ4/FREQ5 cards loaded from .bdf vs .h5."""
+        import tempfile
+        import tables
+
+        dirname = MODEL_PATH / 'elements'
+        log = SimpleLogger(level='error')
+        for bdf_name, h5_name in [
+            ('freq_elements.bdf', 'freq_elements.h5'),
+            ('freq_elements2.bdf', 'freq_elements2.h5'),
+        ]:
+            bdf_model = read_bdf_vectorized(dirname / bdf_name, log=log, xref=False)
+            h5_model = BDFv(log=log)
+            h5_model.read_h5(dirname / h5_name)
+
+            self.assertEqual(
+                sorted(bdf_model.frequencies),
+                sorted(h5_model.frequencies),
+                f'{h5_name}: frequency SIDs mismatch',
+            )
+            for sid in sorted(bdf_model.frequencies):
+                bdf_cards = bdf_model.frequencies[sid]
+                h5_cards = h5_model.frequencies[sid]
+                self.assertEqual(len(bdf_cards), len(h5_cards), f'{h5_name} sid={sid}')
+                for bdf_card, h5_card in zip(bdf_cards, h5_cards):
+                    h5_card.validate()
+                    self.assertEqual(bdf_card.type, h5_card.type)
+                    self.assertEqual(bdf_card.raw_fields(), h5_card.raw_fields())
+
+        # Verify multi-row POS/LEN slicing for FREQ/FREQ5 and LOG/blank TYPE for FREQ3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            h5_path = pathlib.Path(tmpdir) / 'freq_edge.h5'
+            with tables.open_file(h5_path, 'w') as h5:
+                nastran = h5.create_group('/', 'NASTRAN')
+                inp = h5.create_group(nastran, 'INPUT')
+                dyn = h5.create_group(inp, 'DYNAMIC')
+
+                freq_grp = h5.create_group(dyn, 'FREQ')
+                h5.create_table(
+                    freq_grp, 'IDENTITY',
+                    np.array([(10, 0, 2, 1), (11, 2, 3, 1)], dtype=[
+                        ('SID', '<i8'), ('FREQS_POS', '<i8'),
+                        ('FREQS_LEN', '<i8'), ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+                h5.create_table(
+                    freq_grp, 'FREQS',
+                    np.array([(1.0,), (5.0,), (10.0,), (20.0,), (30.0,)],
+                             dtype=[('F', '<f8')]),
+                )
+
+                h5.create_table(
+                    dyn, 'FREQ3',
+                    np.array([
+                        (30, 10.0, 200.0, b'LOG', 8, 2.0, 1),
+                        (31, 5.0, 50.0, b'', 10, 1.0, 1),
+                    ], dtype=[
+                        ('SID', '<i8'), ('F1', '<f8'), ('F2', '<f8'),
+                        ('TYPE', 'S4'), ('NEF', '<i8'), ('BIAS', '<f8'),
+                        ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+
+                freq5_grp = h5.create_group(dyn, 'FREQ5')
+                h5.create_table(
+                    freq5_grp, 'IDENTITY',
+                    np.array([
+                        (50, 0.0, 500.0, 0, 2, 1),
+                        (51, 10.0, 1000.0, 2, 2, 1),
+                    ], dtype=[
+                        ('SID', '<i8'), ('F1', '<f8'), ('F2', '<f8'),
+                        ('FRACTIONS_POS', '<i8'), ('FRACTIONS_LEN', '<i8'),
+                        ('DOMAIN_ID', '<i8'),
+                    ]),
+                )
+                h5.create_table(
+                    freq5_grp, 'FRACTIONS',
+                    np.array([(0.5,), (1.0,), (0.8,), (1.2,)],
+                             dtype=[('FRI', '<f8')]),
+                )
+
+            model = BDFv(log=log)
+            model.read_h5(h5_path)
+            self.assertEqual(model.frequencies[10][0].freqs.tolist(), [1.0, 5.0])
+            self.assertEqual(model.frequencies[11][0].freqs.tolist(), [10.0, 20.0, 30.0])
+            self.assertEqual(model.frequencies[30][0].freq_type, 'LOG')
+            self.assertEqual(model.frequencies[30][0].cluster, 2.0)
+            self.assertEqual(model.frequencies[31][0].freq_type, 'LINEAR')
+            self.assertEqual(model.frequencies[50][0].fractions, [0.5, 1.0])
+            self.assertEqual(model.frequencies[51][0].fractions, [0.8, 1.2])
+            for cards in model.frequencies.values():
+                for card in cards:
+                    card.validate()
+
+    def test_h5_all_cards_no_warnings(self):
+        """Verify SPC1, SPCD, EIGB, TSTEP, TSTEPNL, PBEND, DESIGN, and LOAD cards load without H5 warnings."""
+        warnings_seen: list[str] = []
+
+        def _capture_log(typ: str, filename: str, lineno: int, msg: str) -> None:
+            if typ == 'WARNING' and filename.startswith('h5_'):
+                warnings_seen.append(f'{filename}:{lineno} {msg}')
+
+        log = SimpleLogger(level='warning', log_func=_capture_log)
+
+        elements_dir = MODEL_PATH / 'elements'
+        sol101_dir = MODEL_PATH / 'sol_101_elements'
+        all_h5 = [
+            elements_dir / 'freq_elements.h5',
+            elements_dir / 'freq_elements2.h5',
+            elements_dir / 'static_elements.h5',
+            elements_dir / 'modes_elements.h5',
+            elements_dir / 'modes_complex_elements.h5',
+            elements_dir / 'time_elements.h5',
+            elements_dir / 'time_thermal_elements.h5',
+            sol101_dir / 'static_solid_shell_bar.h5',
+            sol101_dir / 'buckling_solid_shell_bar.h5',
+            sol101_dir / 'buckling2_solid_shell_bar.h5',
+        ]
+        models = {}
+        for h5_path in all_h5:
+            m = BDFv(log=log)
+            m.read_h5(h5_path)
+            models[h5_path.name] = m
+
+        self.assertEqual(warnings_seen, [], f'Unexpected H5 warnings: {warnings_seen}')
+
+        # Spot-check loaded cards across models
+        m_static = models['static_elements.h5']
+        self.assertEqual(m_static.spc1.n, 2)
+        self.assertEqual(m_static.pbend.n, 1)
+        self.assertEqual(m_static.desvar.n, 1)
+        self.assertEqual(m_static.dvprel1.n, 1)
+        self.assertEqual(m_static.force.n, 1)
+        self.assertEqual(m_static.force1.n, 1)
+        self.assertEqual(m_static.force2.n, 1)
+        self.assertEqual(m_static.moment.n, 1)
+        self.assertEqual(m_static.moment1.n, 1)
+        self.assertEqual(m_static.moment2.n, 1)
+        self.assertEqual(m_static.pload.n, 2)
+        self.assertEqual(m_static.pload1.n, 12)
+        self.assertEqual(m_static.pload2.n, 6)
+        self.assertEqual(m_static.pload4.n, 2)
+        self.assertEqual(m_static.sload.n, 2)
+        self.assertEqual(m_static.load_card.n, 1)
+
+        m_freq = models['freq_elements.h5']
+        self.assertEqual(m_freq.rload2.n, 1)
+        self.assertEqual(m_freq.dload.n, 1)
+
+        m_time = models['time_elements.h5']
+        self.assertEqual(m_time.tload1.n, 1)
+        self.assertIn(22, m_time.tsteps)
+        self.assertEqual(list(m_time.tsteps[22].N), [10])
+        self.assertEqual(list(m_time.tsteps[22].DT), [10.0])
+
+        m_therm = models['time_thermal_elements.h5']
+        self.assertIn(100, m_therm.tstepnls)
+        tstepnl = m_therm.tstepnls[100]
+        tstepnl.validate()
+        self.assertEqual(tstepnl.method, 'ADAPT')
+        self.assertEqual(tstepnl.conv, 'U')
+        self.assertEqual(m_therm.darea.n, 1)
+        self.assertEqual(m_therm.tload1.n, 1)
+        self.assertEqual(m_therm.conv.n, 6)
+
+        m_buck = models['buckling_solid_shell_bar.h5']
+        self.assertEqual(m_buck.spcd.n, 1)
+        self.assertIn(42, m_buck.methods)
+        eigb = m_buck.methods[42]
+        self.assertEqual(eigb.type, 'EIGB')
+        self.assertEqual(eigb.method, 'INV')
+        self.assertEqual(eigb.L1, 0.0)
+        self.assertEqual(eigb.L2, 100.0)
+
 
 class TestBdfVectorized3(unittest.TestCase):
     def test_unvectorized_object_cards(self):
         """
-        BCPARA, BCTPARA, BGPARM, DAMPING, GROUP, SNORM, RCROSS, RCROSSC,
+        BCPARA, BCTPARA, BGPARM, DAMPING, GROUP, RCROSS, RCROSSC,
         RVDOF, RVDOF1 are stored as pyNastran.bdf objects in bdfv.
 
         Tests (exact; no float tolerance):
@@ -231,7 +405,7 @@ class TestBdfVectorized3(unittest.TestCase):
         assert list(model.bgparm) == [3]
         assert list(model.dampings) == [10]
         assert list(model.group) == [5]
-        assert list(model.normals) == [1]
+        assert len(model.snorm) == 1
         assert [card.type for card in model.rcrosses[7]] == ['RCROSS', 'RCROSSC']
         assert [card.type for card in model.rvdofs] == ['RVDOF', 'RVDOF1']
 
@@ -307,6 +481,91 @@ class TestBdfVectorized3(unittest.TestCase):
         assert np.allclose(mass_cquad4, 98307.632265389750), mass_cquad4
         modelv.write_bdf(bdf_filename_out, size=16)
         modelv.write_bdf(bdf_filename_out)
+
+    def test_save_saves_load_obj(self):
+        import pickle
+        import tempfile
+        from pathlib import Path
+        from pyNastran.bdfv.bdf import BDF, load_bdf_object
+
+        bdf = BDF(debug=False)
+        bdf.sol = 101
+        bdf.add_cord2r(100, origin=[0.1, -0.2, 0.05], zaxis=[0.1, -0.2, 1.05], xzplane=[0.9, 0.3, 0.05])
+        bdf.add_mat1(1, 1e7, None, 0.3)
+        bdf.add_pshell(1, mid1=1, t=0.2, mid2=1, mid3=1)
+        pts = [[0., 0., 0.], [1.1234567890123456, 0., 0.], [1., 1., 0.], [0., 1., 0.]]
+        for i, pt in enumerate(pts, 1):
+            bdf.add_grid(i, pt)
+        bdf.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=100)
+        bdf.add_load(10, 1.0, [1.0], [20])
+        bdf.setup(run_geom_check=False)
+
+        assert bdf.load_card.type == 'LOAD' and bdf.load_card.n == 1
+
+        # saves() + pickle.loads() restores log and _card_parser and preserves exact float64
+        b_s = pickle.loads(bdf.saves())
+        assert hasattr(b_s, 'log') and hasattr(b_s, '_card_parser')
+        assert b_s.grid.xyz[1, 0] == 1.1234567890123456
+        assert b_s.coord.slice_card_by_id(np.array([100])).n == 1
+        assert b_s.load_card.type == 'LOAD' and b_s.load_card.n == 1
+
+        # save() + load() + load_bdf_object()
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'model.obj'
+            bdf.save(p)
+            b2 = BDF(debug=False)
+            b2.load(p)
+            assert b2.grid.model is b2 and b2.coord.model is b2
+            assert b2.grid.xyz[1, 0] == 1.1234567890123456
+            assert b2.coord.slice_card_by_id(np.array([100])).n == 1
+            assert b2.load_card.type == 'LOAD' and b2.load_card.n == 1
+
+            b3 = load_bdf_object(str(p), debug=False)
+            assert b3.grid.xyz[1, 0] == 1.1234567890123456
+            assert b3.coord.slice_card_by_id(np.array([100])).n == 1
+            assert b3.load_card.type == 'LOAD' and b3.load_card.n == 1
+
+    def test_set_writeable_and_readonly(self):
+        """Verify BDF.set_writeable() and BDF.readonly() lock arrays without copying."""
+        model = BDFv(debug=False)
+        model.add_cord2r(100, origin=[10., 20., 30.], zaxis=[10., 20., 31.], xzplane=[11., 20., 30.])
+        model.add_grid(1, [0., 0., 0.], cp=0)
+        model.add_grid(2, [1., 2., 3.], cp=100)
+        model.add_grid(3, [1., 1., 0.], cp=0)
+        model.add_grid(4, [0., 1., 0.], cp=0)
+        model.add_mat1(1, 1e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+        model.add_cquad4(1, 1, [1, 2, 3, 4])
+        model.setup(run_geom_check=False)
+
+        xyz_cid0 = model.grid.xyz_cid0()
+        np.testing.assert_allclose(xyz_cid0[1], [11., 22., 33.])
+
+        narrays = model.set_writeable(False)
+        self.assertGreater(narrays, 0)
+        self.assertFalse(model.grid.xyz.flags.writeable)
+        self.assertFalse(model.grid._xyz_cid0.flags.writeable)
+        self.assertFalse(xyz_cid0.flags.writeable)
+        self.assertFalse(model.cquad4.nodes.flags.writeable)
+
+        # In-place writes (including xyz_cid0() with cp != 0) raise ValueError
+        with self.assertRaises(ValueError):
+            xyz_cid0[0, 0] = 999.0
+        with self.assertRaises(ValueError):
+            model.grid.xyz_cid0()
+
+        # Restore writeability
+        model.set_writeable(True)
+        self.assertTrue(model.grid.xyz.flags.writeable)
+        self.assertTrue(model.grid._xyz_cid0.flags.writeable)
+        model.grid.xyz[0, 0] = 0.0
+
+        # Context manager restores writeability even after an exception
+        with self.assertRaises(ValueError):
+            with model.readonly():
+                self.assertFalse(model.grid.xyz.flags.writeable)
+                model.grid.xyz[0, 0] = 1.0
+        self.assertTrue(model.grid.xyz.flags.writeable)
 
 def get_compare_model_vectorized(model, modelv):
     area = defaultdict(list)

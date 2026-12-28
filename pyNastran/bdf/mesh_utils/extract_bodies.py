@@ -92,7 +92,7 @@ def extract_bodies(bdf_filename: str | BDF,
     body_eids = _bodies_from_labels(labels, elem_inodes, rigid_inodes)
     nbodies = len(body_eids)
     if nbodies > 1:
-        model.log.warning(f'nbodies = {nbodies}')
+        model.log.info(f'nbodies = {nbodies}')
     return body_eids
 
 

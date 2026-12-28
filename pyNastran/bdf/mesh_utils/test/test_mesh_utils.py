@@ -506,7 +506,7 @@ class TestMeshUtils(unittest.TestCase):
         nu = 0.30
         #rho = 2_710  #kg/m^3
         uallow = 240.e6  # MPa
-        model.add_mat1(mid, E, G, nu, rho=0.0, a=0.0, tref=0.0, ge=0.0,
+        model.add_mat1(mid, E, G, nu, rho=0.0, alpha=0.0, tref=0.0, ge=0.0,
                        St=0.0, Sc=0.0, Ss=0.0, mcsid=0,
                        comment='aluminum')
         model.add_psolid(pid1, mid)

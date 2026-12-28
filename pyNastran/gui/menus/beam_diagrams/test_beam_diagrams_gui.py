@@ -53,7 +53,7 @@ class TestBeamDiagrams(unittest.TestCase):
 
     def test_beam_diagrams_gui(self):
         """
-        Tests the dialog on static_solid_shell_bar (CBAR 13, CBEAM 12; nastran and nastran3)
+        Tests the dialog on static_solid_shell_bar (CBAR 13, CBEAM 12; nastran and nastranv)
 
          - M1 rows: end A/B are bending_moment_a1/b1 (CBAR) and the CBEAM
            bending_moment1 at SD=0/1 (exact); sorted by max |value|
@@ -64,7 +64,7 @@ class TestBeamDiagrams(unittest.TestCase):
          - the CBAR M1 changes sign (1.18 -> -1.91), so it's drawn as 2 triangles
         """
         model_path = os.path.join(MODELS_PATH, 'sol_101_elements')
-        for geometry_format in ['nastran', 'nastran3']:
+        for geometry_format in ['nastran', 'nastranv']:
             gui = create_headless_gui(400, 300, default_settings=True)
             load_model(gui, os.path.join(model_path, 'static_solid_shell_bar.bdf'),
                        os.path.join(model_path, 'static_solid_shell_bar.op2'),

@@ -94,15 +94,14 @@ def oes_ctriax6_53(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
         if data is None:
             return ndata, None, None
-        auto_return = False
-        is_vectorized = False
+
         if auto_return:
             op2._data_factor = 4
             return nelements * ntotal, None, None
 
         obj = op2.obj
         nnodes_all = 4
-        if op2.use_vector and is_vectorized and 0:
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
             n = nelements * ntotal
             itotal = obj.itotal
             itotal2 = itotal + nelements * nnodes_all
@@ -111,23 +110,22 @@ def oes_ctriax6_53(op2: OP2, data, ndata, dt, is_magnitude_phase,
 
             numwide_imag = 37
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, numwide_imag)
-            floats1 = floats[:, 1:].reshape(nelements * nnodes_all, 9).copy()
+            floats1 = floats[:, 1:].reshape(nelements * nnodes_all, 9)
 
             obj._times[obj.itime] = dt
             if obj.itime == 0:
                 ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, numwide_imag)
-                ints1 = ints[:, 1:].reshape(nelements * nnodes_all, 9).copy()
+                ints1 = ints[:, 1:].reshape(nelements * nnodes_all, 9)
                 eids = ints[:, 0] // 10
-                ints[:, 0] = 0
                 nids = ints1[:, 0]
-                eids2 = np.vstack([eids] * nnodes_all).T.ravel()
                 assert eids.min() > 0, eids.min()
-                obj.element_node[itotal:itotal2, 0] = eids2
+                obj.eids[ielement:ielement2] = eids
+                obj.element_node[itotal:itotal2, 0] = np.repeat(eids, nnodes_all)
                 obj.element_node[itotal:itotal2, 1] = nids
 
             # [loc, rsr, rsi, azsr, azsi, Asr, Asi, ssr, ssi]
             isave1 = [1, 3, 5, 7]
-            isave2 = [2, 4, 6, 9]
+            isave2 = [2, 4, 6, 8]
             real_imag = apply_mag_phase(floats1, is_magnitude_phase, isave1, isave2)
 
             obj.data[obj.itime, itotal:itotal2, :] = real_imag

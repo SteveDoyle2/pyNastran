@@ -419,6 +419,91 @@ class TestVectorEquiv(unittest.TestCase):
         model2 = read_bdf(bdf_filename_out, debug=None)
         assert len(model2.grid) == 3, model2.grid
 
+    def test_element_nodes_updated_and_transitive(self):
+        """Verifies element/load node IDs are actually updated and transitive chains merge."""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        # coincident chain near node 2: 20 -> 2, 30 -> 2
+        model.add_grid(20, [1.01, 0., 0.])
+        model.add_grid(30, [1.02, 0., 0.])
+        model.add_grid(5, [2., 0., 0.])
+        model.add_grid(6, [2., 1., 0.])
+        model.add_pshell(1, 1, 0.1)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_cquad4(1, 1, [1, 2, 3, 4])
+        model.add_cquad4(2, 1, [30, 5, 6, 3])
+        model.add_force(10, 20, 100., [0., 0., -1.])
+        model.setup()
+
+        bdf_equivalence_nodes(model, None, tol=0.015, log=log, debug=False)
+        assert np.array_equal(model.grid.node_id, [1, 2, 3, 4, 5, 6])
+        assert np.array_equal(model.cquad4.nodes[1], [2, 5, 6, 3])
+        assert model.force.node_id[0] == 2
+
+    def test_remove_collapsed_elements(self):
+        """remove_collapsed_elements=True drops elements whose nodes collapse."""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1.01, 0., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_pshell(1, 1, 0.1)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_ctria3(1, 1, [1, 2, 4])
+        model.add_ctria3(2, 1, [2, 3, 4])  # collapses when 2 & 3 merge
+        model.setup()
+
+        bdf_equivalence_nodes(model, None, tol=0.05,
+                              remove_collapsed_elements=True,
+                              crash_on_collapse=True,
+                              log=log, debug=False)
+        assert np.array_equal(model.grid.node_id, [1, 2, 4])
+        assert np.array_equal(model.ctria3.element_id, [1])
+
+    def test_avoid_collapsed_elements(self):
+        """avoid_collapsed_elements=True skips merges that would collapse an element."""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1.01, 0., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_pshell(1, 1, 0.1)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_ctria3(1, 1, [1, 2, 4])
+        model.add_ctria3(2, 1, [2, 3, 4])  # shares 2 and 3
+        model.setup()
+
+        bdf_equivalence_nodes(model, None, tol=0.05,
+                              avoid_collapsed_elements=True,
+                              crash_on_collapse=True,
+                              log=log, debug=False)
+        assert np.array_equal(model.grid.node_id, [1, 2, 3, 4])
+        assert np.array_equal(model.ctria3.element_id, [1, 2])
+
+    def test_crash_on_collapse(self):
+        """crash_on_collapse=True raises RuntimeError when an element collapses."""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1.01, 0., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_pshell(1, 1, 0.1)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_ctria3(1, 1, [2, 3, 4])
+        model.setup()
+
+        with self.assertRaises(RuntimeError):
+            bdf_equivalence_nodes(model, None, tol=0.05,
+                                  crash_on_collapse=True,
+                                  log=log, debug=False)
+
 def save_check_nodes(bdf_filename, log: SimpleLogger, nnodes: int, skip_cards=None):
     model = BDF(log=log, debug=False)
     model.disable_cards(skip_cards)

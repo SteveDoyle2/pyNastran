@@ -125,9 +125,11 @@ class ComplexLayeredCompositesVMArray(OES_Object):
         if self.is_sort1:
             ntimes = self.ntimes
             nlayers = self.ntotal
-            # print(f'  SORT1: ntimes={ntimes} nlayers={nlayers} {self.element_name}-{self.element_type}')
         else:
-            raise NotImplementedError(self.code_information())
+            nlayers = self.ntimes
+            ntimes = self.ntotal
+            self.ntimes = ntimes
+            self.ntotal = nlayers
         # elif self.is_sort2:
         #     nelements = self.ntimes
         #     nlayers = nelements * 2 * nnodes
@@ -484,9 +486,11 @@ class ComplexLayeredCompositesArray(OES_Object):
         if self.is_sort1:
             ntimes = self.ntimes
             nlayers = self.ntotal
-            # print(f'  SORT1: ntimes={ntimes} nlayers={nlayers} {self.element_name}-{self.element_type}')
         else:
-            raise NotImplementedError(self.code_information())
+            nlayers = self.ntimes
+            ntimes = self.ntotal
+            self.ntimes = ntimes
+            self.ntotal = nlayers
         # elif self.is_sort2:
         #     nelements = self.ntimes
         #     nlayers = nelements * 2 * nnodes

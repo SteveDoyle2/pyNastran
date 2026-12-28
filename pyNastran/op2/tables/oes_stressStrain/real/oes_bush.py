@@ -344,8 +344,7 @@ class RealBushArray(OES_Object):
         else:
             # print(f'downcasting {self.class_name}...')
             #cen_word_bytes = b'CEN/    '
-            idtype = np.int32(1)
-            fdtype = np.float32(1.0)
+            fdtype = np.dtype(np.float32)
         if size == 8:
             fdtype = FDTYPE8
 

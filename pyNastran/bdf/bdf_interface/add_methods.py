@@ -189,6 +189,7 @@ class AddMethods:
         """adds a DMI object"""
         name = dmi.name
         assert name not in self.model.dmi, f'duplicate DMI header for {name!r}\nold:\n{self.model.dmi[name]}new:\n{dmi}'
+        dmi.use_sparray = self.model.use_sparray
         self.model.dmi[name] = dmi
         self.model._type_to_id_map[dmi.type].append(name)
 
@@ -198,6 +199,7 @@ class AddMethods:
         if name in self.model.dmig:
             self.model.log.warning(f'duplicate DMIG header for {name!r}\nold:\n{self.model.dmig[name]}new:\n{dmig}')
         # assert name not in self.model.dmig, f'duplicate DMIG header for {name!r}\nold:\n{self.model.dmig[name]}new:\n{dmig}'
+        dmig.use_sparray = self.model.use_sparray
         self.model.dmig[name] = dmig
         self.model._type_to_id_map[dmig.type].append(name)
 
@@ -207,6 +209,7 @@ class AddMethods:
         if name in self.model.dmiax:
             self.model.log.warning(f'duplicate DMIAX header for {name!r}\nold:\n{self.model.dmiax[name]}new:\n{dmiax}')
         # assert name not in self.model.dmiax, f'duplicate DMIAX header for {name!r}\nold:\n{self.model.dmiax[name]}new:\n{dmiax}'
+        dmiax.use_sparray = self.model.use_sparray
         self.model.dmiax[name] = dmiax
         self.model._type_to_id_map[dmiax.type].append(name)
 
@@ -216,6 +219,7 @@ class AddMethods:
         if name in self.model.dmij:
             self.model.log.warning(f'duplicate DMIJ header for {name!r}\nold:\n{self.model.dmij[name]}new:\n{dmij}')
         # assert name not in self.model.dmij, f'duplicate DMIJ header for {name!r}\nold:\n{self.model.dmij[name]}new:\n{dmij}'
+        dmij.use_sparray = self.model.use_sparray
         self.model.dmij[name] = dmij
         self.model._type_to_id_map[dmij.type].append(name)
 
@@ -225,6 +229,7 @@ class AddMethods:
         if name in self.model.dmiji:
             self.model.log.warning(f'duplicate DMIJI header for {name!r}\nold:\n{self.model.dmiji[name]}new:\n{dmiji}')
         # assert name not in self.model.dmiji, f'duplicate DMIJI header for {name!r}\nold:\n{self.model.dmiji[name]}new:\n{dmiji}'
+        dmiji.use_sparray = self.model.use_sparray
         self.model.dmiji[name] = dmiji
         self.model._type_to_id_map[dmiji.type].append(name)
 
@@ -234,6 +239,7 @@ class AddMethods:
         if name in self.model.dmik:
             self.model.log.warning(f'duplicate DMIK header for {name!r}\nold:\n{self.model.dmik[name]}new:\n{dmik}')
         # assert name not in self.model.dmik, f'duplicate DMIK header for {name!r}'
+        dmik.use_sparray = self.model.use_sparray
         self.model.dmik[name] = dmik
         self.model._type_to_id_map[dmik.type].append(name)
 
@@ -801,15 +807,28 @@ class AddMethods:
             model.radcavs[key] = radcav
             model._type_to_id_map[radcav.type].append(key)
 
+    def add_radlst_object(self, radlst: RADLST, allow_overwrites: bool=False) -> None:
+        """adds an RADLST object"""
+        key = radlst.icavity
+        model = self.model
+        if key in model.radlsts and not allow_overwrites:
+            if not radlst == model.radlsts[key]:
+                assert key not in model.radlsts, 'icavity=%s old RADLST=\n%snew RADLST=\n%s' % (
+                    key, model.radlsts[key], radlst)
+        else:
+            assert key > 0, 'icavity=%s radlst=%s' % (key, radlst)
+            model.radlsts[key] = radlst
+            model._type_to_id_map[radlst.type].append(key)
+
     def add_radmtx_object(self, radmtx: RADMTX, allow_overwrites: bool=False) -> None:
         """adds an RADMTX object"""
-        key = radmtx.icavity
+        key = (radmtx.icavity, radmtx.index)
         model = self.model
         if key in model.radmtx and not allow_overwrites:
             if not radmtx == model.radmtx[key]:
-                assert key not in model.radmtx, 'pid=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
+                assert key not in model.radmtx, 'key=%s old RADMTX=\n%snew RADMTX=\n%s' % (key, model.radmtx[key], radmtx)
         else:
-            assert key > 0, 'pid=%s radmtx=%s' % (key, radmtx)
+            assert radmtx.icavity > 0, 'icavity=%s radmtx=%s' % (radmtx.icavity, radmtx)
             model.radmtx[key] = radmtx
             model._type_to_id_map[radmtx.type].append(key)
 

@@ -4416,7 +4416,7 @@ class AESURF(VectorizedBaseCard):
             crefc: float=1.0, crefs: float=1.0,
             pllim: float=-np.pi/2., pulim: float=np.pi/2.,
             hmllim=None, hmulim=None, # hinge moment lower/upper limits
-            tqllim=None, tqulim=None, # TABLEDi deflection limits vs. dynamic pressure
+            tqllim: Optional[int]=None, tqulim: int=0, # TABLEDi deflection limits vs. dynamic pressure
             ifile: int=0, comment='') -> int:
         """
         Creates an AESURF card, which defines a control surface
@@ -4444,7 +4444,7 @@ class AESURF(VectorizedBaseCard):
         hmllim / hmulim : float; default=None
             Lower/Upper hinge moment limits for the control surface in
             force-length units
-        tqllim / tqulim : int; default=None
+        tqllim / tqulim : int; default=None / 0
             Set identification numbers of TABLEDi entries that provide the
             lower/upper deflection limits for the control surface as a
             function of the dynamic pressure

@@ -121,6 +121,8 @@ class Group:
 
     @property
     def element_str(self) -> str:
+        if self._element_str is None:
+            self._element_str = _get_collapsed_text(self._element_ids_cache).strip()
         return self._element_str
 
     @element_str.setter
@@ -130,6 +132,8 @@ class Group:
 
     @property
     def node_str(self) -> str:
+        if self._node_str is None:
+            self._node_str = _get_collapsed_text(self._node_ids_cache).strip()
         return self._node_str
 
     @node_str.setter
@@ -146,9 +150,9 @@ class Group:
     @element_ids.setter
     def element_ids(self, eids: np.ndarray) -> None:
         assert isinstance(eids, np.ndarray), eids
-        self._element_str = _get_collapsed_text(eids).strip()
         # a sorted copy (like the text); the caller's array isn't reordered
         self._element_ids_cache = np.sort(eids)
+        self._element_str = None
 
     @property
     def node_ids(self) -> np.ndarray:
@@ -159,9 +163,9 @@ class Group:
     @node_ids.setter
     def node_ids(self, nids: np.ndarray) -> None:
         assert isinstance(nids, np.ndarray), nids
-        self._node_str = _get_collapsed_text(nids).strip()
         # a sorted copy (like the text); the caller's array isn't reordered
         self._node_ids_cache = np.sort(nids)
+        self._node_str = None
 
     def __repr__(self) -> str:
         msg = 'Group:\n'
@@ -214,6 +218,8 @@ class NodeGroup:
 
     @property
     def node_str(self) -> str:
+        if self._node_str is None:
+            self._node_str = _get_collapsed_text(self._node_ids_cache).strip()
         return self._node_str
 
     @node_str.setter
@@ -230,9 +236,9 @@ class NodeGroup:
     @node_ids.setter
     def node_ids(self, nids: np.ndarray):
         assert isinstance(nids, np.ndarray), nids
-        self._node_str = _get_collapsed_text(nids).strip()
         # a sorted copy (like the text); the caller's array isn't reordered
         self._node_ids_cache = np.sort(nids)
+        self._node_str = None
 
     def __repr__(self) -> str:
         msg = 'NodeGroup:\n'
@@ -377,7 +383,7 @@ def _get_collapsed_text(values: list[int]) -> str:
     -----
     ``collapse_colon_packs`` sorts its input in place, so it gets a sorted
     copy; otherwise ``main_group.element_ids = gui.element_ids`` would
-    reorder the GUI's element ids (nastran3 adds the cells by card type, not
+    reorder the GUI's element ids (nastranv adds the cells by card type, not
     by id), so they wouldn't match the vtk cells anymore.
     """
     singles, doubles = collapse_colon_packs(np.sort(values) if isinstance(values, np.ndarray)

@@ -40,10 +40,13 @@ from .alt_actor_builder import (
     build_vtk_geometry,
     create_alt_conm2_grids, create_alt_rbe2_grids, create_alt_rbe3_grids,
     create_alt_spcs, create_alt_axes,
-    create_monpnt, create_plotels)
+    create_monpnt, create_plotels, create_alt_zaero)
 from pyNastran.gui.gui_objects.displacement_results import DisplacementResults2
 from pyNastran.gui.gui_objects.force_results import ForceResults2
+from pyNastran.femutils.utils import ElementRowMap
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
+from pyNastran.converters.nastran.gui.results_helper import (
+    NastranGuiResults, fill_op2_output)
 from pyNastran.converters.nastran.gui.types import KeysMap, KeyMap, NastranKey
 from pyNastran.converters.nastran.gui.element_groups import type_title
 from pyNastran.bdf.utils import get_femap_title
@@ -62,7 +65,7 @@ if TYPE_CHECKING:  # pragma: no cover
     SolidElement = CTETRA | CPENTA | CHEXA | CPYRAM
 
 
-class Nastran3:
+class NastranV:
     """doesn't have object bleedover like NastranIO"""
     def __init__(self, gui: MainWindow):
         self.gui = gui
@@ -94,15 +97,15 @@ class Nastran3:
         # dictionary of filename to boolean (???)
         self.card_index = {}
 
-    def get_nastran3_wildcard_geometry_results_functions(self) -> tuple:
+    def get_nastranv_wildcard_geometry_results_functions(self) -> tuple:
         """
         gets the Nastran wildcard loader used in the file load menu
         """
         data = (
-            'Nastran3',
-            'Nastran3 (*.bdf; *.dat; *.ecd, *.h5, *.op2)', self.load_nastran3_geometry,
+            'NastranV',
+            'NastranV (*.bdf; *.dat; *.ecd; *.inp; *.h5; *.op2)', self.load_nastranv_geometry,
             #'NastranV (*.h5)', self.load_h5_results,
-            'Nastran3 (*.op2)', self.load_op2_results,
+            'NastranV (*.op2)', self.load_op2_results,
         )
         return data
 
@@ -120,7 +123,7 @@ class Nastran3:
         assert isinstance(op2_filename, (str, PurePath)), op2_filename
         model = OP2(debug=True, log=self.gui.log, mode='msc')
         model.read_matpool = False
-        model.read_op2(op2_filename, combine=True, build_dataframe=False,
+        model.read_op2(op2_filename, combine=False, build_dataframe=False,
                        skip_undefined_matrices=False, encoding=None)
         return model
 
@@ -151,19 +154,20 @@ class Nastran3:
             name, plot)
         gui._finish_results_io2(name, form, cases)
 
-    def load_nastran3_geometry(self, bdf_filename: PathLike,
-                               name: str='main', plot: bool=True):
+    def load_nastranv_geometry(self, bdf_filename: PathLike,
+                               name: str='main', plot: bool=True,
+                               mode: Optional[str]=None):
         """loads geometry from a bdf/op2/h5 file"""
         log = self.gui.log
         if isinstance(bdf_filename, PathLike):
-            bdf_filename_lower = bdf_filename.lower()
+            bdf_filename_lower = str(bdf_filename).lower()
             if bdf_filename_lower.endswith('.op2'):
                 geo = self.load_op2_geometry(bdf_filename)
             elif bdf_filename_lower.endswith('.h5'):
                 geo = self.load_h5_geometry(bdf_filename)
             else:  # str
                 #log.debug(f'start load_bdf_geometry; type={type(bdf_filename)}')
-                geo = self.load_bdf_geometry(bdf_filename)
+                geo = self.load_bdf_geometry(bdf_filename, mode=mode)
                 #log.error(f'end load_bdf_geometry; type={type(bdf_filename)}')
         elif isinstance(bdf_filename, BDF):
             model = bdf_filename
@@ -177,10 +181,10 @@ class Nastran3:
         #log.info('xyz_cid0 exists...')
         return geo
 
-    def load_nastran3_results(self, results_filename: PathLike,
+    def load_nastranv_results(self, results_filename: PathLike,
                               name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
         """loads geometry from a op2/h5 file"""
-        #self.gui.log.info('load_nastran3_results')
+        #self.gui.log.info('load_nastranv_results')
         self.xyz_cid0
         results_filename = str(results_filename)
         results_filename_lower = results_filename.lower()
@@ -211,92 +215,57 @@ class Nastran3:
         self._load_results_from_model(model,
                                       form, cases, icase,
                                       name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
         return ugrid
 
     def _load_results_from_model(self, model: OP2,
                                  form: Form, cases: Cases, icase: int,
                                  name: str, plot: bool) -> int:
-        #self.xyz_cid0 = model.grid.xyz_cid0() # .astype('float32')
-        #self.node_ids = model.grid.node_id
         log = model.log
         if not hasattr(self, 'node_id'):
-            log.error(f'missing node_id; load the geometry')
-            return
+            log.error('missing node_id; load the geometry')
+            return icase
 
         gui = self.gui
         settings: Settings = gui.settings
-        nastran_settings: NastranSettings = settings.nastran_settings
-
         xyz_cid0 = self.xyz_cid0
-        node_id = self.node_id
-        element_id = self.element_id
-        mmax = xyz_cid0.max(axis=0)
-        mmin = xyz_cid0.min(axis=0)
-        dim_max = (mmax - mmin).max()
-        #nnodes = len(node_id)
+        if len(xyz_cid0):
+            mmax = xyz_cid0.max(axis=0)
+            mmin = xyz_cid0.min(axis=0)
+            settings.dim_max = float((mmax - mmin).max())
 
-        #model.transform_displacements_to_global(icd_transform, coords, xyz_cid0=None, debug=False)
-        # stress
-        #result_name = 'PropertyID'
-        #prop_res = GuiResult(subcase_id, header=result_name, title=result_name,
-                             #location='centroid', scalar=property_id, mask_value=0)
+        # populate subcase titles/labels on the GUI
+        for isubcase, values in getattr(model, 'isubcase_name_map', {}).items():
+            if not isinstance(isubcase, (int, np.integer)):
+                continue
+            if isinstance(values, str):
+                subtitle, superelement_adaptivity, label = '', '', values
+            elif isinstance(values, list) and len(values) == 4:
+                subtitle, superelement_adaptivity, _analysis_code, label = values
+            else:
+                continue
+            subcase_name = f'{subtitle}: {superelement_adaptivity}' if superelement_adaptivity else subtitle
+            gui.isubcase_name_map[int(isubcase)] = [subcase_name, label]
 
-        #results = model.res
-        name_results = [
-            ('Displacement', model.displacements, 'disp'),
-            ('Eigenvector', model.eigenvectors, 'disp'),
-            ('Temperature', model.temperatures, 'temp'),
-            ('Velocity', model.velocities, 'disp'),
-            ('Acceleration', model.accelerations, 'disp'),
-            ('SPC Forces', model.spc_forces, 'force'),
-            ('MPC Forces', model.mpc_forces, 'force'),
-        ]
+        res_helper = NastranGuiResults()
+        res_helper.gui = gui
+        res_helper.settings = settings
+        res_helper.model = self.model
+        res_helper.node_ids = self.node_id
+        res_helper.nnodes = len(self.node_id)
+        res_helper.element_ids = self.element_id
+        res_helper.nelements = len(self.element_id)
+        res_helper.element_rows = ElementRowMap(self.element_id)
+        res_helper.xyz_cid0 = xyz_cid0
+        res_helper.stop_on_failure = self.stop_on_failure
+        res_helper.eid_map = {eid: i for i, eid in enumerate(self.element_id.tolist())}
 
-        subcases = set([])
-        for (res_name, results, deflects_str) in name_results:
-            for key, case in results.items():
-                subcases.add(key)
-
-        # SORT1
-        #print(f'subcases = {subcases}')
-        for subcase in subcases:
-            subcase_form: Form = []
-            #print(subcase)
-            icase = _load_oug(model, name, name_results,
-                              key, subcase, subcase_form,
-                              cases, icase,
-                              node_id, xyz_cid0, dim_max)
-            if nastran_settings.stress:
-                icase = _load_stress_strain(
-                    self.element_cards,
-                    self.model, model, name,
-                    key, subcase, subcase_form,
-                    cases, icase,
-                    element_id, is_stress=True)
-
-            if nastran_settings.strain:
-                icase = _load_stress_strain(
-                    self.element_cards,
-                    self.model, model, name,
-                    key, subcase, subcase_form,
-                    cases, icase,
-                    element_id, is_stress=False)
-
-            if len(subcase_form):
-                form.append((f'Subcase {subcase}', None, subcase_form))
-                #print(form)
-            #('Geometry', None, geometry_form),
-
-            #e = ('Subcase 1', None,
-                 #[('Displacement', None, [('Static', 13, [])]),
-                  #[('Stress', None,
-                    #[('oxx', 14, []), ('oyy', 15, []), ('ozz', 16, []),
-                     #('txy', 17, []), ('txz', 18, []), ('tyz', 19, []),
-                     #('omax', 20, []), ('omin', 21, []), ('Von Mises', 22, [])]
-                    #)
-                   #]])
+        op2_filename = getattr(model, 'op2_filename', None) or getattr(model, 'h5_filename', None) or 'results'
+        form, icase = fill_op2_output(
+            res_helper, op2_filename, cases, model, form, icase, log)
+        self.result_geometry = res_helper.result_geometry
 
         if self.save_results_model:
             self.model = model
@@ -312,20 +281,84 @@ class Nastran3:
         self._load_results_from_model(model,
                                       form, cases, icase,
                                       name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
 
     def load_bdf_geometry(self, bdf_filename: PathLike,
-                          name: str='main', plot: bool=True) -> vtkUnstructuredGrid:
-        """loads a geometry only an h5 file"""
+                          name: str='main', plot: bool=True,
+                          mode: Optional[str]=None) -> vtkUnstructuredGrid:
+        """loads a geometry from a bdf/inp file"""
         log = self.gui.log
-        model = self.get_bdf_geometry(bdf_filename, log=log)
+        model = self.get_bdf_geometry(bdf_filename, log=log, mode=mode)
         ugrid, form, cases, unused_icase = self._load_geometry_from_model(
             model, name, plot)
-        self.gui._finish_results_io2(name, form, cases)
+        if cases:
+            self.gui._finish_results_io2(name, form, cases)
         self._create_groups(model)
+        self._register_shell_thickness(model, name=name)
         return ugrid
+
+    def _register_shell_thickness(self, model: BDF, name: str='main') -> None:
+        """Lazily register vectorized 2D shell thickness + ZOFFS for nastranv."""
+        gui = self.gui
+        gui.shell_thickness_data.pop(name, None)
+        gui.shell_thickness_grids.pop(name, None)
+        geom_prop = gui.geometry_properties.get(name)
+        if geom_prop is not None:
+            geom_prop.has_shell_thickness = False
+            geom_prop.show_shell_thickness = False
+
+        if not any(card.n > 0 for card in model.shell_element_cards):
+            return
+
+        def _extract():
+            from pyNastran.gui.utils.vtk.shell_thickness import ShellThicknessData
+            eids_gui = np.asarray(gui.element_ids, dtype=np.int64)
+            if eids_gui.size == 0:
+                return None
+            isort = np.argsort(eids_gui)
+            eids_sorted = eids_gui[isort]
+
+            idx_parts: list[np.ndarray] = []
+            t_parts: list[np.ndarray] = []
+            off_parts: list[np.ndarray] = []
+            for card in model.shell_element_cards:
+                if card.n == 0:
+                    continue
+                try:
+                    t = np.asarray(card.total_thickness(), dtype=np.float64)
+                except Exception:
+                    continue
+                ceids = np.asarray(card.element_id, dtype=np.int64)
+                pos = np.searchsorted(eids_sorted, ceids)
+                in_bounds = pos < eids_sorted.size
+                pos_safe = np.minimum(pos, eids_sorted.size - 1)
+                matched = in_bounds & (eids_sorted[pos_safe] == ceids) & np.isfinite(t) & (t > 0.0)
+                if not np.any(matched):
+                    continue
+                cell_idx = isort[pos_safe[matched]]
+                zoff_raw = getattr(card, 'zoffset', None)
+                if zoff_raw is None:
+                    zoff = np.zeros(int(matched.sum()), dtype=np.float64)
+                else:
+                    zoff = np.asarray(zoff_raw[matched], dtype=np.float64)
+                    zoff = np.where(np.isfinite(zoff), zoff, 0.0)
+                idx_parts.append(cell_idx)
+                t_parts.append(t[matched])
+                off_parts.append(zoff)
+
+            if not idx_parts:
+                return None
+            return ShellThicknessData(
+                thickness=np.concatenate(t_parts),
+                offset=np.concatenate(off_parts),
+                cell_indices=np.concatenate(idx_parts),
+            )
+
+        gui.register_shell_thickness(name, provider=_extract)
 
     def _create_groups(self, model: BDF) -> None:
         """creates the property/material/'$ group:' groups from the loaded results"""
@@ -353,11 +386,14 @@ class Nastran3:
                 raise
 
     def get_bdf_geometry(self, bdf_filename: PathLike | BDF,
-                         log=None) -> BDF:
+                         log=None,
+                         mode: Optional[str]=None) -> BDF:
         if isinstance(bdf_filename, BDF):
             model = bdf_filename
         else:
-            model = BDF(debug=True, log=log, mode='msc')
+            if mode is None:
+                mode = _detect_bdf_mode(bdf_filename)
+            model = BDF(debug=True, log=log, mode=mode)
             model.is_strict_card_parser = False
             model.allow_overwrites_set = {'GRID', 'CONM2'}
             model.idtype = 'int64'
@@ -411,8 +447,16 @@ class Nastran3:
         xyz_cid0 = self.xyz_cid0
         node_id = self.node_id
 
-        mmax = xyz_cid0.max(axis=0)
-        mmin = xyz_cid0.min(axis=0)
+        aero_xyz = create_alt_zaero(gui, model)
+        if len(xyz_cid0):
+            bbox_xyz = xyz_cid0
+        elif aero_xyz is not None and len(aero_xyz):
+            bbox_xyz = aero_xyz
+        else:
+            bbox_xyz = np.zeros((1, 3), dtype='float64')
+
+        mmax = bbox_xyz.max(axis=0)
+        mmin = bbox_xyz.min(axis=0)
         dim_max = (mmax - mmin).max()
         xmax, ymax, zmax = mmax
         xmin, ymin, zmin = mmin
@@ -422,21 +466,16 @@ class Nastran3:
         gui.create_global_axes(dim_max)
 
         points = numpy_to_vtk_points(xyz_cid0)
-        #points_data = numpy_to_vtk(xyz_cid0, deep=1)
-        #npoints = len(nids)
-
-        #points = vtkPoints()
-        #points.SetNumberOfPoints(npoints)
-        #points.SetData(points_data)
 
         ugrid: vtkUnstructuredGrid = gui.grid
-        create_alt_spcs(gui, model, node_id, xyz_cid0)
-        create_alt_conm2_grids(gui, model, node_id, xyz_cid0)
-        create_alt_rbe2_grids(gui, model, node_id, xyz_cid0)
-        create_alt_rbe3_grids(gui, model, node_id, xyz_cid0)
-        create_alt_axes(self, gui, model, node_id, xyz_cid0)
-        create_monpnt(gui, model, node_id, xyz_cid0)
-        create_plotels(gui, model, node_id, xyz_cid0)
+        if len(xyz_cid0):
+            create_alt_spcs(gui, model, node_id, xyz_cid0)
+            create_alt_conm2_grids(gui, model, node_id, xyz_cid0)
+            create_alt_rbe2_grids(gui, model, node_id, xyz_cid0)
+            create_alt_rbe3_grids(gui, model, node_id, xyz_cid0)
+            create_alt_axes(self, gui, model, node_id, xyz_cid0)
+            create_monpnt(gui, model, node_id, xyz_cid0)
+            create_plotels(gui, model, node_id, xyz_cid0)
 
         # add alternate actors
         gui._add_alt_actors(gui.alt_grids)
@@ -490,7 +529,7 @@ class Nastran3:
         msg = model.get_bdf_stats(return_type='string')
         #print(msg)
         self.gui.log_debug(msg)
-        msg = model.get_bdf_stats(return_type='list')
+        #msg = model.get_bdf_stats(return_type='list')
 
 
         gui.isubcase_name_map = {1: ['Nastran', '']}
@@ -502,10 +541,12 @@ class Nastran3:
         subcase_id = 1
         geometry_form: list[Form] = []
         nelements = len(element_id)
-        icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeID', node_id)
+        if len(node_id):
+            icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeID', node_id)
         if nelements:
             icase = _add_integer_centroid_gui_result(icase, cases, geometry_form, subcase_id, 'ElementID', element_id)
-        icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeIndex', node_index)
+        if len(node_id):
+            icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeIndex', node_index)
         if nelements:
             icase = _add_integer_centroid_gui_result(icase, cases, geometry_form, subcase_id, 'ElementIndex', element_index)
 
@@ -518,6 +559,7 @@ class Nastran3:
                 icase = _add_integer_node_gui_result(icase, cases, geometry_form, subcase_id, 'NodeCd', node_cd)
 
         if nelements:
+            eid_lookup = _presort_ids(element_id)
             icase = _add_integer_centroid_gui_result(
                 icase, cases, geometry_form, subcase_id, 'PropertyID', property_id, mask_value=0)
 
@@ -528,13 +570,17 @@ class Nastran3:
             mean_edge_length, icase, quality_form = _set_quality(
                 icase, cases, nastran_settings,
                 model, subcase_id, self.gui_elements,
-                element_id, nelements, self.gui_elements)
+                element_id, nelements, self.gui_elements,
+                eid_lookup=eid_lookup)
             self.mean_edge_length = mean_edge_length
 
             icase = _add_element_checks(
                 icase, cases, geometry_form, subcase_id, model, element_id,
-                nastran_settings.is_element_quality)
-            icase = _add_bar_types(icase, cases, geometry_form, subcase_id, model, element_id)
+                nastran_settings.is_element_quality,
+                eid_lookup=eid_lookup)
+            icase = _add_bar_types(
+                icase, cases, geometry_form, subcase_id, model, element_id,
+                eid_lookup=eid_lookup)
 
             try:
                 # material_id[***ieid, :ilayer***] = material_id_rect
@@ -985,6 +1031,13 @@ def gui_material_ids(model: BDF,
     for (base_flag, is_pid, element_cards, property_cards) in cards:
         element_cards2 = [card for card in element_cards if card.n > 0]
         property_cards2 = [card for card in property_cards if card.n > 0]
+        if not element_cards2 or not property_cards2:
+            continue
+        prop_lookups = [
+            (card_, _presort_ids(card_.property_id),
+             card_.total_thickness() if card_.type == 'PSHELL' else None)
+            for card_ in property_cards2
+        ]
 
         for card in element_cards2:
             flag = base_flag
@@ -1017,28 +1070,21 @@ def gui_material_ids(model: BDF,
                     material_dicti = {
                         'mid': material_id,
                     }
-            for card_ in property_cards2:
-                card_pids = card_.property_id
-                index_pid = np.array([(i, pid) for i, pid in enumerate(pids)
-                                      if pid in card_pids])
-                if index_pid.shape[0] == 0:
+            for card_, prop_lookup, pshell_thickness in prop_lookups:
+                jprop, is_match = _lookup_ids(card_.property_id, pids, prop_lookup)
+                if len(jprop) == 0:
                     continue
-                # index_pid[:, 0] counts from the card's first GUI row (i0)
-                index = i0 + index_pid[:, 0]
-                pidsi = index_pid[:, 1]
-                cardi = card_.slice_card_by_id(pidsi)
+                # is_match counts from the card's first GUI row (i0)
+                index = i0 + np.flatnonzero(is_match)
                 ptype = card_.type
                 if flag in {'Rod'}:
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
+                    material_id[index] = card_.material_id[jprop]
                 elif flag == 'Solid' and ptype in {'PSOLID', 'PLSOLID'}:
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
+                    material_id[index] = card_.material_id[jprop]
 
                 elif ptype in {'PCOMP', 'PCOMPG', 'PCOMPS'}:
-                    upids = np.unique(cardi.property_id)
-                    ucard = card_.slice_card_by_id(upids)
-                    #nlayer = ucard.nlayer.max()
+                    ujprop, inv = np.unique(jprop, return_inverse=True)
+                    u_nlayer = card_.nlayer[ujprop]
                     nlayer = card_.nlayer.max()
                     #print('nlayer =', nlayer)
                     if ptype in {'PCOMP', 'PCOMPG'}:
@@ -1052,9 +1098,9 @@ def gui_material_ids(model: BDF,
                         material_dicti = materials_dict[flag]
                     else:
                         # hack...
-                        material_id = np.full((neid, nlayer), -1, dtype=idtype)
-                        thickness = np.full((neid, nlayer), np.nan, dtype=fdtype)
-                        theta = np.full((neid, nlayer), np.nan, dtype=fdtype)
+                        material_id = np.full((neid, nlayer), -1, dtype=idtype, order='F')
+                        thickness = np.full((neid, nlayer), np.nan, dtype=fdtype, order='F')
+                        theta = np.full((neid, nlayer), np.nan, dtype=fdtype, order='F')
                         material_dicti = {
                             'mid': material_id,
                             't': thickness,
@@ -1064,30 +1110,32 @@ def gui_material_ids(model: BDF,
                     thickness = material_dicti['t']
                     theta = material_dicti['theta']
 
-                    # Presumably the unique number of layers is small, so we
-                    # iterate on that. We can then reshape the material_id once
-                    # we slice off the unwanted rows
-                    for ilayer in np.unique(ucard.nlayer):
-                        ipid = np.where(ilayer == cardi.nlayer)[0]
-                        ieid = index[ipid]
-                        npid = len(ipid)
-                        pids_layer = cardi.property_id[ipid]
-                        cardii = card_.slice_card_by_id(pids_layer)
-                        material_id_rect = cardii.material_id.reshape(npid, ilayer)
-                        thickness_rect = cardii.thickness.reshape(npid, ilayer)
-                        theta_rect = cardii.theta.reshape(npid, ilayer)
-                        material_id[ieid, :ilayer] = material_id_rect
-                        thickness[ieid, :ilayer] = thickness_rect
-                        theta[ieid, :ilayer] = theta_rect
-                    del material_id, cardii, ieid, ipid, npid
-                    del material_id_rect, thickness_rect
+                    # Slice only the unique properties per layer count, then gather
+                    # into element rows (avoids slicing/copying per element).
+                    for ilayer in np.unique(u_nlayer):
+                        u_mask = (u_nlayer == ilayer)
+                        uk = ujprop[u_mask]
+                        nuk = len(uk)
+                        card_u = card_.slice_card_by_index(uk)
+                        u_mid = card_u.material_id.reshape(nuk, ilayer)
+                        u_t = card_u.thickness.reshape(nuk, ilayer)
+                        u_theta = card_u.theta.reshape(nuk, ilayer)
+                        elem_mask = u_mask[inv]
+                        u_to_k = np.empty(len(ujprop), dtype='intp')
+                        u_to_k[u_mask] = np.arange(nuk)
+                        k_elem = u_to_k[inv[elem_mask]]
+                        ieid = index[elem_mask]
+                        material_id[ieid, :ilayer] = u_mid[k_elem]
+                        thickness[ieid, :ilayer] = u_t[k_elem]
+                        theta[ieid, :ilayer] = u_theta[k_elem]
+                    del material_id, card_u, ieid, u_mid, u_t, u_theta
                 elif ptype == 'PSHELL':
                     flag = 'Shell - PSHELL'
                     if flag in materials_dict:
                         material_dicti = materials_dict[flag]
                     else:
                         # hack...
-                        material_id = np.full((neid, 4), -1, dtype=idtype)
+                        material_id = np.full((neid, 4), -1, dtype=idtype, order='F')
                         thickness = np.full(neid, np.nan, dtype=fdtype)
                         material_dicti = {
                             'mid': material_id,
@@ -1097,12 +1145,11 @@ def gui_material_ids(model: BDF,
                         }
                     material_id = material_dicti['mid']
                     thickness = material_dicti['t']
-                    material_idi = cardi.material_id
-                    material_id[index] = material_idi
-                    thickness[index] = cardi.total_thickness()
-                    material_dicti['12/t^3'][index] = cardi.twelveIt3
-                    material_dicti['ts/t'][index] = cardi.tst
-                    del material_id, material_idi, thickness, index
+                    material_id[index] = card_.material_id[jprop]
+                    thickness[index] = pshell_thickness[jprop]
+                    material_dicti['12/t^3'][index] = card_.twelveIt3[jprop]
+                    material_dicti['ts/t'][index] = card_.tst[jprop]
+                    del material_id, thickness, index
 
                 else:  # pragma: no cover
                     raise RuntimeError(flag)
@@ -1207,7 +1254,9 @@ def _set_quality(icase: int, cases: dict[int, Any],
                  gui_elements: set[str],
                  element_id: np.ndarray,
                  nelements: int,
-                 cards_to_read) -> tuple[float, int, Form]:
+                 cards_to_read,
+                 eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                 ) -> tuple[float, int, Form]:
     log = model.log
     #cards_to_read = {
         #'CBAR', 'CBEAM', 'CBUSH',
@@ -1225,9 +1274,13 @@ def _set_quality(icase: int, cases: dict[int, Any],
         return mean_edge_length, icase, quality_form
 
     # quality() skips line elements; their only edge is the element (like the classic GUI)
-    for card in _line_element_cards(model):
-        irow, ifound = _lookup_ids(element_id, card.element_id)
-        min_edge_length[irow] = card.length()[ifound]
+    line_cards = _line_element_cards(model)
+    if line_cards:
+        if eid_lookup is None:
+            eid_lookup = _presort_ids(element_id)
+        for card in line_cards:
+            irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+            min_edge_length[irow] = card.length()[ifound]
 
     mean_edge_length = _mean_min_edge_length(min_edge_length)
     if not nastran_settings.is_element_quality:
@@ -1574,11 +1627,11 @@ def _load_stress_strain(element_cards: list,
                     result_eids = result.element_node[::nrows, 0]
                     upper = result.data[0, ::nrows, :]
                     lower = result.data[0, 1::nrows, :]
-                    oxxi = np.column_stack([upper[:, 1], lower[:, 1]]).max(axis=1)
-                    oyyi = np.column_stack([upper[:, 2], lower[:, 2]]).max(axis=1)
-                    txyi = np.column_stack([upper[:, 3], lower[:, 3]]).max(axis=1)
-                    omaxi = np.column_stack([upper[:, 5], lower[:, 5]]).max(axis=1)
-                    omini = np.column_stack([upper[:, 6], lower[:, 6]]).min(axis=1)
+                    oxxi = np.maximum(upper[:, 1], lower[:, 1])
+                    oyyi = np.maximum(upper[:, 2], lower[:, 2])
+                    txyi = np.maximum(upper[:, 3], lower[:, 3])
+                    omaxi = np.maximum(upper[:, 5], lower[:, 5])
+                    omini = np.minimum(upper[:, 6], lower[:, 6])
                 elif result.data.shape[2] == 9:
                     # RealComplatePlateStressArray
                     #[o11, o22, t12, t1z, t2z, angle, major, minor, max_shear]
@@ -1670,6 +1723,42 @@ def _load_oug(model: OP2,
 
         uname = f'{res_name}Results'
         ntimes = case.data.shape[0]
+        if deflects_str == 'temp':
+            if not case.is_sort1:
+                model.log.warning('Skipping because SORT2\n' + str(case))
+                continue
+            res_form = _get_res_form(subcase_form, res_name, ntimes)
+            case_node_ids = case.node_gridtype[:, 0]
+            is_dense = (
+                len(node_id) == len(case_node_ids) and
+                np.array_equal(node_id, case_node_ids)
+            )
+            if not is_dense:
+                unused_common, inode_common, inode_result = np.intersect1d(
+                    node_id, case_node_ids, return_indices=True)
+            for itime in range(ntimes):
+                dt = case._times[itime]
+                header = _get_nastran_header(case, dt, itime)
+                if is_dense:
+                    scalar = case.data[itime, :, 0]
+                else:
+                    scalar = np.full(len(node_id), np.nan, dtype=case.data.dtype)
+                    scalar[inode_common] = case.data[itime, inode_result, 0]
+                header_full = f'{res_name}: {header}' if header else res_name
+                temp_res = GuiResult(
+                    subcase_id,
+                    header=header_full,
+                    title=res_name,
+                    location='node',
+                    scalar=scalar,
+                    data_format='%g',
+                    uname=uname)
+                cases[icase] = (temp_res, (0, res_name))
+                formii: Form = (header or res_name, icase, [])
+                res_form.append(formii)
+                icase += 1
+            continue
+
         res_form = _get_res_form(subcase_form, res_name, ntimes)
 
         for t123_offset in [0, 3]:
@@ -1878,7 +1967,33 @@ def _line_element_cards(model: BDF) -> list[Any]:
             if card.n > 0]
 
 
-def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _presort_ids(all_ids: np.ndarray) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Returns ``(sorted_ids, isort)`` where ``isort`` is ``None`` if ``all_ids``
+    is already sorted. Reuse across multiple ``_lookup_ids`` calls to avoid
+    re-sorting the same id array.
+    """
+    n = len(all_ids)
+    if n <= 1 or bool(np.all(all_ids[:-1] <= all_ids[1:])):
+        return all_ids, None
+    isort = np.argsort(all_ids)
+    return all_ids[isort], isort
+
+
+def _lookup_ids_sorted(sorted_id: np.ndarray, isort: Optional[np.ndarray],
+                       ids: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    n = len(sorted_id)
+    if n == 0 or len(ids) == 0:
+        return np.empty(0, dtype='intp'), np.zeros(len(ids), dtype='bool')
+    pos = np.minimum(np.searchsorted(sorted_id, ids), n - 1)
+    ifound = sorted_id[pos] == ids
+    rows = pos[ifound] if isort is None else isort[pos[ifound]]
+    return rows, ifound
+
+
+def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray,
+                presorted: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                ) -> tuple[np.ndarray, np.ndarray]:
     """
     Finds ``ids`` in the (unsorted) ``all_ids``, e.g., a card's element ids
     in the GUI's ``element_id`` or a property's ids in a card's property ids
@@ -1895,16 +2010,18 @@ def _lookup_ids(all_ids: np.ndarray, ids: np.ndarray) -> tuple[np.ndarray, np.nd
     The GUI order is the card order (and a midside card can be split into its
     full and partial elements), so it's not sorted; look up by id, not by slice.
     """
-    isort = np.argsort(all_ids)
-    sorted_id = all_ids[isort]
-    pos = np.clip(np.searchsorted(sorted_id, ids), 0, max(len(sorted_id) - 1, 0))
-    ifound = sorted_id[pos] == ids if len(sorted_id) else np.zeros(len(ids), dtype='bool')
-    return isort[pos[ifound]], ifound
+    if presorted is not None:
+        sorted_id, isort = presorted
+        return _lookup_ids_sorted(sorted_id, isort, ids)
+    sorted_id, isort = _presort_ids(all_ids)
+    return _lookup_ids_sorted(sorted_id, isort, ids)
 
 
 def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
                         model: BDF, element_id: np.ndarray,
-                        is_element_quality: bool) -> int:
+                        is_element_quality: bool,
+                        eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                        ) -> int:
     """
     Adds the 'Element Checks' folder of the classic Nastran GUI:
     ElementDim, NormalX/Y/Z + Normals, Area, Offset/OffsetX/Y/Z,
@@ -1918,12 +2035,14 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
     - Area is a quality result, so it follows ``is_element_quality``; it's the
       shell area and the rod/bar/beam cross-sectional area.
     """
+    if eid_lookup is None:
+        eid_lookup = _presort_ids(element_id)
     nelement = len(element_id)
     element_dim = np.full(nelement, -1, dtype='int32')
     for card in model.element_cards:
         if card.n == 0 or card.type not in ELEMENT_DIM:
             continue
-        irow = _lookup_ids(element_id, card.element_id)[0]
+        irow = _lookup_ids(element_id, card.element_id, eid_lookup)[0]
         element_dim[irow] = ELEMENT_DIM[card.type]
 
     fdtype = 'float32'
@@ -1932,10 +2051,14 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
     zoffset = np.full(nelement, np.nan, dtype=fdtype)
     theta = np.full(nelement, np.nan, dtype=fdtype)
     mcid = np.full(nelement, -1, dtype='int32')
+    comp_props = [
+        (prop, _presort_ids(prop.property_id), prop.z0 + 0.5 * prop.total_thickness())
+        for prop in (model.pcomp, model.pcompg) if prop.n > 0
+    ]
     for card in model.shell_element_cards:
         if card.n == 0 or not hasattr(card, 'normal'):
             continue
-        irow, ifound = _lookup_ids(element_id, card.element_id)
+        irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
         if not len(irow):
             continue
         area_i, unused_centroid, normal_i = card.area_centroid_normal()
@@ -1944,20 +2067,20 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
         if hasattr(card, 'zoffset'):
             zoffset[irow] = card.zoffset[ifound]
             # a composite's Z0 also moves the laminate (default Z0=-t/2 doesn't)
-            property_id = card.property_id[ifound]
-            for prop in (model.pcomp, model.pcompg):
-                if prop.n == 0:
-                    continue
-                jprop, is_comp = _lookup_ids(prop.property_id, property_id)
-                laminate_offset = prop.z0 + 0.5 * prop.total_thickness()
-                zoffset[irow[is_comp]] += laminate_offset[jprop]
+            if comp_props:
+                property_id = card.property_id[ifound]
+                for prop, prop_lookup, laminate_offset in comp_props:
+                    jprop, is_comp = _lookup_ids(prop.property_id, property_id, prop_lookup)
+                    if len(jprop):
+                        zoffset[irow[is_comp]] += laminate_offset[jprop]
         if hasattr(card, 'mcid'):
             mcid[irow] = card.mcid[ifound]
             theta[irow] = card.theta[ifound]
-    for card in _line_element_cards(model):
-        # cross-sectional area (classic GUI)
-        irow, ifound = _lookup_ids(element_id, card.element_id)
-        area[irow] = card.area()[ifound]
+    if is_element_quality:
+        for card in _line_element_cards(model):
+            # cross-sectional area (classic GUI)
+            irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+            area[irow] = card.area()[ifound]
 
     checks_form: Form = []
     if element_dim.max() > -1:
@@ -2003,7 +2126,9 @@ def _add_element_checks(icase: int, cases: Cases, form: Form, subcase_id: int,
 
 
 def _add_bar_types(icase: int, cases: Cases, form: Form, subcase_id: int,
-                   model: BDF, element_id: np.ndarray) -> int:
+                   model: BDF, element_id: np.ndarray,
+                   eid_lookup: Optional[tuple[np.ndarray, Optional[np.ndarray]]]=None,
+                   ) -> int:
     """
     Adds the classic 'CBAR / CBEAM' folder: one ``is_<type>`` result per bar
     section type (1: that type, 0: another bar/beam, -1: not a bar/beam).
@@ -2011,26 +2136,36 @@ def _add_bar_types(icase: int, cases: Cases, form: Form, subcase_id: int,
     The type is 'bar' for a PBAR/PBEAM and the section Type (e.g., 'BOX')
     for a PBARL/PBEAML, like ``beams3d.get_bar_type``.
     """
-    pid_type: dict[int, str] = {}
-    for prop, word in ((model.pbar, 'bar'), (model.pbeam, 'bar'),
-                       (model.pbarl, None), (model.pbeaml, None)):
-        if prop.n == 0:
-            continue
-        types = prop.Type if word is None else np.full(prop.n, word)
-        pid_type.update(zip(prop.property_id.tolist(), types.tolist()))
+    bar_cards = [card for card in (model.cbar, model.cbeam) if card.n > 0]
+    if not bar_cards:
+        return icase
+    if eid_lookup is None:
+        eid_lookup = _presort_ids(element_id)
+
+    section_props = [
+        (prop, _presort_ids(prop.property_id))
+        for prop in (model.pbarl, model.pbeaml) if prop.n > 0
+    ]
 
     rows = []
-    types = []
-    for card in (model.cbar, model.cbeam):
-        if card.n == 0:
+    types_list = []
+    for card in bar_cards:
+        irow, ifound = _lookup_ids(element_id, card.element_id, eid_lookup)
+        if not len(irow):
             continue
-        irow, ifound = _lookup_ids(element_id, card.element_id)
         rows.append(irow)
-        types.extend(pid_type.get(pid, 'bar') for pid in card.property_id[ifound].tolist())
+        types_i = np.full(len(irow), 'bar', dtype=object)
+        if section_props:
+            pids_i = card.property_id[ifound]
+            for prop, prop_lookup in section_props:
+                jprop, is_match = _lookup_ids(prop.property_id, pids_i, prop_lookup)
+                if len(jprop):
+                    types_i[is_match] = prop.Type[jprop]
+        types_list.append(types_i)
     if not rows:
         return icase
     rows = np.hstack(rows)
-    types = np.array(types)
+    types = np.hstack(types_list)
     bar_form: Form = []
     for bar_type in sorted(set(types.tolist())):
         is_type = np.full(len(element_id), -1, dtype='int32')
@@ -2054,16 +2189,38 @@ def _add_youngs_modulus(icase: int, cases: Cases, form: Form, subcase_id: int,
     The results are named after the material result for multi-layer
     materials (e.g., 'E: MID2 - Bending'), since they share a folder.
     """
+    mat1 = model.mat1
+    mat8 = model.mat8
+    if mat1.n == 0 and mat8.n == 0:
+        return icase
+
+    valid_idx = np.flatnonzero(material_id > 0)
+    if len(valid_idx) == 0:
+        return icase
+    valid_mids = material_id[valid_idx]
+
     e11 = np.full(len(material_id), np.nan)
-    e22 = np.full(len(material_id), np.nan)
+    e22 = None
     has_mat8 = False
-    for mat, e1_name, e2_name in ((model.mat1, 'E', 'E'), (model.mat8, 'E11', 'E22')):
-        if mat.n == 0:
-            continue
-        irow, ifound = _lookup_ids(mat.material_id, material_id)
-        e11[ifound] = getattr(mat, e1_name)[irow]
-        e22[ifound] = getattr(mat, e2_name)[irow]
-        has_mat8 = has_mat8 or (mat.type == 'MAT8' and ifound.any())
+
+    if mat8.n > 0:
+        irow8, ifound8 = _lookup_ids(mat8.material_id, valid_mids)
+        if len(irow8):
+            has_mat8 = True
+            e22 = np.full(len(material_id), np.nan)
+            dst8 = valid_idx[ifound8]
+            e11[dst8] = mat8.E11[irow8]
+            e22[dst8] = mat8.E22[irow8]
+
+    if mat1.n > 0:
+        irow1, ifound1 = _lookup_ids(mat1.material_id, valid_mids)
+        if len(irow1):
+            e1_vals = mat1.E[irow1]
+            dst1 = valid_idx[ifound1]
+            e11[dst1] = e1_vals
+            if e22 is not None:
+                e22[dst1] = e1_vals
+
     suffix = '' if nlayer == 1 else f': {material_name}'
     if has_mat8:
         icase = _add_finite_centroidal_gui_result(
@@ -2133,15 +2290,12 @@ def _add_finite_centroidal_gui_result(icase: int,
     return icase
 
 def get_property_index(property_id: np.ndarray) -> np.ndarray:
-    upid = np.unique(property_id)
-    uproperty_id = np.zeros(len(property_id), dtype=property_id.dtype)
-    for ipid, pid in enumerate(upid):
-        uproperty_id[np.where(pid == property_id)] = ipid
-    return uproperty_id
+    _, uproperty_id = np.unique(property_id, return_inverse=True)
+    return uproperty_id.astype(property_id.dtype, copy=False)
 
 def load_nastran():  # pragma: no cover
-    m = Nastran3(None)
-    m.load_nastran3_geometry('spike.bdf')
+    m = NastranV(None)
+    m.load_nastranv_geometry('spike.bdf')
 
 if __name__ == '__main__':  # pragma: no cover
     load_nastran()
@@ -2188,30 +2342,40 @@ def get_model_check_data(model: BDF) -> tuple[np.ndarray, list[np.ndarray]]:
     constrained_node_ids = np.unique(np.hstack(
         [np.asarray(nids, dtype='int64').ravel() for nids in constrained]))
 
-    node_links = []
+    node_links: list[np.ndarray] = []
     for elem in (model.rbar, model.rbar1, model.rrod):
         if elem.n:
             node_links.extend(np.asarray(elem.nodes, dtype='int64'))
     rbe1 = model.rbe1
-    for idep, iind in zip(rbe1.idependent, rbe1.iindependent) if rbe1.n else []:
-        node_links.append(np.hstack([rbe1.independent_node[iind[0]:iind[1]],
-                                     rbe1.dependent_node[idep[0]:idep[1]]]))
+    if rbe1.n:
+        ind_nodes = np.asarray(rbe1.independent_node, dtype='int64')
+        dep_nodes = np.asarray(rbe1.dependent_node, dtype='int64')
+        for idep, iind in zip(rbe1.idependent, rbe1.iindependent):
+            node_links.append(np.concatenate((ind_nodes[iind[0]:iind[1]],
+                                              dep_nodes[idep[0]:idep[1]])))
     rbe2 = model.rbe2
-    for ind_node, idim in zip(rbe2.independent_node, rbe2.idim) if rbe2.n else []:
-        node_links.append(np.hstack([[ind_node], rbe2.dependent_nodes[idim[0]:idim[1]]]))
+    if rbe2.n:
+        ind_nodes = np.asarray(rbe2.independent_node, dtype='int64')
+        dep_nodes = np.asarray(rbe2.dependent_nodes, dtype='int64')
+        for k, idim in enumerate(rbe2.idim):
+            node_links.append(np.concatenate((ind_nodes[k:k + 1],
+                                              dep_nodes[idim[0]:idim[1]])))
     rbe3 = model.rbe3
     if rbe3.n:
         # independent_nodes has ngrid_per_weight nodes for each weight
         igrid = np.hstack([[0], np.cumsum(rbe3.ngrid_per_weight)])
-        for ref_grid, iweight, idep in zip(rbe3.ref_grid, rbe3.iweight, rbe3.idependent):
-            node_links.append(np.hstack([[ref_grid],
-                                         rbe3.independent_nodes[igrid[iweight[0]]:igrid[iweight[1]]],
-                                         rbe3.dependent_nodes[idep[0]:idep[1]]]))
+        ref_grids = np.asarray(rbe3.ref_grid, dtype='int64')
+        ind_nodes = np.asarray(rbe3.independent_nodes, dtype='int64')
+        dep_nodes = np.asarray(rbe3.dependent_nodes, dtype='int64')
+        for k, (iweight, idep) in enumerate(zip(rbe3.iweight, rbe3.idependent)):
+            node_links.append(np.concatenate((ref_grids[k:k + 1],
+                                              ind_nodes[igrid[iweight[0]]:igrid[iweight[1]]],
+                                              dep_nodes[idep[0]:idep[1]])))
     mpc = model.mpc
     if mpc.n:
+        mpc_nodes = np.asarray(mpc.node_id, dtype='int64')
         for inode in make_idim(mpc.n, mpc.nnode):
-            node_links.append(np.unique(mpc.node_id[inode[0]:inode[1]]))
-    node_links = [np.asarray(link, dtype='int64') for link in node_links]
+            node_links.append(np.unique(mpc_nodes[inode[0]:inode[1]]))
     return constrained_node_ids, node_links
 
 
@@ -2231,42 +2395,87 @@ def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[Contact
     BSURFS and BCPROPS solids are drawn with every face.
     TODO: use BSURFS.face_nodes (G1-G3) to draw only the contact face
     """
-    # element id -> (type, corner nodes, property id)
-    element_corners: dict[int, tuple[str, np.ndarray, int]] = {}
-    for card in model.element_cards:
-        if card.n == 0 or card.type not in NCORNERS:
-            continue
-        ncorner = NCORNERS[card.type]
-        property_id = getattr(card, 'property_id', np.zeros(card.n, dtype='int64'))
-        for eid, nodes, pid in zip(card.element_id, card.nodes[:, :ncorner], property_id):
-            element_corners[int(eid)] = (card.type, nodes.astype('int64'), int(pid))
+    has_eid_regions = (model.bsurf.n > 0) or (model.bsurfs.n > 0)
+    has_pid_regions = (model.bcprop.n > 0) or (model.bcprops.n > 0)
 
     regions: dict[int, ContactRegion] = {}
+    if has_eid_regions or has_pid_regions:
+        needed_eids = (
+            np.unique(np.hstack([
+                np.asarray(card.ids, dtype='int64')
+                for card in (model.bsurf, model.bsurfs) if card.n
+            ])) if has_eid_regions else np.empty(0, dtype='int64')
+        )
+        needed_pids = (
+            np.unique(np.hstack([
+                np.asarray(card.ids, dtype='int64')
+                for card in (model.bcprop, model.bcprops) if card.n
+            ])) if has_pid_regions else np.empty(0, dtype='int64')
+        )
 
-    def _region(region_id: int, card_type: str, eids: np.ndarray) -> None:
-        faces = []
-        used_eids = []
-        for eid in eids:
-            out = element_corners.get(int(eid))
-            if out is None:
+        # element id -> (type, corner nodes) only for elements referenced by contact regions
+        element_corners: dict[int, tuple[str, np.ndarray]] = {}
+        pid_to_eids: dict[int, list[int]] = {}
+        for card in model.element_cards:
+            if card.n == 0 or card.type not in NCORNERS:
                 continue
-            element_type, corners, unused_pid = out
-            faces += get_element_faces(element_type, corners)
-            used_eids.append(int(eid))
-        merge_regions(regions, ContactRegion(int(region_id), card_type, faces,
-                                             np.array(used_eids, dtype='int64')))
+            ncorner = NCORNERS[card.type]
+            card_eids = card.element_id
+            card_pids = getattr(card, 'property_id', None)
 
-    for card in (model.bsurf, model.bsurfs):
-        if card.n:
-            for sid, (i0, i1) in zip(card.sid, card.i_id):
-                _region(sid, card.type, card.ids[i0:i1])
-    for card in (model.bcprop, model.bcprops):
-        if card.n:
-            for sid, (i0, i1) in zip(card.sid, card.i_id):
-                pids = set(card.ids[i0:i1].tolist())
-                eids = [eid for eid, (unused_type, unused_corners, pid)
-                        in element_corners.items() if pid in pids]
-                _region(sid, card.type, np.array(sorted(eids)))
+            mask = np.zeros(card.n, dtype='bool')
+            if needed_eids.size:
+                irow, _ = _lookup_ids(card_eids, needed_eids)
+                if len(irow):
+                    mask[irow] = True
+            pid_mask = None
+            if needed_pids.size:
+                if card_pids is None:
+                    if 0 in needed_pids:
+                        pid_mask = np.ones(card.n, dtype='bool')
+                else:
+                    pid_mask = np.isin(card_pids, needed_pids)
+                if pid_mask is not None and pid_mask.any():
+                    mask |= pid_mask
+
+            if not mask.any():
+                continue
+            idx = np.flatnonzero(mask)
+            sub_eids = card_eids[idx].tolist()
+            sub_nodes = np.asarray(card.nodes[idx, :ncorner], dtype='int64')
+            ctype = card.type
+            for eid, nodes in zip(sub_eids, sub_nodes):
+                element_corners[eid] = (ctype, nodes)
+            if pid_mask is not None and pid_mask.any():
+                pidx = np.flatnonzero(pid_mask)
+                peids = card_eids[pidx].tolist()
+                ppids = [0] * len(peids) if card_pids is None else card_pids[pidx].tolist()
+                for eid, pid in zip(peids, ppids):
+                    pid_to_eids.setdefault(pid, []).append(eid)
+
+        def _region(region_id: int, card_type: str, eids: np.ndarray) -> None:
+            faces = []
+            used_eids = []
+            for eid in eids.tolist():
+                out = element_corners.get(eid)
+                if out is None:
+                    continue
+                element_type, corners = out
+                faces += get_element_faces(element_type, corners)
+                used_eids.append(eid)
+            merge_regions(regions, ContactRegion(int(region_id), card_type, faces,
+                                                 np.array(used_eids, dtype='int64')))
+
+        for card in (model.bsurf, model.bsurfs):
+            if card.n:
+                for sid, (i0, i1) in zip(card.sid, card.i_id):
+                    _region(sid, card.type, card.ids[i0:i1])
+        for card in (model.bcprop, model.bcprops):
+            if card.n:
+                for sid, (i0, i1) in zip(card.sid, card.i_id):
+                    pids = set(card.ids[i0:i1].tolist())
+                    eids = sorted({eid for pid in pids for eid in pid_to_eids.get(pid, ())})
+                    _region(sid, card.type, np.array(eids, dtype='int64'))
 
     pairs = []
     for kind, card, set_ids in [('contact', model.bctset, 'contact_id'),
@@ -2277,3 +2486,38 @@ def get_contact_data(model: BDF) -> tuple[dict[int, ContactRegion], list[Contact
             pairs += [ContactPair(kind, int(set_id), int(sid), int(tid))
                       for sid, tid in zip(card.source_ids[i0:i1], card.target_ids[i0:i1])]
     return regions, pairs
+
+
+_ZAERO_DETECT_CARDS = frozenset({
+    'AEROZ', 'CAERO7', 'BODY7', 'MKAEROZ', 'AESURFZ', 'PANLST1', 'PANLST2', 'PANLST3',
+    'PAFOIL7', 'PAFOIL8', 'FIXHATM', 'FIXMATM', 'FIXMACH', 'FIXMDEN',
+    'MLOADS', 'GLOADS', 'ASE', 'TRIMVAR',
+})
+
+
+def _detect_bdf_mode(bdf_filename: PathLike, max_lines: int=1000) -> str:
+    """Lightweight sniff to detect ZAERO decks (defaulting to 'msc')."""
+    try:
+        with open(bdf_filename, 'r', encoding='latin-1', errors='ignore') as f:
+            for iline, line in enumerate(f):
+                if iline >= max_lines:
+                    break
+                sline = line.strip()
+                if not sline:
+                    continue
+                if sline.startswith('$'):
+                    low = sline.lower()
+                    if 'version=zaero' in low or 'version=zona' in low:
+                        return 'zaero'
+                    continue
+                upper = sline.upper()
+                if upper.startswith('ASSIGN FEM=') or upper.startswith('ASSIGN MATRIX='):
+                    return 'zaero'
+                card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].strip().upper().rstrip('*')
+                if card_name in _ZAERO_DETECT_CARDS:
+                    return 'zaero'
+                if card_name == 'ENDDATA':
+                    break
+    except OSError:
+        pass
+    return 'msc'

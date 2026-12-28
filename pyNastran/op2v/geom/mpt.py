@@ -9,8 +9,9 @@ import numpy as np
 from pyNastran.bdfv.cards.materials import (
     MAT1, MAT2, MAT3, MAT4, MAT5,
     MAT8, MAT9, MAT10, MAT11, ) # CREEP, MATHP
-#from pyNastran.bdf.cards.material_deps import (
-    #MATS1, MATT1, MATT2, MATT3, MATT4, MATT5, MATT8, MATT9)
+from pyNastran.bdf.cards.materials import MATHP
+from pyNastran.bdf.cards.material_deps import (
+    MATT2, MATT3, MATT4, MATT5, MATT9)
 from pyNastran.bdf.cards.dynamic import (TSTEPNL,
                                          NLPARM, NLPARM_CONV_MAP, NLPARM_KMETHOD_MAP) # TSTEP
 #from pyNastran.bdf.cards.thermal.thermal import (CHBDYE, CHBDYG, CHBDYP, PCONV, PCONVM,
@@ -54,15 +55,15 @@ class MPT:
             (2801, 28, 365) : ['MAT10', self.read_mat10],  # record 9
             (2903, 29, 371) : ['MAT11', self.read_mat11],  # record ??? - NX specific - buggy?
 
-            ##(4506, 45, 374) : ['MATHP', self.read_mathp],   # record 11
+            (4506, 45, 374) : ['MATHP', self.read_mathp],   # record 11
             (503, 5, 90) : ['MATS1', self.read_mats1],      # record 12
             (703, 7, 91) : ['MATT1', self.read_matt1],      # record 13 - not done
-            ##(803, 8, 102) : ['MATT2', self.read_matt2],     # record 14
+            (803, 8, 102) : ['MATT2', self.read_matt2],     # record 14
             #(1503, 14, 189) : ['MATT3', self.read_matt3],   # record 15 - not done
-            ##(1503, 15, 189)  : ['MATT3', self.read_matt3],
-            ##(2303, 23, 237) : ['MATT4', self.read_matt4],   # record 16 - not done
-            ##(2403, 24, 238) : ['MATT5', self.read_matt5],   # record 17 - not done
-            ##(2703, 27, 301) : ['MATT9', self.read_matt9],   # record 19 - not done
+            (1503, 15, 189)  : ['MATT3', self.read_matt3],
+            (2303, 23, 237) : ['MATT4', self.read_matt4],   # record 16 - not done
+            (2403, 24, 238) : ['MATT5', self.read_matt5],   # record 17 - not done
+            (2703, 27, 301) : ['MATT9', self.read_matt9],   # record 19 - not done
             (8802, 88, 413) : ['RADM', self.read_radm],     # record 25 - not done
             # record 26
             (3003, 30, 286) : ['NLPARM', self.read_nlparm],   # record 27
@@ -84,6 +85,8 @@ class MPT:
             (8310, 83, 403): ['MATG', self.read_fake],
 
             (5303, 53, 906): ['MATCZ', self.read_fake],
+            (16503, 165, 983): ['MAT9', self.read_mat9],
+            (103, 1, 1210077): ['MAT1', self.read_mat1],  # MSC 2014
             #(8310, 83, 403): ['???', self.read_fake],
             #(8310, 83, 403): ['???', self.read_fake],
             #(8310, 83, 403): ['???', self.read_fake],
@@ -955,51 +958,36 @@ class MPT:
         nmaterials = (len(data) - n) // ntotal
         assert nmaterials > 0, nmaterials
 
-        if hasattr(self.op2, 'mat11'):
+        if not hasattr(self.op2, 'mat11'):
             op2.log.warning('skipping MAT11')
             return len(data)
 
         n, ints, floats = get_ints_floats(data, n, nmaterials, 32,
                                           size=op2.size, endian=op2._endian)
         material = op2.mat11
-        #(mid, bulk, rho, c, ge, alpha) = out
-
         # (mid, e1, e2, e3, nu12, nu13, nu23, g12, g13, g23,
-        # rho, a1, a2, a3, tref, ge) = out[:16]
+        #  rho, a1, a2, a3, tref, ge) = out[:16]
         material_id = ints[:, 0]
-        bulk = floats[:, 1]
-        e1 = floats[:, 2]
-        e2 = floats[:, 3]
-        e3 = floats[:, 4]
-        nu12 = floats[:, 5]
-        nu13 = floats[:, 6]
-        nu23 = floats[:, 7]
-        g12 = floats[:, 8]
-        g13 = floats[:, 9]
-        g23 = floats[:, 10]
+        bulk = np.zeros(nmaterials, dtype='float64')
+        e1 = floats[:, 1]
+        e2 = floats[:, 2]
+        e3 = floats[:, 3]
+        nu12 = floats[:, 4]
+        nu13 = floats[:, 5]
+        nu23 = floats[:, 6]
+        g12 = floats[:, 7]
+        g13 = floats[:, 8]
+        g23 = floats[:, 9]
+        rho = floats[:, 10]
         alpha1 = floats[:, 11]
         alpha2 = floats[:, 12]
         alpha3 = floats[:, 13]
         tref = floats[:, 14]
         ge = floats[:, 15]
 
-        struc = Struct(mapfmt(op2._endian + b'i 15f 16i', self.size))
-        for unused_i in range(nmaterials):
-            edata = data[n:n+ntotal]
-
-            out = struc.unpack(edata)
-            #(mid, e1, e2, e3, nu12, nu13, nu23, g12, g13, g23,
-             #rho, a1, a2, a3, tref, ge) = out[:16]
-            if op2.is_debug_file:
-                op2.binary_debug.write('  MA11=%s\n' % str(out))
-            mat = MAT11.add_op2_data(out)
-            self.add_op2_material(mat)
-            n += ntotal
-
         material._save(material_id, bulk, e1, e2, e3, nu12, nu13, nu23,
                        g12, g13, g23, alpha1, alpha2, alpha3, rho, tref,
                        ge)
-        material.write()
         op2.card_count['MAT11'] = nmaterials
         return n
 

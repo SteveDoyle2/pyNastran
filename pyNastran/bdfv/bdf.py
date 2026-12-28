@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 from copy import deepcopy
+from contextlib import contextmanager
 from collections import Counter
 from io import StringIO, IOBase
 from pathlib import PurePath
@@ -38,7 +39,8 @@ from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from pyNastran.bdf.bdf_interface.utils import (
     _parse_pynastran_header, to_fields,
     parse_executive_control_deck,
-    fill_dmigs, _get_card_name, _parse_dynamic_syntax,
+    fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
+    _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
 )
 from pyNastran.bdf.bdf_interface.add_card import CARD_MAP
@@ -250,24 +252,24 @@ MISSING_CARDS = {
     'GRIDF',
     'CSLOT3', 'CSLOT4', 'CAXIF2', 'CAXIF3', 'AXSLOT', 'SLBDY',
 
-    'EQUIV', 'EXTRN', 'DSCONS', 'DVGEOM', 'DVAR', 'DVSET',
+    'EQUIV', 'DSCONS', 'DVGEOM', 'DVAR', 'DVSET',
     'ADUM1', 'ADUM8', 'ADUM9', 'GRIDS',
 
-    'CFLUID2', 'CFLUID3', 'CFLUID4', 'FSLIST', 'BNDGRID', 'BDYLIST', 'PRESPT',
+    'CFLUID2', 'CFLUID3', 'CFLUID4', 'FSLIST', 'BDYLIST', 'PRESPT',
     'FREEPT', 'FLSYM',
     # ----------------------------
-    'RJOINT', 'RTRPLT', 'RTRPLT1', 'DYNRED',
+    'RJOINT', 'RTRPLT', 'RTRPLT1',
 
     # fatigue
     'FTGDEF', 'FTGPARM', 'FTGEVNT', 'FTGLOAD', 'FTGSEQ',
-    'MATFTG', 'PFTG', 'TABLFTG', 'UDNAME', 'SET4',
+    'MATFTG', 'PFTG', 'TABLFTG', 'UDNAME',
     'TOPSTR', 'TOPDMG',
 
     # acoustic
     'CACINF3', 'CACINF4',
 
     # Non Linear (SOL 400)
-    'BCBODY', 'BSURF', 'BCTABLE', 'PSLDN1',
+    'BCTABLE', 'PSLDN1',
 
     # Implicit Nonlinear (SOL 600) - marc
     'PARAMARC', 'MARCIN', 'MARCOUT',
@@ -281,13 +283,13 @@ MISSING_CARDS = {
     'MATD080', 'MATD081', 'MATD127', 'MATD181',
     'MATD20M',
     'MATD2AN', 'MATD2OR',
-    'MATORT', 'MATTORT',
+    'MATTORT',
     'MATEP', 'MATTEP',
-    'MATHE', 'MATTHE',
+    'MATTHE',
     'MATVP',
     'MATSMA',
     'MATVE', 'MATTVE',
-    'MATG', 'MATTG'
+    'MATG', 'MATTG',
     'MATF',
     'MATVB',
     'MATHED',
@@ -302,8 +304,8 @@ MISSING_CARDS = {
     # solid element connector
     'CSSHL', 'PSSHL',
     # contact bodies
-    'BCBODY', 'BCHANGE',
-    'GMNURB', 'BSURF', 'BCBOX', 'BCPROP', 'BCMATL',
+    'BCHANGE',
+    'GMNURB', 'BCBOX', 'BCMATL',
     # contact parameters
     'BCONTACT',
     # contact table
@@ -314,11 +316,8 @@ MISSING_CARDS = {
     'MPHEAT', 'NLHEAT', 'MCHSTAT', 'MINSTAT',
     'MHEATSHL', 'MTHERM',
 
-    # nx bolts
-    'BOLT', 'BOLTFRC', 'BOLTFOR',
-
     # msc bolts?
-    'MBOLT', 'MBOLTUS',  # 'BOLT'
+    'MBOLT',
 
     # uds
     'PORUDS', 'YLDUDS', 'SHRUDS', 'FAILUDS', 'COMPUDS',
@@ -329,7 +328,7 @@ MISSING_CARDS = {
     'EXPLSV', 'PLBLAST',
 
     # rotor
-    'ROTOR', 'ROTORB', 'ROTPARM', 'ROTORAX', 'ROTORSE',
+    'ROTOR', 'ROTORAX', 'ROTORSE',
 
     # elements/properties
     'CELAS1D',
@@ -338,16 +337,13 @@ MISSING_CARDS = {
     'PBEMN1',
     'PSHELL1', 'PSHL3D',
     'PSLDN1', 'PSHELLD', 'PSOLIDD',
-    'PSHLN1', 'PSHLN2',
-    'PCOMPG1', 'PCOMPLS', 'PLCOMP',
-    'PBUSH2D', 'PBSH2DT',
+    'PCOMPG1', 'PLCOMP',
+    'PBSH2DT',
     'CYSYM', 'CSEAM', 'PSEAM', 'CWSEAM', 'PWSEAM',
     'PACINF', 'PAXSYMH',
-    'CBEAR', 'PBEAR',
     'CSPOT', 'CFILLET',
     'CBUTT',
     'PCOHE',
-    'CWELD', 'PWELD',
 
     # rigid_elements
     'RSPINT', 'RSPINR', 'RBE2GS',
@@ -355,7 +351,7 @@ MISSING_CARDS = {
     # materials
     'MATF', 'MATEP', 'MATVE', 'MCOHE', 'MATM',
     'MATDT01', 'MATDIGI', 'MATUSR', 'MATTC',
-    'MATORT', 'MATTORT', 'MATTHE', 'MATPLCY',
+    'MATTORT', 'MATTHE', 'MATPLCY',
     'MATSMA', 'MAT8A', 'MATTEP',
     # 'MATDMG',
     'MAT2F', 'MAT8F',
@@ -366,12 +362,10 @@ MISSING_CARDS = {
     'TEMPN1',
 
     # boundaries
-    'BNDFREE', 'BNDFREE1',
-    'BNDFIX', 'BNDFIX1',
     'SPCR',
 
     # aero
-    'UXVEC', 'GUST2', 'AEFORCE',
+    'GUST2',
 
     # coords
     'CORD1RX', 'CORD3G',
@@ -401,8 +395,8 @@ MISSING_CARDS = {
     'DAMPGBL',
     'MONCARL',
     'PLCYISO', 'PLCYKIN', 'PLCYRUP',
-    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBODY1', 'BCPROP', 'BCPROPS', 'BCBMRAD',
-    'BCHANGE', 'BOUTPUT', 'TCNTPRM', 'BSQUEAL',
+    'BCTABLE', 'BCTABL1', 'BCAUTOP', 'BCBMRAD',
+    'BCHANGE', 'TCNTPRM', 'BSQUEAL',
     'DELETE', 'RENAME',
     'ITER', 'LIST',
     'MATRIG',
@@ -412,15 +406,14 @@ MISSING_CARDS = {
     'RBAX3D', 'ACPEMCP',
     'FTGDEF', 'CAMPBLL', 'UNBALNC', 'ECHO',
     'CINTC', 'GMBNDC',
-    'SET4', 'PFTG', 'FTGPARM', 'UDNAME', 'FTGSEQ',
+    'PFTG', 'FTGPARM', 'UDNAME', 'FTGSEQ',
     'ELIST', 'MFLUID',
     'TEMPF', 'TEMPG', 'HADAPTL', 'HADACRI',
-    'CIFPENT',
     'ELAR2', 'EBDSET', 'TMCPARA',
     'PEULER1', 'MATDEUL', 'EOSPOL', 'SHREL', 'YLDMC', 'PMINC', 'COUPLE', 'COUCOHF',
     'COHFRIC', 'MESH', 'TICVAL', 'TICEUL1', 'TICREG', 'CYLINDR',
     'SWLDPRM', 'PLOTOPT', 'PLOTE', 'PLOTG',
-    'FTGEVNT', 'RADBND', 'RADMT', 'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',
+    'FTGEVNT', 'RADBND', 'RADMT',
     'NLFREQ1', 'NLRGAP',
     'ACADAPT', 'ACORDER',
     'NLCNTL', 'NLCNTLG', 'NLCNTL2', 'NLSTRAT', 'NLRSFD', 'NLHARM',
@@ -435,11 +428,10 @@ MISSING_CARDS = {
     'MTAB', 'TIC3', 'TABSCTL', 'SPLINEX', 'BCONECT', 'BCONPRG',
     'BCSURF', 'BCGRID', 'PAXISYM', 'BEADVAR', 'BLDOUT', 'GRIDMOD',
     'IPSTRAIN', 'RESTART', 'TICD',
-    'CYSUP', 'FBODYLD', 'BDYOR', 'RANDVAR',
+    'CYSUP', 'FBODYLD', 'RANDVAR',
     'L16MOD', 'SECTAX',
     'ACIFPRM', 'BCBDPRP', 'MDMIOUT', 'MPROCS', 'FBODYSB',
     'CCRSFIL', 'COMBWLD',
-    'CIFHEX',
     'FSICTRL', 'FLOW', 'FLOWDEF', 'BCSEG', 'CMARKN1', 'LEAKAGE', 'TICEL',
     'EOSMG', 'YLDJC', 'MAT1A', 'HGSUPPR',
     'EOSTAIT', 'EOSJWL', 'SURFINI', 'WALL', 'MPCY',
@@ -457,13 +449,13 @@ MISSING_CARDS = {
     'FRFRELS', 'FRFCONN', 'FRFXIT1', 'FBALOAD', 'MATS8', 'METADATA',
     'PRIM1', 'PRIM7', 'CONV3', 'GRIDA', 'MAT10F', 'RADCOL', 'SPLINRB',
     'TABL3D2', 'DYMAT24', 'FBAPHAS', 'FRFFLEX', 'FBADLAY', 'FRFXIT',
-    'FRFCOMP', 'FRFSPC1', 'PCOMPFQ', 'PDISTB', 'MASSSET', 'PSLDN2', 'MATSORT',
+    'FRFCOMP', 'FRFSPC1', 'PCOMPFQ', 'PDISTB', 'PSLDN2', 'MATSORT',
     'NLHEATC', 'MDRBE2', 'MDRBE3', 'MDEXCLD', 'MDWELD', 'MDBCNCT', 'MDCONCT',
     'MDBCTB1', 'MDMPC', 'MDRROD', 'ACCSSPT', 'MDLOC', 'MDMPLN', 'MDMOVE', 'MDWELD',
     'DEFUSET', 'MDFAST', 'MDBOLT', 'MDSEAM', 'ALIASM', 'POSTBUK', 'MATDB01',
     'PBEAM71', 'PSHEARN', 'MATD010', 'PBDISCR', 'PBELTD', 'CORD3RX', 'RBE2A',
     'ACCMETR', 'CBELT', 'RBJSTIF', 'MDRJNT', 'BCPFLG', 'MDLABEL', 'MDBNDRY',
-    'CHEXCZ', 'CPENTCZ', 'BEDGE', 'DVEREL1', 'DMNCON', 'DVTREL1', 'NLCNTL',
+    'DVEREL1', 'DMNCON', 'DVTREL1', 'NLCNTL',
     'MATCRP', 'TLOAD3', 'MATSR', 'DTEMP',
     'MDDMIG', 'MDTRAN', 'MDROT1', 'MDROT2', 'MDMIR1', 'MDMIR2', 'MDMIAUX',
     'MPCREEP',
@@ -471,7 +463,7 @@ MISSING_CARDS = {
     'MARPRN', 'MATNLE2', 'MATNLE3', 'MATNLE4', 'MATNLE5', 'MATNLE6', 'MATPDR',
     'MGRSPR', 'MIXTURE', 'MNF600', 'MT16SEL', 'MTABRV', 'NLBSH3D', 'MONCNCM',
     'FREQV', 'VATVFS', 'ELAR', 'ATVBULK',
-    'ATVFS', 'BOLTLD', 'BCTPAR2', 'MATFT', 'PLOTEL4', 'CYCADD', 'MATT11'
+    'ATVFS', 'BCTPAR2', 'MATFT', 'CYCADD',
 }
 OBJ_CARDS = {
     'PARAM', 'MDLPRM', 'TSTEP', 'TSTEP1', 'TSTEPNL',
@@ -485,7 +477,7 @@ OBJ_CARDS = {
     # contact
     'BCTPARA', 'BCTPARM', 'BCPARA', 'BGPARM',
     # misc
-    'SNORM', 'DAMPING', 'GROUP', 'RCROSS', 'RCROSSC', 'RVDOF', 'RVDOF1',
+    'DAMPING', 'GROUP', 'RCROSS', 'RCROSSC', 'RVDOF', 'RVDOF1',
     # optimization
     'DOPTPRM',
     # tables
@@ -504,9 +496,10 @@ OBJ_CARDS = {
 def load_bdf_object(obj_filename: str, xref: bool=True, log=None, debug: bool=True):
     model = BDF(log=log, debug=debug)
     model.load(obj_filename=obj_filename)
-    model.cross_reference(
-        run_setup=True,
-        run_geom_check=False)
+    if xref:
+        model.cross_reference(
+            run_setup=True,
+            run_geom_check=False)
     return model
 
 
@@ -642,11 +635,13 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # springs
             'CELAS1', 'CELAS2', 'CELAS3', 'CELAS4', # 'CELAS5',
             # bushings
-            'CBUSH', 'CBUSH1D', # 'CBUSH2D',
+            'CBUSH', 'CBUSH1D', 'CBUSH2D',
+            # bearings
+            'CBEAR', 'CBEAR2',
             # dampers
             'CDAMP1', 'CDAMP2', 'CDAMP3', 'CDAMP4', 'CDAMP5', 'CVISC',
             #  misc
-            'CFAST', 'CGAP', 'CSHEAR', 'GENEL',
+            'CFAST', 'CWELD', 'CGAP', 'CSHEAR', 'GENEL',
 
             'CBAR', 'CBARAO', 'BAROR',
             'CROD', 'CTUBE', 'CONROD',
@@ -676,7 +671,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # rigid_elements
             'RBAR', 'RBAR1',
-            'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', # 'RSSCON',
+            'RBE1', 'RBE2', 'RBE3', 'RROD', 'RSPLINE', 'RSSCON',
 
             ## bolts
             'MBOLT', 'MBOLTUS',
@@ -688,9 +683,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # properties
             'PMASS',
-            'PELAS', 'PGAP', 'PFAST',
-            'PLPLANE', 'PPLANE',
-            'PBUSH', 'PBUSH1D',
+            'PELAS', 'PGAP', 'PFAST', 'PWELD', 'PBEAR', 'PBEAR2',
+            'PLPLANE', 'PPLANE', 'PGPLSN',
+            'PBUSH', 'PBUSH1D', 'PBUSH2D',
             'PDAMP', 'PDAMP5',
             'PROD', 'PBAR', 'PBARL', 'PTUBE',
             'PBEAM', 'PBEAML', 'PBCOMP', # 'PBRSECT',
@@ -726,7 +721,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # Material dependence - MATT1/MATT2/etc.
             'MATT1', 'MATT2', 'MATT3', 'MATT4', 'MATT5',
-            'MATT8', 'MATT9',
+            'MATT8', 'MATT9', 'MATT11',
             'MATS1', #'MATS3',
             'MATS8',
             #'EQUIV', # testing only, should never be activated...
@@ -754,6 +749,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # dload_entries
             'ACSRCE', 'TLOAD1', 'TLOAD2', 'RLOAD1', 'RLOAD2',
+            'NOLIN1', 'NOLIN2', 'NOLIN3', 'NOLIN4',
             'QVECT',
             'RANDPS', 'RANDT1',  # random
 
@@ -764,7 +760,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'MOMENT', 'MOMENT1', 'MOMENT2',
             'GRAV', 'ACCEL', 'ACCEL1',
             'PLOAD', 'PLOAD1', 'PLOAD2', 'PLOAD4',
-            'RFORCE', 'RFORCE1',
+            'RFORCE', 'RFORCE1', 'RFORCE2',
             'SPCD', 'DEFORM',
 
             #thermal
@@ -802,9 +798,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # coords
             'CORD1R', 'CORD1C', 'CORD1S',
             'CORD2R', 'CORD2C', 'CORD2S',
+            'MATCID',
 
             # temperature cards
-            'TEMP', 'TEMPD', 'TEMPB3', # 'TEMPAX',
+            'TEMP', 'TEMPD', 'TEMPB3', 'TEMPAX',
             'QBDY1', 'QBDY2', 'QBDY3', 'QHBDY',
             'CHBDYE', 'CHBDYG', 'CHBDYP', 'BDYOR',
             'PCONV', 'PCONVM', 'PHBDY',
@@ -817,8 +814,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'DAREA',  # dareas
             'DPHASE',  # dphases
             'DELAY',  # delays
+            'DYNRED',  # dynreds
             'NLPARM',  # nlparms
-            'ROTORG', 'ROTORD',  # rotors
+            'ROTORG', 'ROTORB', 'ROTORD', 'ROTPARM', 'OMEGA1',  # rotors
             'NLPCI',  # nlpcis
             'TSTEP',  # tsteps
             'TSTEPNL', 'TSTEP1',  # tstepnls
@@ -956,6 +954,15 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BCRPARA',  ## bcrpara
             'BCTPARA', ## bctpara
             'BCTPARM', ## bctparm
+            'BCTPAR2', ## bctpar2
+            'NLCNTL', 'NLCNTL2', 'NLCNTLG', 'NLARCL', 'SLVCNTL',
+            'IMPERF', 'IMPRADD', 'NLRGAP', 'OUTMGT',
+            'EXTRN', 'ROTSE', 'SEDAMP', 'SENAME',
+            # nx acoustics
+            'ACADAPT', 'ACORDER', 'ACDUCT', 'ACNDUCT', 'PACDUCT',
+            'ACFAN', 'PACFAN', 'ACRADS', 'ACSPO2', 'PACSPO2', 'ACTEMP',
+            'ACTRAD', 'PACTRAD', 'ACTRTM', 'PACTRTM', 'ACUPOLE',
+            'ACVPO4', 'PACVPO4', 'ACVSTT', 'ATVBULK', 'ATVFS', 'VATVBK', 'VATVFS',
             'BGPARM',  ## bgparm
             'BCTADD',  ## bctadd
             'BCTSET',   ## bctset  - contact_id to source/target_ids
@@ -969,7 +976,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             'TEMPBC',
             #'RADMT',
-            'RADLST', # 'RADMTX', 'RADBND',
+            'RADLST', 'RADMTX', # 'RADBND',
             'TEMPP1', 'TEMPRB',
             'CONVM',
             ## ???
@@ -1017,10 +1024,18 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         # method to avoid modifying the original state.
         state = self.__dict__.copy()
         # Remove the unpicklable entries.
-        del state['_card_parser'], state['log']
-        if hasattr(self, '_card_parser_prepare'):
-            del state['_card_parser_prepare']
+        state.pop('_card_parser', None)
+        state.pop('_card_parser_prepare', None)
+        state.pop('log', None)
         return state
+
+    def __setstate__(self, state):
+        """restores unpicklable attributes (log and card parsers)"""
+        self.__dict__.update(state)
+        self.log = get_logger(log=None, level=state.get('debug', True))
+        self._make_card_parser()
+        for model in self.superelement_models.values():
+            model.log = self.log
 
     def get_h5attrs(self) -> list[str]:
         """helper method for dict_to_h5py"""
@@ -1100,66 +1115,46 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             self.uncross_reference()
         return dumps(self)
 
-    def save_obj(self, obj_filename: PathLike='model.obj', unxref: bool=True) -> None:
+    def save(self, obj_filename: PathLike='model.obj',
+             unxref: bool=True) -> None:
         """Saves a pickleable object"""
-        #del self.log
-        #del self._card_parser, self._card_parser_prepare
-
-        #try:
-            #del self.log
-        #except AttributeError:
-            #pass
-        #self.case_control_lines = str(self.case_control_deck).split('\n')
-        #del self.case_control_deck
-
         self.log.info(f'saving BDF obj {obj_filename}')
         with open(obj_filename, 'wb') as obj_file:
             dump(self, obj_file)
 
     def load_obj(self, obj_filename: PathLike='model.obj') -> None:
+        """Alias for :meth:`load`."""
+        self.load(obj_filename=obj_filename)
+
+    def save_obj(self, obj_filename: PathLike='model.obj', unxref: bool=True) -> None:
+        """Alias for :meth:`save`."""
+        self.save(obj_filename=obj_filename, unxref=unxref)
+
+    def load(self, obj_filename: PathLike='model.obj') -> None:
         """Loads a pickleable object"""
-        #del self.log
-        #lines = print(self.case_control_deck)
-        #self.case_control_lines = lines.split('\n')
-        #del self.case_control_deck
-        #import types
         self.log.info(f'loading BDF obj {obj_filename}')
         with open(obj_filename, 'rb') as obj_file:
             obj = load(obj_file)
 
-        # these are properties, functions, etc.
-        keys_to_skip = [
+        keys_to_skip = {
             'case_control_deck',
             'log',
-            'node_ids', 'coord_ids', 'element_ids', 'property_ids',
-            'material_ids', 'caero_ids', 'is_long_ids',
-            'nnodes', 'npoints', 'ncoords', 'nelements', 'nproperties',
-            'nmaterials', 'ncaeros', 'nid_map',
-            'type_slot_str',
-            #'dmig', 'dmij', 'dmik', 'dmiji', 'dti', 'dmi',
-
-            'point_ids', 'subcases',
             '_card_parser', '_card_parser_prepare',
-            'wtmass',
-        ]
-        attrs = object_attributes(self, mode='all', keys_to_skip=keys_to_skip)
-        for key in attrs:
-            if key.startswith('__') and key.endswith('__'):
+        }
+        for key, val in obj.__dict__.items():
+            if key in keys_to_skip or (key.startswith('__') and key.endswith('__')):
                 continue
+            if getattr(val, 'model', None) is obj:
+                val.model = self
+            setattr(self, key, val)
 
-            val = getattr(obj, key)
-            # print(key)
-            # if isinstance(val, types.FunctionType):
-            #     continue
-            try:
-                setattr(self, key, val)
-            except AttributeError:  # pragma: no cover
-                raise AttributeError(f'key={key!r} val={val}\nupdate ~line 1050 of bdf.py and '
-                                     f'add the new key ({key})')
-
-        self.case_control_deck = CaseControlDeck(
-            self.case_control_lines, allow_tabs=self.allow_tabs, log=self.log)
-        #self.log.debug('done loading!')
+        if getattr(self, 'case_control_lines', None):
+            self.case_control_deck = CaseControlDeck(
+                self.case_control_lines, allow_tabs=self.allow_tabs, log=self.log)
+        elif obj.case_control_deck is not None:
+            self.case_control_deck = obj.case_control_deck
+            if hasattr(self.case_control_deck, 'log'):
+                self.case_control_deck.log = self.log
         for model in self.superelement_models.values():
             model.log = self.log
 
@@ -1275,7 +1270,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
     def validate(self) -> None:
         """runs some checks on the input data beyond just type checking"""
-        pass
+        if self.is_zaero:
+            self.zaero.validate()
         #self.setup()
         #validate_bdf(self)
         # self.log.warning('no validate for bdf3')
@@ -1743,6 +1739,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         old_card_name = None
         backup_comment = ''
         nlines = len(bulk_data_lines)
+        is_zaero = self.is_zaero
 
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
@@ -1750,7 +1747,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # print(iline_bulk, ifile_iline, line)
             # print('    backup={backup_comment!r}')
             comment = ''
-            if '$' in line:
+            if '$' in line and (not is_zaero or line.lstrip().startswith('$') or line.index('$') >= 72):
                 line, comment = line.split('$', 1)
                 strip_comment = comment.strip()
                 if strip_comment.lower().startswith('group:'):
@@ -1869,20 +1866,40 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         old_card_name = None
         backup_comment = ''
         nlines = len(bulk_data_lines)
+        allow_tabs = self.allow_tabs
+        has_tab = False
+        is_zaero = self.is_zaero
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
             #print('    backup=%r' % backup_comment)
             comment = ''
-            if '$' in line:
+            if '$' in line and (not is_zaero or line.lstrip().startswith('$') or line.index('$') >= 72):
                 line, comment = line.split('$', 1)
                 if comment.strip().lower().startswith('group:'):
                     self._store_group(comment.strip())
                     continue
 
-            card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
-            if card_name and card_name[0] not in ['+', '*']:
+            is_new_card = False
+            card_name = ''
+            if line:
+                c0 = line[0]
+                if c0 == '*' or c0 == '+':
+                    pass
+                elif c0 == ' ' and ',' not in line[:8] and '\t' not in line[:8] and not line[:8].strip():
+                    pass
+                else:
+                    head = line[:8]
+                    if ',' not in head and '\t' not in head:
+                        card_name = head.rstrip().upper()
+                    else:
+                        card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
+                    if card_name and card_name[0] not in ('+', '*'):
+                        is_new_card = True
+
+            if is_new_card:
                 if old_card_name:
-                    if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+                    if has_tab:
+                        joined_lines_n = '\n'.join(card_lines)
                         raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
                     if self.echo and not self.force_echo_off:
@@ -1898,6 +1915,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     card_count[old_card_name] += 1
                     card_lines = []
                     full_comment = ''
+                    has_tab = False
 
                     if old_card_name == 'ECHOON':
                         self.echo = True
@@ -1913,8 +1931,11 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     return cards_dict, card_count
                 #print("card_name = %s" % card_name)
 
-            comment = _clean_comment_bulk(comment)
+            if comment:
+                comment = _clean_comment_bulk(comment)
             if line.rstrip():
+                if not allow_tabs and '\t' in line:
+                    has_tab = True
                 card_lines.append(line)
                 if backup_comment:
                     if comment:
@@ -1933,7 +1954,8 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 #backup_comment += comment + '\n'
 
         if card_lines:
-            if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+            if has_tab:
+                joined_lines_n = '\n'.join(card_lines)
                 raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
             if self.echo and not self.force_echo_off:
@@ -2267,7 +2289,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'BGPARM' : (BGPARM, add_methods.add_bgparm_object),
 
             # misc (pyNastran.bdf objects)
-            'SNORM' : (SNORM, add_methods.add_snorm_object),
             'DAMPING' : (DAMPING, add_methods.add_damping_object),
             'RCROSS' : (RCROSS, add_methods.add_rcross_object),
             'RCROSSC' : (RCROSSC, add_methods.add_rcross_object),
@@ -2440,7 +2461,6 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'SEUSET1' : (SEUSET1, add_methods.add_seuset_object),
 
             #'ROTORD' : (ROTORD, add_methods.add_rotor_object),
-            'ROTORD' : (RuntimeCrash, None),
 
             #'CYJOIN' : (CYJOIN, add_methods.add_cyjoin_object),
         }
@@ -2477,6 +2497,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'CORD2R': partial(self._prepare_card_by_method, self.coord.add_cord2r_bdf),
             'CORD2C': partial(self._prepare_card_by_method, self.coord.add_cord2c_bdf),
             'CORD2S': partial(self._prepare_card_by_method, self.coord.add_cord2s_bdf),
+            'MATCID': partial(self._prepare_card, self.matcid),
 
             'MODTRAK' : partial(self._prepare_card, self.modtrak),
 
@@ -2515,16 +2536,24 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             'CBUSH1D' : partial(self._prepare_card, self.cbush1d),
             'PBUSH1D' : partial(self._prepare_card, self.pbush1d),
-            #'CBUSH2D' : partial(self._prepare_card, self.cbush2d),
-            #'PBUSH2D' : partial(self._prepare_card, self.pbush2d),
+            'CBUSH2D' : partial(self._prepare_card, self.cbush2d),
+            'PBUSH2D' : partial(self._prepare_card, self.pbush2d),
+
+            # bearing
+            'CBEAR' : partial(self._prepare_card, self.cbear),
+            'PBEAR' : partial(self._prepare_card, self.pbear),
+            'CBEAR2' : partial(self._prepare_card, self.cbear2),
+            'PBEAR2' : partial(self._prepare_card, self.pbear2),
 
             # gap
             'CGAP' : partial(self._prepare_card, self.cgap),
             'PGAP' : partial(self._prepare_card, self.pgap),
 
-            # fast
+            # fast / weld
             'CFAST' : partial(self._prepare_card, self.cfast),
             'PFAST' : partial(self._prepare_card, self.pfast),
+            'CWELD' : partial(self._prepare_card, self.cweld),
+            'PWELD' : partial(self._prepare_card, self.pweld),
 
             'GENEL' : partial(self._prepare_card, self.genel),
 
@@ -2582,7 +2611,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'PSHEAR': partial(self._prepare_card, self.pshear),
 
             # shells
-            #'SNORM': partial(self._prepare_card, self.snorm),
+            'SNORM': partial(self._prepare_card, self.snorm),
             'CQUAD4': partial(self._prepare_card, self.cquad4),
             'CTRIA3': partial(self._prepare_card, self.ctria3),
             'CQUAD8': partial(self._prepare_card, self.cquad8),
@@ -2601,6 +2630,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # plate stress
             'PPLANE' : partial(self._prepare_card, self.pplane),
+            'PGPLSN' : partial(self._prepare_card, self.pgplsn),
             'CPLSTS3' : partial(self._prepare_card, self.cplsts3),
             'CPLSTS4' : partial(self._prepare_card, self.cplsts4),
             'CPLSTS6' : partial(self._prepare_card, self.cplsts6),
@@ -2649,6 +2679,29 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'ACMODL': partial(self._prepare_card, self.acmodl),
             'AMLREG': partial(self._prepare_card, self.amlreg),
             'MICPNT': partial(self._prepare_card, self.micpnt),
+            'ACADAPT': partial(self._prepare_card, self.acadapt),
+            'ACORDER': partial(self._prepare_card, self.acorder),
+            'ACDUCT': partial(self._prepare_card, self.acduct),
+            'ACNDUCT': partial(self._prepare_card, self.acnduct),
+            'PACDUCT': partial(self._prepare_card, self.pacduct),
+            'ACFAN': partial(self._prepare_card, self.acfan),
+            'PACFAN': partial(self._prepare_card, self.pacfan),
+            'ACRADS': partial(self._prepare_card, self.acrads),
+            'ACSPO2': partial(self._prepare_card, self.acspo2),
+            'PACSPO2': partial(self._prepare_card, self.pacspo2),
+            'ACTEMP': partial(self._prepare_card, self.actemp),
+            'ACTRAD': partial(self._prepare_card, self.actrad),
+            'PACTRAD': partial(self._prepare_card, self.pactrad),
+            'ACTRTM': partial(self._prepare_card, self.actrtm),
+            'PACTRTM': partial(self._prepare_card, self.pactrtm),
+            'ACUPOLE': partial(self._prepare_card, self.acupole),
+            'ACVPO4': partial(self._prepare_card, self.acvpo4),
+            'PACVPO4': partial(self._prepare_card, self.pacvpo4),
+            'ACVSTT': partial(self._prepare_card, self.acvstt),
+            'ATVBULK': partial(self._prepare_card, self.atvbulk),
+            'ATVFS': partial(self._prepare_card, self.atvfs),
+            'VATVBK': partial(self._prepare_card, self.vatvbk),
+            'VATVFS': partial(self._prepare_card, self.vatvfs),
 
             # acoustic absorber element
             'CHACAB' : partial(self._prepare_card, self.chacab),
@@ -2674,6 +2727,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             # radiation
             'RADCAV': partial(self._prepare_card, self.radcav),
             'RADLST' : partial(self._prepare_card, self.radlst),
+            'RADMTX' : partial(self._prepare_card, self.radmtx),
             'VIEW' : partial(self._prepare_card, self.view),
             'VIEW3D' : partial(self._prepare_card, self.view3d),
 
@@ -2683,7 +2737,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'LOADCYH' : partial(self._prepare_card, self.loadcyh),
 
             # static loads
-            'LOAD' : partial(self._prepare_card, self.load),
+            'LOAD' : partial(self._prepare_card, self.load_card),
             'PLOAD' : partial(self._prepare_card, self.pload),
             'PLOAD1' : partial(self._prepare_card, self.pload1),
             'PLOAD2' : partial(self._prepare_card, self.pload2),
@@ -2704,12 +2758,14 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TEMPP1': partial(self._prepare_card, self.tempp1),
             'TEMPRB': partial(self._prepare_card, self.temprb),
             'TEMPB3': partial(self._prepare_card, self.tempb3),
+            'TEMPAX': partial(self._prepare_card, self.tempax),
             #'DTEMP': partial(self._prepare_card, self.dtemp),
             'LSEQ': partial(self._prepare_card, self.lseq),
             'SPCD' : partial(self._prepare_card, self.spcd), # enforced displacement; load
             'DEFORM' : partial(self._prepare_card, self.deform),  # enforced displacement
             'RFORCE' : partial(self._prepare_card, self.rforce),
             'RFORCE1' : partial(self._prepare_card, self.rforce1),
+            'RFORCE2' : partial(self._prepare_card, self.rforce2),
 
             # thermal loads
             'QBDY1': partial(self._prepare_card, self.qbdy1),
@@ -2730,6 +2786,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'TLOAD2': partial(self._prepare_card, self.tload2),
             'RLOAD1': partial(self._prepare_card, self.rload1),
             'RLOAD2': partial(self._prepare_card, self.rload2),
+            'NOLIN1': partial(self._prepare_card, self.nolin1),
+            'NOLIN2': partial(self._prepare_card, self.nolin2),
+            'NOLIN3': partial(self._prepare_card, self.nolin3),
+            'NOLIN4': partial(self._prepare_card, self.nolin4),
             'TIC': partial(self._prepare_card, self.tic),
             'TF': partial(self._prepare_card, self.tf),
             'QVECT': partial(self._prepare_card, self.qvect),
@@ -2769,7 +2829,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'MATT5': partial(self._prepare_card, self.matt5),
             'MATT8': partial(self._prepare_card, self.matt8),
             'MATT9': partial(self._prepare_card, self.matt9),
-            #'MATT11': partial(self._prepare_card, self.matt11),
+            'MATT11': partial(self._prepare_card, self.matt11),
 
             'MATHE': partial(self._prepare_card, self.mathe),  # MOONEY only; no OGDEN, ABOYCE, ...
             'MATHP': partial(self._prepare_card, self.mathp),
@@ -2785,7 +2845,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             'RBE2': partial(self._prepare_card, self.rbe2),
             'RBE3': partial(self._prepare_card, self.rbe3),
             'RROD': partial(self._prepare_card, self.rrod),
-            #'RSSCON': partial(self._prepare_card, self.rsscon),  # not supported
+            'RSSCON': partial(self._prepare_card, self.rsscon),
             'RSPLINE': partial(self._prepare_card, self.rspline),
             'BCSURF': RuntimeCrash,
             'BCRGSRF': RuntimeCrash,
@@ -2811,8 +2871,28 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             #'BNDFIX': (Crash, None),
             #'BNDFIX1': (Crash, None),
 
-            #'ROTORD': partial(self._prepare_card_by_method, self.rotord.add_set1_card),
+            'ROTORD': partial(self._prepare_card, self.rotord),
+            'ROTPARM': partial(self._prepare_card, self.rotparm),
+            'OMEGA1': partial(self._prepare_card, self.omega1),
             'ROTORG': partial(self._prepare_card_by_method, self.rotorg.add_card),
+            'ROTORB': partial(self._prepare_card_by_method, self.rotorb.add_card),
+            'DYNRED': partial(self._prepare_card, self.dynred),
+            'EXTRN': partial(self._prepare_card, self.extrn),
+            'SESUP': partial(self._prepare_card, self.sesup),
+            'ROTSE': partial(self._prepare_card, self.rotse),
+            'SEDAMP': partial(self._prepare_card, self.sedamp),
+            'SENAME': partial(self._prepare_card, self.sename),
+            # sol 401/402 nonlinear control
+            'NLCNTL': partial(self._prepare_card, self.nlcntl),
+            'NLCNTL2': partial(self._prepare_card, self.nlcntl2),
+            'NLCNTLG': partial(self._prepare_card, self.nlcntlg),
+            'NLARCL': partial(self._prepare_card, self.nlarcl),
+            'SLVCNTL': partial(self._prepare_card, self.slvcntl),
+            'BCTPAR2': partial(self._prepare_card, self.bctpar2),
+            'IMPERF': partial(self._prepare_card, self.imperf),
+            'IMPRADD': partial(self._prepare_card, self.impradd),
+            'NLRGAP': partial(self._prepare_card, self.nlrgap),
+            'OUTMGT': partial(self._prepare_card, self.outmgt),
 
             # nx-contact
             'BSURF': partial(self._prepare_card_by_method, self.bsurf.add_card),     # shell contact by element id
@@ -3599,7 +3679,7 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                 # else:
                 #     class_instance = card_class.add_card(card_obj, comment=comment)
                 card_idi = add_card_function(class_instance)
-                if card_name not in OBJ_CARDS:  # pragma: no cover
+                if card_name not in OBJ_CARDS and card_name not in self.zaero.card_names:  # pragma: no cover
                     if not isinstance(card_idi, int):
                         msg = (f'card_name={card_name!r} card_idi={card_idi}; '
                                '\nvalue should be an int or defined in OBJ_CARDS')
@@ -4217,6 +4297,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     if card_name in self._crash_cards:
                         raise DisabledCardError(f'stopping on card={card_name}')
                     self.reject_lines.append([_format_comment(comment)] + card_lines)
+            elif (card_name in DMIG_FAST_CARDS and
+                  not self.echo and not self._is_dynamic_syntax):
+                for comment, card_lines, (ifile, unused_iline) in cards:
+                    if not try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
+                                      is_list=False, has_none=False)
             else:
                 for comment, card_lines, (ifile, unused_iline) in cards:
                     card_idi = self.add_card(card_lines, card_name, comment=comment, ifile=ifile,
@@ -4262,6 +4348,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                                         is_list=False, has_none=False)
 
         else:
+            dmig_fast = (
+                frozenset(c for c in DMIG_FAST_CARDS if not self.is_reject(c))
+                if not self._is_dynamic_syntax else frozenset()
+            )
             for icard, card in enumerate(cards_list):
                 card_name, comment, card_lines, (ifile, unused_iline) = card
                 #print(unused_iline, card_lines[0])
@@ -4269,6 +4359,10 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
                     raise RuntimeError(msg)
+
+                if card_name in dmig_fast and not self.echo:
+                    if try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        continue
 
                 if '=' in card_name:
                     # print(card)
@@ -4413,9 +4507,9 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
 
             # key/value are lowercase
             if key == 'version':
-                assert value.lower() in ['msc', 'nx', 'optistruct', 'zona', 'mystran'], f'version={value!r} is not supported'
+                assert value.lower() in ['msc', 'nx', 'optistruct', 'zona', 'zaero', 'mystran'], f'version={value!r} is not supported'
                 assert hasattr(self, 'nastran_format')
-                self.nastran_format = value
+                map_version(self, value.lower())
             elif key == 'encoding':
                 assert hasattr(self, '_encoding')
                 self._encoding = value
@@ -4807,6 +4901,12 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
             return False
         return True
 
+    def _update_for_zaero(self) -> None:
+        from pyNastran.bdfv.cards.aero.zaero_model import ZAERO
+        if not isinstance(getattr(self, 'zaero', None), ZAERO):
+            self.zaero = ZAERO(self)
+        self.zaero.update_for_zaero()
+
     def assert_equal(self, model: BDF) -> None:
         if not isinstance(model, BDF) or 'BDF' not in str(type(model)):
             return  # BDF, OP2Geom
@@ -4815,6 +4915,74 @@ class BDF(AddCards, WriteMesh): # BDFAttributes
         for card, model_card in zip(self._cards_to_setup, model._cards_to_setup):
             assert card.type == model_card.type
             card.assert_equal(model_card)
+
+    def set_writeable(self, writeable: bool=False) -> int:
+        """
+        Recursively sets ``flags.writeable`` on all NumPy arrays in this BDF
+        (including cards, nested containers, and superelements) so arrays such
+        as ``grid.xyz_cid0()`` can be shared without copying.
+
+        Parameters
+        ----------
+        writeable : bool; default=False
+            False : mark all NumPy arrays read-only
+            True  : mark all NumPy arrays writeable again
+
+        Returns
+        -------
+        narrays : int
+            the number of NumPy arrays updated
+        """
+        seen: set[int] = set()
+        arrays: list[np.ndarray] = []
+
+        def _collect(obj: Any) -> None:
+            oid = id(obj)
+            if oid in seen or obj is None or isinstance(obj, (int, float, str, bytes, bool, type)):
+                return
+            seen.add(oid)
+
+            if isinstance(obj, np.ndarray):
+                arrays.append(obj)
+                if isinstance(obj.base, np.ndarray):
+                    _collect(obj.base)
+                return
+            if isinstance(obj, dict):
+                for val in obj.values():
+                    _collect(val)
+            elif isinstance(obj, (list, tuple, set)):
+                for val in obj:
+                    _collect(val)
+            elif hasattr(obj, '__dict__'):
+                for key, val in obj.__dict__.items():
+                    if key == 'log':
+                        continue
+                    _collect(val)
+
+        _collect(self)
+
+        if writeable:
+            # Unfreeze base arrays before views
+            for arr in arrays:
+                if arr.base is None:
+                    arr.flags.writeable = True
+            for arr in arrays:
+                if arr.base is not None:
+                    arr.flags.writeable = True
+        else:
+            for arr in arrays:
+                arr.flags.writeable = False
+
+        return len(arrays)
+
+    @contextmanager
+    def readonly(self):
+        """Context manager that temporarily marks all NumPy arrays read-only."""
+        self.set_writeable(False)
+        try:
+            yield self
+        finally:
+            self.set_writeable(True)
 
 def _echo_card(card, card_obj):
     """echos a card"""
@@ -4976,9 +5144,18 @@ def _bool(value) -> bool:
 
 
 class Zona:
+    card_names: frozenset[str] = frozenset()
+    has_cards: bool = False
+
     def __init__(self):
         pass
     def update_for_zaero(self):
+        pass
+    def clear(self):
+        pass
+    def validate(self):
+        pass
+    def write_bdf(self, bdf_file, size: int=8, is_double: bool=False, sort_cards: bool=True):
         pass
 
 
@@ -4992,6 +5169,7 @@ def map_version(fem: BDF, version: str):
         'optistruct': fem.set_as_optistruct,
         'mystran': fem.set_as_mystran,
         'zaero': fem.set_as_zaero,
+        'zona': fem.set_as_zaero,
     }
     try:
         func = version_map[version]

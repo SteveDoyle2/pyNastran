@@ -87,10 +87,14 @@ class LegendPropertiesWindow(PyDialog):
         #print('*icase_fringe=%s icase_disp=%s icase_vector=%s' % (
             #self._default_icase_fringe, self._default_icase_disp, self._default_icase_vector))
 
-        self._default_title = data['title']
-        self._default_min = data['min_value']
-        self._default_max = data['max_value']
-        self._default_filter_value = data['filter_value']
+        self._default_title = data.get('default_title', data['title'])
+        self._title = data['title']
+        self._default_min = data.get('default_min', data['min_value'])
+        self._min = data['min_value']
+        self._default_max = data.get('default_max', data['max_value'])
+        self._max = data['max_value']
+        self._default_filter_value = data.get('default_filter_value', data['filter_value'])
+        self._filter_value = data['filter_value']
 
         self._default_scale = data['default_scale']
         self._scale = data['scale']
@@ -204,9 +208,6 @@ class LegendPropertiesWindow(PyDialog):
         self.external_call = external_call
         self.set_font_size(font_size)
 
-        if is_method_array and title == default_title:
-            title = ''
-
         update_fringe = False
         update_disp = False
         update_vector = False
@@ -214,7 +215,10 @@ class LegendPropertiesWindow(PyDialog):
             #icase_fringe, icase_disp, icase_vector))
         #print('update_legend; default: fringe=%s disp=%s vector=%s' % (
         #    self._default_icase_fringe, self._default_icase_disp, self._default_icase_vector))
-        if icase_fringe != self._default_icase_fringe:
+        if (icase_fringe != self._default_icase_fringe or
+                default_title != self._default_title or
+                default_min_value != self._default_min or
+                default_max_value != self._default_max):
             self._icase_fringe = icase_fringe
             self._default_icase_fringe = icase_fringe
             update_fringe = True
@@ -252,9 +256,13 @@ class LegendPropertiesWindow(PyDialog):
             self._default_icase_fringe = icase_fringe
 
             self._default_title = default_title
+            self._title = title
             self._default_min = default_min_value
+            self._min = min_value
             self._default_max = default_max_value
+            self._max = max_value
             self._default_filter_value = default_filter_value
+            self._filter_value = filter_value
             self._default_format = default_data_format
             #self._default_is_low_to_high = is_low_to_high
             #self._default_is_horizontal = is_horizontal_scalar_bar
@@ -417,22 +425,22 @@ class LegendPropertiesWindow(PyDialog):
         """creates the menu objects"""
         # title
         self.title_label = QLabel("Title:")
-        self.title_edit = QLineEdit(str(self._default_title))
+        self.title_edit = QLineEdit(str(self._title))
         self.title_button = QPushButton("Default")
 
         # Min
         self.min_label = QLabel("Min:")
-        self.min_edit = QFloatEdit(func_str_or_none(self._default_min))
+        self.min_edit = QFloatEdit(func_str_or_none(self._min))
         self.min_button = QPushButton("Default")
 
         # Max
         self.max_label = QLabel("Max:")
-        self.max_edit = QFloatEdit(func_str_or_none(self._default_max))
+        self.max_edit = QFloatEdit(func_str_or_none(self._max))
         self.max_button = QPushButton("Default")
 
         # Filter
         self.filter_value_label = QLabel("Filter:")
-        self.filter_value_edit = QFloatEdit(func_str_or_none(self._default_max))
+        self.filter_value_edit = QFloatEdit(func_str_or_none(self._filter_value))
         self.filter_value_button = QPushButton("Default")
         for obj in [self.filter_value_label, self.filter_value_edit, self.filter_value_button]:
             obj.setVisible(False)
@@ -943,7 +951,10 @@ class LegendPropertiesWindow(PyDialog):
         if self._icase_fringe is not None:
             min_value, flag1 = check_float(self.min_edit)
             max_value, flag2 = check_float(self.max_edit)
-            filter_value, flag3 = check_float(self.filter_value_edit)
+            if self.filter_value_edit.isVisible():
+                filter_value, flag3 = check_float(self.filter_value_edit)
+            else:
+                filter_value, flag3 = self._filter_value, True
             format_value, flag_fmt = check_format(self.format_edit)
             nlabels, flag4 = check_positive_int_or_blank(self.nlabels_edit)
             ncolors, flag5 = check_positive_int_or_blank(self.ncolors_edit)

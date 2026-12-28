@@ -193,7 +193,7 @@ def read_mat1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
         #t1, t2, t3, t4 = [ti if ti != -1.0 else None
                           #for ti in t]
         assert mcsid == 0, mcsid
-        obj = geom_model.add_mat1(mid, e, g, nu, rho=rho, a=a, tref=tref, ge=ge,
+        obj = geom_model.add_mat1(mid, e, g, nu, rho=rho, alpha=a, tref=tref, ge=ge,
                                   St=st, Sc=sc, Ss=ss, mcsid=mcsid, comment='')
         obj.validate()
         str(obj)

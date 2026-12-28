@@ -1332,10 +1332,14 @@ class ACCEL(Load):
     +-------+------+------+--------+------+-----+-----+--------+-----+
 
     """
-    #def slice_card_by_index(self, i: np.ndarray) -> ACCEL:
-        #load = ACCEL(self.model)
-        #self.__apply_slice__(load, i)
-        #return load
+    def slice_card_by_index(self, i: np.ndarray) -> ACCEL:
+        load = ACCEL(self.model)
+        self.__apply_slice__(load, i)
+        return load
+
+    def convert(self, xyz_scale: float=1.0, accel_scale: float=1.0, **kwargs) -> None:
+        self.locs *= xyz_scale
+        self.vals *= accel_scale
 
     def __apply_slice__(self, load: ACCEL, i: np.ndarray) -> None:
         load.n = len(i)
@@ -1402,10 +1406,11 @@ class ACCEL(Load):
         j = 0
         nfields = len(card)
         while i < nfields:
-            #raise NotImplementedError('ACCEL-line 2')
+            if card.field(i) is None and (i + 1 >= nfields or card.field(i + 1) is None):
+                i += 2
+                continue
             loc = double(card, i, 'loc%d' % j)
-            val = double(card, i, 'val%d' % j)
-            #print('i=%s j=%s len=%s loc=%s val=%s' % (i, j, len(card), loc, val))
+            val = double(card, i + 1, 'val%d' % j)
             locs.append(loc)
             vals.append(val)
             j += 1
@@ -1650,7 +1655,6 @@ class ACCEL1(Load):
 
     @property
     def inode(self) -> np.ndarray:
-        assert isinstance(self.nnodes.tolist()[0], int), self.nnodes[0]
         return make_idim(self.n, self.nnodes)
 
     @property
@@ -2058,7 +2062,7 @@ def get_reduced_static_load_from_load_id(model: BDF,
     """
     #log = model.log
 
-    load: LOAD = model.load
+    load: LOAD = model.load_card
     reduced_loads = []
     if load.n and load_id in load.load_id:
         load.get_reduced_load_by_load_id(
@@ -2468,13 +2472,31 @@ class TEMPP1(Load):
 
     def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
         sid = integer(card, 1, 'sid')
-        eid = integer(card, 2, 'eid')
+        eid1 = integer(card, 2, 'eid')
         tbar = double(card, 3, 'tbar')
-        tprime = double(card, 4, 'tprime')
-        t1 = double_or_blank(card, 5, 't1', default=0.0)
-        t2 = double_or_blank(card, 6, 't2', default=0.0)
-        self.cards.append((sid, eid, tbar, tprime, t1, t2, comment))
-        self.n += 1
+        tprime = double_or_blank(card, 4, 'tprime', default=0.0)
+        t1 = double_or_blank(card, 5, 't1', default=np.nan)
+        t2 = double_or_blank(card, 6, 't2', default=np.nan)
+        eids = [eid1]
+        if len(card) > 9:
+            toks = []
+            for i in range(9, len(card)):
+                val = card.field(i)
+                if val is not None and str(val).strip() != '':
+                    toks.append(integer_or_string(card, i, f'eid_{i}'))
+            k = 0
+            while k < len(toks):
+                if (k + 2 < len(toks)
+                        and isinstance(toks[k + 1], str)
+                        and toks[k + 1].strip().upper() == 'THRU'):
+                    eids.extend(range(int(toks[k]), int(toks[k + 2]) + 1))
+                    k += 3
+                else:
+                    eids.append(int(toks[k]))
+                    k += 1
+        for idx_e, eid in enumerate(eids):
+            self.cards.append((sid, eid, tbar, tprime, t1, t2, comment if idx_e == 0 else ''))
+            self.n += 1
         return self.n - 1
 
     @VectorizedBaseCard.parse_cards_check
@@ -2540,7 +2562,9 @@ class TEMPP1(Load):
         for sid, eid, tbar, tprime, t1, t2 in zip(
                 load_ids, element_ids, self.tbar, self.tprime,
                 self.t1, self.t2):
-            list_fields = ['TEMPP1', sid, eid, tbar, tprime, t1, t2]
+            t1_out = None if np.isnan(t1) else float(t1)
+            t2_out = None if np.isnan(t2) else float(t2)
+            list_fields = ['TEMPP1', sid, eid, tbar, tprime, t1_out, t2_out]
             bdf_file.write(print_card_8(list_fields))
         return
 
@@ -3429,5 +3453,173 @@ class RFORCE1(Load):
             load_ids, nids, cids, self.scale, r123s, methods, self.racc, mbs, group_ids):
             list_fields = (['RFORCE1', sid, nid, cid, scale]
                            + r123 + [method, racc, mb, group_id])
+            bdf_file.write(print_card(list_fields))
+        return
+
+
+class RFORCE2(Load):
+    """
+    Rotational Force for Rotor Dynamics Maneuver Loads (NX / Simcenter Nastran)
+
+    +---------+------+----+-------+---+----+----+----+--------+
+    |    1    |   2  | 3  |   4   | 5 |  6 |  7 |  8 |   9    |
+    +=========+======+====+=======+===+====+====+====+========+
+    | RFORCE2 | SID  | G  |  CID  | A | R1 | R2 | R3 | METHOD |
+    +---------+------+----+-------+---+----+----+----+--------+
+    |         | RACC | MB | GYROP |   |    |    |    |        |
+    +---------+------+----+-------+---+----+----+----+--------+
+    """
+    def clear(self) -> None:
+        self.n = 0
+        self.load_id = np.array([], dtype='int32')
+        self.node_id = np.array([], dtype='int32')
+        self.coord_id = np.array([], dtype='int32')
+        self.scale = np.array([], dtype='float64')
+        self.r = np.zeros((0, 3), dtype='float64')
+        self.method = np.array([], dtype='int32')
+        self.racc = np.array([], dtype='float64')
+        self.main_bulk = np.array([], dtype='int32')
+        self.gyrop = np.array([], dtype='int32')
+
+    def add(self, sid: int, nid: int=0, scale: float=1.0,
+            r123: Optional[list[float]]=None,
+            cid: int=0, method: int=1, racc: float=0.0,
+            main_bulk: int=0, gyrop: int=2, comment: str='') -> int:
+        """Creates an RFORCE2 card"""
+        if r123 is None:
+            r123 = [0.0, 0.0, 0.0]
+        self.cards.append((sid, nid, cid, scale, r123,
+                           method, racc, main_bulk, gyrop, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds an RFORCE2 card from ``BDF.add_card(...)``"""
+        sid = integer(card, 1, 'sid')
+        nid = integer_or_blank(card, 2, 'nid', default=0)
+        cid = integer_or_blank(card, 3, 'cid', default=0)
+        scale = double_or_blank(card, 4, 'scale', default=1.0)
+        r123 = [
+            double_or_blank(card, 5, 'r1', default=0.0),
+            double_or_blank(card, 6, 'r2', default=0.0),
+            double_or_blank(card, 7, 'r3', default=0.0),
+        ]
+        method = integer_or_blank(card, 8, 'method', default=1)
+        racc = double_or_blank(card, 9, 'racc', default=0.0)
+        main_bulk = integer_or_blank(card, 10, 'mb', default=0)
+        gyrop = integer_or_blank(card, 11, 'gyrop', default=2)
+        assert len(card) <= 12, f'len(RFORCE2 card) = {len(card):d}\ncard={card}'
+        self.cards.append((sid, nid, cid, scale, r123, method, racc, main_bulk, gyrop, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Load.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        load_id = np.zeros(ncards, dtype='int32')
+        node_id = np.zeros(ncards, dtype=idtype)
+        coord_id = np.zeros(ncards, dtype='int32')
+        scale = np.zeros(ncards, dtype='float64')
+        r = np.zeros((ncards, 3), dtype='float64')
+        method = np.zeros(ncards, dtype='int32')
+        racc = np.zeros(ncards, dtype='float64')
+        main_bulk = np.zeros(ncards, dtype='int32')
+        gyrop = np.zeros(ncards, dtype='int32')
+
+        for icard, card in enumerate(self.cards):
+            (sid, nid, cid, scalei, r123, methodi, racci, main_bulki, gyropi, comment) = card
+            load_id[icard] = sid
+            node_id[icard] = nid
+            coord_id[icard] = cid
+            scale[icard] = scalei
+            r[icard, :] = r123
+            method[icard] = methodi
+            racc[icard] = racci
+            main_bulk[icard] = main_bulki
+            gyrop[icard] = gyropi
+        self._save(load_id, node_id, coord_id, scale, r, method, racc, main_bulk, gyrop)
+        assert len(self.load_id) == self.n
+        self.cards = []
+
+    def _save(self, load_id, node_id, coord_id, scale, r,
+              method, racc, main_bulk, gyrop):
+        if len(self.load_id) != 0:
+            load_id = np.hstack([self.load_id, load_id])
+            node_id = np.hstack([self.node_id, node_id])
+            coord_id = np.hstack([self.coord_id, coord_id])
+            scale = np.hstack([self.scale, scale])
+            r = np.vstack([self.r, r])
+            method = np.hstack([self.method, method])
+            racc = np.hstack([self.racc, racc])
+            main_bulk = np.hstack([self.main_bulk, main_bulk])
+            gyrop = np.hstack([self.gyrop, gyrop])
+
+        self.load_id = load_id
+        self.node_id = node_id
+        self.coord_id = coord_id
+        self.scale = scale
+        self.r = r
+        self.method = method
+        self.racc = racc
+        self.main_bulk = main_bulk
+        self.gyrop = gyrop
+
+    def __apply_slice__(self, load: RFORCE2, i: np.ndarray) -> None:
+        assert len(i) > 0
+        load.n = len(i)
+        load.load_id = self.load_id[i]
+        load.node_id = self.node_id[i]
+        load.coord_id = self.coord_id[i]
+        load.scale = self.scale[i]
+        load.r = self.r[i, :]
+        load.method = self.method[i]
+        load.racc = self.racc[i]
+        load.main_bulk = self.main_bulk[i]
+        load.gyrop = self.gyrop[i]
+
+    def set_used(self, used_dict: dict[str, np.ndarray]) -> None:
+        used_dict['node_id'].append(self.node_id)
+        used_dict['coord_id'].append(self.coord_id)
+
+    def equivalence_nodes(self, nid_old_to_new: dict[int, int]) -> None:
+        """helper for bdf_equivalence_nodes"""
+        nodes = self.node_id
+        for i, nid1 in enumerate(nodes):
+            nid2 = nid_old_to_new.get(nid1, nid1)
+            nodes[i] = nid2
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        nid = self.model.grid.node_id
+        cid = self.model.coord.coord_id
+        geom_check(self,
+                   missing,
+                   node=(nid, self.node_id), filter_node0=False,
+                   coord=(cid, self.coord_id))
+
+    def sum_forces_moments(self) -> np.ndarray:
+        self.model.log.warning("RFORCE2 hasn't implemented sum_forces_moments")
+        return np.zeros((len(self.load_id), 6), dtype='float64')
+
+    @property
+    def max_id(self) -> int:
+        return max(self.load_id.max(), self.node_id.max(), self.coord_id.max())
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        load_ids = array_str(self.load_id, size=size)
+        nids = array_default_int(self.node_id, default=0, size=size)
+        cids = array_default_int(self.coord_id, default=0, size=size)
+        methods = array_default_int(self.method, default=1, size=size)
+        mbs = array_default_int(self.main_bulk, default=0, size=size)
+        r123s = array_float_nan(self.r, size=size, is_double=is_double).tolist()
+        gyrops = array_default_int(self.gyrop, default=2, size=size)
+        for sid, nid, cid, scale, r123, method, racc, mb, gyrop in zip_longest(
+            load_ids, nids, cids, self.scale, r123s, methods, self.racc, mbs, gyrops):
+            list_fields = (['RFORCE2', sid, nid, cid, scale]
+                           + r123 + [method, racc, mb, gyrop])
             bdf_file.write(print_card(list_fields))
         return

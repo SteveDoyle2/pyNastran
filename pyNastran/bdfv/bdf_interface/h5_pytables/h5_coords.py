@@ -162,7 +162,7 @@ def coord_save(self: COORD, coord_id, coord_type, icoord,
     self.n = ncoord
     self.is_resolved = (coord_id == 0)
     self.sort()
-    self.model.setup()
+    self.model.setup(run_geom_check=False)
     self.write(size=8)
     #self._save(coord_id, ref_coord_id, e1, e2, e3)
     #self.model.log.warning('adding nan coords')

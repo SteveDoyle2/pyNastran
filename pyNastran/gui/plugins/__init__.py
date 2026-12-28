@@ -14,7 +14,7 @@ if TYPE_CHECKING:  # pragma: no cover
 #PKG_PATH = pyNastran.__file__
 PLUGIN_DIR = os.path.dirname(__file__)
 plugin_name_to_path = [
-    # Nastran tools (Module.formats = ('nastran',) / ('nastran', 'nastran3'))
+    # Nastran tools (Module.formats = ('nastran',) / ('nastran', 'nastranv'))
     ('run_nastran', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_nastran', 'run_nastran_object.py'),
      'RunNastranPlugin'),
     ('run_test_bdf', os.path.join(PLUGIN_DIR, '..', 'menus', 'run_test_bdf', 'run_test_bdf.py'),
@@ -23,6 +23,8 @@ plugin_name_to_path = [
      'LoadCombinationPlugin'),
     ('beam_diagrams', os.path.join(PLUGIN_DIR, '..', 'menus', 'beam_diagrams', 'beam_diagrams.py'),
      'BeamDiagramPlugin'),
+    ('dynamic_results', os.path.join(PLUGIN_DIR, '..', 'menus', 'dynamic_results', 'dynamic_results.py'),
+     'DynamicResultsPlugin'),
     ('show_loads', os.path.join(PLUGIN_DIR, '..', '..', 'bdfv', 'gui_plugins', 'loads_plugin.py'),
      'LoadsPlugin'),
     ('mass_properties', os.path.join(PLUGIN_DIR, '..', '..', 'bdfv', 'gui_plugins', 'mass_plugin.py'),

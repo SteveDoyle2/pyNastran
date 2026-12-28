@@ -3,6 +3,9 @@ import numpy as np
 from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, words_dtype, write_random_rows)
 from pyNastran.op2.result_objects.op2_objects import get_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -11,7 +14,7 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
 from pyNastran.f06.f06_formatting import write_floats_13e, _eigenvalue_header
 
 
-class RandomBendArray(OES_Object):
+class RandomBendArray(RandomSort2Mixin, OES_Object):
     """
     common class used by:
      - RandomBendStressArray
@@ -321,6 +324,23 @@ class RandomBendArray(OES_Object):
             '   FREQUENCY   GRID END  ANG.         C                D                E                F\n'
         ]
         return msg
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                  is_mag_phase: bool=False, endian: str='>', size: int=4) -> int:
+        ntimes, nrows, ncol = self.data.shape
+        assert nrows % 2 == 0, f'{self.class_name}: nrows={nrows} is not even'
+        nelements = nrows // 2
+        eids = np.ascontiguousarray(self.element_node[::2, 0])
+        nids = np.ascontiguousarray(self.element_node[:, 1])
+        fdtype = words_dtype(size)
+        nwords = 2 + ncol  # grid, angle, sc, sd, se, sf
+        values = np.empty((ntimes, nrows, nwords), dtype=fdtype)
+        values[:, :, 0] = view_ints_as_fdtype(nids, fdtype, size)
+        values[:, :, 1] = self.angle
+        values[:, :, 2:] = self.data
+        values = values.reshape(ntimes, nelements, 2 * nwords)
+        return write_random_rows(
+            self, op2_file, op2_ascii, itable, new_result, date, eids, values, size=size)
 
 
 class RandomBendStressArray(RandomBendArray, StressObject):

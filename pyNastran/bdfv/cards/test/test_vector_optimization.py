@@ -1194,5 +1194,62 @@ class TestVectorOpt(unittest.TestCase):
             fields = dresp2.raw_fields()
             assert fields == expected_fields, fields
 
+    def test_opt_cards_roundtrip_and_incremental_save(self):
+        """Regression test for DLINK, DDVAL, DVPREL2, DVMREL1/2, DVCREL1/2, DEQATN round-trip."""
+        log = get_logger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_cquad4(1, 10, [1, 2, 3, 4])
+        model.add_pshell(10, mid1=100, t=0.1)
+        model.add_mat1(100, 3.0e7, None, 0.3, rho=0.1)
+        model.add_conm2(20, 1, 2.0)
+
+        model.add_ddval(50, [0.1, 0.2, 0.3])
+        model.add_desvar(1, 'X1', 0.1, 0.05, 0.5, ddval=50)
+        model.add_desvar(2, 'X2', 0.2, 0.05, 0.5)
+        model.add_dlink(30, 2, [1], [1.5], c0=0.05, cmult=2.0)
+        model.add_dtable({'C1': 1.25})
+        model.add_deqatn(40, ['f(x, c) = x * c'])
+
+        model.add_dvprel2(60, 'PSHELL', 10, 'T', 40, [1], ['C1'], p_min=0.02, p_max=0.8)
+        model.add_dvmrel1(70, 'MAT1', 100, 'E', [1], [1.0e7], mp_min=1.0e6, mp_max=5.0e7, c0=2.0e7)
+        model.add_dvmrel2(71, 'MAT1', 100, 'RHO', 40, [1], 'C1', mp_min=0.01, mp_max=0.5)
+        model.add_dvcrel1(80, 'CONM2', 20, 'M', [1], [1.0], cp_min=0.5, cp_max=5.0, c0=1.0)
+        model.add_dvcrel2(81, 'CONM2', 20, 'X1', 40, [1], 'C1', cp_min=-1.0, cp_max=1.0)
+
+        model.setup()
+
+        # Verify incremental parse_cards (_save hstack path) does not fail
+        model.add_dlink(31, 2, [1], [0.5], c0=0.0, cmult=1.0)
+        model.add_dvmrel1(72, 'MAT1', 100, 'NU', [1], [0.1], mp_min=0.1, mp_max=0.45, c0=0.25)
+        model.add_dvmrel2(73, 'MAT1', 100, 'G', 40, [1], ['C1'], mp_min=1.0e5, mp_max=2.0e7)
+        model.add_dvcrel1(82, 'CONM2', 20, 'X2', [1], [0.5], cp_min=-2.0, cp_max=2.0, c0=0.0)
+        model.add_dvcrel2(83, 'CONM2', 20, 'X3', 40, [1], ['C1'], cp_min=-3.0, cp_max=3.0)
+        model.setup()
+
+        model2 = save_load_deck(model, run_convert=False, run_renumber=False,
+                                run_remove_unused=False, run_mass_properties=False,
+                                run_loads=False)
+
+        assert np.allclose(model2.dlink.c0, [0.05, 0.0])
+        assert np.allclose(model2.dlink.cmult, [2.0, 1.0])
+        assert np.allclose(model2.dvprel2.p_min, [0.02])
+        assert np.allclose(model2.dvprel2.p_max, [0.8])
+        assert np.allclose(model2.dvmrel1.mp_min, [1.0e6, 0.1])
+        assert np.allclose(model2.dvmrel1.mp_max, [5.0e7, 0.45])
+        assert np.allclose(model2.dvmrel2.mp_min, [0.01, 1.0e5])
+        assert np.allclose(model2.dvmrel2.mp_max, [0.5, 2.0e7])
+        assert model2.dvmrel2.labels.tolist() == ['C1', 'C1']
+        assert np.allclose(model2.dvcrel1.cp_min, [0.5, -2.0])
+        assert np.allclose(model2.dvcrel1.cp_max, [5.0, 2.0])
+        assert np.allclose(model2.dvcrel2.cp_min, [-1.0, -3.0])
+        assert np.allclose(model2.dvcrel2.cp_max, [1.0, 3.0])
+        assert model2.dvcrel2.labels.tolist() == ['C1', 'C1']
+        assert 40 in model2.dequations
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

@@ -1659,5 +1659,162 @@ class TestMatrixLineLength(unittest.TestCase):
             self._check_line_length(card_str, "DMIAX", tin, is_large_field)
 
 
+class TestDMIGFastIO(unittest.TestCase):
+    """Tests for fast-path DMIG/DMIJ/DMIJI/DMIK write, read, and get_matrix."""
+
+    def _roundtrip_both(self, card_str: str, card_attr: str, name: str):
+        """Writes card_str to a temp file and reads back with both BDF and BDFv."""
+        from pyNastran.bdfv.bdf import BDF as BDFv
+        import tempfile
+
+        fd, fname = tempfile.mkstemp(suffix=".bdf")
+        os.close(fd)
+        try:
+            with open(fname, "w") as f:
+                f.write(card_str)
+            m1 = BDF(debug=False)
+            m1.read_bdf(fname, punch=True)
+            m2 = BDFv(debug=False)
+            m2.read_bdf(fname, punch=True)
+            return getattr(m1, card_attr)[name], getattr(m2, card_attr)[name], m1, m2
+        finally:
+            os.remove(fname)
+
+    def test_dmig_packed_columns_all_tin(self):
+        """Column-packed DMIG write/read round-trip for tin=1,2,3,4 and odd/even column lengths."""
+        rng = np.random.default_rng(101)
+        # Mix run lengths: 1, 2 (even), 3 (odd), 4 (even), 5 (odd), plus interleaved
+        GCj = (
+            [(1, 1)] * 1
+            + [(2, 2)] * 2
+            + [(3, 3)] * 3
+            + [(4, 0)] * 4
+            + [(5, 6)] * 5
+            + [(1, 1), (2, 2), (1, 1)]
+        )
+        n = len(GCj)
+        GCi = [(10 + k, k % 7) for k in range(n)]
+        Real = rng.uniform(-1e5, 1e5, size=n)
+        Real[0] = 0.0
+        Complex = rng.uniform(-1e5, 1e5, size=n)
+        Complex[1] = 0.0
+
+        for tin, is_cplx, rtol in [(1, False, 1e-4), (2, False, 1e-9),
+                                   (3, True, 1e-4), (4, True, 1e-9)]:
+            model = BDF(debug=False)
+            model.add_dmig("KPACK", 2, tin, 5, GCj, GCi, Real,
+                           Complex=Complex if is_cplx else None, tout=tin, polar=0)
+            card_str = model.dmig["KPACK"].write_card(
+                size=16 if tin in (2, 4) else 8,
+                is_double=tin in (2, 4),
+            )
+            # Verify line length <= 72
+            for line in card_str.splitlines():
+                if line and not line.startswith("$"):
+                    assert len(line) <= 72, f"tin={tin}: {line!r}"
+
+            d1, d2, m1, m2 = self._roundtrip_both(card_str, "dmig", "KPACK")
+            for d in (d1, d2):
+                assert np.array_equal(d.GCj, np.asarray(GCj))
+                assert np.array_equal(d.GCi, np.asarray(GCi))
+                assert np.allclose(d.Real, Real, rtol=rtol, atol=1e-12)
+                if is_cplx:
+                    assert np.allclose(d.Complex, Complex, rtol=rtol, atol=1e-12)
+            assert m1.card_count["DMIG"] == m2.card_count["DMIG"]
+            # Header + 8 runs = 9 DMIG cards
+            assert m1.card_count["DMIG"] == 9, m1.card_count["DMIG"]
+
+    def test_dmig_polar_and_extreme_exponents(self):
+        """Polar complex DMIG (tin=3,4) and 3-digit exponents (1e-120, -1e120) round-trip."""
+        GCj = [(1, 1), (1, 1), (2, 3), (2, 3)]
+        GCi = [(1, 1), (2, 1), (1, 1), (2, 3)]
+        Real = np.array([1.5, 0.0, -2.5, 3.0])
+        Complex = np.array([2.0, 0.0, 0.0, -4.0])
+
+        for tin, rtol in [(3, 1e-4), (4, 1e-8)]:
+            model = BDF(debug=False)
+            model.add_dmig("KPOL", 2, tin, 2, GCj, GCi, Real, Complex=Complex,
+                           tout=tin, polar=1)
+            card_str = model.dmig["KPOL"].write_card(
+                size=16 if tin == 4 else 8, is_double=(tin == 4))
+            d1, d2, _, _ = self._roundtrip_both(card_str, "dmig", "KPOL")
+            for d in (d1, d2):
+                assert np.allclose(d.Real, Real, rtol=rtol, atol=1e-10)
+                assert np.allclose(d.Complex, Complex, rtol=rtol, atol=1e-10)
+
+        # Extreme 3-digit exponents in double precision
+        model = BDF(debug=False)
+        Real_ext = np.array([1.23456789e-120, -9.87654321e120, 0.0, 42.0])
+        model.add_dmig("KEXT", 2, 2, 2, GCj, GCi, Real_ext, tout=2)
+        card_str = model.dmig["KEXT"].write_card(size=16, is_double=True)
+        d1, d2, _, _ = self._roundtrip_both(card_str, "dmig", "KEXT")
+        for d in (d1, d2):
+            assert np.allclose(d.Real, Real_ext, rtol=1e-8, atol=0.0)
+
+    def test_dmig_fallback_csv_and_nastran_floats(self):
+        """Mixed fixed-field, free-field CSV, blank components, and Nastran shorthand floats."""
+        from pyNastran.bdf.field_writer_8 import print_card_8
+        bdf_text = "".join([
+            print_card_8(["DMIG", "KMIX", 0, 2, 1, 1]),
+            f"{'DMIG':<8s}{'KMIX':>8s}{1:8d}{'':8s}{'':8s}{1:8d}{1:8d}{'1.5-3':>8s}\n",
+            f"{'':8s}{2:8d}{2:8d}{'-2.25+2':>8s}{'':8s}{3:8d}{0:8d}{'3.5d-1':>8s}\n",
+            "DMIG,KMIX,2,1,,1,1,4.25-2\n",
+            f"{'DMIG*':<8s}{'KMIX':>16s}{2:16d}{2:16d}\n",
+            f"{'*':<8s}{1:16d}{'':16s}{'1.25000D+01':>16s}\n",
+            f"{'*':<8s}{2:16d}{2:16d}{'-3.75000D-02':>16s}\n",
+            "*\n",
+        ])
+        d1, d2, m1, m2 = self._roundtrip_both(bdf_text, "dmig", "KMIX")
+        expected_gcj = [[1, 0], [1, 0], [1, 0], [2, 1], [2, 2], [2, 2]]
+        expected_gci = [[1, 1], [2, 2], [3, 0], [1, 1], [1, 0], [2, 2]]
+        expected_real = [1.5e-3, -2.25e2, 0.35, 4.25e-2, 12.5, -0.0375]
+        for d in (d1, d2):
+            assert d.GCj.tolist() == expected_gcj, d.GCj.tolist()
+            assert d.GCi.tolist() == expected_gci, d.GCi.tolist()
+            assert np.allclose(d.Real, expected_real, rtol=1e-12)
+        assert m1.card_count["DMIG"] == 4
+        assert m2.card_count["DMIG"] == 4
+
+    def test_dmig_get_matrix_vectorized_symmetric_and_duplicates(self):
+        """Vectorized get_matrix preserves first-appearance order, symmetry, and duplicate summation."""
+        # Symmetric matrix with duplicate entries and unordered GCs
+        GCj = [(20, 2), (20, 2), (10, 1), (30, 3)]
+        GCi = [(10, 1), (10, 1), (10, 1), (20, 2)]
+        Real = [1.5, 2.5, 10.0, -3.0]
+        model = BDF(debug=False)
+        dmig = model.add_dmig("KSYM", 6, 2, 3, GCj, GCi, Real, tout=2)
+
+        M_dense, rows_d, cols_d = dmig.get_matrix(is_sparse=False, apply_symmetry=True)
+        M_sparse, rows_s, cols_s = dmig.get_matrix(is_sparse=True, apply_symmetry=True)
+
+        assert rows_d == rows_s == {0: (10, 1), 1: (20, 2), 2: (30, 3)}
+        assert cols_d == cols_s == rows_d
+        expected = np.array([
+            [10.0, 4.0, 0.0],
+            [4.0, 0.0, -3.0],
+            [0.0, -3.0, 0.0],
+        ])
+        assert np.allclose(M_dense, expected)
+        assert np.allclose(M_sparse.toarray(), expected)
+
+    def test_dmij_dmiji_dmik_fast_roundtrip(self):
+        """Fast read/write path works for DMIJ, DMIJI, and DMIK subclasses."""
+        GCj = [(1, 3), (1, 3), (2, 5)]
+        GCi = [(10, 3), (11, 5), (12, 3)]
+        Real = [0.5, -1.25, 2.75]
+        model = BDF(debug=False)
+        model.add_dmij("MJ", 2, 2, 2, GCj, GCi, Real, tout=2)
+        model.add_dmiji("MJI", 2, 2, 3, 2, GCj, GCi, Real, tout=2)
+        model.add_dmik("MK", 2, 2, 2, GCj, GCi, Real, tout=2)
+
+        for attr, name in [("dmij", "MJ"), ("dmiji", "MJI"), ("dmik", "MK")]:
+            card_str = getattr(model, attr)[name].write_card(size=16, is_double=True)
+            d1, d2, _, _ = self._roundtrip_both(card_str, attr, name)
+            for d in (d1, d2):
+                assert d.GCj.tolist() == [[1, 3], [1, 3], [2, 5]]
+                assert d.GCi.tolist() == [[10, 3], [11, 5], [12, 3]]
+                assert np.allclose(d.Real, Real, rtol=1e-12)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -235,6 +235,31 @@ class TestConvertBadQuadsToTris(unittest.TestCase):
         nconverted = convert_bad_quads_to_tris(model)
         assert nconverted == 0
 
+    def test_short_edge_drops_shortest_edge_and_preserves_attrs(self):
+        """Collapsing a short edge drops a vertex of the shortest edge and preserves theta/zoffset."""
+        model = _make_short_edge_quad_model()
+        # Set non-default theta and zoffset on quad 401 (nodes [5, 6, 7, 8], short edge 5-6)
+        i401 = np.where(model.cquad4.element_id == 401)[0][0]
+        model.cquad4.theta[i401] = 30.0
+        model.cquad4.zoffset[i401] = 0.05
+
+        nconverted = convert_bad_quads_to_tris(model, min_edge_length=0.01)
+        assert nconverted == 1
+        assert np.array_equal(model.ctria3.element_id, [401])
+        # Edge 0 (5-6) is shortest -> drops vertex 1 (node 6), keeping [5, 7, 8] (area = 0.5)
+        assert np.array_equal(model.ctria3.nodes[0], [5, 7, 8]), model.ctria3.nodes[0]
+        assert np.isclose(model.ctria3.area()[0], 0.5, atol=1e-12)
+        assert np.isclose(model.ctria3.theta[0], 30.0, atol=1e-12)
+        assert np.isclose(model.ctria3.zoffset[0], 0.05, atol=1e-12)
+
+    def test_get_bad_shells_min_edge_length_and_eids_to_check(self):
+        """get_bad_shells supports min_edge_length and eids_to_check filters."""
+        model = _make_short_edge_quad_model()
+        bad = get_bad_shells(model, min_edge_length=0.01)
+        assert np.array_equal(bad, [401]), bad
+        bad_subset = get_bad_shells(model, min_edge_length=0.01, eids_to_check=np.array([400]))
+        assert len(bad_subset) == 0, bad_subset
+
 
 class TestNastranQualityMetrics(unittest.TestCase):
     """Tests for the NX Nastran GEOMCHECK quality metrics (vectorized)."""

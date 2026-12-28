@@ -3430,6 +3430,148 @@ class TestOP2(unittest.TestCase):
         assert len(model.spcadd) == 2, model.spcadd
         assert len(model.mpcadd) == 2, model.mpcadd
 
+    def test_op2v_geom_vectorized_roundtrip(self):
+        """writes geometry with pyNastran.op2 and reads it with pyNastran.op2v"""
+        import tempfile
+        from pyNastran.op2.op2_geom import OP2Geom as OP2GeomOld
+
+        log = get_logger(level='warning')
+        old = OP2GeomOld(log=log, debug=False)
+        old.add_grid(1, [0., 0., 0.])
+        old.add_grid(2, [1., 0., 0.])
+        old.add_grid(3, [1., 1., 0.])
+        old.add_grid(4, [0., 1., 0.])
+        old.add_grid(5, [0., 0., 1.])
+        old.add_grid(6, [1., 0., 1.])
+        old.add_grid(7, [1., 1., 1.])
+        old.add_grid(8, [0., 1., 1.])
+
+        # coords (CORD1x + CORD2x)
+        old.add_cord1r(11, 1, 5, 2)
+        old.add_cord1c(12, 1, 5, 2)
+        old.add_cord1s(13, 1, 5, 2)
+        old.add_cord2r(21, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], rid=0)
+        old.add_cord2c(22, [1., 0., 0.], [1., 0., 1.], [2., 0., 0.], rid=0)
+        old.add_cord2s(23, [0., 1., 0.], [0., 1., 1.], [1., 1., 0.], rid=0)
+
+        # materials
+        old.add_mat1(1, 3.0e7, None, 0.3, rho=0.1)
+        old.add_mat10(10, 2.0e9, 1000.0, None, ge=0.01)
+
+        # properties
+        old.add_pbar(1, 1, A=1.5, i1=2.0, i2=3.0, j=0.5)
+        old.add_pbush(2, k=[10., 20., 30., 40., 50., 60.],
+                      b=[1., 2., 3., 4., 5., 6.],
+                      ge=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06],
+                      rcv=[1., 2., 3., 4.])
+        old.add_pgap(3, u0=0.01, f0=0.0, ka=1.0e5, kb=1.0, kt=10.0, mu1=0.2, mu2=0.1)
+        old.add_pshear(4, 1, 0.25, nsm=0.02, f1=1.0, f2=0.5)
+        old.add_pshell(5, mid1=1, t=0.1)
+        old.add_psolid(6, 1)
+
+        # elements
+        old.add_cbar(101, 1, [1, 2], [0., 0., 1.], None, pa=0, pb=45,
+                     wa=[0.1, 0.2, 0.3], wb=[0.4, 0.5, 0.6])
+        old.add_cbar(102, 1, [2, 3], None, 5)
+        old.add_cbush(103, 2, [1, 2], [0., 1., 0.], None, cid=None, s=0.5)
+        old.add_cbush(104, 2, [2, 3], [None, None, None], 5, cid=None, s=0.25)
+        old.add_cbush(105, 2, [3, 4], [None, None, None], None, cid=21, s=0.5)
+        old.add_cbush1d(106, 2, [1, 5], cid=21)
+        old.add_cgap(107, 3, [1, 2], [0., 0., 1.], None)
+        old.add_cgap(108, 3, [2, 3], None, 5)
+        old.add_cshear(109, 4, [1, 2, 3, 4])
+        old.add_cquad4(110, 5, [1, 2, 3, 4])
+        old.add_chexa(111, 6, [1, 2, 3, 4, 5, 6, 7, 8])
+
+        # loads & sets/constraints
+        old.add_force(1, 2, 100.0, [1., 0., 0.])
+        old.add_pload4(1, [110], [50., 50., 50., 50.], surf_or_line='SURF', line_load_dir='NORM')
+        old.add_aset([1, 2], ['123', '456'])
+        old.add_aset1([3, 4], '123')
+        old.add_qset([5], ['12'])
+        old.add_qset1([6, 7], '34')
+        old.add_bset([1], ['1'])
+        old.add_cset([2], ['2'])
+        old.add_omit1([7, 8], '456')
+        old.add_suport([1, 2], ['123', '456'])
+        old.add_suport1(10, [3, 4], ['123', '456'])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            op2_path = Path(tmpdir) / 'roundtrip.op2'
+            old.write_op2(str(op2_path))
+
+            model = OP2Geom(log=log, debug=False)
+            model.read_op2(op2_path)
+
+        # verify vectorized coords
+        self.assertTrue(np.array_equal(model.coord.coord_id, [0, 11, 12, 13, 21, 22, 23]))
+        self.assertTrue(np.all(model.coord.is_resolved))
+
+        # verify vectorized CBAR
+        self.assertTrue(np.array_equal(model.cbar.element_id, [101, 102]))
+        self.assertTrue(np.allclose(model.cbar.x[0], [0., 0., 1.]))
+        self.assertEqual(model.cbar.g0[1], 5)
+        self.assertEqual(model.cbar.pb[0], 45)
+        self.assertTrue(np.allclose(model.cbar.wa[0], [0.1, 0.2, 0.3]))
+
+        # verify vectorized CBUSH & CBUSH1D & CGAP
+        self.assertTrue(np.array_equal(model.cbush.element_id, [103, 104, 105]))
+        self.assertTrue(np.allclose(model.cbush.x[0], [0., 1., 0.]))
+        self.assertEqual(model.cbush.g0[1], 5)
+        self.assertEqual(model.cbush.coord_id[2], 21)
+        self.assertTrue(np.array_equal(model.cbush1d.element_id, [106]))
+        self.assertTrue(np.array_equal(model.cgap.element_id, [107, 108]))
+        self.assertTrue(np.allclose(model.cgap.x[0], [0., 0., 1.]))
+        self.assertEqual(model.cgap.g0[1], 5)
+
+        # verify vectorized PBUSH, PGAP, PSHEAR, MAT10
+        self.assertTrue(np.array_equal(model.pbush.property_id, [2]))
+        self.assertTrue(np.allclose(model.pbush.k_fields[0], [10., 20., 30., 40., 50., 60.]))
+        self.assertTrue(np.allclose(model.pbush.rcv_fields[0], [1., 2., 3., 4.]))
+        self.assertTrue(np.array_equal(model.pgap.property_id, [3]))
+        self.assertAlmostEqual(float(model.pgap.ka[0]), 1.0e5, places=1)
+        self.assertTrue(np.array_equal(model.pshear.property_id, [4]))
+        self.assertTrue(np.array_equal(model.mat10.material_id, [10]))
+
+        # verify vectorized sets & suport
+        self.assertEqual(len(model.aset.node_id), 4)
+        self.assertEqual(len(model.qset.node_id), 3)
+        self.assertEqual(len(model.bset.node_id), 1)
+        self.assertEqual(len(model.cset.node_id), 1)
+        self.assertEqual(len(model.omit.node_id), 2)
+        self.assertEqual(len(model.suport.node_id), 4)
+        self.assertGreater(model.card_count.get('CQUAD4', 0), 0)
+
+    def test_op2v_geom_models_regression(self):
+        """verifies previously failing models/*.op2 files now read cleanly in op2v"""
+        log = get_logger(level='warning')
+        op2_relpaths = [
+            Path('elements') / 'freq_elements_out.op2',
+            Path('elements') / 'static_elements_nx.op2',
+            Path('elements') / 'time_thermal_elements_out.op2',
+            Path('aero') / 'fmondsp.op2',
+            Path('msc') / 'contact' / 'nsc01a_n.test_op2.op2',
+            Path('other') / 'sdbush10.test_op2.op2',
+            Path('other') / 'cbus129.test_op2.op2',
+            Path('other') / 'cc188b.op2',
+            Path('other') / 'see101nd.op2',
+            Path('other') / 'cqra00366.op2',
+            Path('superelements') / 'extse04c.op2',
+            Path('unit') / 'bars' / 'cbar_orientation.test_op2.op2',
+            Path('op2fmt64') / 'geom_cmass_op2fmt64.op2',
+            Path('op2fmt64') / 'geom_desc_op2fmt64.op2',
+            Path('op2fmt64') / 'hyperelastic_quad_op2fmt64.op2',
+            Path('op2fmt64') / 'flutter_pk_op2fmt64.op2',
+            Path('op2fmt64') / 'trim_aero_op2fmt64.op2',
+        ]
+        for relpath in op2_relpaths:
+            op2_filename = MODEL_PATH / relpath
+            if not op2_filename.exists():
+                continue
+            model = OP2Geom(log=log, debug=False)
+            model.read_op2(op2_filename)
+            self.assertGreater(len(model.card_count), 0, f'no cards read from {relpath}')
+
 def _verify_ids(model: BDF, op2: OP2, isubcase: int=1) -> None:
     """helper function for tests"""
     #types = ['CQUAD4', 'CTRIA3', 'CHEXA', 'CPENTA', 'CTETRA', 'CROD', 'CONROD', 'CTUBE']

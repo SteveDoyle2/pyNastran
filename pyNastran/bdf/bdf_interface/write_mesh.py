@@ -917,7 +917,7 @@ class Writer:
         model = self.model
         is_aero = (
             model.aeros or model.trims or model.divergs or model.uxvec or
-            model.aeforce or model.aepress or model.aedw)
+            model.aeforce or model.aepress or model.aedw or model.csschds)
         if not is_aero:
             return
         bdf_file.write('$STATIC AERO\n')
@@ -928,6 +928,8 @@ class Writer:
             bdf_file.write(trim.write_card(size, is_double))
         for (unused_id, diverg) in sorteddict(model.divergs, sort_cards):
             bdf_file.write(diverg.write_card(size, is_double))
+        for (unused_id, csschd) in sorteddict(model.csschds, sort_cards):
+            bdf_file.write(csschd.write_card(size, is_double))
         for (unused_id, uxvec) in sorteddict(model.uxvec, sort_cards):
             bdf_file.write(uxvec.write_card(size, is_double))
         for aedw in model.aedw:
@@ -1117,16 +1119,16 @@ class Writer:
 
         """
         model = self.model
-        if size == 8:
-            print_func = print_card_8
-        else:
-            print_func = print_card_16
-
         if model.reject_cards:
             bdf_file.write('$REJECT_CARDS\n')
             for reject_card in model.reject_cards:
                 try:
-                    bdf_file.write(print_func(reject_card))
+                    max_len = max((len(str(field)) for field in reject_card
+                                   if field is not None), default=0)
+                    if max_len <= 8:
+                        bdf_file.write(print_card_8(reject_card))
+                    else:
+                        bdf_file.write(print_card_16(reject_card))
                 except RuntimeError:
                     if len(reject_card) > 0:
                         line0 = reject_card[0].upper()
@@ -1275,7 +1277,8 @@ class Writer:
         # PHBDY
         model = self.model
         is_thermal = (model.phbdys or model.convection_properties or model.bcs or
-                      model.views or model.view3ds or model.radset or model.radcavs)
+                      model.views or model.view3ds or model.radset or model.radcavs or
+                      model.radlsts or model.radmtx)
         if not is_thermal:
             return
         bdf_file.write('$THERMAL\n')
@@ -1296,6 +1299,8 @@ class Writer:
         if model.radset:
             bdf_file.write(model.radset.write_card(size, is_double))
         write_dict(bdf_file, model.radcavs, size, is_double, is_csv, is_long_ids, sort_cards)
+        write_dict(bdf_file, model.radlsts, size, is_double, is_csv, is_long_ids, sort_cards)
+        write_dict(bdf_file, model.radmtx, size, is_double, is_csv, is_long_ids, sort_cards)
 
     def write_thermal_materials(self, bdf_file: TextFile,
                                 size: int=8, is_double: bool=False,

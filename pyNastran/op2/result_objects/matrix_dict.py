@@ -152,8 +152,7 @@ class MatrixDict:
         matrix, extract rows/columns corresponding to non-zero DOFs.
 
         """
-        from scipy import sparse
-        data = kelm.data.toarray() if sparse.issparse(kelm.data) else np.asarray(kelm.data)
+        data = kelm.data.toarray() if hasattr(kelm.data, 'toarray') else np.asarray(kelm.data)
 
         element_matrices = {}
         col_idx = 0

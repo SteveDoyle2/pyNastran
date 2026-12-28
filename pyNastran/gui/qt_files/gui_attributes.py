@@ -318,6 +318,10 @@ class GuiAttributes:
         self.screen_scale_magnify = 1.0
         # {point actor name: its point-color legend (vtkScalarBarActor)}
         self.point_legends: dict[str, Any] = {}
+        # {actor name: ShellThicknessData} and active 3D extruded grids
+        # (see pyNastran.gui.utils.vtk.shell_thickness)
+        self.shell_thickness_data: dict[str, Any] = {}
+        self.shell_thickness_grids: dict[str, Any] = {}
 
         #if not isinstance(res_widget, MockResWidget):
             #if qt_version == 5:
@@ -358,7 +362,7 @@ class GuiAttributes:
     @property
     def contact_display_obj(self):
         """
-        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastran3);
+        the Contact / Glue plugin (``ContactDisplayObject``; nastran/nastranv);
         None if it isn't loaded
         """
         return self.modules.get('contact_display')
@@ -1637,6 +1641,12 @@ class GuiAttributes:
     def on_save_vtk(self, vtk_filename=None) -> bool:
         is_failed = self.tool_actions.on_save_vtk(
             vtk_filename=vtk_filename)
+        return is_failed
+
+    @start_stop_performance_mode
+    def on_export_recipe(self, json_filename=None) -> bool:
+        is_failed = self.tool_actions.on_export_recipe(
+            json_filename=json_filename)
         return is_failed
 
     @start_stop_performance_mode

@@ -40,8 +40,9 @@ def make_idim(n: int, ndim: np.ndarray) -> np.ndarray:
     return idim
 
 def hslice_by_idim(i: np.ndarray, idim: np.ndarray, elements: np.ndarray) -> np.ndarray:
+    if len(i) == 0:
+        return np.array([], dtype=elements.dtype)
     elements2 = []
-    assert len(i) > 0, i
     for ii in i:
         idim0, idim1 = idim[ii]
         ndim = idim1 - idim0
@@ -470,7 +471,7 @@ class VectorizedBaseCard:
         # but some cards are special snowflakes and don't have ids
         non_integer_based_ids = {
             'AECOMP', 'AECOMPL', 'MONPNT1', 'MONPNT2', 'MONPNT3',
-            'MONDSP1', 'USET'}
+            'MONDSP1', 'USET', 'ACADAPT', 'ACORDER', 'NLCNTLG'}
         idtype = self_ids.dtype
         if idtype.name not in {'int32', 'int64'}:
             if self.type in non_integer_based_ids:
@@ -1167,7 +1168,7 @@ def compare_by_indexs(card: VectorizedBaseCard,
         value2 = getattr(card2, value_name)
         if value1.dtype.name in {'int32', 'int64', 'float32', 'float64'}:
             dvalue = value1 - value2
-            if np.abs(dvalue).max() > 0:
+            if dvalue.size and np.abs(dvalue).max() > 0:
                 msg += f'd{value_name}:\n{dvalue}\n'
         else:
             # strings

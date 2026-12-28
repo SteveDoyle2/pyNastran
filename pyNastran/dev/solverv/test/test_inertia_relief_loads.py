@@ -118,9 +118,9 @@ class TestInertiaReliefLoads(unittest.TestCase):
                 model, load_id, 1000, 1001, 1002
             )
             assert np.allclose(residual, 0.0, atol=1e-9), (load_id, residual)
-            irow = np.where(model.load.load_id == 1000)[0][0]
-            i0, i1 = model.load.iload[irow]
-            assert not np.isin(model.load.load_ids[i0:i1], model.load.load_id).any()
+            irow = np.where(model.load_card.load_id == 1000)[0][0]
+            i0, i1 = model.load_card.iload[irow]
+            assert not np.isin(model.load_card.load_ids[i0:i1], model.load_card.load_id).any()
 
             force, moment = get_grid_loads(model, 1000)
             balanced = _resultant(model.grid.xyz_cid0(), force, moment)

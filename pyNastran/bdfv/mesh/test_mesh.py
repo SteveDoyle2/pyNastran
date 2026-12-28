@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 from cpylog import SimpleLogger
 
+from pyNastran.utils.mathematics import trapezoid
 from pyNastran.bdfv.bdf import BDF, read_bdf
 from pyNastran.bdfv.mesh.mesh import Mesh, rotation_matrix
 from pyNastran.bdfv.mesh import shapes
@@ -115,7 +116,7 @@ class TestMeshShapes(unittest.TestCase):
         x = np.linspace(0., length, 20001)
         r = np.sqrt(rho ** 2 - (length - x) ** 2) + radius - rho
         drdx = (length - x) / np.sqrt(rho ** 2 - (length - x) ** 2)
-        area_exact = np.trapezoid(2. * np.pi * r * np.sqrt(1. + drdx ** 2), x)
+        area_exact = trapezoid(2. * np.pi * r * np.sqrt(1. + drdx ** 2), x)
         np.testing.assert_allclose(mesh.shell_area(), area_exact, rtol=0.02)
         tip = mesh.xyz[np.argmin(mesh.xyz[:, 0])]
         np.testing.assert_allclose(tip, [0., 0., 0.], atol=1e-12)

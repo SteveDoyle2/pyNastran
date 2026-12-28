@@ -580,6 +580,38 @@ class ToolActions:
         is_failed = False
         return is_failed
 
+    def on_export_recipe(self, json_filename: Optional[str]=None) -> bool:
+        """
+        The result of "Export Headless Recipe..."
+        """
+        is_failed = True
+        gui = self.gui
+        if gui.grid is None or gui.infile_name is None:
+            gui.log_error('Export Headless Recipe: no model is loaded')
+            return is_failed
+
+        if json_filename in {None, False}:
+            title = 'Select the headless recipe JSON file name'
+            wildcard_delimited = 'Headless Recipe (*.json)'
+            dirname_file = os.path.splitext(self.gui.infile_name)[0]
+            default_filename = f'{dirname_file}_recipe.json'
+            json_filename, unused_wildcard = save_file_dialog(
+                gui, title,
+                default_filename, wildcard_delimited)
+            if not json_filename:
+                return is_failed
+            self.gui.load_actions._set_last_dir(json_filename)
+
+        if not str(json_filename).lower().endswith('.json'):
+            json_filename = f'{json_filename}.json'
+
+        from pyNastran.gui.headless_recipe import export_recipe
+        stem = os.path.splitext(os.path.basename(str(json_filename)))[0]
+        export_recipe(gui, json_filename, output=f'{stem}.png')
+        gui.log_command(f'self.on_export_recipe({str(json_filename)!r})')
+        is_failed = False
+        return is_failed
+
     #---------------------------------------------------------------------------
     def add_alt_geometry(self, grid: vtkUnstructuredGrid,
                          name: str,

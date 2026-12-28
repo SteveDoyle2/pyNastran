@@ -143,6 +143,82 @@ class TestShellsV3(unittest.TestCase):
         center_of_mass = model.cquadr.center_of_mass().squeeze()
         assert np.allclose(center_of_mass, center_of_mass_expected)
 
+    def test_snorm(self):
+        """
+        Tests the vectorized SNORM card.
+
+        Tests (exact; no float tolerance; normals are exactly representable):
+         - add_snorm and add_card (BDFCard path, blank CID/N defaults)
+         - cards are sorted by node_id and the comment follows its card
+         - small-field, large-field, and double-precision write/read
+           round trip keeps node_id, coord_id, and normal
+         - slice_card_by_id, equivalence_nodes, and geom_check (missing
+           node/coord detection)
+         - save_load_deck (convert, renumber, remove_unused, mirror, hdf5)
+        """
+        log = get_logger(level='warning')
+        model = BDF(log=log)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [1., 0., 0.])
+        model.add_grid(3, [1., 1., 0.])
+        model.add_grid(4, [0., 1., 0.])
+        model.add_cord2r(2, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cquad4(5, 10, [1, 2, 3, 4])
+        model.add_pshell(10, mid1=11, t=0.1, mid2=11)
+        model.add_mat1(11, 3.0e7, None, 0.3)
+        model.add_snorm(3, [0., -1., 0.], cid=2, comment='snorm3')
+        model.add_snorm(1, [0., 0., 1.])
+        model.add_card(['SNORM', '2', None, '0.5', None, '-0.25'], 'SNORM')
+        model.add_snorm(4, [0., 0., 1.])
+        model.setup()
+
+        snorm = model.snorm
+        assert snorm.node_id.tolist() == [1, 2, 3, 4]
+        assert snorm.coord_id.tolist() == [0, 0, 2, 0]
+        normal_expected = np.array([
+            [0., 0., 1.],
+            [0.5, 0., -0.25],
+            [0., -1., 0.],
+            [0., 0., 1.],
+        ])
+        assert np.array_equal(snorm.normal, normal_expected), snorm.normal
+        assert snorm.comment == {3: 'snorm3'}, snorm.comment
+        assert 'snorm3' in snorm.write(size=8)
+
+        for size, is_double in [(8, False), (16, False), (16, True)]:
+            bdf_file = StringIO()
+            model.write_bdf(bdf_file, size=size, is_double=is_double, close=False)
+            bdf_file.seek(0)
+            model2 = BDF(log=log)
+            model2.read_bdf(bdf_file, punch=True)
+            assert model2.card_count['SNORM'] == 4, model2.card_count
+            snorm2 = model2.snorm
+            assert np.array_equal(snorm2.node_id, snorm.node_id)
+            assert np.array_equal(snorm2.coord_id, snorm.coord_id)
+            assert np.array_equal(snorm2.normal, snorm.normal), (size, is_double, snorm2.normal)
+
+        snorm_slice = snorm.slice_card_by_id([2, 3])
+        assert snorm_slice.node_id.tolist() == [2, 3]
+        assert snorm_slice.coord_id.tolist() == [0, 2]
+
+        missing = {}
+        snorm.geom_check(missing)
+        assert missing == {}, missing
+
+        model3 = BDF(log=log)
+        model3.add_grid(1, [0., 0., 0.])
+        model3.add_snorm(1, [0., 0., 1.])
+        model3.add_snorm(7, [0., 0., 1.], cid=9)
+        model3.setup()
+        missing = {}
+        model3.snorm.geom_check(missing)
+        assert missing['node_id'].tolist() == [7], missing
+        assert missing['coord_id'].tolist() == [9], missing
+        model3.snorm.equivalence_nodes({7: 1})
+        assert model3.snorm.node_id.tolist() == [1, 1]
+
+        save_load_deck(model, run_mirror=False)
+
     def test_pshell(self):
         log = get_logger(level='warning')
         model = BDF(log=log)
@@ -1715,6 +1791,150 @@ class TestShellsV3(unittest.TestCase):
             assert np.allclose(0., B.sum()), B
             assert np.allclose(ABD2, ABD3), ABD2
 
+    def test_abd_pshell_multi_and_parity(self):
+        """Tests vectorized PSHELL ABD matrices (multi-prop, MAT1/MAT2/MAT8, theta_offset, undefined mid)."""
+        from pyNastran.bdf.bdf import BDF as BDF_old
+        log = get_logger(level='warning')
+        mv = BDF(log=log)
+        mo = BDF_old(log=log)
+
+        mv.add_mat1(1, 70000., None, 0.33)
+        mo.add_mat1(1, 70000., None, 0.33)
+        mv.add_mat8(2, 179000., 8110., 0.317, g12=4140.)
+        mo.add_mat8(2, 179000., 8110., 0.317, g12=4140.)
+        # Anisotropic MAT2 (with nonzero G13, G23)
+        mv.add_mat2(3, 100000., 25000., 5000., 60000., -3000., 20000.)
+
+        # pid 10: homogeneous MAT1, no mid4
+        mv.add_pshell(10, mid1=1, t=2.0, mid2=1, twelveIt3=1.0)
+        mo.add_pshell(10, mid1=1, t=2.0, mid2=1, twelveIt3=1.0)
+        # pid 20: MAT8 membrane, MAT1 bending with custom 12I/t^3, MAT8 coupling with asymmetric z1/z2
+        mv.add_pshell(20, mid1=2, t=1.5, mid2=1, twelveIt3=0.8, z1=-0.5, z2=1.0, mid4=2)
+        mo.add_pshell(20, mid1=2, t=1.5, mid2=1, twelveIt3=0.8, z1=-0.5, z2=1.0, mid4=2)
+        # pid 30: membrane-only MAT8 (no mid2, no mid4)
+        mv.add_pshell(30, mid1=2, t=0.5, mid2=-1)
+        mo.add_pshell(30, mid1=2, t=0.5, mid2=None)
+
+        mv.setup()
+        mo.cross_reference()
+
+        for theta_deg in (0.0, 30.0, -45.0):
+            abd_v = mv.pshell.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            abd_v_rad = mv.pshell.get_ABD_matrices(theta_offset=np.radians(theta_deg), degrees=False)
+            assert np.allclose(abd_v, abd_v_rad, rtol=1e-13, atol=1e-12)
+            assert abd_v.shape == (3, 6, 6)
+            for i, pid in enumerate(mv.pshell.property_id):
+                abd_o = mo.properties[pid].get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+                assert np.allclose(abd_v[i], abd_o, rtol=1e-12, atol=1e-10), (pid, theta_deg)
+
+        # Verify MAT2 rotation against explicit Tinv @ Q @ Tinv.T
+        mv2 = BDF(log=log)
+        mv2.add_mat2(3, 100000., 25000., 5000., 60000., -3000., 20000.)
+        mv2.add_pshell(40, mid1=3, t=1.2, mid2=3)
+        mv2.setup()
+        theta_deg = 27.5
+        theta_rad = np.radians(theta_deg)
+        c, s = np.cos(theta_rad), np.sin(theta_rad)
+        Tinv = np.array([
+            [c * c, s * s, -2 * c * s],
+            [s * s, c * c, 2 * c * s],
+            [c * s, -c * s, c * c - s * s],
+        ])
+        Q_mat2 = np.array([
+            [100000., 25000., 5000.],
+            [25000., 60000., -3000.],
+            [5000., -3000., 20000.],
+        ])
+        Qbar_ref = Tinv @ Q_mat2 @ Tinv.T
+        A, B, D = mv2.pshell.get_individual_ABD_matrices(theta_offset=theta_deg)
+        assert np.allclose(A[0], 1.2 * Qbar_ref, rtol=1e-12, atol=1e-10)
+        assert np.allclose(B[0], 0.0, atol=1e-12)
+        assert np.allclose(D[0], (1.2 ** 3 / 12.0) * Qbar_ref, rtol=1e-12, atol=1e-10)
+
+        # Undefined material id returns nan
+        mv_nan = BDF(log=log)
+        mv_nan.add_mat1(1, 70000., None, 0.33)
+        mv_nan.add_pshell(50, mid1=999, t=1.0, mid2=1)
+        mv_nan.setup()
+        A_nan, B_nan, D_nan = mv_nan.pshell.get_individual_ABD_matrices()
+        assert np.all(np.isnan(A_nan[0]))
+        assert np.all(np.isfinite(D_nan[0]))
+
+    def test_abd_pcomp_pcompg_multi_and_lam(self):
+        """Tests vectorized PCOMP/PCOMPG ABD (multi-prop, variable nlayer, SYM/MEM/BEND/SMEAR/SMCORE, theta_offset)."""
+        from pyNastran.bdf.bdf import BDF as BDF_old
+        log = get_logger(level='warning')
+        mv = BDF(log=log)
+        mo = BDF_old(log=log)
+
+        mv.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mo.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mv.add_mat1(2, 70000., None, 0.33)
+        mo.add_mat1(2, 70000., None, 0.33)
+
+        # Variable nlayer across properties:
+        # pid 1: asymmetric 3-ply (general)
+        mv.add_pcomp(1, [1, 2, 1], [0.2, 0.5, 0.1], thetas=[0., 45., 90.], z0=None)
+        mo.add_pcomp(1, [1, 2, 1], [0.2, 0.5, 0.1], thetas=[0., 45., 90.], z0=None)
+        # pid 2: SYM 4-ply (8 total), default z0=None -> B == 0
+        th_half = [45., 90., -45., 0.]
+        t_half = [0.185] * 4
+        mv.add_pcomp(2, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+        mo.add_pcomp(2, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+        # pid 3: explicit mirrored laminate matching pid 2
+        mv.add_pcomp(3, [1] * 8, t_half + t_half[::-1], thetas=th_half + th_half[::-1], z0=None)
+        mo.add_pcomp(3, [1] * 8, t_half + t_half[::-1], thetas=th_half + th_half[::-1], z0=None)
+        # pid 4: SYM with non-default z0 != -t/2 -> nonzero B
+        mv.add_pcomp(4, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=-0.2)
+        mo.add_pcomp(4, [1] * 4, t_half, thetas=th_half, lam='SYM', z0=-0.2)
+
+        # Also PCOMPG matching pid 2
+        mv.add_pcompg(10, [101, 102, 103, 104], [1] * 4, t_half, thetas=th_half, lam='SYM', z0=None)
+
+        mv.setup()
+        mo.cross_reference()
+
+        for theta_deg in (0.0, 22.5):
+            abd_v = mv.pcomp.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            abd_v_rad = mv.pcomp.get_ABD_matrices(theta_offset=np.radians(theta_deg), degrees=False)
+            assert np.allclose(abd_v, abd_v_rad, rtol=1e-13, atol=1e-11)
+            assert abd_v.shape == (4, 6, 6)
+            for i, pid in enumerate(mv.pcomp.property_id):
+                abd_o = mo.properties[pid].get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+                assert np.allclose(abd_v[i], abd_o, rtol=1e-12, atol=1e-9), (pid, theta_deg)
+            # pid 2 (SYM) == pid 3 (explicit mirror), and B == 0
+            assert np.allclose(abd_v[1], abd_v[2], rtol=1e-13, atol=1e-10)
+            assert np.allclose(abd_v[1, :3, 3:], 0.0, atol=1e-10)
+            # PCOMPG matches PCOMP pid 2
+            abd_g = mv.pcompg.get_ABD_matrices(theta_offset=theta_deg, degrees=True)
+            assert np.allclose(abd_g[0], abd_v[1], rtol=1e-13, atol=1e-10)
+
+        # Special LAM flags: MEM, BEND, SMEAR, SMCORE
+        mv_lam = BDF(log=log)
+        mv_lam.add_mat8(1, 179000., 8110., 0.317, g12=4140.)
+        mv_lam.add_mat1(2, 1000., None, 0.3)
+        mv_lam.add_pcomp(1, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='MEM')
+        mv_lam.add_pcomp(2, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='BEND')
+        mv_lam.add_pcomp(3, [1, 1], [0.2, 0.2], thetas=[0., 90.], lam='SMEAR')
+        mv_lam.add_pcomp(4, [1, 1, 2], [0.2, 0.2, 1.0], thetas=[0., 90., 0.], lam='SMCORE')
+        mv_lam.setup()
+
+        A, B, D = mv_lam.pcomp.get_individual_ABD_matrices()
+        # MEM: B=0, D=0
+        assert np.allclose(B[0], 0.0) and np.allclose(D[0], 0.0)
+        # BEND: A=0, B=0, D = t^2/12 * A_mem
+        assert np.allclose(A[1], 0.0) and np.allclose(B[1], 0.0)
+        assert np.allclose(D[1], (0.4 ** 2 / 12.0) * A[0], rtol=1e-13)
+        # SMEAR: A=A_mem, B=0, D = t^2/12 * A_mem
+        assert np.allclose(A[2], A[0], rtol=1e-13)
+        assert np.allclose(B[2], 0.0)
+        assert np.allclose(D[2], D[1], rtol=1e-13)
+        # SMCORE: A=A_facesheets, B=0, D = (t_tot^3 - t_c^3)/(12 * t_f) * A_facesheets
+        assert np.allclose(A[3], A[0], rtol=1e-13)
+        assert np.allclose(B[3], 0.0)
+        d_fac_expected = (1.4 ** 3 - 1.0 ** 3) / (12.0 * 0.4)
+        assert np.allclose(D[3], d_fac_expected * A[0], rtol=1e-13)
+
     #def test_lax(self):
         #"""tests adding cards in a lax way"""
         #card = ['CTRIA3', '301471', '301003', '301466', '301468', '30071', '0', '0']
@@ -1857,6 +2077,75 @@ class TestShellsV3(unittest.TestCase):
         assert np.allclose(imat, imat_expected), imat
         assert np.allclose(jmat, jmat_expected), jmat
         assert np.allclose(normal, normal_expected), normal
+
+    def test_shell_mcid_cylindrical_spherical(self):
+        """tests CORD1C/CORD2C and CORD1S/CORD2S material_coordinate_system projection"""
+        model = BDF(debug=False, log=None, mode='nx')
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        model.add_pshell(1, mid1=1, t=0.1)
+
+        model.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+        model.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+
+        model.add_grid(1, [-0.5, 1.0, 0.0])
+        model.add_grid(2, [0.5, 1.0, 0.0])
+        model.add_grid(3, [0.5, 2.0, 0.0])
+        model.add_grid(4, [-0.5, 2.0, 0.0])
+        model.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=10)
+        model.add_ctria3(2, 1, [1, 2, 3], theta_mcid=10)
+
+        # Quad in x=1 plane centered at (1, 0.5, 0.5): normal=(1,0,0) == cord2s.i
+        model.add_grid(5, [1.0, 0.0, 0.0])
+        model.add_grid(6, [1.0, 1.0, 0.0])
+        model.add_grid(7, [1.0, 1.0, 1.0])
+        model.add_grid(8, [1.0, 0.0, 1.0])
+        model.add_cquad4(3, 1, [5, 6, 7, 8], theta_mcid=20)
+
+        model.add_grid(101, [0.0, 0.0, 0.0])
+        model.add_grid(102, [0.0, 0.0, 1.0])
+        model.add_grid(103, [1.0, 0.0, 0.0])
+        model.add_cord1c(30, 101, 102, 103)
+        model.add_cord1s(40, 101, 102, 103)
+        model.add_cquad4(4, 1, [1, 2, 3, 4], theta_mcid=30)
+        model.add_cquad4(5, 1, [5, 6, 7, 8], theta_mcid=40)
+        model.setup()
+
+        sqrt2_2 = 2 ** 0.5 / 2
+        _, _, imat_q, jmat_q, _ = model.cquad4.material_coordinate_system()
+        assert np.allclose(imat_q[0], [0., 1., 0.]), imat_q[0]
+        assert np.allclose(jmat_q[0], [-1., 0., 0.]), jmat_q[0]
+        assert np.allclose(imat_q[1], [0., sqrt2_2, sqrt2_2]), imat_q[1]
+        assert np.allclose(jmat_q[1], [0., -sqrt2_2, sqrt2_2]), jmat_q[1]
+        assert np.allclose(imat_q[2], [0., 1., 0.]), imat_q[2]
+        assert np.allclose(imat_q[3], [0., sqrt2_2, sqrt2_2]), imat_q[3]
+
+        _, _, imat_t, _, _ = model.ctria3.material_coordinate_system()
+        e_r_tri = np.array([1., 8., 0.]) / np.hypot(1., 8.)
+        assert np.allclose(imat_t[0], e_r_tri), imat_t[0]
+
+        # Degenerate cases: e_r || normal, centroid on z-axis, centroid at origin
+        for nids, mcid in [
+            ([1, 2, 10, 9], 10),
+            ([11, 12, 13, 14], 10),
+            ([11, 12, 13, 14], 20),
+        ]:
+            m_bad = BDF(debug=False, log=None, mode='nx')
+            m_bad.add_mat1(1, 3.0e7, None, 0.3)
+            m_bad.add_pshell(1, mid1=1, t=0.1)
+            m_bad.add_cord2c(10, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+            m_bad.add_cord2s(20, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.])
+            m_bad.add_grid(1, [-0.5, 1.0, 0.0])
+            m_bad.add_grid(2, [0.5, 1.0, 0.0])
+            m_bad.add_grid(9, [-0.5, 1.0, 1.0])
+            m_bad.add_grid(10, [0.5, 1.0, 1.0])
+            m_bad.add_grid(11, [-0.5, -0.5, 0.0])
+            m_bad.add_grid(12, [0.5, -0.5, 0.0])
+            m_bad.add_grid(13, [0.5, 0.5, 0.0])
+            m_bad.add_grid(14, [-0.5, 0.5, 0.0])
+            m_bad.add_cquad4(1, 1, nids, theta_mcid=mcid)
+            m_bad.setup()
+            with self.assertRaises(ValueError):
+                m_bad.cquad4.material_coordinate_system()
 
     def test_pshln2(self):
         model = BDF(debug=False)
@@ -2457,6 +2746,96 @@ class TestShellConsistentMassMatrix(unittest.TestCase):
                 M_scalar[i, j] = M[0, 3*i, 3*j]
         total = M_scalar.sum()
         assert np.isclose(total, 780.0, atol=1e-8), f'{total} != 780.0'
+
+
+class TestShellCoordinateSystems(unittest.TestCase):
+    def test_quad_skewed_warped_bdf_bdfv_parity_and_dtype(self):
+        """Verify skewed/warped CQUAD4 element & material CS in bdf & bdfv, dtype preservation, and stop_on_failure."""
+        from pyNastran.bdf.bdf import BDF as BDF_scalar
+        from pyNastran.bdfv.cards.elements.shell_coords import (
+            get_shell_element_coordinate_system,
+            get_shell_material_coordinate_system,
+        )
+
+        # Element 1: skewed flat quad (30 deg); Element 2: warped 3D quad with THETA=30 deg
+        dx = float(np.tan(np.radians(30.0)))
+        pts_skew = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0 + dx, 1.0, 0.0), (dx, 1.0, 0.0)]
+        pts_warp = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.3, 1.0, 0.25), (0.2, 1.0, -0.10)]
+
+        ms = BDF_scalar(debug=False)
+        mv = BDF(debug=False)
+        for m in (ms, mv):
+            for idx, pt in enumerate(pts_skew, start=1):
+                m.add_grid(idx, list(pt))
+            for idx, pt in enumerate(pts_warp, start=5):
+                m.add_grid(idx, list(pt))
+            m.add_pshell(1, mid1=1, t=0.1)
+            m.add_mat1(1, 3e7, None, 0.3)
+            m.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=0.0)
+            m.add_cquad4(2, 1, [5, 6, 7, 8], theta_mcid=30.0)
+        ms.cross_reference()
+        mv.setup()
+
+        _, _, ie_v, je_v, n_v = mv.cquad4.element_coordinate_system()
+        _, _, im_v, jm_v, _ = mv.cquad4.material_coordinate_system()
+
+        for row, eid in enumerate((1, 2)):
+            elem = ms.elements[eid]
+            _, _, ie_s, je_s, n_s = elem.element_coordinate_system()
+            _, _, im_s, jm_s, _ = elem.material_coordinate_system()
+            np.testing.assert_allclose(ie_v[row], ie_s, atol=1e-14)
+            np.testing.assert_allclose(je_v[row], je_s, atol=1e-14)
+            np.testing.assert_allclose(im_v[row], im_s, atol=1e-14)
+            np.testing.assert_allclose(jm_v[row], jm_s, atol=1e-14)
+            # Strict orthonormality on warped quad as well as flat skewed quad
+            for iv, jv in ((ie_s, je_s), (im_s, jm_s)):
+                self.assertAlmostEqual(float(np.linalg.norm(iv)), 1.0, places=14)
+                self.assertAlmostEqual(float(np.linalg.norm(jv)), 1.0, places=14)
+                self.assertAlmostEqual(float(np.dot(iv, n_s)), 0.0, places=14)
+                self.assertAlmostEqual(float(np.dot(jv, n_s)), 0.0, places=14)
+                self.assertAlmostEqual(float(np.dot(iv, jv)), 0.0, places=14)
+
+        # Skewed quad element x-axis must be diagonal bisector (not G1->G2 edge [1, 0, 0])
+        self.assertGreater(abs(float(ie_v[0, 1])), 0.05)
+        np.testing.assert_allclose(im_v[0], [1.0, 0.0, 0.0], atol=1e-14)
+
+        # Dtype preservation: float64 stays float64; float32 stays float32
+        _, l64, c64, ie64, je64 = get_shell_element_coordinate_system(mv)
+        _, ml64, mc64, im64, jm64 = get_shell_material_coordinate_system(mv)
+        for arr in (l64, c64, ie64, je64, ml64, mc64, im64, jm64):
+            self.assertEqual(arr.dtype, np.float64)
+
+        mv.grid.xyz = mv.grid.xyz.astype(np.float32)
+        _, l32, c32, ie32, je32 = get_shell_element_coordinate_system(mv)
+        _, ml32, mc32, im32, jm32 = get_shell_material_coordinate_system(mv)
+        for arr in (l32, c32, ie32, je32, ml32, mc32, im32, jm32):
+            self.assertEqual(arr.dtype, np.float32)
+
+    def test_stop_on_failure_degenerate_mcid(self):
+        """stop_on_failure=True raises ValueError; stop_on_failure=False returns NaN for bad rows."""
+        from pyNastran.bdf.bdf import BDF as BDF_scalar
+
+        # Coord 10 has i-axis = [0, 0, 1], parallel to XY-plane element normal [0, 0, 1]
+        ms = BDF_scalar(debug=False)
+        mv = BDF(debug=False)
+        for m in (ms, mv):
+            m.add_grid(1, [0.0, 0.0, 0.0])
+            m.add_grid(2, [1.0, 0.0, 0.0])
+            m.add_grid(3, [1.0, 1.0, 0.0])
+            m.add_grid(4, [0.0, 1.0, 0.0])
+            m.add_cord2r(10, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+            m.add_pshell(1, mid1=1, t=0.1)
+            m.add_mat1(1, 3e7, None, 0.3)
+            m.add_cquad4(1, 1, [1, 2, 3, 4], theta_mcid=0)    # valid MCID=0 (i=[1,0,0])
+            m.add_cquad4(2, 1, [1, 2, 3, 4], theta_mcid=10)   # degenerate MCID=10 (i=[0,0,1] || n)
+        ms.cross_reference()
+        mv.setup()
+
+        with self.assertRaises(ValueError):
+            ms.elements[2].material_coordinate_system()
+
+        with self.assertRaises(ValueError):
+            mv.cquad4.material_coordinate_system()
 
 
 if __name__ == '__main__':  # pragma: no cover

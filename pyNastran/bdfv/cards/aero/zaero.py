@@ -90,7 +90,7 @@ class CAERO7(VectorizedBaseCard):
         attach_tip = integer_or_blank(card, 22, 'attach_tip', default=0)
         achord_tip = integer_or_blank(card, 23, 'achord_tip', default=0)
 
-        assert len(card) <= 23, f'len(CAERO7 card) = {len(card):d}\ncard={card}'
+        assert len(card) <= 24, f'len(CAERO7 card) = {len(card):d}\ncard={card}'
         #return CAERO7(eid, name, p1, x12, p4, x43,
                       #cp=cp, nspan=nspan, nchord=nchord, lspan=lspan,
                       #p_airfoil=p_airfoil, ztaic=ztaic,
@@ -250,21 +250,32 @@ class CAERO7(VectorizedBaseCard):
         nelements = nchord * nspan
         return npoints, nelements
 
-    def panel_points_elements(self) -> tuple[np.ndarray, np.ndarray]:
+    def panel_points_elements(self) -> tuple[list[np.ndarray], list[np.ndarray]]:
         points = []
         elements = []
 
+        p1 = self.p1.copy()
+        p4 = self.p4.copy()
+        p2 = p1.copy()
+        p3 = p4.copy()
+        p2[:, 0] = p2[:, 0] + self.x12
+        p3[:, 0] = p3[:, 0] + self.x43
+
         icp = (self.cp != 0)
         if np.any(icp):
+            acoord_map = getattr(self.model.zaero, 'acoord', {})
             coord = self.model.coord
-            raise NotImplementedError('CAERO7: cp')
-        else:
-            p1 = self.p1
-            p4 = self.p4
-            p2 = p1.copy()
-            p3 = p4.copy()
-        p2[:, 0] = p2[:, 0] + self.x12
-        p4[:, 0] = p4[:, 0] + self.x43
+            for idx in np.where(icp)[0]:
+                cpi = int(self.cp[idx])
+                pts = np.vstack([p1[idx], p2[idx], p3[idx], p4[idx]])
+                if cpi in acoord_map:
+                    pts = acoord_map[cpi].coord_to_xyz_array(pts)
+                elif cpi in coord.coord_id:
+                    c = coord.slice_card_by_id(cpi)
+                    pts = c.transform_node_to_global(pts)
+                else:
+                    raise KeyError(f'CAERO7 eid={self.element_id[idx]} references missing cp/acoord={cpi}')
+                p1[idx], p2[idx], p3[idx], p4[idx] = pts
 
         x, y = self.xy()
         ipoint = 0
@@ -392,7 +403,7 @@ class CAERO7(VectorizedBaseCard):
                                                      self.nchord, self.lchord,
                                                      self.nspan, self.lspan):
             if nchord == 0:
-                lchord_ref = self.model.aefact.slice_card_by_id(lspan)
+                lchord_ref = self.model.aefact.slice_card_by_id(lchord)
                 xi = lchord_ref.fractions
                 nchord = len(xi) - 1
             else:

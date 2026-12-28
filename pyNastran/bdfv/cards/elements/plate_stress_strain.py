@@ -5,12 +5,12 @@ from typing import Optional, Any, TYPE_CHECKING
 
 import numpy as np
 from pyNastran.bdf.bdf_interface.assign_type import (
-    integer, # string, # double,
+    integer, double,
     integer_or_blank, double_or_blank,
-    #integer_double_or_blank, string_or_blank,
+    integer_double_or_blank,
     blank,
-    #integer_types,
 )
+from pyNastran.utils.numpy_utils import integer_types
 #from pyNastran.bdf.cards.elements.bars import set_blank_if_default
 
 from pyNastran.bdfv.bdf_interface.geom_check import geom_check
@@ -56,7 +56,7 @@ class PlateStressElement(Element):
     @property
     def all_properties(self) -> list[Any]:
         model = self.model
-        all_props = [model.pplane]
+        all_props = [model.pplane, model.plplane]
         return all_props
     @property
     def allowed_properties(self) -> list[Any]:
@@ -113,7 +113,7 @@ class PlateStressElement(Element):
         # If T is blank or zero then the thickness must be specified
         # for Ti on the CPLSTS3, CPLSTS4, CPLSTS6, and CPLSTS8 entries.
         # T is ignored for plane strain elements.
-        T = self.T
+        T = self.T if hasattr(self, 'T') else self.thickness
         mass_per_area = shell_mass_per_area(
             self.model, tflag, T,
             self.property_id, self.allowed_properties)
@@ -641,7 +641,7 @@ class PPLANE(Property):
             property_id[icard] = pid
             material_id[icard] = mid
             thickness[icard] = t
-            nsm[icard] = t
+            nsm[icard] = nsmi
             formulation_option[icard] = formulation_optioni
 
         thickness[(thickness == 0.)] = np.nan
@@ -655,7 +655,13 @@ class PPLANE(Property):
         ncards = len(property_id)
         if ifile is None:
             ifile = np.zeros(ncards, dtype='int32')
-        assert len(self.property_id) == 0
+        if len(self.property_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            property_id = np.hstack([self.property_id, property_id])
+            material_id = np.hstack([self.material_id, material_id])
+            thickness = np.hstack([self.thickness, thickness])
+            nsm = np.hstack([self.nsm, nsm])
+            formulation_option = np.hstack([self.formulation_option, formulation_option])
         save_ifile_comment(self, ifile, comment)
         self.property_id = property_id
         self.material_id = material_id
@@ -709,8 +715,8 @@ class PPLANE(Property):
 
     @property
     def all_materials(self) -> list[Any]:
-        #shell_materials(self.model)
-        return [self.model.mat1]
+        model = self.model
+        return [model.mat1, model.mat2, model.mat8, model.mat11, model.mathe, model.mathp]
 
     @property
     def allowed_materials(self) -> list[Any]:
@@ -770,6 +776,215 @@ class PPLANE(Property):
         return thickness
 
 
+class PGPLSN(Property):
+    """
+    Generalized Plane Strain Element Property for SOL 401 (NX Nastran)
+
+    +--------+-----+-----+------+---+-----+-----+-----+
+    |   1    |  2  |  3  |  4   | 5 |  6  |  7  |  8  |
+    +========+=====+=====+======+===+=====+=====+=====+
+    | PGPLSN | PID | MID | CGID | T | KN  | KR1 | KR2 |
+    +--------+-----+-----+------+---+-----+-----+-----+
+    """
+    _skip_equal_check = ['allowed_materials', 'all_materials']
+
+    @Property.clear_check
+    def clear(self) -> None:
+        self.property_id = np.array([], dtype='int32')
+        self.material_id = np.array([], dtype='int32')
+        self.control_grid_id = np.array([], dtype='int32')
+        self.thickness = np.array([], dtype='float64')
+        self.kn = np.array([], dtype='float64')
+        self.kn_table = np.array([], dtype='int32')
+        self.kr1 = np.array([], dtype='float64')
+        self.kr1_table = np.array([], dtype='int32')
+        self.kr2 = np.array([], dtype='float64')
+        self.kr2_table = np.array([], dtype='int32')
+
+    def add(self, pid: int, mid: int, cgid: int, t: float,
+            kn: float | int=0.0, kr1: float | int=0.0, kr2: float | int=0.0,
+            ifile: int=0, comment: str='') -> int:
+        """Creates a PGPLSN card"""
+        self.cards.append((pid, mid, cgid, t, kn, kr1, kr2, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    def add_card(self, card: BDFCard, ifile: int, comment: str='') -> int:
+        """Adds a PGPLSN card from ``BDF.add_card(...)``"""
+        pid = integer(card, 1, 'pid')
+        mid = integer(card, 2, 'mid')
+        cgid = integer(card, 3, 'cgid')
+        t = double(card, 4, 't')
+        kn = integer_double_or_blank(card, 5, 'kn', default=0.0)
+        kr1 = integer_double_or_blank(card, 6, 'kr1', default=0.0)
+        kr2 = integer_double_or_blank(card, 7, 'kr2', default=0.0)
+        assert len(card) <= 8, f'len(PGPLSN card) = {len(card):d}\ncard={card}'
+        self.cards.append((pid, mid, cgid, t, kn, kr1, kr2, ifile, comment))
+        self.n += 1
+        return self.n - 1
+
+    @Property.parse_cards_check
+    def parse_cards(self) -> None:
+        ncards = len(self.cards)
+        idtype = self.model.idtype
+        ifile = np.zeros(ncards, dtype='int32')
+        property_id = np.zeros(ncards, dtype=idtype)
+        material_id = np.zeros(ncards, dtype=idtype)
+        control_grid_id = np.zeros(ncards, dtype=idtype)
+        thickness = np.zeros(ncards, dtype='float64')
+        kn = np.zeros(ncards, dtype='float64')
+        kn_table = np.zeros(ncards, dtype=idtype)
+        kr1 = np.zeros(ncards, dtype='float64')
+        kr1_table = np.zeros(ncards, dtype=idtype)
+        kr2 = np.zeros(ncards, dtype='float64')
+        kr2_table = np.zeros(ncards, dtype=idtype)
+        comment = {}
+
+        for icard, card in enumerate(self.cards):
+            (pid, mid, cgid, t, kni, kr1i, kr2i, ifilei, commenti) = card
+            ifile[icard] = ifilei
+            property_id[icard] = pid
+            material_id[icard] = mid
+            control_grid_id[icard] = cgid
+            thickness[icard] = t
+            if isinstance(kni, integer_types):
+                kn[icard] = np.nan
+                kn_table[icard] = kni
+            else:
+                kn[icard] = kni
+            if isinstance(kr1i, integer_types):
+                kr1[icard] = np.nan
+                kr1_table[icard] = kr1i
+            else:
+                kr1[icard] = kr1i
+            if isinstance(kr2i, integer_types):
+                kr2[icard] = np.nan
+                kr2_table[icard] = kr2i
+            else:
+                kr2[icard] = kr2i
+            if commenti:
+                comment[pid] = commenti
+
+        self._save(
+            property_id, material_id, control_grid_id, thickness,
+            kn, kn_table, kr1, kr1_table, kr2, kr2_table,
+            ifile=ifile, comment=comment)
+        self.sort()
+        self.cards = []
+
+    def _save(self, property_id: np.ndarray, material_id: np.ndarray,
+              control_grid_id: np.ndarray, thickness: np.ndarray,
+              kn: np.ndarray, kn_table: np.ndarray,
+              kr1: np.ndarray, kr1_table: np.ndarray,
+              kr2: np.ndarray, kr2_table: np.ndarray,
+              ifile=None, comment=None) -> None:
+        ncards = len(property_id)
+        if ifile is None:
+            ifile = np.zeros(ncards, dtype='int32')
+        if len(self.property_id) != 0:
+            ifile = np.hstack([self.ifile, ifile])
+            property_id = np.hstack([self.property_id, property_id])
+            material_id = np.hstack([self.material_id, material_id])
+            control_grid_id = np.hstack([self.control_grid_id, control_grid_id])
+            thickness = np.hstack([self.thickness, thickness])
+            kn = np.hstack([self.kn, kn])
+            kn_table = np.hstack([self.kn_table, kn_table])
+            kr1 = np.hstack([self.kr1, kr1])
+            kr1_table = np.hstack([self.kr1_table, kr1_table])
+            kr2 = np.hstack([self.kr2, kr2])
+            kr2_table = np.hstack([self.kr2_table, kr2_table])
+        save_ifile_comment(self, ifile, comment)
+        self.property_id = property_id
+        self.material_id = material_id
+        self.control_grid_id = control_grid_id
+        self.thickness = thickness
+        self.kn = kn
+        self.kn_table = kn_table
+        self.kr1 = kr1
+        self.kr1_table = kr1_table
+        self.kr2 = kr2
+        self.kr2_table = kr2_table
+        self.n = len(ifile)
+
+    def set_used(self, used_dict: dict[str, list[np.ndarray]]) -> None:
+        used_dict['material_id'].append(self.material_id)
+        used_dict['node_id'].append(self.control_grid_id)
+
+    def __apply_slice__(self, prop: PGPLSN, i: np.ndarray) -> None:  # ignore[override]
+        prop.n = len(i)
+        self._slice_comment(prop, i)
+        prop.ifile = self.ifile[i]
+        prop.property_id = self.property_id[i]
+        prop.material_id = self.material_id[i]
+        prop.control_grid_id = self.control_grid_id[i]
+        prop.thickness = self.thickness[i]
+        prop.kn = self.kn[i]
+        prop.kn_table = self.kn_table[i]
+        prop.kr1 = self.kr1[i]
+        prop.kr1_table = self.kr1_table[i]
+        prop.kr2 = self.kr2[i]
+        prop.kr2_table = self.kr2_table[i]
+
+    @property
+    def all_materials(self) -> list[Any]:
+        return [self.model.mat1, self.model.mat11]
+
+    @property
+    def allowed_materials(self) -> list[Any]:
+        all_materials = self.all_materials
+        materials = [mat for mat in all_materials if mat.n > 0]
+        assert len(materials) > 0, f'{self.type}: all_allowed_materials={all_materials}'
+        return materials
+
+    def geom_check(self, missing: dict[str, np.ndarray]) -> None:
+        nid = self.model.grid.node_id
+        mids = hstack_msg([mat.material_id for mat in self.allowed_materials],
+                          msg=f'no pgplsn materials for {self.type}')
+        mids.sort()
+        geom_check(self, missing,
+                   node=(nid, self.control_grid_id),
+                   material_id=(mids, np.unique(self.material_id)))
+
+    def total_thickness(self) -> np.ndarray:
+        return self.thickness
+
+    def mass_per_area(self, T: Optional[np.ndarray]=None) -> np.ndarray:
+        rho = get_density_from_material(self.material_id, self.allowed_materials)
+        return rho * self.thickness
+
+    @property
+    def max_id(self) -> int:
+        return max(
+            self.property_id.max(),
+            self.material_id.max(),
+            self.control_grid_id.max(),
+            self.kn_table.max(),
+            self.kr1_table.max(),
+            self.kr2_table.max(),
+        )
+
+    @parse_check
+    def write_file(self, bdf_file: TextIOLike,
+                   size: int=8, is_double: bool=False,
+                   write_card_header: bool=False) -> None:
+        print_card, size = get_print_card_size(size, self.max_id)
+        pids = array_str(self.property_id, size=size)
+        mids = array_str(self.material_id, size=size)
+        cgids = array_str(self.control_grid_id, size=size)
+        thicknesses = array_float(self.thickness, size=size, is_double=is_double)
+        for pid, mid, cgid, t, kni, knti, kr1i, kr1ti, kr2i, kr2ti in zip_longest(
+                pids, mids, cgids, thicknesses,
+                self.kn, self.kn_table,
+                self.kr1, self.kr1_table,
+                self.kr2, self.kr2_table):
+            kn_out = int(knti) if knti > 0 else float(kni)
+            kr1_out = int(kr1ti) if kr1ti > 0 else float(kr1i)
+            kr2_out = int(kr2ti) if kr2ti > 0 else float(kr2i)
+            list_fields = ['PGPLSN', pid, mid, cgid, t, kn_out, kr1_out, kr2_out]
+            bdf_file.write(print_card(list_fields))
+        return
+
+
 class PlateStrainElement(Element):
     _skip_equal_check = ['allowed_properties', 'all_properties']
     @Property.clear_check
@@ -788,12 +1003,12 @@ class PlateStrainElement(Element):
         element.property_id = self.property_id[i]
         element.nodes = self.nodes[i, :]
         element.theta = self.theta[i]
-        element.n = len(self.element_id)
+        element.n = len(i)
 
     @property
     def all_properties(self) -> list[Any]:
         model = self.model
-        all_props = [model.pplane]
+        all_props = [model.pplane, model.plplane, model.pgplsn]
         return all_props
 
     @property

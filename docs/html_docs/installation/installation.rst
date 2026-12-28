@@ -27,7 +27,7 @@ pyNastran is tested against a range of package versions (lowest to highest based
  * **Required**:
 
    * numpy > 1.25, < 3
-   * scipy > 1.8, < 2
+   * scipy >= 1.12, < 3
    * matplotlib > 3.6, < 4
    * cpylog >= 1.6.0
    * colorama             **(colored logging)**

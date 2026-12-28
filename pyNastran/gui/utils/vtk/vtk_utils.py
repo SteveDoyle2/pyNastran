@@ -396,6 +396,32 @@ def extract_selection_node_from_grid_to_ugrid(grid: vtkUnstructuredGrid,
     return ugrid
 
 
+def get_cell_point_ids_from_arrays(offsets: np.ndarray,
+                                   connectivity: np.ndarray,
+                                   icells) -> np.ndarray:
+    """
+    Gets the unique 0-based point indices used by a set of 0-based cells
+    from pre-extracted VTK ``offsets`` and ``connectivity`` arrays.
+    """
+    icells_arr = np.asarray(icells, dtype='int64')
+    if icells_arr.size == 0:
+        return np.empty(0, dtype=connectivity.dtype)
+    starts = offsets[icells_arr]
+    counts = offsets[icells_arr + 1] - starts
+    first_count = int(counts[0])
+    if bool(np.all(counts == first_count)):
+        if first_count == 0:
+            return np.empty(0, dtype=connectivity.dtype)
+        idx = starts[:, np.newaxis] + np.arange(first_count, dtype=offsets.dtype)
+        return np.unique(connectivity[idx])
+    total = int(counts.sum())
+    if total == 0:
+        return np.empty(0, dtype=connectivity.dtype)
+    cell_starts_in_out = np.cumsum(counts) - counts
+    idx = np.arange(total, dtype=offsets.dtype) + np.repeat(starts - cell_starts_in_out, counts)
+    return np.unique(connectivity[idx])
+
+
 def get_cell_point_ids(grid: vtkUnstructuredGrid, icells) -> np.ndarray:
     """
     Gets the unique 0-based point indices used by a set of 0-based cells.
@@ -415,10 +441,7 @@ def get_cell_point_ids(grid: vtkUnstructuredGrid, icells) -> np.ndarray:
     cells = grid.GetCells()
     offsets = vtk_to_numpy(cells.GetOffsetsArray())
     connectivity = vtk_to_numpy(cells.GetConnectivityArray())
-    is_cell = np.zeros(len(offsets) - 1, dtype='bool')
-    is_cell[np.asarray(icells, dtype='int64')] = True
-    is_cell_connectivity = np.repeat(is_cell, np.diff(offsets))
-    return np.unique(connectivity[is_cell_connectivity])
+    return get_cell_point_ids_from_arrays(offsets, connectivity, icells)
 
 
 def create_vtk_selection_node_by_point_ids(point_ids: np.ndarray) -> vtkSelectionNode:

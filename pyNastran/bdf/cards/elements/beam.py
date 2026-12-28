@@ -350,8 +350,8 @@ class CBEAM(LineElement):
 
         if self.offt is not None:
             if isinstance(self.offt, integer_types):
-                assert self.offt in [1, 2, 21, 22, 41, 42], 'invalid offt; offt=%i' % self.offt
-                #raise NotImplementedError('invalid offt; offt=%i' % self.offt)
+                # Integer OFFT is accepted by NX Nastran and behaves as 'GGG'.
+                pass
             elif isinstance(self.offt, str):
                 check_offt(self)
             else:

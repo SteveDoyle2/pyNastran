@@ -175,11 +175,12 @@ class RealBeamArray(OES_Object):
             # self.ntimes = 2 # should be 4
             # self.ntotal = 44
             # self.nelements = 88  # should be 2
-            ntimes = self.ntotal // 11  # 44/11 = 4
-            nelements = self.nelements // self.ntotal  # 88/44=2
-            ntotal = self.ntotal
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
             self.ntimes = ntimes
             self.nelements = nelements
+            self.ntotal = ntotal
             #print('CBEAM-2: ntimes=%s nelements=%s ntotal=%s' % (ntimes, nelements, ntotal))
         self.itime = 0
         self.ielement = 0
@@ -636,6 +637,16 @@ class RealBeamArray(OES_Object):
         assert data_full.ndim == 2, data_full.shape
         return eids_full, nodes, data_full
 
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OES2 for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>',
                   size: int=4):
@@ -643,7 +654,8 @@ class RealBeamArray(OES_Object):
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
+        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
@@ -689,24 +701,34 @@ class RealBeamArray(OES_Object):
         struct_13i = Struct('13i')
 
         op2_ascii.write(f'nelements={nelements:d}\n')
+        if is_op2_sort2:
+            endian_str = endian.decode('ascii') if isinstance(endian, bytes) else endian
+            fdtype = np.dtype(endian_str + ('f4' if size == 4 else 'f8'))
+            sort2_data = np.empty((self.ntimes, nelements, ntotali), dtype=fdtype)
+            element_ids: list[int] = []
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-            # record 4
-            #print('stress itable = %s' % itable)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            if size == 4:
-                op2_file.write(struct_13i.pack(*header))
+                # record 4
+                #print('stress itable = %s' % itable)
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(struct_13i.pack(*header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                write_bytes = op2_file.write
             else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                buf = bytearray()
+                write_bytes = buf.extend
 
             sxcs = self.data[itime, :, 0]
             sxds = self.data[itime, :, 1]
@@ -726,10 +748,12 @@ class RealBeamArray(OES_Object):
                     xxbs, sxcs, sxds, sxes, sxfs, smaxs, smins, smts, smcs):
 
                 if icount == 0:
+                    if is_op2_sort2 and itime == 0:
+                        element_ids.append(int(eids[ielement]))
                     eid_device = eids_device[ielement]
                     nid = nids[ielement]
                     data = [eid_device, nid, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc] # 11
-                    op2_file.write(struct1.pack(*data))
+                    write_bytes(struct1.pack(*data))
                     ielement += 1
                     icount = 1
                 elif xxb == 1.0:
@@ -738,19 +762,19 @@ class RealBeamArray(OES_Object):
                     data = [0, 0., 0., 0., 0., 0., 0., 0., 0., 0.]
                     #print('***adding %s\n' % (10-icount))
                     for unused_j in range(10 - icount):
-                        op2_file.write(struct2.pack(*data))
+                        write_bytes(struct2.pack(*data))
                         nwide += len(data)
 
                     eid_device2 = eids_device[ielement]
                     assert eid_device == eid_device2
                     nid = nids[ielement]
                     data = [nid, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc] # 11
-                    op2_file.write(struct2.pack(*data))
+                    write_bytes(struct2.pack(*data))
                     ielement += 1
                     icount = 0
                 else: # elif nid == 0 and icount > 0
                     data = [0, xxb, sxc, sxd, sxe, sxf, smax, smin, smt, smc]  # 10
-                    op2_file.write(struct2.pack(*data))
+                    write_bytes(struct2.pack(*data))
                     ielement += 1
                     icount += 1
                 #else:  # pragma: no cover
@@ -760,12 +784,19 @@ class RealBeamArray(OES_Object):
                 nwide += len(data)
 
             assert ntotal == nwide, 'ntotal=%s nwide=%s' % (ntotal, nwide)
+            if is_op2_sort2:
+                sort2_data[itime] = np.frombuffer(buf, dtype=fdtype).reshape(nelements, ntotali)
+                continue
 
             itable -= 1
             header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
+
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       np.asarray(element_ids), sort2_data, size=size)
         return itable
 
 

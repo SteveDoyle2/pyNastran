@@ -85,7 +85,7 @@ class TestModelCheck(unittest.TestCase):
 
     def test_free_nodes_equivalence_gui(self):
         """
-        Tests Find Free Nodes and Equivalence -> New Deck (nastran, nastran3; exact)
+        Tests Find Free Nodes and Equivalence -> New Deck (nastran, nastranv; exact)
 
          - free nodes: 30 (on nothing) and 31 (CONM2 only); RBE2 node 21 isn't free
          - equivalence at tol=1e-3 merges 11->2 and 14->3 into tmp_model_check_equiv.bdf
@@ -99,7 +99,7 @@ class TestModelCheck(unittest.TestCase):
             with open(bdf_filename, 'w') as bdf_file:
                 bdf_file.write(DECK)
 
-            for geometry_format in ['nastran', 'nastran3']:
+            for geometry_format in ['nastran', 'nastranv']:
                 gui = create_headless_gui(400, 300, default_settings=True)
                 gui.on_load_geometry(bdf_filename, geometry_format=geometry_format)
                 model_check = gui.model_check_obj
@@ -132,7 +132,7 @@ class TestModelCheck(unittest.TestCase):
 
     def test_model_check_gui(self):
         """
-        Tests the Model Check dialog on the nastran and nastran3 formats (exact)
+        Tests the Model Check dialog on the nastran and nastranv formats (exact)
 
          - parts: the RBE2 joins plates A and C (constrained by the SPC1 on
            node 1); plate B is a separate unconstrained part
@@ -148,7 +148,7 @@ class TestModelCheck(unittest.TestCase):
             with open(bdf_filename, 'w') as bdf_file:
                 bdf_file.write(DECK)
 
-            for geometry_format in ['nastran', 'nastran3']:
+            for geometry_format in ['nastran', 'nastranv']:
                 gui = create_headless_gui(400, 300, default_settings=True)
                 gui.on_load_geometry(bdf_filename, geometry_format=geometry_format)
                 model_check = gui.model_check_obj

@@ -1000,6 +1000,74 @@ class TestVectorBars(unittest.TestCase):
         assert a2[0] > 0
         assert a3[0] > 0
 
+    def test_pbarl_vectorized_area_inertia_all_sections(self):
+        """Verify vectorized bdfv PBARL area/inertia/J parity across all 22 section types."""
+        from pyNastran.bdf.cards.properties.bars import _bar_areaL, section_torsion_constant
+
+        all_specs = [
+            ('ROD', [0.05]),
+            ('TUBE', [0.05, 0.04]),
+            ('TUBE2', [0.05, 0.01]),
+            ('BAR', [0.05, 0.1]),
+            ('BOX', [0.1, 0.2, 0.01, 0.015]),
+            ('BOX1', [0.1, 0.2, 0.01, 0.012, 0.014, 0.016]),
+            ('I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02]),
+            ('I1', [0.045, 0.01, 0.17, 0.2]),
+            ('CHAN', [0.1, 0.2, 0.01, 0.015]),
+            ('CHAN1', [0.09, 0.01, 0.17, 0.2]),
+            ('CHAN2', [0.01, 0.012, 0.2, 0.1]),
+            ('T', [0.1, 0.2, 0.015, 0.01]),
+            ('T1', [0.2, 0.1, 0.01, 0.015]),
+            ('T2', [0.1, 0.2, 0.015, 0.01]),
+            ('L', [0.1, 0.2, 0.01, 0.012]),
+            ('CROSS', [0.1, 0.02, 0.2, 0.03]),
+            ('H', [0.1, 0.02, 0.2, 0.03]),
+            ('Z', [0.045, 0.01, 0.17, 0.2]),
+            ('HEXA', [0.02, 0.1, 0.06]),
+            ('HAT', [0.1, 0.01, 0.1, 0.03]),
+            ('HAT1', [0.2, 0.1, 0.1, 0.01, 0.012]),
+            ('DBOX', [0.2, 0.1, 0.08, 0.01, 0.012, 0.014, 0.008, 0.009, 0.011, 0.013]),
+        ]
+        model = BDF(debug=None)
+        model.add_mat1(1, 3.0e7, None, 0.3)
+        for pid, (beam_type, dim) in enumerate(all_specs, start=1):
+            model.add_pbarl(pid, 1, beam_type, dim)
+        model.setup()
+
+        ai = model.pbarl.area_inertia()
+        areas = model.pbarl.area()
+        i1 = model.pbarl.i1()
+        i2 = model.pbarl.i2()
+        i12 = model.pbarl.i12()
+        assert np.allclose(areas, ai[:, 0], rtol=1e-13, atol=1e-15)
+        assert np.allclose(i1, ai[:, 1], rtol=1e-13, atol=1e-15)
+        assert np.allclose(i2, ai[:, 2], rtol=1e-13, atol=1e-15)
+        assert np.allclose(i12, ai[:, 3], rtol=1e-13, atol=1e-15)
+
+        for row, (beam_type, dim) in enumerate(all_specs):
+            ref = _bar_areaL('PBARL', beam_type, dim, None)
+            assert np.allclose(ai[row, :4], ref, rtol=1e-13, atol=1e-15), (beam_type, ai[row, :4], ref)
+            try:
+                j_ref = section_torsion_constant(beam_type, dim)
+            except NotImplementedError:
+                assert np.isnan(ai[row, 4]), (beam_type, ai[row, 4])
+            else:
+                assert np.isclose(ai[row, 4], j_ref, rtol=1e-13, atol=1e-15), (beam_type, ai[row, 4], j_ref)
+
+        # Single-type fast path (zero-copy reshape)
+        m_single = BDF(debug=None)
+        m_single.add_mat1(1, 3.0e7, None, 0.3)
+        m_single.add_pbarl(1, 1, 'I', [0.2, 0.1, 0.12, 0.01, 0.015, 0.02])
+        m_single.add_pbarl(2, 1, 'I', [0.3, 0.15, 0.18, 0.012, 0.02, 0.025])
+        m_single.setup()
+        ai_s = m_single.pbarl.area_inertia()
+        assert np.allclose(ai_s[0], ai[6], rtol=1e-13, atol=1e-15)
+        assert np.allclose(
+            ai_s[1, :4],
+            _bar_areaL('PBARL', 'I', [0.3, 0.15, 0.18, 0.012, 0.02, 0.025], None),
+            rtol=1e-13, atol=1e-15,
+        )
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

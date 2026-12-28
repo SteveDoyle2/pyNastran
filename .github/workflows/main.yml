@@ -51,9 +51,10 @@ jobs:
 
   build:
     needs: lint
-    name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}
+    name: Python ${{ matrix.python-version }} / ${{ matrix.mode }}${{ matrix.qt-api && format(' ({0})', matrix.qt-api) || '' }}${{ matrix.constraints && format(' [{0}]', matrix.constraints) || '' }}
     # x86_64 only; arm64 isn't supported (pinned so ubuntu-latest can't drift)
     runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.allow-failure == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +63,8 @@ jobs:
           - {python-version: '3.13', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.14', mode: latest, extras: 'nogui,dev,ci'}
           - {python-version: '3.15', mode: latest, extras: 'nogui,dev,ci'}
+          # SciPy 2.0 prerelease on the earliest Python version SciPy 2.0 supports (3.12)
+          - {python-version: '3.12', mode: latest, extras: 'nogui,dev,ci', constraints: scipy2, allow-failure: true}
           # oldest supported numpy/scipy/pandas/vtk (pinned in constraints_oldest.txt);
           # a GUI job, so it runs the GUI and non-GUI tests
           - {python-version: '3.11', mode: gui, extras: 'gui_pyqt5,dev,ci', qt-api: pyqt5, constraints: oldest}
@@ -109,6 +112,11 @@ jobs:
         run: |
           if [ "${CONSTRAINTS}" = "oldest" ]; then
             python -m pip install -e ".[${EXTRAS}]" -c constraints_oldest.txt
+          elif [ "${CONSTRAINTS}" = "scipy2" ]; then
+            python -m pip install -e ".[${EXTRAS}]"
+            # In PEP 440, 2.0.0rc1 < 2, so ">=2,<3" rejects 2.0 prereleases.
+            # "--pre --upgrade scipy<3" installs the newest prerelease or stable <3.
+            python -m pip install --pre --upgrade "scipy<3"
           else
             python -m pip install -e ".[${EXTRAS}]"
           fi
@@ -148,11 +156,17 @@ jobs:
 
       - name: Run no-SciPy tests
         if: matrix.mode == 'no_scipy'
-        run: coverage run pyNastran/all_tests_no_scipy.py
+        run: python -u -X faulthandler -m coverage run pyNastran/all_tests_no_scipy.py
 
       - name: Run non-GUI tests
+        id: non_gui_tests
         if: matrix.mode == 'latest' || matrix.mode == 'basic'
-        run: coverage run pyNastran/all_tests_no_gui.py
+        continue-on-error: ${{ matrix.allow-failure == true }}
+        run: python -u -X faulthandler -m coverage run pyNastran/all_tests_no_gui.py
+
+      - name: Warn on allowed test failure
+        if: steps.non_gui_tests.outcome == 'failure'
+        run: echo "::warning::Allowed-to-fail test suite failed (${{ matrix.constraints }})"
 
       - name: Run GUI and non-GUI tests
         if: matrix.mode == 'gui'
@@ -161,10 +175,19 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
           QT_QPA_PLATFORM: xcb
+          PYTHONFAULTHANDLER: '1'
         # xcb needs a running X server, even with software OpenGL rendering.
-        run: xvfb-run --auto-servernum coverage run pyNastran/all_tests.py
+        # -maxclients 1024 raises Xvfb's default 256-client limit (VTK 9.4.0
+        # opens an X11 connection per render window across the full GUI suite).
+        # -u + -X faulthandler (and PYTHONFAULTHANDLER=1 for subprocesses) flush
+        # stdout/stderr and print the Python stack trace on SIGSEGV/fatal signals.
+        run: >-
+          xvfb-run --auto-servernum
+          --server-args="-screen 0 1280x1024x24 -nolisten tcp -maxclients 1024"
+          python -u -X faulthandler -m coverage run pyNastran/all_tests.py
 
       - name: Upload coverage
+        if: steps.non_gui_tests.outcome != 'failure'
         uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

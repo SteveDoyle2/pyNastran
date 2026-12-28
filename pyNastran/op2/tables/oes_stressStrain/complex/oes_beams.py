@@ -261,9 +261,12 @@ class ComplexBeamArray(OES_Object):
             ntimes = self.ntimes
             ntotal = self.ntotal
         else:
-            ntimes = self.ntotal
-            ntotal = self.ntimes
-            #print(f'complex beam: ntimes={ntimes} ntotal={ntotal}')
+            ntimes = self.ntotal // 11
+            nelements = self.ntimes
+            ntotal = nelements * 11
+            self.ntimes = ntimes
+            self.nelements = nelements
+            self.ntotal = ntotal
 
         # ntotal is nelements
         self._times = np.zeros(ntimes, dtype=self.analysis_fmt)

@@ -509,7 +509,7 @@ class RealCompositePlateArray(OES_Object):
         itotal = self.itime
         self._times[itime] = dt
         #self.element_layer[itotal, :] = [eid, layer]
-        self.data[self.itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
+        self.data[itime, itotal, :] = [o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:
@@ -790,6 +790,16 @@ class RealCompositePlateArray(OES_Object):
             page_num += 1
         return page_num - 1
 
+    @property
+    def op2_table_name(self) -> str:
+        """
+        the table name to write (e.g., OES2C for a SORT2 table that's stored as
+        SORT1), so it re-reads into the same result key
+        """
+        if self.data_code.get('sort_method', 1) == 2:
+            return self.data_code['table_name']
+        return self.table_name_str
+
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
                   date, is_mag_phase=False, endian='>',
                   size: int=4):
@@ -797,7 +807,8 @@ class RealCompositePlateArray(OES_Object):
         from struct import pack
         write_caller(op2_ascii, self, 'write_op2')
 
-        if itable == -1:
+        is_op2_sort2 = self.data_code.get('sort_method', 1) == 2
+        if itable == -1 and not is_op2_sort2:
             self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
@@ -842,25 +853,27 @@ class RealCompositePlateArray(OES_Object):
 
         op2_ascii.write(f'nelements={nelements:d}\n')
         ntimes = self.data.shape[0]
+        sort2_data = np.empty((ntimes, nlayers, 11), dtype=fdtype) if is_op2_sort2 else None
 
         for itime in range(ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
+            if not is_op2_sort2:
+                self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
-            # record 4
-            #print('stress itable = %s' % itable)
-            itable -= 1
-            header = [4, itable, 4,
-                      4, 1, 4,
-                      4, 0, 4,
-                      4, ntotal, 4,
-                      4 * ntotal]
-            if size == 4:
-                op2_file.write(pack('%ii' % len(header), *header))
-            else:
-                op2_file.write(pack_table4_header(itable, ntotal, size))
-            op2_ascii.write('r4 [4, 0, 4]\n')
-            op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
-            op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
+                # record 4
+                #print('stress itable = %s' % itable)
+                itable -= 1
+                header = [4, itable, 4,
+                          4, 1, 4,
+                          4, 0, 4,
+                          4, ntotal, 4,
+                          4 * ntotal]
+                if size == 4:
+                    op2_file.write(pack('%ii' % len(header), *header))
+                else:
+                    op2_file.write(pack_table4_header(itable, ntotal, size))
+                op2_ascii.write('r4 [4, 0, 4]\n')
+                op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
+                op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
 
             #dt = self._times[itime]
             #header = _eigenvalue_header(self, header, itime, ntimes, dt)
@@ -870,6 +883,9 @@ class RealCompositePlateArray(OES_Object):
             # [                   o11, o22, t12, t1z, t2z, angle, major, minor, ovm]
             data_out[:, 2:] = self.data[itime, :, :]
             assert data_out.size == ntotal, f'data_out.shape={data_out.shape} size={data_out.size}; ntotal={ntotal}'
+            if is_op2_sort2:
+                sort2_data[itime] = data_out
+                continue
             op2_file.write(data_out)
 
             itable -= 1
@@ -877,6 +893,10 @@ class RealCompositePlateArray(OES_Object):
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
+
+        if is_op2_sort2:
+            itable = self._write_sort2(op2_file, op2_ascii, itable, new_result, date,
+                                       eids, sort2_data, size=size)
         return itable
 
 

@@ -83,9 +83,8 @@ def load_h5_property(model: BDF, input_group: Group):
         elif name in 'PAERO1':
             prop = model.paero1
             _load_h5_paero1(prop, property_id, data, domain_id)
-        elif name in {'PBEND'}:
-            #print(f'skipping {name}')
-            model.log.warning(f'skipping {name}')
+        elif name == 'PBEND':
+            _load_h5_pbend(model, data)
             continue
         else:  # pragma: no cover
             raise NotImplementedError(name)
@@ -97,6 +96,48 @@ def load_h5_property(model: BDF, input_group: Group):
         x = 1
     model.pshell._filter_pcomp_pshells()
     x = 2
+
+def _load_h5_pbend(model: BDF, data) -> None:
+    """
+    Loads the /NASTRAN/INPUT/PROPERTY/PBEND table.
+
+    Columns: PID, MID, A, I1, I2, J, FSI, RM, T, P, RB, THETAB,
+             C1, C2, D1, D2, E1, E2, F1, F2, K1, K2, NSM, RC, ZC,
+             DELTAN, DOMAIN_ID
+    """
+    for row in data:
+        fsi = int(row['FSI'])
+        beam_type = 2 if fsi > 0 else 1
+        model.add_pbend(
+            int(row['PID']),
+            int(row['MID']),
+            beam_type,
+            float(row['A']),
+            float(row['I1']),
+            float(row['I2']),
+            float(row['J']),
+            float(row['C1']),
+            float(row['C2']),
+            float(row['D1']),
+            float(row['D2']),
+            float(row['E1']),
+            float(row['E2']),
+            float(row['F1']),
+            float(row['F2']),
+            float(row['K1']),
+            float(row['K2']),
+            float(row['NSM']),
+            float(row['RC']),
+            float(row['ZC']),
+            int(row['DELTAN']),
+            fsi,
+            float(row['RM']),
+            float(row['T']),
+            float(row['P']),
+            float(row['RB']),
+            float(row['THETAB']),
+        )
+
 
 def _load_h5_pdamp(prop: PDAMP, property_id, data, domain_id):
     b = data['B']

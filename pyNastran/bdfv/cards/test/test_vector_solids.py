@@ -1263,5 +1263,174 @@ class TestConsistentMassMatrix(unittest.TestCase):
         assert np.isclose(total, expected_mass, atol=1e-10), f'{total} != {expected_mass}'
 
 
+class TestSolidCoordinateSystems(unittest.TestCase):
+    """Tests for vectorized solid element and material coordinate systems."""
+
+    def _assert_orthonormal_right_handed(self, xe, ye, ze, atol=1e-12):
+        assert np.allclose(np.linalg.norm(xe, axis=1), 1.0, atol=atol)
+        assert np.allclose(np.linalg.norm(ye, axis=1), 1.0, atol=atol)
+        assert np.allclose(np.linalg.norm(ze, axis=1), 1.0, atol=atol)
+        assert np.allclose(np.einsum('ij,ij->i', xe, ye), 0.0, atol=atol)
+        assert np.allclose(np.einsum('ij,ij->i', xe, ze), 0.0, atol=atol)
+        assert np.allclose(np.einsum('ij,ij->i', ye, ze), 0.0, atol=atol)
+        assert np.allclose(np.cross(xe, ye, axis=1), ze, atol=atol)
+
+    def test_chexa_element_coordinate_system(self):
+        from pyNastran.bdfv.cards.elements.solid_coords import chexa_element_coordinate_system
+        model = BDF(debug=False)
+        corners = [
+            [0., 0., 0.], [2., 0., 0.], [2., 3., 0.], [0., 3., 0.],
+            [0., 0., 4.], [2., 0., 4.], [2., 3., 4.], [0., 3., 4.],
+        ]
+        for i, xyz in enumerate(corners, start=1):
+            model.add_grid(i, xyz)
+        model.add_chexa(1, 1, list(range(1, 9)))
+        model.add_psolid(1, 1)
+        model.add_mat1(1, 3e7, None, 0.3, rho=0.1)
+        model.setup()
+
+        c, xe, ye, ze = model.chexa.element_coordinate_system()
+        assert np.allclose(c, [[1.0, 1.5, 2.0]], atol=1e-12)
+        assert np.allclose(xe, [[1.0, 0.0, 0.0]], atol=1e-12)
+        assert np.allclose(ye, [[0.0, 1.0, 0.0]], atol=1e-12)
+        assert np.allclose(ze, [[0.0, 0.0, 1.0]], atol=1e-12)
+        self._assert_orthonormal_right_handed(xe, ye, ze)
+
+        # Standalone function matches model method
+        pts = [np.array([p]) for p in corners]
+        c2, xe2, ye2, ze2 = chexa_element_coordinate_system(*pts)
+        assert np.allclose(c, c2, atol=1e-14)
+        assert np.allclose(xe, xe2, atol=1e-14)
+        assert np.allclose(ye, ye2, atol=1e-14)
+        assert np.allclose(ze, ze2, atol=1e-14)
+
+    def test_cpenta_element_coordinate_system(self):
+        from pyNastran.bdfv.cards.elements.solid_coords import cpenta_element_coordinate_system
+        model = BDF(debug=False)
+        corners = [
+            [0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+            [0., 0., 2.], [1., 0., 2.], [0., 1., 2.],
+        ]
+        for i, xyz in enumerate(corners, start=10):  # non-1-based contiguous IDs
+            model.add_grid(i, xyz)
+        model.add_cpenta(1, 1, list(range(10, 16)))
+        model.add_psolid(1, 1)
+        model.add_mat1(1, 3e7, None, 0.3, rho=0.1)
+        model.setup()
+
+        c, xe, ye, ze = model.cpenta.element_coordinate_system()
+        assert np.allclose(c, [[1. / 3., 1. / 3., 1.0]], atol=1e-12)
+        assert np.allclose(xe, [[np.sqrt(0.5), np.sqrt(0.5), 0.0]], atol=1e-12)
+        assert np.allclose(ze, [[0.0, 0.0, 1.0]], atol=1e-12)
+        self._assert_orthonormal_right_handed(xe, ye, ze)
+
+        pts = [np.array([p]) for p in corners]
+        c2, xe2, ye2, ze2 = cpenta_element_coordinate_system(*pts)
+        assert np.allclose(c, c2, atol=1e-14)
+        assert np.allclose(xe, xe2, atol=1e-14)
+        assert np.allclose(ye, ye2, atol=1e-14)
+        assert np.allclose(ze, ze2, atol=1e-14)
+
+    def test_ctetra_and_cpyram_element_coordinate_systems(self):
+        from pyNastran.bdfv.cards.elements.solid_coords import (
+            ctetra_element_coordinate_system,
+            cpyram_element_coordinate_system,
+        )
+        model = BDF(debug=False)
+        # Non-contiguous node IDs to exercise searchsorted fallback
+        tet_pts = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        tet_nids = [10, 25, 40, 100]
+        for nid, xyz in zip(tet_nids, tet_pts):
+            model.add_grid(nid, xyz)
+
+        pyr_pts = [
+            [-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.],
+            [0., 0., 3.],
+        ]
+        pyr_nids = [200, 205, 210, 215, 220]
+        for nid, xyz in zip(pyr_nids, pyr_pts):
+            model.add_grid(nid, xyz)
+
+        model.add_ctetra(1, 1, tet_nids)
+        model.add_cpyram(2, 1, pyr_nids)
+        model.add_psolid(1, 1)
+        model.add_mat1(1, 3e7, None, 0.3, rho=0.1)
+        model.setup()
+
+        ct, xet, yet, zet = model.ctetra.element_coordinate_system()
+        self._assert_orthonormal_right_handed(xet, yet, zet)
+        pts_t = [np.array([p]) for p in tet_pts]
+        ct2, xet2, yet2, zet2 = ctetra_element_coordinate_system(*pts_t)
+        assert np.allclose(ct, ct2, atol=1e-14)
+        assert np.allclose(xet, xet2, atol=1e-14)
+        assert np.allclose(yet, yet2, atol=1e-14)
+        assert np.allclose(zet, zet2, atol=1e-14)
+
+        cp, xep, yep, zep = model.cpyram.element_coordinate_system()
+        assert np.allclose(cp, [[0., 0., 0.6]], atol=1e-12)
+        assert np.allclose(xep, [[1., 0., 0.]], atol=1e-12)
+        assert np.allclose(yep, [[0., 1., 0.]], atol=1e-12)
+        assert np.allclose(zep, [[0., 0., 1.]], atol=1e-12)
+        self._assert_orthonormal_right_handed(xep, yep, zep)
+        pts_p = [np.array([p]) for p in pyr_pts]
+        cp2, xep2, yep2, zep2 = cpyram_element_coordinate_system(*pts_p)
+        assert np.allclose(cp, cp2, atol=1e-14)
+        assert np.allclose(xep, xep2, atol=1e-14)
+        assert np.allclose(yep, yep2, atol=1e-14)
+        assert np.allclose(zep, zep2, atol=1e-14)
+
+    def test_solid_material_coordinate_system_modes(self):
+        """Tests CORDM=0/-1, single CORDM>0, all CORDM>0, and mixed CORDM."""
+        def _make_hex_model(pid_cordm_pairs, elem_pids):
+            model = BDF(debug=False)
+            corners = [
+                [0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+                [0., 0., 1.], [1., 0., 1.], [1., 1., 1.], [0., 1., 1.],
+            ]
+            for i, xyz in enumerate(corners, start=1):
+                model.add_grid(i, xyz)
+            # Coord 10: rotated 90 deg about z (x->y, y->-x, z->z)
+            model.add_cord2r(10, [0., 0., 0.], [0., 0., 1.], [0., 1., 0.])
+            # Coord 20: rotated 90 deg about y (x->-z, y->y, z->x)
+            model.add_cord2r(20, [0., 0., 0.], [1., 0., 0.], [0., 0., -1.])
+            model.add_mat1(1, 3e7, None, 0.3, rho=0.1)
+            for pid, cordm in pid_cordm_pairs:
+                model.add_psolid(pid, 1, cordm=cordm)
+            for eid, pid in enumerate(elem_pids, start=1):
+                model.add_chexa(eid, pid, list(range(1, 9)))
+            model.setup()
+            return model
+
+        # Case 1: all CORDM <= 0
+        m0 = _make_hex_model([(1, 0), (2, -1)], [1, 2])
+        c, xm, ym, zm = m0.chexa.material_coordinate_system()
+        assert np.allclose(xm, [[1., 0., 0.], [1., 0., 0.]], atol=1e-12)
+        assert np.allclose(ym, [[0., 1., 0.], [0., 1., 0.]], atol=1e-12)
+        assert np.allclose(zm, [[0., 0., 1.], [0., 0., 1.]], atol=1e-12)
+
+        # Case 2: single PSOLID with CORDM > 0 (all elements)
+        m1 = _make_hex_model([(5, 10)], [5, 5])
+        c, xm, ym, zm = m1.chexa.material_coordinate_system()
+        assert np.allclose(c, [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]], atol=1e-12)
+        assert np.allclose(xm, [[0., 1., 0.], [0., 1., 0.]], atol=1e-12)
+        assert np.allclose(ym, [[-1., 0., 0.], [-1., 0., 0.]], atol=1e-12)
+        assert np.allclose(zm, [[0., 0., 1.], [0., 0., 1.]], atol=1e-12)
+
+        # Case 3: multiple PSOLIDs, all CORDM > 0 (non-contiguous PIDs)
+        m2 = _make_hex_model([(5, 10), (15, 20)], [5, 15])
+        c, xm, ym, zm = m2.chexa.material_coordinate_system()
+        assert np.allclose(xm[0], [0., 1., 0.], atol=1e-12)
+        assert np.allclose(xm[1], [0., 0., -1.], atol=1e-12)
+        assert np.allclose(zm[1], [1., 0., 0.], atol=1e-12)
+
+        # Case 4: mixed CORDM <= 0 and CORDM > 0
+        m3 = _make_hex_model([(1, 0), (2, 10), (3, 20)], [1, 2, 3])
+        c, xm, ym, zm = m3.chexa.material_coordinate_system()
+        assert np.allclose(xm[0], [1., 0., 0.], atol=1e-12)
+        assert np.allclose(xm[1], [0., 1., 0.], atol=1e-12)
+        assert np.allclose(xm[2], [0., 0., -1.], atol=1e-12)
+        self._assert_orthonormal_right_handed(xm, ym, zm)
+
+
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

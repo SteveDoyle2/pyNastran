@@ -5,7 +5,7 @@ from pyNastran.gui.plugins.module import Module, tool
 class FormatsHooksExample(Module):
     """model size after every load; a Nastran-only entry"""
     # the entries are only in the Tools menu while one of these is loaded
-    formats = ('nastran', 'nastran3')
+    formats = ('nastran', 'nastranv')
 
     def __init__(self, gui):
         super().__init__(gui)

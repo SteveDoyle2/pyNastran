@@ -24,11 +24,7 @@ class ComplexBarArray(OES_Object):
         self.nelements = 0  # result specific
         #self.cid = {}  # gridGauss
 
-        if is_sort1:
-            #sort1
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -121,32 +117,25 @@ class ComplexBarArray(OES_Object):
             #self.ntimes, self.nelements, self.ntotal, self.subtitle))
         #nnodes = 1
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        #self.ntotal //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
+
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        #self.element = array(self.nelements, dtype='|S8')
-
-        #self.ntotal = self.nelements * nnodes
-        self.element = np.zeros(self.ntotal, dtype=idtype)
-
-        # the number is messed up because of the offset for the element's properties
-        #if self.nelements * nnodes != self.ntotal:
-            #msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (self.ntimes,
-                                                                           #self.nelements, nnodes,
-                                                                           #self.nelements * nnodes,
-                                                                           #self.ntotal)
-            #raise RuntimeError(msg)
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
         #[s1a, s2a, s3a, s4a, axial, s2a, s2b, s2c, s2d]
-        self.data = np.zeros((self.ntimes, self.ntotal, 9), cfdtype)
+        self.data = np.zeros((ntimes, nelements, 9), cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -222,6 +211,15 @@ class ComplexBarArray(OES_Object):
         self.data[self.itime, self.itotal, :] = [e1a, e2a, e3a, e4a, axial,
                                                  e1b, e2b, e3b, e4b,]
         self.element[self.itotal] = eid
+        self.itotal += 1
+
+    def add_new_eid_sort2(self, dt, eid, e1a, e2a, e3a, e4a, axial,
+                          e1b, e2b, e3b, e4b):
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [e1a, e2a, e3a, e4a, axial,
+                                           e1b, e2b, e3b, e4b]
         self.itotal += 1
 
     def get_stats(self, short: bool=False) -> list[str]:

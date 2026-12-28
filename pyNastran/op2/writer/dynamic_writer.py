@@ -103,6 +103,9 @@ def write_dynamic(op2_file: BinaryIO,
             out[rcross.type].append(rcross)
     for unused_sid, acplnw in sorted(model.acplnw.items()):
         out[acplnw.type].append(acplnw)
+    for unused_sid, loads in sorted(model.acoustic_loads.items()):
+        for load in loads:
+            out[load.type].append(load)
     # for dvgrid_id, dvgrid in sorted(model.dvgrids.items()):
     #     out['DVGRID'].append(dvgrid_id)
     # if model.doptprm:
@@ -422,6 +425,85 @@ def _write_int_float_block(name: str, key: tuple[int, int, int],
     nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
     op2_file.write(struct_size(endian + fmt, size).pack(*values))
     return nbytes
+
+def write_acpnvel(model: BDF | OP2Geom, name: str,
+                  acpnvels: list, ncards: int,
+                  op2_file: BinaryIO, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4) -> int:
+    """
+    ACPNVEL(5507,55,650) - NX acoustic normal velocity load
+    11 words: [sid, form_int, scale, real_f, real_tid, imag_f, imag_tid, bsurfs_id, 0, 0, 0]
+    """
+    key = (5507, 55, 650)
+    structi = struct_size(endian + b'2i 2f i f i 4i', size)
+    nbytes = write_block(op2_file, op2_ascii, 11 * ncards + 3, key, size=size)
+    for acpnvel in acpnvels:
+        form = 0 if acpnvel.form == 'REAL' else 1
+        real_tid, real_f = _int_or_float(acpnvel.real)
+        imag_tid, imag_f = _int_or_float(acpnvel.imag)
+        data = [acpnvel.sid, form, acpnvel.scale, real_f, real_tid, imag_f, imag_tid,
+                acpnvel.bsurfs_id, 0, 0, 0]
+        op2_ascii.write(f'  ACPNVEL data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
+
+def write_acpole1(model: BDF | OP2Geom, name: str,
+                  acpole1s: list, ncards: int,
+                  op2_file: BinaryIO, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4) -> int:
+    """
+    ACPOLE1(5607,56,651) - NX acoustic monopole source
+    15 words: [sid, stype_int, form_int, scale, real_f, real_tid, imag_f, imag_tid, cid, x, y, z, 0, 0, 0]
+    """
+    key = (5607, 56, 651)
+    stype_map = {'AMP': 1, 'POWER': 2, 'VVEL': 3, 'VACC': 4}
+    structi = struct_size(endian + b'3i 2f i f 2i 3f 3i', size)
+    nbytes = write_block(op2_file, op2_ascii, 15 * ncards + 3, key, size=size)
+    for acpole1 in acpole1s:
+        stype = stype_map[acpole1.source_type]
+        form = 0 if acpole1.form == 'REAL' else 1
+        real_tid, real_f = _int_or_float(acpole1.real)
+        imag_tid, imag_f = _int_or_float(acpole1.imag)
+        data = [acpole1.sid, stype, form, acpole1.scale,
+                real_f, real_tid, imag_f, imag_tid,
+                acpole1.cid, *acpole1.xyz, 0, 0, 0]
+        op2_ascii.write(f'  ACPOLE1 data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
+
+def write_acpole2(model: BDF | OP2Geom, name: str,
+                  acpole2s: list, ncards: int,
+                  op2_file: BinaryIO, op2_ascii, endian: bytes,
+                  nastran_format: str='nx', size: int=4) -> int:
+    """
+    ACPOLE2(5707,58,652) - NX acoustic dipole source
+    25 words: [sid, form_int, cid1, x, y, z, cid2,
+               sx, rx_f, rx_t, ix_f, ix_t,
+               sy, ry_f, ry_t, iy_f, iy_t,
+               sz, rz_f, rz_t, iz_f, iz_t, 0, 0, 0]
+    """
+    key = (5707, 58, 652)
+    structi = struct_size(endian + b'3i 3f i 2f i f i 2f i f i 2f i f i 3i', size)
+    nbytes = write_block(op2_file, op2_ascii, 25 * ncards + 3, key, size=size)
+    for acpole2 in acpole2s:
+        form = 0 if acpole2.form == 'REAL' else 1
+        rx_t, rx_f = _int_or_float(acpole2.real[0])
+        ix_t, ix_f = _int_or_float(acpole2.imag[0])
+        ry_t, ry_f = _int_or_float(acpole2.real[1])
+        iy_t, iy_f = _int_or_float(acpole2.imag[1])
+        rz_t, rz_f = _int_or_float(acpole2.real[2])
+        iz_t, iz_f = _int_or_float(acpole2.imag[2])
+        data = [acpole2.sid, form, acpole2.cid1, *acpole2.xyz, acpole2.cid2,
+                acpole2.scale[0], rx_f, rx_t, ix_f, ix_t,
+                acpole2.scale[1], ry_f, ry_t, iy_f, iy_t,
+                acpole2.scale[2], rz_f, rz_t, iz_f, iz_t,
+                0, 0, 0]
+        op2_ascii.write(f'  ACPOLE2 data={data}\n')
+        op2_file.write(structi.pack(*data))
+    return nbytes
+
 
 def write_acplnw(model: BDF | OP2Geom, name: str,
                  acplnws: list, ncards: int,
@@ -1106,6 +1188,9 @@ def write_tstep(model: BDF | OP2Geom, name: str,
 
 DYNAMIC_MAP = {
     'ACPLNW': write_acplnw,
+    'ACPNVEL': write_acpnvel,
+    'ACPOLE1': write_acpole1,
+    'ACPOLE2': write_acpole2,
     'ACSRCE': write_acsrce,
     'DAREA': write_darea,
     'DELAY': write_delay,

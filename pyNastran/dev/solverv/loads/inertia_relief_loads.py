@@ -202,7 +202,7 @@ def add_inertia_relief_cards(
         mbb, xyz, force, moment, rforce_method=rforce_method
     )
 
-    load = model.load
+    load = model.load_card
     if load.n and load_id in load.load_id:
         # LOAD can't reference a LOAD; copy its components
         iload = np.where(load.load_id == load_id)[0][0]

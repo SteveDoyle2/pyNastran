@@ -28,8 +28,8 @@ SORT1_TABLES_BYTES = [
     b'OESXRMS1', b'OESPSD1C', b'OESXNO1', b'OESXNO1C', b'OESXRM1C',
     b'OSTRMS1C', b'OSTPSD1C', b'OSTNO1C', b'OSTRRMS1',
     b'OEFATO1', b'OEFRMS1', b'OEFPSD1', b'OEFNO1', b'OEFCRM1',
-    b'OESPSD1', b'OESRMS1', b'OESNO1',
-    b'OSTRNO1',
+    b'OESPSD1', b'OESRMS1', b'OESNO1', b'OESCRM1', b'OESATO1',
+    b'OSTRNO1', b'OSTRCRM1', b'OSTRATO1',
     b'OSTRPSD1',
 
     # mislabeled tables; *RMS2/*NO2 are actually SORT1
@@ -56,8 +56,8 @@ SORT2_TABLES_BYTES = [
     b'OUGPSD2', b'OUGATO2', b'OESCP',
     b'OFMPF2M', b'OLMPF2M', b'OPMPF2M', b'OSMPF2M', b'OGPMPF2M',
 
-    b'OES2', b'OES2C', b'OESVM2',
-    b'OSTR2', b'OSTR2C', b'OSTRVM2',
+    b'OES2', b'OES2C', b'OESVM2', b'OESVM2C',
+    b'OSTR2', b'OSTR2C', b'OSTRVM2', b'OSTRVM2C',
     b'OEF2',
 
     # shock

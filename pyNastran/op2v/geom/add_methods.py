@@ -103,10 +103,17 @@ class OP2vAddMethods(AddMethods):
             model.add_monpnt1(monpnt.name, monpnt.label, monpnt.axes, monpnt.comp,
                               monpnt.xyz, cp=monpnt.cp, cd=monpnt.cd, comment=monpnt.comment)
         elif card_type == 'MONPNT2':
-            # the op2 reader creates a MONPNT2 with scalars
-            model.add_monpnt2(monpnt.name, monpnt.label, monpnt.tables,
-                              monpnt.element_types, monpnt.nddl_items, monpnt.eids,
-                              comment=monpnt.comment)
+            # MSC MONPNT2 has scalars; NX MONPNT2 has lists of tables/eltypes/items/eids
+            if isinstance(monpnt.tables, list):
+                for table, eltype, item, eids_i in zip(
+                        monpnt.tables, monpnt.element_types, monpnt.nddl_items, monpnt.eids):
+                    for eid in _as_list(eids_i):
+                        model.add_monpnt2(monpnt.name, monpnt.label, table,
+                                          eltype, item, eid, comment=monpnt.comment)
+            else:
+                model.add_monpnt2(monpnt.name, monpnt.label, monpnt.tables,
+                                  monpnt.element_types, monpnt.nddl_items, monpnt.eids,
+                                  comment=monpnt.comment)
         elif card_type == 'MONPNT3':
             model.add_monpnt3(monpnt.name, monpnt.label, monpnt.axes,
                               monpnt.node_set_group, monpnt.xyz,
@@ -116,6 +123,73 @@ class OP2vAddMethods(AddMethods):
             model.add_mondsp1(monpnt.name, monpnt.label, monpnt.axes, monpnt.comp,
                               monpnt.xyz, cp=monpnt.cp, cd=monpnt.cd,
                               ind_dof=monpnt.ind_dof, comment=monpnt.comment)
+        else:  # pragma: no cover
+            raise NotImplementedError(card_type)
+
+    def add_hyperelastic_material_object(self, mat: Any, allow_overwrites: bool=False) -> None:
+        """adds a MATHP"""
+        if mat.type == 'MATHP':
+            self.model.add_mathp(
+                mat.mid,
+                a10=mat.a10, a01=mat.a01, d1=mat.d1, rho=mat.rho,
+                av=mat.av, tref=mat.tref, ge=mat.ge, na=mat.na, nd=mat.nd,
+                a20=mat.a20, a11=mat.a11, a02=mat.a02, d2=mat.d2,
+                a30=mat.a30, a21=mat.a21, a12=mat.a12, a03=mat.a03, d3=mat.d3,
+                a40=mat.a40, a31=mat.a31, a22=mat.a22, a13=mat.a13, a04=mat.a04, d4=mat.d4,
+                a50=mat.a50, a41=mat.a41, a32=mat.a32, a23=mat.a23, a14=mat.a14, a05=mat.a05, d5=mat.d5,
+                tab1=mat.tab1, tab2=mat.tab2, tab3=mat.tab3, tab4=mat.tab4, tabd=mat.tabd,
+                comment=mat.comment)
+        else:  # pragma: no cover
+            raise NotImplementedError(mat.type)
+
+    def add_material_dependence_object(self, mat: Any, allow_overwrites: bool=False) -> None:
+        """adds a MATT2/MATT3/MATT4/MATT5/MATT9"""
+        model = self.model
+        card_type = mat.type
+        if card_type == 'MATT2':
+            model.add_matt2(
+                mat.mid,
+                g11_table=mat.g11_table, g12_table=mat.g12_table, g13_table=mat.g13_table,
+                g22_table=mat.g22_table, g23_table=mat.g23_table, g33_table=mat.g33_table,
+                rho_table=mat.rho_table, a1_table=mat.a1_table, a2_table=mat.a2_table,
+                a3_table=mat.a3_table, ge_table=mat.ge_table, st_table=mat.st_table,
+                sc_table=mat.sc_table, ss_table=mat.ss_table, comment=mat.comment)
+        elif card_type == 'MATT3':
+            model.add_matt3(
+                mat.mid,
+                ex_table=mat.ex_table or 0, eth_table=mat.eth_table or 0,
+                ez_table=mat.ez_table or 0, nuth_table=mat.nuth_table or 0,
+                nuxz_table=mat.nuxz_table or 0, rho_table=mat.rho_table or 0,
+                gzx_table=mat.gzx_table or 0, ax_table=mat.ax_table or 0,
+                ath_table=mat.ath_table or 0, az_table=mat.az_table or 0,
+                ge_table=mat.ge_table or 0, comment=mat.comment)
+        elif card_type == 'MATT4':
+            model.add_matt4(
+                mat.mid,
+                k_table=mat.k_table or 0, cp_table=mat.cp_table or 0,
+                h_table=mat.H_table or 0, mu_table=mat.mu_table or 0,
+                hgen_table=mat.hgen_table or 0, comment=mat.comment)
+        elif card_type == 'MATT5':
+            model.add_matt5(
+                mat.mid,
+                kxx_table=mat.kxx_table or 0, kxy_table=mat.kxy_table or 0,
+                kxz_table=mat.kxz_table or 0, kyy_table=mat.kyy_table or 0,
+                kyz_table=mat.kyz_table or 0, kzz_table=mat.kzz_table or 0,
+                cp_table=mat.cp_table or 0, hgen_table=mat.hgen_table or 0,
+                comment=mat.comment)
+        elif card_type == 'MATT9':
+            model.add_matt9(
+                mat.mid,
+                g11_table=mat.g11_table, g12_table=mat.g12_table, g13_table=mat.g13_table,
+                g14_table=mat.g14_table, g15_table=mat.g15_table, g16_table=mat.g16_table,
+                g22_table=mat.g22_table, g23_table=mat.g23_table, g24_table=mat.g24_table,
+                g25_table=mat.g25_table, g26_table=mat.g26_table, g33_table=mat.g33_table,
+                g34_table=mat.g34_table, g35_table=mat.g35_table, g36_table=mat.g36_table,
+                g44_table=mat.g44_table, g45_table=mat.g45_table, g46_table=mat.g46_table,
+                g55_table=mat.g55_table, g56_table=mat.g56_table, g66_table=mat.g66_table,
+                rho_table=mat.rho_table, a1_table=mat.a1_table, a2_table=mat.a2_table,
+                a3_table=mat.a3_table, a4_table=mat.a4_table, a5_table=mat.a5_table,
+                a6_table=mat.a6_table, ge_table=mat.ge_table, comment=mat.comment)
         else:  # pragma: no cover
             raise NotImplementedError(card_type)
 

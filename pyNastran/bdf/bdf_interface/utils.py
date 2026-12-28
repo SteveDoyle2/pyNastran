@@ -876,11 +876,43 @@ def _get_card_name(lines: list[str], active_filename: str) -> Optional[str]:
     return card_name.upper()
 
 
+DMIG_FAST_CARDS = frozenset(('DMIG', 'DMIJ', 'DMIJI', 'DMIK'))
+
+
+def try_defer_dmig_raw(model: BDF, card_name: str,
+                       card_lines: list[str], comment: str) -> bool:
+    """Fast-path deferral of fixed-field DMIG/DMIJ/DMIJI/DMIK column cards.
+
+    Returns True if the card was deferred directly into ``model._dmig_temp``
+    without constructing a BDFCard; returns False for header cards (field2 == '0'),
+    UACCEL, free-field (comma/tab), or malformed cards so the caller falls back
+    to standard ``add_card``.
+    """
+    line0 = card_lines[0]
+    if ',' in line0 or '\t' in line0:
+        return False
+    if '*' in line0[:8]:
+        name = line0[8:24].strip().upper()
+        field2 = line0[24:40].strip()
+    else:
+        name = line0[8:16].strip().upper()
+        field2 = line0[16:24].strip()
+    if not name or name == 'UACCEL' or not field2 or field2 == '0':
+        return False
+    model.increase_card_count(card_name)
+    model._dmig_temp[name].append((card_name, card_lines, comment))
+    return True
+
+
 def fill_dmigs(model: BDF) -> None:
     """fills the DMIx cards with the column data that's been stored"""
     for name, card_comments in model._dmig_temp.items():
-        card0, unused_comment0 = card_comments[0]
-        card_name = card0[0]
+        first = card_comments[0]
+        if len(first) == 3:
+            card_name = first[0]
+        else:
+            card0, unused_comment0 = first
+            card_name = card0[0]
         card_name = card_name.rstrip(' *').upper()
 
         # dmig, dmi, dmij, dmiji, dmik, dmiax
@@ -895,25 +927,31 @@ def fill_dmigs(model: BDF) -> None:
         except KeyError:
             raise KeyError(f'No matrix header for {card_name}: {name}')
 
-        # if 0:
-        #     if card_name == 'DMIG':
-        #         # if field2 == 'UACCEL':  # special DMIG card
-        #         card = model.dmig[name]
-        #     elif card_name == 'DMI':
-        #         card = model.dmi[name]
-        #     elif card_name == 'DMIJ':
-        #         card = model.dmij[name]
-        #     elif card_name == 'DMIJI':
-        #         card = model.dmiji[name]
-        #     elif card_name == 'DMIK':
-        #         card = model.dmik[name]
-        #     elif card_name == 'DMIAX':
-        #         card = model.dmiax[name]
-        #     else:  # pragma: no cover
-        #         raise NotImplementedError(card_name)
+        def _fallback(card_lines: list[str], comment: str,
+                      _card=card, _card_name=card_name) -> None:
+            card_obj, _ = model.create_card_object(
+                card_lines, _card_name, is_list=False, has_none=False)
+            model.card_count[_card_name] -= 1
+            _card._add_column(card_obj, comment=comment)
 
-        for (card_obj, comment) in card_comments:
-            card._add_column(card_obj, comment=comment)
+        raw_batch: list[tuple[list[str], str]] = []
+        for item in card_comments:
+            if len(item) == 3:
+                raw_batch.append((item[1], item[2]))
+            else:
+                if raw_batch:
+                    card._add_columns_raw(raw_batch, _fallback)
+                    raw_batch.clear()
+                if hasattr(card, 'GCi') and not isinstance(card.GCi, list):
+                    card.GCi = card.GCi.tolist()
+                    card.GCj = card.GCj.tolist()
+                    card.Real = card.Real.tolist()
+                    if card.is_complex:
+                        card.Complex = card.Complex.tolist()
+                card_obj, comment = item
+                card._add_column(card_obj, comment=comment)
+        if raw_batch:
+            card._add_columns_raw(raw_batch, _fallback)
         card.finalize()
 
     # empty the _dmig_temp variable

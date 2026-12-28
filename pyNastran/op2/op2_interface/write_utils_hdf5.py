@@ -1,6 +1,6 @@
 import numpy as np
 import scipy.sparse as sp
-from pyNastran.utils.scipy_sparse_utils import IS_NEW_SCIPY, IS_OLD_SCIPY
+from pyNastran.utils.scipy_sparse_utils import IS_NEW_SCIPY, IS_OLD_SCIPY, coo_types
 
 
 def export_to_hdf5(self, group, log):
@@ -25,8 +25,7 @@ def export_to_hdf5(self, group, log):
             continue
         #elif isinstance(value, (integer_float_types, str, bytes, np.ndarray, list, h5_tables.Dataset)):
             #pass
-        elif ((IS_NEW_SCIPY and isinstance(value, sp._coo.coo_matrix)) or
-              (IS_OLD_SCIPY and isinstance(value, sp.coo.coo_matrix))):
+        elif isinstance(value, coo_types):
             # F:\work\pyNastran\pyNastran\master2\pyNastran\bdf\test\nx_spike\out_bsh111svd2.op2
             #
             # https://stackoverflow.com/questions/43390038/storing-scipy-sparse-matrix-as-hdf5

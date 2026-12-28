@@ -257,7 +257,7 @@ def get_loaded_plugins_text(gui: MainWindow) -> str:
     Notes
     -----
     A Tools menu entry is marked hidden when a model is loaded and the
-    entry isn't shown for its format (e.g., a nastran3 tool on a nastran
+    entry isn't shown for its format (e.g., a nastranv tool on a nastran
     model).
     """
     modules: dict[str, Any] = getattr(gui, 'modules', {})

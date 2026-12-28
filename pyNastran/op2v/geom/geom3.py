@@ -57,6 +57,7 @@ class GEOM3:
             (11302, 113, 600): ['ACCEL', self._read_accel],    # record 2 - not done
             (11402, 114, 601): ['ACCEL1', self._read_accel1],  # record 3 - not done
             (4201, 42,  18): ['FORCE', self._read_force],      # record 3
+            (4201, 42, 710018): ['FORCE', self._read_force],   # MSC 2014
             (4001, 40,  20): ['FORCE1', self._read_force1],    # record 4
             (4101, 41,  22): ['FORCE2', self._read_force2],    # record 5
             (4401, 44,  26): ['GRAV', self._read_grav],        # record 7 - buggy
@@ -106,8 +107,8 @@ class GEOM3:
             (7002, 85, 254): ['BOLTFOR', self._read_fake],  # record
             (7701, 77, 619): ['DTEMP', self._read_fake],  # record
             (5215, 52, 154): ['PRESAX', self._read_fake],  # record
-            (7401, 74, 601): ['ACCEL', self._read_fake],  # record
-            (7501, 75, 602): ['ACCEL1', self._read_fake],  # record
+            (7401, 74, 601): ['ACCEL', self._read_accel],  # record
+            (7501, 75, 602): ['ACCEL1', self._read_accel1],  # record
             (17600, 176, 627): ['RFORCE2', self._read_fake],  # record
             #(7002, 85, 254): ['BOLTFOR', self._read_fake],  # record
             #(7002, 85, 254): ['BOLTFOR', self._read_fake],  # record
@@ -252,8 +253,25 @@ class GEOM3:
         Words 7 through 8 repeat until (-1,-1) occurs.
         """
         op2 = self.op2
-        op2.show_data(data)
-        op2.log.info('geom skipping ACCEL in GEOM3')
+        assert self.size in (4, 8), self.size
+        ints = np.frombuffer(data[n:], op2.idtype8).copy()
+        floats = np.frombuffer(data[n:], op2.fdtype8).copy()
+        strings = np.frombuffer(data[n:], '|S4' if self.size == 4 else '|S8').copy()
+        iminus1 = np.where(ints == -1)[0]
+        iminus1_start = iminus1[::2]
+        iminus1_end = iminus1[1::2]
+
+        istart = [0] + list(iminus1_end + 1)
+        iend = iminus1_start
+        for (i0, i1) in zip(istart, iend):
+            assert ints[i1] == -1, ints[i1]
+            sid, cid = ints[i0:i0+2]
+            N = floats[i0+2:i0+5]
+            direction = strings[i0+5].decode('latin1').strip()
+            locs = floats[i0+6:i1:2]
+            vals = floats[i0+7:i1:2]
+            assert len(locs) == len(vals)
+            op2.add_accel(int(sid), N, direction, locs, vals, cid=int(cid), comment='')
         return len(data)
 
     def _read_accel1(self, data: bytes, n: int) -> int:
@@ -803,13 +821,16 @@ class GEOM3:
         coord_id = ints[:, 8]
         nvector = floats[:, [9, 10, 11]]
 
-        # surf_or_line = np.core.defchararray.decode(
-        #     np.core.defchararray.add(strings[:, 12], strings[:, 13]),
-        #     'latin1')
-        surf_or_line = np.char.decode(
+        surf_or_line = np.char.strip(np.char.decode(
             np.char.add(strings[:, 12], strings[:, 13]),
-            'latin1')
-        line_load_dir = strings[:, [12, 13]]
+            'latin1'))
+        line_load_dir = np.char.strip(np.char.decode(
+            np.char.add(strings[:, 14], strings[:, 15]),
+            'latin1'))
+        line_load_dir = np.where(line_load_dir == '', 'NORM', line_load_dir)
+
+        assert np.all(np.isin(surf_or_line, ['SURF', 'LINE'])), surf_or_line
+        assert np.all(np.isin(line_load_dir, ['LINE', 'X', 'Y', 'Z', 'TANG', 'NORM'])), line_load_dir
 
         assert element_id.min() > 0, element_id
         assert g1_34.min() >= 0, g1_34

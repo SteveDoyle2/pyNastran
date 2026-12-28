@@ -428,6 +428,112 @@ class TestVectorThermal(unittest.TestCase):
         assert np.allclose(model2.tempbc.temperature, tempbc.temperature)
         save_load_deck(model)
 
+    def test_radcav_radlst_radmtx(self):
+        """tests RADCAV, RADLST, and RADMTX add/parse/slice/write/round-trip"""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log, debug=False)
+        model.add_radcav(1, [3, 5, 4, 5], ele_amb=0, shadow='NO', scale=1.0, rmax=0.99, ncomp=17)
+        model.add_radlst(1, [10, 20, 30], matrix_type=1)
+        model.add_card(['RADLST', 1, 2, 40, 50], 'RADLST')
+        model.add_radmtx(1, 1, [0.0, 0.1, 0.2])
+        model.add_card(['RADMTX', 1, 2, 0.3, 0.4, 0.5, 0.6], 'RADMTX')
+        model.setup()
+
+        assert model.radcav.n == 1
+        assert model.radlst.n == 2
+        assert np.array_equal(model.radlst.matrix_type, [1, 2])
+        assert np.array_equal(model.radlst.element_ids, [10, 20, 30, 40, 50])
+        assert np.array_equal(model.radlst.nelement, [3, 2])
+
+        radmtx = model.radmtx
+        assert radmtx.n == 2
+        assert np.array_equal(radmtx.icavity, [1, 1])
+        assert np.array_equal(radmtx.index, [1, 2])
+        assert np.array_equal(radmtx.nexchange_factors, [3, 4])
+        assert np.allclose(radmtx.exchange_factors, [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+
+        # slicing
+        radmtx_sub = radmtx.slice_card_by_index(np.array([1]))
+        assert radmtx_sub.n == 1
+        assert np.array_equal(radmtx_sub.index, [2])
+        assert np.allclose(radmtx_sub.exchange_factors, [0.3, 0.4, 0.5, 0.6])
+
+        radlst_sub = model.radlst.slice_card_by_index(np.array([1]))
+        assert radlst_sub.n == 1
+        assert np.array_equal(radlst_sub.element_ids, [40, 50])
+
+        save_load_deck(model)
+
+    def test_tempax_and_add_tempb3(self):
+        """tests TEMPAX (1-entry, 2-entry, add_tempax) and add_tempb3"""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log, debug=False)
+        model.add_tempax(4, 7, 30.0, 105.3)
+        model.add_card(['TEMPAX', 5, 8, 45.0, 200.0, 5, 9, 90.0, 250.0], 'TEMPAX')
+        model.add_tempb3(
+            32, 5, [1.0, 2.0, 3.0],
+            [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
+            [6, 7],
+        )
+        model.setup()
+
+        tempax = model.tempax
+        assert tempax.n == 3
+        assert np.array_equal(tempax.load_id, [4, 5, 5])
+        assert np.array_equal(tempax.ring, [7, 8, 9])
+        assert np.allclose(tempax.phi, [30.0, 45.0, 90.0])
+        assert np.allclose(tempax.temperature, [105.3, 200.0, 250.0])
+
+        sub = tempax.slice_card_by_index(np.array([0, 2]))
+        assert sub.n == 2
+        assert np.array_equal(sub.ring, [7, 9])
+
+        assert model.tempb3.n == 1
+        assert np.array_equal(model.tempb3.elements, [6, 7])
+
+        save_load_deck(model)
+
+    def test_nolin1_to_4(self):
+        """tests vectorized NOLIN1, NOLIN2, NOLIN3, NOLIN4"""
+        log = SimpleLogger(level='warning')
+        model = BDF(log=log, debug=False)
+        model.add_grid(2, [0., 0., 0.])
+        model.add_grid(3, [1., 0., 0.])
+        model.add_grid(4, [2., 0., 0.])
+        model.add_spoint([101, 102])
+        model.add_tabled1(6, [0.0, 1.0], [0.0, 10.0])
+
+        model.add_nolin1(21, 3, 4, 2.1, 3, 10, 6)
+        model.add_card(['NOLIN1', 22, 101, None, 1.5, 102, None, 6], 'NOLIN1')
+        model.add_nolin2(14, 2, 1, 2.9, 2, 1, 2, 0)
+        model.add_card(['NOLIN2', 15, 101, None, -0.5, 102, None, 102, None], 'NOLIN2')
+        model.add_nolin3(4, 102, 0, -6.1, 2, 15, -3.5)
+        model.add_nolin4(2, 4, 6, 2.0, 101, 0, 16.3)
+        model.setup()
+
+        assert model.nolin1.n == 2
+        assert np.array_equal(model.nolin1.ci, [4, 0])
+        assert np.array_equal(model.nolin1.cj, [10, 0])
+        assert np.allclose(model.nolin1.s, [2.1, 1.5])
+        assert np.array_equal(model.nolin1.tid, [6, 6])
+
+        assert model.nolin2.n == 2
+        assert np.array_equal(model.nolin2.gk, [2, 102])
+        assert np.array_equal(model.nolin2.ck, [0, 0])
+
+        assert model.nolin3.n == 1
+        assert np.allclose(model.nolin3.a, [-3.5])
+
+        assert model.nolin4.n == 1
+        assert np.allclose(model.nolin4.a, [16.3])
+
+        sub1 = model.nolin1.slice_card_by_index(np.array([1]))
+        assert sub1.n == 1 and sub1.load_id[0] == 22
+
+        save_load_deck(model)
+
 
 if __name__ == '__main__':   # pragma: no cover
     np.seterr(all='raise')

@@ -618,9 +618,9 @@ NX_RESULT_TABLES: list[bytes] = [
     #           for frequency response analysis that includes von Mises stress
     #           output in SORT1 format.
     b'OESVM1', b'OESVM1C',
-    b'OESVM2',
+    b'OESVM2', b'OESVM2C',
     b'OSTRVM1', b'OSTRVM1C',
-    b'OSTRVM2',
+    b'OSTRVM2', b'OSTRVM2C',
 
     b'OES2C', b'OSTR2C',
     b'OSTR1ELC',  # laminate ??? STRAIN, PLSTRN, THSTRN???

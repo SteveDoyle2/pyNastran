@@ -171,7 +171,7 @@ def get_label_priority(gui: MainWindow, ids: np.ndarray,
     all_ids = gui.node_ids if location == 'node' else gui.element_ids
     if len(fringe) != len(all_ids):
         return None
-    # element_ids may be unsorted (e.g., nastran3)
+    # element_ids may be unsorted (e.g., nastranv)
     isort = np.argsort(all_ids)
     index = isort[np.searchsorted(all_ids, ids, sorter=isort)]
     values = np.asarray(fringe, dtype='float64')[index]

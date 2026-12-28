@@ -1,6 +1,7 @@
 # coding: utf-8
 # pylint: disable=W0201,C0301
 import os.path
+import sys
 import contextlib
 import copy
 from math import ceil
@@ -134,6 +135,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         #self.set_tools()
 
         self.html_logging = html_logging
+        self._startup_log_messages: Optional[list[tuple[str, str, int, str]]] = None
         self.execute_python = True
 
         # inputs a tool that embeds the GUI can set:
@@ -377,8 +379,9 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
                 ('load_csv_user_points', 'Load CSV User Points...',   'user_points.png',   'Loads CSV points', self.on_load_csv_points, is_visible),
                 ('load_custom_result',   'Load Custom Results...',    '',                  'Loads a custom results file', self.on_load_custom_results, is_visible),
 
-                ('save_vtk', 'Export VTK...',        '',             'Export a VTK file', self.on_save_vtk, is_visible),
-                ('script',   'Run Python Script...', 'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
+                ('save_vtk',      'Export VTK...',             '',             'Export a VTK file', self.on_save_vtk, is_visible),
+                ('export_recipe', 'Export Headless Recipe...', '',             'Export the current view as a headless JSON recipe', self.on_export_recipe, is_visible),
+                ('script',        'Run Python Script...',      'python48.png', 'Runs pyNastranGUI in batch mode', self.on_run_script, is_visible),
             ] + recent_file_tools
             # User Formats... lives on the Preferences "Formats" tab
 
@@ -643,7 +646,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         menu_file = [
             'load_geometry', 'load_results', '',
-            'load_custom_result', 'save_vtk', '',
+            'load_custom_result', 'save_vtk', 'export_recipe', '',
             'load_csv_user_points', 'load_csv_user_geom', 'script', '',
             'screenshot', '']
         if NFILES_TO_SAVE:
@@ -747,7 +750,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         formats : dict[str, tuple[str, ...]]; default=None
             action name -> formats it applies to; overrides default_formats
         default_formats : tuple[str, ...]; default=() -> all formats
-            the formats (e.g., ('nastran', 'nastran3')) for the other tools
+            the formats (e.g., ('nastran', 'nastranv')) for the other tools
         checkables : dict[str, bool]; default=None
             action name -> is_checked for checkable actions
         icon_path : str; default=''
@@ -1162,6 +1165,12 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             print(name, msg2)
             return msg
 
+        if log_type in ['GUI ERROR', 'GUI COMMAND', 'GUI DEBUG', 'GUI INFO', 'GUI WARNING']:
+            log_type = log_type[4:] # drop the GUI
+
+        if self._startup_log_messages is not None:
+            self._startup_log_messages.append((log_type, filename, lineno, msg))
+
         settings = self.settings
         if 'DEBUG' in log_type and not settings.show_debug:
             return msg
@@ -1173,9 +1182,6 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
             return msg
         elif 'ERROR' in log_type and not settings.show_error:
             return msg
-
-        if log_type in ['GUI ERROR', 'GUI COMMAND', 'GUI DEBUG', 'GUI INFO', 'GUI WARNING']:
-            log_type = log_type[4:] # drop the GUI
 
         html_msg = str_to_html(log_type, filename, lineno, msg)
 
@@ -1194,6 +1200,29 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
         text_cursor.insertHtml(msg)
         self.log_widget.ensureCursorVisible() # new message will be visible
         self.log_mutex.unlock()
+
+    def dump_startup_log(self) -> None:
+        """
+        Writes buffered HTML startup log messages to stdout.
+
+        Called when startup fails before the GUI event loop runs so that
+        log messages that would otherwise only live in the closed log
+        widget are visible on the screen.  Uses ``SimpleLogger.stdout_logging``
+        (available in cpylog 1.6.0+).
+        """
+        messages = self._startup_log_messages
+        self._startup_log_messages = None
+        if not messages or sys.stdout is None:
+            return
+        log = self.log
+        for log_type, filename, lineno, msg in messages:
+            if log is not None and hasattr(log, 'stdout_logging'):
+                log.stdout_logging(log_type, filename, lineno, msg)
+            else:
+                name = '%-8s' % (log_type + ':')
+                filename_n = f'{filename}:{lineno}'
+                print(f'{name} {filename_n:<28s} {msg}')
+        sys.stdout.flush()
 
     def log_info(self, msg: str) -> None:
         """ Helper function: log a message msg with a 'INFO:' prefix """
@@ -1452,7 +1481,7 @@ class GuiCommon(QMainWindow, GuiVTKCommon):
 
         Notes
         -----
-        element_ids may be unsorted (e.g., nastran3 orders them by card
+        element_ids may be unsorted (e.g., nastranv orders them by card
         type), so the cells are found with isin, not searchsorted.  IDs
         that aren't in the model are ignored.
         """

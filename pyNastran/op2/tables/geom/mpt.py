@@ -102,6 +102,7 @@ class MPT:
             (15603, 156, 967): ['MONCARL', self.read_fake],
             (16803, 168, 1019): ['MAT8', self.read_fake],
             (16503, 165, 983): ['MAT9', self.read_mat9],
+            (103, 1, 1210077): ['MAT1', self.read_mat1],  # MSC 2014
         }
 
     def add_op2_material(self, mat):

@@ -1273,7 +1273,11 @@ class SET1(Set):
         """
         msg = ', which is required by SET1 sid=%s%s' % (self.sid, msg)
         if xref_type == 'Node':
-            self.ids_ref = model.Nodes(self.get_ids(), msg=msg)
+            if model.is_zaero:
+                self.ids_ref = _cross_reference_zaero_nodes(
+                    model, self.get_ids(), msg=msg)
+            else:
+                self.ids_ref = model.Nodes(self.get_ids(), msg=msg)
         elif xref_type == 'Point':
             self.ids_ref = model.Points(self.get_ids(), msg=msg)
         else:
@@ -1309,7 +1313,15 @@ class SET1(Set):
         assert msg != ''
         msg = ', which is required by SET1 sid=%s%s' % (self.sid, msg)
         if xref_type == 'Node':
-            self.ids_ref, out = model.safe_get_nodes(self.get_ids(), msg=msg)
+            # Warnings can be emitted here when referenced structural nodes are
+            # missing from the model. In ZAERO models, negative NIDs (-nid)
+            # reference the X-Z mirrored image of a half-span structural grid,
+            # so abs(nid) is checked while preserving the original negative NID.
+            if model.is_zaero:
+                self.ids_ref, out = _safe_cross_reference_zaero_nodes(
+                    model, self.get_ids(), msg=msg)
+            else:
+                self.ids_ref, out = model.safe_get_nodes(self.get_ids(), msg=msg)
             if len(out):
                 model.log.warning(out)
         elif xref_type == 'Point':
@@ -2348,3 +2360,102 @@ class USET1(ABCQSet1):
     def __repr__(self):
         list_fields = self.raw_fields()
         return self.comment + print_card_8(list_fields)
+
+
+def _format_zaero_missing_nodes_msg(missing_unmirrored: list[int],
+                                    missing_mirrored: list[int],
+                                    msg: str) -> str:
+    """Formats a grouped missing-node message split into unmirrored and mirrored NIDs."""
+    parts = []
+    if missing_unmirrored:
+        unmirrored = np.unique(missing_unmirrored).tolist()
+        parts.append(f'unmirrored nids={unmirrored}')
+    if missing_mirrored:
+        mirrored = np.unique(missing_mirrored).tolist()
+        parts.append(f'mirrored nids={mirrored}')
+    return f"Could not find {'; '.join(parts)}{msg}\n"
+
+
+def _cross_reference_zaero_nodes(model: BDF, nids: list[int],
+                                 msg: str='') -> list[Any]:
+    """
+    Cross-references SET1 node IDs for a ZAERO model.
+
+    - NID == 0 is invalid (raises ValueError).
+    - NID > 0 must exist in the model (stored as the node object).
+    - NID < 0 references the X-Z mirrored half-span grid (-nid); the positive
+      node must exist in the model, and the entry is saved with the original
+      negative NID so get_ids()/write_card() preserve the sign.
+    """
+    nodes = []
+    missing_unmirrored = []
+    missing_mirrored = []
+    for nid in nids:
+        assert isinstance(nid, integer_types), 'nid should be an integer; not %s' % type(nid)
+        if nid == 0:
+            raise ValueError(f'nid=0 is invalid{msg}')
+        if nid > 0:
+            try:
+                node = model.Node(nid)
+            except KeyError:
+                missing_unmirrored.append(nid)
+                continue
+            nodes.append(node)
+        else:
+            # ZAERO negative NID references the X-Z mirrored half-span grid (-nid);
+            # verify the positive node exists and save the original negative NID.
+            try:
+                model.Node(-nid)
+            except KeyError:
+                missing_mirrored.append(nid)
+                continue
+            nodes.append(nid)
+
+    if missing_unmirrored or missing_mirrored:
+        err_msg = _format_zaero_missing_nodes_msg(
+            missing_unmirrored, missing_mirrored, msg)
+        raise KeyError(err_msg)
+    return nodes
+
+
+def _safe_cross_reference_zaero_nodes(model: BDF, nids: list[int],
+                                      msg: str='') -> tuple[list[Any], str]:
+    """
+    Safe cross-reference version of ``_cross_reference_zaero_nodes``.
+
+    - NID == 0 is still an error (raises ValueError).
+    - Found positive nodes (saved as node objects) and found mirrored negative
+      nodes (positive node exists; saved as original negative NID) are quiet.
+    - Missing nodes are returned as a single grouped warning message broken
+      into unmirrored (>0) and mirrored (<0) nodes.
+    """
+    nodes = []
+    missing_unmirrored = []
+    missing_mirrored = []
+    for nid in nids:
+        assert isinstance(nid, integer_types), 'nid should be an integer; not %s' % type(nid)
+        if nid == 0:
+            raise ValueError(f'nid=0 is invalid{msg}')
+        if nid > 0:
+            try:
+                node = model.Node(nid)
+            except KeyError:
+                missing_unmirrored.append(nid)
+                node = nid
+            nodes.append(node)
+        else:
+            # ZAERO negative NID references the X-Z mirrored half-span grid (-nid);
+            # verify the positive node exists and save the original negative NID.
+            try:
+                model.Node(-nid)
+            except KeyError:
+                missing_mirrored.append(nid)
+            nodes.append(nid)
+
+    # Warning message is created here as a group when any unmirrored or mirrored
+    # ZAERO spline nodes are missing from the model.
+    out = ''
+    if missing_unmirrored or missing_mirrored:
+        out = _format_zaero_missing_nodes_msg(
+            missing_unmirrored, missing_mirrored, msg)
+    return nodes, out

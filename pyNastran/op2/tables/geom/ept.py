@@ -147,6 +147,7 @@ class EPT:
             #(9701, 97, 692): ['???', self.read_fake],
 
             (13601, 136, 636): ['PBUSH2D', self.read_pbush2d],
+            (5402, 54, 19710262): ['PBEAM', self.read_pbeam],  # MSC 2014
 
         }
 

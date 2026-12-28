@@ -9,6 +9,37 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdfv.bdf import BDF
 
 
+def _load_h5_eigb(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/EIGB table.
+
+    Columns: SID, METHOD, L1, L2, NEP, NDP, NDN, NORM, G, C, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        method = row['METHOD'].decode('latin1').strip() or None
+        norm = row['NORM'].decode('latin1').strip() or 'MAX'
+        g = int(row['G'])
+        c = int(row['C'])
+        if norm != 'POINT':
+            g = g if g != 0 else None
+            c = str(c) if c != 0 else None
+        else:
+            c = str(c)
+        model.add_eigb(
+            int(row['SID']),
+            method,
+            float(row['L1']),
+            float(row['L2']),
+            int(row['NEP']),
+            int(row['NDP']),
+            int(row['NDN']),
+            norm,
+            g,
+            c,
+        )
+
+
 def _load_h5_eigrl(model: BDF, group: Group) -> None:
     """
     Loads the /NASTRAN/INPUT/DYNAMIC/EIGRL group.
@@ -110,6 +141,137 @@ def _load_h5_eigc(model: BDF, group: Group) -> None:
             LJs=ljs, NEJs=nejs, NDJs=ndjs)
 
 
+_FREQ3_TYPE_MAP = {
+    '': 'LINEAR',
+    'LINE': 'LINEAR',
+    'LINEAR': 'LINEAR',
+    'LOG': 'LOG',
+}
+
+
+def _load_h5_freq(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ group.
+
+    IDENTITY: SID, FREQS_POS, FREQS_LEN, DOMAIN_ID
+    FREQS:    F
+    """
+    identity = group['IDENTITY'].read()
+    freqs_table = group['FREQS'].read() if (identity['FREQS_LEN'] > 0).any() else None
+    for row in identity:
+        sid = int(row['SID'])
+        nfreqs = int(row['FREQS_LEN'])
+        if freqs_table is not None and nfreqs > 0:
+            i0 = int(row['FREQS_POS'])
+            freqs = freqs_table['F'][i0:i0 + nfreqs].tolist()
+        else:
+            freqs = []
+        model.add_freq(sid, freqs)
+
+
+def _load_h5_freq1(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ1 table.
+
+    Columns: SID, F1, DF, NDF, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        model.add_freq1(
+            int(row['SID']),
+            float(row['F1']),
+            float(row['DF']),
+            ndf=int(row['NDF']),
+        )
+
+
+def _load_h5_freq2(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ2 table.
+
+    Columns: SID, F1, F2, NF, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        model.add_freq2(
+            int(row['SID']),
+            float(row['F1']),
+            float(row['F2']),
+            nf=int(row['NF']),
+        )
+
+
+def _load_h5_freq3(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ3 table.
+
+    Columns: SID, F1, F2, TYPE, NEF, BIAS, DOMAIN_ID
+
+    Notes
+    -----
+    - TYPE is stored as S4 in HDF5, so 'LINEAR' is truncated to b'LINE'.
+    - BIAS corresponds to the FREQ3 ``cluster`` field.
+    """
+    data = table.read()
+    for row in data:
+        freq_type_raw = row['TYPE'].decode('latin1').strip()
+        freq_type = _FREQ3_TYPE_MAP.get(freq_type_raw, freq_type_raw)
+        model.add_freq3(
+            int(row['SID']),
+            float(row['F1']),
+            f2=float(row['F2']),
+            Type=freq_type,
+            nef=int(row['NEF']),
+            cluster=float(row['BIAS']),
+        )
+
+
+def _load_h5_freq4(model: BDF, table: Table) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ4 table.
+
+    Columns: SID, F1, F2, TYPE, FSPD, NFM, DOMAIN_ID
+    """
+    data = table.read()
+    for row in data:
+        model.add_freq4(
+            int(row['SID']),
+            f1=float(row['F1']),
+            f2=float(row['F2']),
+            fspread=float(row['FSPD']),
+            nfm=int(row['NFM']),
+        )
+
+
+def _load_h5_freq5(model: BDF, group: Group) -> None:
+    """
+    Loads the /NASTRAN/INPUT/DYNAMIC/FREQ5 group.
+
+    IDENTITY:  SID, F1, F2, FRACTIONS_POS, FRACTIONS_LEN, DOMAIN_ID
+    FRACTIONS: FRI
+    """
+    identity = group['IDENTITY'].read()
+    fractions_table = (
+        group['FRACTIONS'].read()
+        if (identity['FRACTIONS_LEN'] > 0).any()
+        else None
+    )
+    for row in identity:
+        sid = int(row['SID'])
+        nfrac = int(row['FRACTIONS_LEN'])
+        if fractions_table is not None and nfrac > 0:
+            i0 = int(row['FRACTIONS_POS'])
+            fractions = fractions_table['FRI'][i0:i0 + nfrac].tolist()
+        else:
+            fractions = []
+        model.add_freq5(
+            sid,
+            fractions,
+            f1=float(row['F1']),
+            f2=float(row['F2']),
+        )
+
+
 def load_h5_dynamic(model: BDF, input_group: Group):
     log = model.log
     for h5_element in input_group._f_iter_nodes():
@@ -146,11 +308,26 @@ def load_h5_dynamic(model: BDF, input_group: Group):
                 _load_h5_eigrl(model, h5_element)
             elif name == 'EIGC':
                 _load_h5_eigc(model, h5_element)
+            elif name == 'FREQ':
+                _load_h5_freq(model, h5_element)
+            elif name == 'FREQ5':
+                _load_h5_freq5(model, h5_element)
             else:
                 log.warning(f'skipping {name} in load_h5_dynamic')
         elif isinstance(h5_element, Table):
             name = get_group_name(h5_element)
-            log.warning(f'skipping {name} in load_h5_dynamic')
+            if name == 'EIGB':
+                _load_h5_eigb(model, h5_element)
+            elif name == 'FREQ1':
+                _load_h5_freq1(model, h5_element)
+            elif name == 'FREQ2':
+                _load_h5_freq2(model, h5_element)
+            elif name == 'FREQ3':
+                _load_h5_freq3(model, h5_element)
+            elif name == 'FREQ4':
+                _load_h5_freq4(model, h5_element)
+            else:
+                log.warning(f'skipping {name} in load_h5_dynamic')
         else:
             raise RuntimeError(h5_element)
         continue

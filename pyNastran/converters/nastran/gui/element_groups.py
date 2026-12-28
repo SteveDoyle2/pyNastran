@@ -182,14 +182,94 @@ def get_id_groups(word: str, ids: np.ndarray, names: dict[int, str],
     several groups.
     """
     groups: dict[str, np.ndarray] = {}
-    uids = np.unique(ids[ids > 0]).tolist()
+    if ids.size == 0:
+        return groups
+    if ids.ndim == 2 and ids.shape[1] == 1:
+        flat = ids[:, 0]
+        rows = np.flatnonzero(flat > 0)
+        if len(rows) == 0:
+            return groups
+        vals = flat[rows]
+        has_dup_rows = False
+    else:
+        rows, cols = np.nonzero(ids > 0)
+        if len(rows) == 0:
+            return groups
+        vals = ids[rows, cols]
+        has_dup_rows = True
+
+    order = np.argsort(vals, kind='mergesort')
+    sorted_vals = vals[order]
+    sorted_rows = rows[order]
+    uids, splits = np.unique(sorted_vals, return_index=True)
     if len(uids) > nlimit:
         log.warning(f'skipping the {word} groups; {len(uids)} groups > nlimit={nlimit}')
         return groups
-    for idi in uids:
+    ends = np.append(splits[1:], len(sorted_vals))
+    for idi, s, e in zip(uids.tolist(), splits.tolist(), ends.tolist()):
         name = _clean_name(f'{word} {idi} {names.get(idi, "")}')
-        groups[name] = np.where((ids == idi).any(axis=1))[0]
+        r = sorted_rows[s:e]
+        if has_dup_rows and len(r) > 1:
+            r = r[np.concatenate(([True], r[1:] != r[:-1]))]
+        groups[name] = r
     return groups
+
+
+def get_element_groups_and_categories(
+        element_ids: np.ndarray,
+        pids: np.ndarray, mids: np.ndarray,
+        property_names: dict[int, str],
+        material_names: dict[int, str],
+        model_groups: dict[str, ModelGroup],
+        log: SimpleLogger,
+        nlimit: int=1000,
+) -> tuple[dict[str, np.ndarray], dict[str, dict[str, np.ndarray]]]:
+    """
+    Computes both ``get_element_groups`` and ``get_model_browser_categories``
+    in a single pass (avoiding duplicate ``get_id_groups`` work).
+    """
+    pid_groups = get_id_groups('PID', pids[:, np.newaxis], property_names, log, nlimit=nlimit)
+    mid_groups = get_id_groups('MID', mids, material_names, log, nlimit=nlimit)
+    comment_groups = get_model_group_element_groups(element_ids, pids, mids, model_groups, log)
+
+    groups: dict[str, np.ndarray] = {}
+    groups.update(pid_groups)
+    groups.update(mid_groups)
+    for name, ielements in comment_groups.items():
+        if name in groups:
+            log.warning(f'group={name!r} already exists; renaming to {name + " (group)"!r}')
+            name += ' (group)'
+        groups[name] = ielements
+
+    nelements = len(element_ids)
+    is_grouped = np.zeros(nelements, dtype='bool')
+    for ielements in groups.values():
+        is_grouped[ielements] = True
+    nungrouped = nelements - is_grouped.sum()
+    # all ungrouped is the 'main' group, so it's skipped
+    if 0 < nungrouped < nelements:
+        name = UNGROUPED_NAME
+        if name in groups:
+            log.warning(f'group={name!r} already exists; renaming to {name + " (group)"!r}')
+            name += ' (group)'
+        groups[name] = np.flatnonzero(~is_grouped)
+
+    cat_pid_groups = dict(pid_groups)
+    if cat_pid_groups:
+        no_pid = np.flatnonzero(pids <= 0)
+        if len(no_pid):
+            cat_pid_groups['No Property'] = no_pid
+    cat_mid_groups = dict(mid_groups)
+    if cat_mid_groups:
+        no_mid = np.flatnonzero(~(mids > 0).any(axis=1))
+        if len(no_mid):
+            cat_mid_groups['No Material'] = no_mid
+    categories = {
+        'Property': cat_pid_groups,
+        'Material': cat_mid_groups,
+        'Model Group': comment_groups,
+    }
+    return groups, categories
 
 
 def get_model_browser_categories(element_ids: np.ndarray,

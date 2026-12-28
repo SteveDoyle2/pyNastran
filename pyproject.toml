@@ -117,7 +117,7 @@ dependencies = [
     #"numpy==1.23.2; python_version=='3.11' and platform_python_implementation != 'PyPy'",
     #"numpy>=1.26.0,<1.27; python_version=='3.12'",
     'numpy>1.25,<3',
-    'scipy>=1.9.2,<2',  # first with Python 3.11 wheels; see constraints_oldest.txt
+    'scipy>=1.12.0,<3',  # first with diags_array / sparray parity; see constraints_oldest.txt
     'matplotlib>3.6,<4',
     'cpylog>=1.6.0',
     'colorama',
@@ -135,7 +135,7 @@ nogui = [
 ]
 gui_pyqt5 = [
     'pyNastran[gui]',
-    'PyQt5',    # gui library
+    'PyQt5<5.15.12',    # 5.15.12 breaks xcb on Linux and requires PyQt5-Qt5>=5.15.19 (no Windows wheels)
 ]
 gui = [
     'pyNastran[nogui]',
@@ -181,7 +181,8 @@ test_op2  = 'pyNastran.op2.test.test_op2:main'
 test_op4  = 'pyNastran.op4.test.test_op4:main'
 
 #pynastrangui = 'pyNastran.gui.gui:cmd_line'
-pyNastranGUI = 'pyNastran.gui.gui:cmd_line'
+pynastrangui = 'pyNastran.gui.gui:cmd_line'
+pynastrangui_headless = 'pyNastran.gui.headless:cmd_line'
 bdf = 'pyNastran.bdf.mesh_utils.utils:cmd_line'
 op2 = 'pyNastran.op2.tools.utils:cmd_line'
 f06 = 'pyNastran.f06.utils:cmd_line'

@@ -89,18 +89,8 @@ def tri_quality_xyz0(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> Quality:
     area, max_skew, aspect_ratio, min_theta, max_theta, dideal_theta, min_edge_length
     """
     nelements = len(p1)
-
-    e1 = (p1 + p2) / 2.
-    e2 = (p2 + p3) / 2.
-    e3 = (p3 + p1) / 2.
-
-    e21 = e2 - e1
-    e31 = e3 - e1
-    e32 = e3 - e2
-
-    e3_p2 = e3 - p2
-    e2_p1 = e2 - p1
-    e1_p3 = e1 - p3
+    RAD_TO_DEG = 180.0 / np.pi
+    PIOVER3 = np.pi / 3.0
 
     v21 = p2 - p1
     v32 = p3 - p2
@@ -108,71 +98,64 @@ def tri_quality_xyz0(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray) -> Quality:
     length21 = _vec_norm(v21)
     length32 = _vec_norm(v32)
     length13 = _vec_norm(v13)
-    lengths = np.array([length21, length32, length13])  # (3, n)
-    min_edge_length = lengths.min(axis=0)
+    min_edge_length = np.minimum(np.minimum(length21, length32), length13)
+    length_max = np.maximum(np.maximum(length21, length32), length13)
     area = 0.5 * _cross_norm(v21, v13)
 
-    ne31 = _vec_norm(e31)
-    ne21 = _vec_norm(e21)
-    ne32 = _vec_norm(e32)
-    ne2_p1 = _vec_norm(e2_p1)
-    ne3_p2 = _vec_norm(e3_p2)
-    ne1_p3 = _vec_norm(e1_p3)
+    # Medians (2x scaled) and opposite-edge vectors (2x scaled):
+    # e2 - p1 = 0.5*(v21 - v13), e3 - e1 = 0.5*v32  (factor 0.5 cancels in cosine)
+    m1 = v21 - v13
+    m2 = v32 - v21
+    m3 = v13 - v32
+    nm1 = _vec_norm(m1)
+    nm2 = _vec_norm(m2)
+    nm3 = _vec_norm(m3)
 
-    ne2_p1__ne31 = ne2_p1 * ne31
-    ne3_p2__ne21 = ne3_p2 * ne21
-    ne1_p3__ne32 = ne1_p3 * ne32
+    with np.errstate(divide='ignore', invalid='ignore'):
+        abs_cos_skew1 = np.abs(_dot(m1, v32) / (nm1 * length32))
+        abs_cos_skew3 = np.abs(_dot(m2, v13) / (nm2 * length13))
+        abs_cos_skew5 = np.abs(_dot(m3, v21) / (nm3 * length21))
 
-    cos_skew1 = _dot(e2_p1,  e31) / ne2_p1__ne31
-    cos_skew2 = -cos_skew1
-    cos_skew3 = _dot(e3_p2,  e21) / ne3_p2__ne21
-    cos_skew4 = -cos_skew3
-    cos_skew5 = _dot(e1_p3,  e32) / ne1_p3__ne32
-    cos_skew6 = -cos_skew5
+    # pi/2 - min(arccos(c), arccos(-c)) == arcsin(|c|), and arcsin is monotonic
+    max_abs_cos_skew = np.maximum(np.maximum(abs_cos_skew1, abs_cos_skew3), abs_cos_skew5)
+    max_skew_deg = np.arcsin(np.clip(max_abs_cos_skew, 0.0, 1.0)) * RAD_TO_DEG
 
-    skews = np.abs(np.arccos(np.clip([
-        cos_skew1, cos_skew2, cos_skew3,
-        cos_skew4, cos_skew5, cos_skew6], -1., 1.)))
-    max_skew = np.pi / 2. - skews.min(axis=0)
+    all_pos = bool(nelements == 0 or min_edge_length.min() > 0.0)
+    if all_pos:
+        aspect_ratio = length_max / min_edge_length
+        cos_theta1 = -_dot(v21, v13) / (length21 * length13)
+        cos_theta2 = -_dot(v32, v21) / (length32 * length21)
+        cos_theta3 = -_dot(v13, v32) / (length13 * length32)
+        # arccos is monotonically decreasing
+        cos_max = np.maximum(np.maximum(cos_theta1, cos_theta2), cos_theta3)
+        cos_min = np.minimum(np.minimum(cos_theta1, cos_theta2), cos_theta3)
+        min_theta = np.arccos(np.clip(cos_max, -1.0, 1.0))
+        max_theta = np.arccos(np.clip(cos_min, -1.0, 1.0))
+        dideal_theta = np.maximum(max_theta - PIOVER3, PIOVER3 - min_theta)
+    else:
+        ipos = min_edge_length > 0.0
+        aspect_ratio = np.full(nelements, np.nan, dtype='float64')
+        min_theta = np.full(nelements, np.nan, dtype='float64')
+        max_theta = np.full(nelements, np.nan, dtype='float64')
+        dideal_theta = np.full(nelements, np.nan, dtype='float64')
+        aspect_ratio[ipos] = length_max[ipos] / min_edge_length[ipos]
 
-    length_max = lengths.max(axis=0)
-    length_min = lengths.min(axis=0)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            cos_theta1 = -_dot(v21, v13) / (length21 * length13)
+            cos_theta2 = -_dot(v32, v21) / (length32 * length21)
+            cos_theta3 = -_dot(v13, v32) / (length13 * length32)
+        cos_max = np.maximum(np.maximum(cos_theta1, cos_theta2), cos_theta3)
+        cos_min = np.minimum(np.minimum(cos_theta1, cos_theta2), cos_theta3)
+        min_theta[ipos] = np.arccos(np.clip(cos_max[ipos], -1.0, 1.0))
+        max_theta[ipos] = np.arccos(np.clip(cos_min[ipos], -1.0, 1.0))
+        dideal_theta[ipos] = np.maximum(max_theta[ipos] - PIOVER3, PIOVER3 - min_theta[ipos])
 
-    izero = (length_min == 0.0)
-    ipos = ~izero
-
-    aspect_ratio = np.full(nelements, np.nan, dtype='float64')
-    min_theta = np.full(nelements, np.nan, dtype='float64')
-    max_theta = np.full(nelements, np.nan, dtype='float64')
-    dideal_theta = np.full(nelements, np.nan, dtype='float64')
-    PIOVER3 = np.pi / 3.
-
-    length_ratio = length_max / length_min
-    try:
-        aspect_ratio[ipos] = length_ratio[ipos]
-    except ValueError:
-        warnings.warn(f'len(aspect_ratio)={len(aspect_ratio)}; len(ipos)={len(ipos)}; ipos.sum()={ipos.sum()} len(length_max/min)={len(length_ratio)}')
-        raise
-
-    cos_theta1 = _dot(v21, -v13) / (length21 * length13)
-    cos_theta2 = _dot(v32, -v21) / (length32 * length21)
-    cos_theta3 = _dot(v13, -v32) / (length13 * length32)
-    thetas = np.arccos(np.clip([cos_theta1, cos_theta2, cos_theta3], -1., 1.))
-
-    min_theta[ipos] = thetas.min(axis=0)[ipos]
-    max_theta[ipos] = thetas.max(axis=0)[ipos]
-    dideal_theta[ipos] = np.maximum(max_theta[ipos] - PIOVER3, PIOVER3 - min_theta[ipos])
-
-    taper_ratio = np.full(nelements, np.nan, dtype=area.dtype)
-    area_ratio = np.full(nelements, np.nan, dtype=area.dtype)
-    max_warp = np.full(nelements, np.nan, dtype=area.dtype)
-    nastran_skew = np.degrees(min_theta)
-    nastran_taper = np.full(nelements, np.nan, dtype=area.dtype)
-    nastran_warp = np.full(nelements, np.nan, dtype=area.dtype)
-    out = (area, taper_ratio, area_ratio, np.degrees(max_skew), aspect_ratio,
-           np.degrees(min_theta), np.degrees(max_theta), np.degrees(dideal_theta),
-           min_edge_length, np.degrees(max_warp),
-           nastran_skew, nastran_taper, nastran_warp)
+    nan_arr = np.full(nelements, np.nan, dtype=area.dtype)
+    min_theta_deg = min_theta * RAD_TO_DEG
+    out = (area, nan_arr, nan_arr.copy(), max_skew_deg, aspect_ratio,
+           min_theta_deg, max_theta * RAD_TO_DEG, dideal_theta * RAD_TO_DEG,
+           min_edge_length, nan_arr.copy(),
+           min_theta_deg.copy(), nan_arr.copy(), nan_arr.copy())
     return out
 
 
@@ -201,7 +184,9 @@ def quad_quality_nodes(grid: GRID, nodes: np.ndarray) -> Quality:
 def quad_quality_xyz(p1: np.ndarray, p2: np.ndarray,
                      p3: np.ndarray, p4: np.ndarray) -> Quality:
     nelement = p1.shape[0]
-    PIOVER2 = np.pi / 2.
+    RAD_TO_DEG = 180.0 / np.pi
+    PIOVER2 = np.pi / 2.0
+
     v21 = p2 - p1
     v32 = p3 - p2
     v43 = p4 - p3
@@ -210,202 +195,181 @@ def quad_quality_xyz(p1: np.ndarray, p2: np.ndarray,
     length32 = _vec_norm(v32)
     length43 = _vec_norm(v43)
     length14 = _vec_norm(v14)
-    lengths = np.array([length21, length32, length43, length14])  # (4, n)
-    min_edge_length = lengths.min(axis=0)
+    min_edge_length = np.minimum(np.minimum(length21, length32), np.minimum(length43, length14))
+    length_max = np.maximum(np.maximum(length21, length32), np.maximum(length43, length14))
 
-    p12 = (p1 + p2) / 2.
-    p23 = (p2 + p3) / 2.
-    p34 = (p3 + p4) / 2.
-    p14 = (p4 + p1) / 2.
     v31 = p3 - p1
     v42 = p4 - p2
     nx, ny, nz = _cross3(v31, v42)
-    area = 0.5 * _norm3(nx, ny, nz)
-    # Keep normal as stacked array for later dot products
-    normal = np.column_stack([nx, ny, nz])
+    pk_norm = _norm3(nx, ny, nz)
+    area = 0.5 * pk_norm
 
-    # Sub-triangle areas (used for area_ratio AND taper_ratio)
-    # Compute cross-product norms once, reuse for both
-    cn1 = _cross_norm(-v14, v21)  # |v41 x v21|
-    cn2 = _cross_norm(-v21, v32)  # |v12 x v32|
-    cn3 = _cross_norm(v43, -v32)  # |v43 x v23|
-    cn4 = _cross_norm(v14, v43)   # |v14 x v43|
+    # Compute the 4 corner cross products ONCE and reuse for:
+    #   area_ratio, taper_ratio, corner winding sign, warp, and nastran_taper
+    c1x, c1y, c1z = _cross3(v14, v21)  # == v21 x v41 (corner 1 / tri 1-2-4)
+    c2x, c2y, c2z = _cross3(v21, v32)  # == v21 x v31 (corner 2 / tri 1-2-3)
+    c3x, c3y, c3z = _cross3(v32, v43)  # == v32 x v42 (corner 3 / tri 2-3-4)
+    c4x, c4y, c4z = _cross3(v43, v14)  # == v31 x v41 (corner 4 / tri 1-3-4)
+    cn1 = _norm3(c1x, c1y, c1z)
+    cn2 = _norm3(c2x, c2y, c2z)
+    cn3 = _norm3(c3x, c3y, c3z)
+    cn4 = _norm3(c4x, c4y, c4z)
 
     # area_ratio
-    areas = np.array([cn1, cn2, cn3, cn4])  # (4, n)
-    max_area = areas.max(axis=0)
-    min_area = areas.min(axis=0)
+    max_area = np.maximum(np.maximum(cn1, cn2), np.maximum(cn3, cn4))
+    min_area = np.minimum(np.minimum(cn1, cn2), np.minimum(cn3, cn4))
 
     is_nan_area_ratio = False
-    min_area_min = min_area.min()
-    if min_area_min > 0.0:
+    if nelement == 0 or min_area.min() > 0.0:
         area_ratioi1 = area / min_area
     else:
         area_ratioi1 = np.full(nelement, np.nan, dtype=area.dtype)
-        iarea = np.where(min_area != 0.)[0]
+        iarea = min_area != 0.0
         area_ratioi1[iarea] = area[iarea] / min_area[iarea]
         is_nan_area_ratio = True
-        warnings.warn(f'invalid area_ratio for a quad/hexa/penta because min_area=0')
+        warnings.warn('invalid area_ratio for a quad/hexa/penta because min_area=0')
 
-    area_min = area.min()
-    if area_min > 0.0:
+    area_all_pos = bool(nelement == 0 or area.min() > 0.0)
+    if area_all_pos:
         area_ratioi2 = max_area / area
     else:
         area_ratioi2 = np.full(nelement, np.nan, dtype=area.dtype)
-        iarea = np.where(area != 0.)[0]
+        iarea = area != 0.0
         area_ratioi2[iarea] = max_area[iarea] / area[iarea]
         is_nan_area_ratio = True
-        warnings.warn(f'invalid area_ratio for a quad/hexa/penta because area=0')
+        warnings.warn('invalid area_ratio for a quad/hexa/penta because area=0')
 
     area_ratio = np.maximum(area_ratioi1, area_ratioi2)
     if is_nan_area_ratio:
         inan = np.isnan(area_ratio)
         inot_nan = ~inan
-        not_nan_area = area_ratio[inot_nan]
-        if inot_nan.sum() > 0:
-            area_ratio[inan] = not_nan_area.max() * 2
+        if inot_nan.any():
+            area_ratio[inan] = area_ratio[inot_nan].max() * 2.0
 
-    # taper_ratio — reuse cn1..cn4 (half-areas = cn/2)
-    area1 = 0.5 * cn1
-    area2 = 0.5 * cn2
-    area3 = 0.5 * cn3
-    area4 = 0.5 * cn4
-    aavg = (area1 + area2 + area3 + area4) / 4.
-    taper_ratio = np.full(nelement, np.nan, dtype=area.dtype)
-    num = (np.abs(area1 - aavg) + np.abs(area2 - aavg) +
-           np.abs(area3 - aavg) + np.abs(area4 - aavg))
-    itaper = (aavg != 0.0)
-    taper_ratio[itaper] = num[itaper] / aavg[itaper]
-
-    # skew
-    e13 = p34 - p12
-    e42 = p23 - p14
-    ne42 = _vec_norm(e42)
-    ne13 = _vec_norm(e13)
-    ne13_ne42 = ne13 * ne42
-    ne13_ne42_min = ne13_ne42.min()
-    if ne13_ne42_min > 0.0:
-        cos_skew1 = _dot(e13, e42) / ne13_ne42
-        cos_skew2 = -cos_skew1
+    # taper_ratio — factor 0.5 cancels in num / aavg
+    cn_avg = 0.25 * (cn1 + cn2 + cn3 + cn4)
+    num = (np.abs(cn1 - cn_avg) + np.abs(cn2 - cn_avg) +
+           np.abs(cn3 - cn_avg) + np.abs(cn4 - cn_avg))
+    if nelement == 0 or cn_avg.min() > 0.0:
+        taper_ratio = num / cn_avg
     else:
-        ine = np.where(ne13_ne42 != 0.)[0]
-        cos_skew1 = np.full(nelement, np.nan, dtype=area.dtype)
-        cos_skew2 = np.full(nelement, np.nan, dtype=area.dtype)
-        cos_skew1[ine] = _dot(e13[ine, :], e42[ine, :]) / ne13_ne42[ine]
-        cos_skew2[ine] = -cos_skew1[ine]
-        warnings.warn(f'invalid skew for a quad/hexa/penta because there are collapsed edges')
+        taper_ratio = np.full(nelement, np.nan, dtype=area.dtype)
+        itaper = cn_avg != 0.0
+        taper_ratio[itaper] = num[itaper] / cn_avg[itaper]
 
-    skews = np.abs(np.arccos(np.clip([cos_skew1, cos_skew2], -1., 1.)))
-    max_skew = np.pi / 2. - skews.min(axis=0)
+    # skew: p34 - p12 = 0.5*(v31 + v42), p23 - p14 = 0.5*(v31 - v42) (factor 0.5 cancels)
+    e13 = v31 + v42
+    e42 = v31 - v42
+    ne13_ne42 = _vec_norm(e13) * _vec_norm(e42)
+    if nelement == 0 or ne13_ne42.min() > 0.0:
+        abs_cos_skew = np.abs(_dot(e13, e42) / ne13_ne42)
+    else:
+        ine = ne13_ne42 != 0.0
+        abs_cos_skew = np.full(nelement, np.nan, dtype=area.dtype)
+        abs_cos_skew[ine] = np.abs(_dot(e13[ine], e42[ine]) / ne13_ne42[ine])
+        warnings.warn('invalid skew for a quad/hexa/penta because there are collapsed edges')
 
-    # aspect ratio (reuse lengths already computed)
-    length_max = lengths.max(axis=0)
-    length_min = lengths.min(axis=0)
-    aspect_ratio = np.full(nelement, np.nan, dtype=area.dtype)
-    iaspect = (length_min > 0)
-    aspect_ratio[iaspect] = length_max[iaspect] / length_min[iaspect]
+    max_skew = np.arcsin(np.clip(abs_cos_skew, 0.0, 1.0))
 
-    # corner angles
-    cos_theta1 = np.full(nelement, np.nan, dtype=area.dtype)
-    cos_theta2 = np.full(nelement, np.nan, dtype=area.dtype)
-    cos_theta3 = np.full(nelement, np.nan, dtype=area.dtype)
-    cos_theta4 = np.full(nelement, np.nan, dtype=area.dtype)
+    # aspect ratio & corner angles
+    all_edges_pos = bool(nelement == 0 or min_edge_length.min() > 0.0)
+    if all_edges_pos:
+        aspect_ratio = length_max / min_edge_length
+        cos_theta1 = -_dot(v21, v14) / (length21 * length14)
+        cos_theta2 = -_dot(v32, v21) / (length32 * length21)
+        cos_theta3 = -_dot(v43, v32) / (length43 * length32)
+        cos_theta4 = -_dot(v14, v43) / (length14 * length43)
+    else:
+        aspect_ratio = np.full(nelement, np.nan, dtype=area.dtype)
+        iaspect = min_edge_length > 0.0
+        aspect_ratio[iaspect] = length_max[iaspect] / min_edge_length[iaspect]
+        cos_theta1 = np.full(nelement, np.nan, dtype=area.dtype)
+        cos_theta2 = np.full(nelement, np.nan, dtype=area.dtype)
+        cos_theta3 = np.full(nelement, np.nan, dtype=area.dtype)
+        cos_theta4 = np.full(nelement, np.nan, dtype=area.dtype)
+        d1 = length21 * length14
+        icos = d1 > 0.0
+        cos_theta1[icos] = -_dot(v21[icos], v14[icos]) / d1[icos]
+        d2 = length32 * length21
+        icos = d2 > 0.0
+        cos_theta2[icos] = -_dot(v32[icos], v21[icos]) / d2[icos]
+        d3 = length43 * length32
+        icos = d3 > 0.0
+        cos_theta3[icos] = -_dot(v43[icos], v32[icos]) / d3[icos]
+        d4 = length14 * length43
+        icos = d4 > 0.0
+        cos_theta4[icos] = -_dot(v14[icos], v43[icos]) / d4[icos]
 
-    icos = (length21 * length14) > 0
-    cos_theta1[icos] = _dot(v21[icos, :], -v14[icos, :]) / (length21[icos] * length14[icos])
-    icos = (length32 * length21) > 0
-    cos_theta2[icos] = _dot(v32[icos, :], -v21[icos, :]) / (length32[icos] * length21[icos])
-    icos = (length43 * length32) > 0
-    cos_theta3[icos] = _dot(v43[icos, :], -v32[icos, :]) / (length43[icos] * length32[icos])
-    icos = (length14 * length43) > 0
-    cos_theta4[icos] = _dot(v14[icos, :], -v43[icos, :]) / (length14[icos] * length43[icos])
-
-    # Determine winding sign from cross products at each corner
-    # Use _dot with normal instead of full np.cross
-    v21_v32_x, v21_v32_y, v21_v32_z = _cross3(v21, v32)
-    v32_v43_x, v32_v43_y, v32_v43_z = _cross3(v32, v43)
-    v43_v14_x, v43_v14_y, v43_v14_z = _cross3(v43, v14)
-    v14_v21_x, v14_v21_y, v14_v21_z = _cross3(v14, v21)
-
-    normal2 = np.sign(v21_v32_x*nx + v21_v32_y*ny + v21_v32_z*nz)
-    normal3 = np.sign(v32_v43_x*nx + v32_v43_y*ny + v32_v43_z*nz)
-    normal4 = np.sign(v43_v14_x*nx + v43_v14_y*ny + v43_v14_z*nz)
-    normal1 = np.sign(v14_v21_x*nx + v14_v21_y*ny + v14_v21_z*nz)
-    n = np.array([normal1, normal2, normal3, normal4])  # (4, n)
-    theta_additional = np.where(n < 0, 2*np.pi, 0.)
-
-    cos_thetas = np.array([cos_theta1, cos_theta2, cos_theta3, cos_theta4])
-    theta = n * np.arccos(np.clip(cos_thetas, -1., 1.)) + theta_additional
-    min_theta = theta.min(axis=0)
-    max_theta = theta.max(axis=0)
+    # Winding sign at each corner (reusing c1..c4)
+    dot_n1 = c1x*nx + c1y*ny + c1z*nz
+    dot_n2 = c2x*nx + c2y*ny + c2z*nz
+    dot_n3 = c3x*nx + c3y*ny + c3z*nz
+    dot_n4 = c4x*nx + c4y*ny + c4z*nz
+    if (nelement == 0 or
+            (dot_n1.min() > 0.0 and dot_n2.min() > 0.0 and
+             dot_n3.min() > 0.0 and dot_n4.min() > 0.0)):
+        # All quads strictly convex: arccos is monotonically decreasing
+        cos_max = np.maximum(np.maximum(cos_theta1, cos_theta2), np.maximum(cos_theta3, cos_theta4))
+        cos_min = np.minimum(np.minimum(cos_theta1, cos_theta2), np.minimum(cos_theta3, cos_theta4))
+        min_theta = np.arccos(np.clip(cos_max, -1.0, 1.0))
+        max_theta = np.arccos(np.clip(cos_min, -1.0, 1.0))
+    else:
+        n = np.array([np.sign(dot_n1), np.sign(dot_n2), np.sign(dot_n3), np.sign(dot_n4)])
+        theta_additional = np.where(n < 0.0, 2.0 * np.pi, 0.0)
+        cos_thetas = np.array([cos_theta1, cos_theta2, cos_theta3, cos_theta4])
+        theta = n * np.arccos(np.clip(cos_thetas, -1.0, 1.0)) + theta_additional
+        min_theta = theta.min(axis=0)
+        max_theta = theta.max(axis=0)
     dideal_theta = np.maximum(max_theta - PIOVER2, PIOVER2 - min_theta)
 
-    # warp angle
-    cos_warp1 = np.full(nelement, np.nan, dtype=area.dtype)
-    cos_warp2 = np.full(nelement, np.nan, dtype=area.dtype)
-    v41 = -v14
-    n123_x, n123_y, n123_z = _cross3(v21, v31)
-    n134_x, n134_y, n134_z = _cross3(v31, v41)
-    length123 = _norm3(n123_x, n123_y, n123_z)
-    length134 = _norm3(n134_x, n134_y, n134_z)
-    length_warp1 = length123 * length134
-    iwarp = (length_warp1 != 0.0)
-    cos_warp1[iwarp] = ((n123_x[iwarp]*n134_x[iwarp] +
-                         n123_y[iwarp]*n134_y[iwarp] +
-                         n123_z[iwarp]*n134_z[iwarp]) / length_warp1[iwarp])
+    # warp angle (reusing c1..c4 and cn1..cn4)
+    length_warp1 = cn2 * cn4
+    if nelement == 0 or length_warp1.min() > 0.0:
+        cos_warp1 = (c2x*c4x + c2y*c4y + c2z*c4z) / length_warp1
+    else:
+        cos_warp1 = np.full(nelement, np.nan, dtype=area.dtype)
+        iwarp = length_warp1 != 0.0
+        cos_warp1[iwarp] = (c2x[iwarp]*c4x[iwarp] + c2y[iwarp]*c4y[iwarp] +
+                            c2z[iwarp]*c4z[iwarp]) / length_warp1[iwarp]
 
-    n124_x, n124_y, n124_z = _cross3(v21, v41)
-    n234_x, n234_y, n234_z = _cross3(v32, v42)
-    length_124 = _norm3(n124_x, n124_y, n124_z)
-    length_234 = _norm3(n234_x, n234_y, n234_z)
-    length_warp2 = length_124 * length_234
-    iwarp2 = (length_warp2 != 0.0)
-    cos_warp2[iwarp2] = ((n124_x[iwarp2]*n234_x[iwarp2] +
-                          n124_y[iwarp2]*n234_y[iwarp2] +
-                          n124_z[iwarp2]*n234_z[iwarp2]) / length_warp2[iwarp2])
+    length_warp2 = cn1 * cn3
+    if nelement == 0 or length_warp2.min() > 0.0:
+        cos_warp2 = (c1x*c3x + c1y*c3y + c1z*c3z) / length_warp2
+    else:
+        cos_warp2 = np.full(nelement, np.nan, dtype=area.dtype)
+        iwarp2 = length_warp2 != 0.0
+        cos_warp2[iwarp2] = (c1x[iwarp2]*c3x[iwarp2] + c1y[iwarp2]*c3y[iwarp2] +
+                             c1z[iwarp2]*c3z[iwarp2]) / length_warp2[iwarp2]
 
-    warps = np.abs(np.arccos(np.clip([cos_warp1, cos_warp2], -1., 1.)))
-    max_warp = warps.max(axis=0)
+    max_warp = np.arccos(np.clip(np.minimum(cos_warp1, cos_warp2), -1.0, 1.0))
 
     # --- NX Nastran GEOMCHECK metrics ---
-    # Skew (Q4_SKEW): angle between midpoint vectors (same geometry as Altair skew)
-    # Already computed above as max_skew — convert to NX convention (the angle itself)
-    nastran_skew = np.pi / 2.0 - max_skew  # Altair: pi/2 - min_angle; NX reports the angle
+    nastran_skew = PIOVER2 - max_skew
 
-    # Taper (Q4_TAPER): (A_max - Q) / Q
-    # Corner triangles: ABD, BCA, CDB, DAC (skip one vertex each)
-    area_abd = 0.5 * _cross_norm(p2 - p1, p4 - p1)
-    area_bca = 0.5 * _cross_norm(p3 - p2, p1 - p2)
-    area_cdb = 0.5 * _cross_norm(p4 - p3, p2 - p3)
-    area_dac = 0.5 * _cross_norm(p1 - p4, p3 - p4)
-    corner_areas = np.array([area_abd, area_bca, area_cdb, area_dac])  # (4, n)
-    a_max = corner_areas.max(axis=0)
-    q_half = 0.5 * area  # Q = 0.5 * total quad area
-    nastran_taper = np.full(nelement, np.nan, dtype=area.dtype)
-    iq = (q_half > 0.0)
-    nastran_taper[iq] = (a_max[iq] - q_half[iq]) / q_half[iq]
+    # Taper (Q4_TAPER): (A_max - Q) / Q == (max_area - area) / area (factor 0.5 cancels)
+    if area_all_pos:
+        nastran_taper = (max_area - area) / area
+    else:
+        nastran_taper = np.full(nelement, np.nan, dtype=area.dtype)
+        iq = area > 0.0
+        nastran_taper[iq] = (max_area[iq] - area[iq]) / area[iq]
 
-    # Warp (Q4_WARP): W = |AB . PK| / (D_AC + D_BD)
-    # PK = (AC x BD) / |AC x BD|  (out-of-plane unit vector from diagonals)
-    # AC = v31, BD = v42 (already computed)
-    pk_x, pk_y, pk_z = _cross3(v31, v42)
-    pk_norm = _norm3(pk_x, pk_y, pk_z)
-    d_ac = _vec_norm(v31)
-    d_bd = _vec_norm(v42)
-    denom_warp = d_ac + d_bd
+    # Warp (Q4_WARP): W = |AB . PK| / (D_AC + D_BD), reusing nx, ny, nz and pk_norm
+    denom_warp = _vec_norm(v31) + _vec_norm(v42)
+    denom_full = pk_norm * denom_warp
+    if nelement == 0 or denom_full.min() > 0.0:
+        hh = v21[:, 0]*nx + v21[:, 1]*ny + v21[:, 2]*nz
+        nastran_warp = np.abs(hh) / denom_full
+    else:
+        nastran_warp = np.zeros(nelement, dtype=area.dtype)
+        iwarp_nx = (pk_norm > 0.0) & (denom_warp > 0.0)
+        if iwarp_nx.any():
+            ab = v21[iwarp_nx]
+            hh = ab[:, 0]*nx[iwarp_nx] + ab[:, 1]*ny[iwarp_nx] + ab[:, 2]*nz[iwarp_nx]
+            nastran_warp[iwarp_nx] = np.abs(hh) / denom_full[iwarp_nx]
 
-    nastran_warp = np.zeros(nelement, dtype=area.dtype)
-    iwarp_nx = (pk_norm > 0.0) & (denom_warp > 0.0)
-    if iwarp_nx.any():
-        pk_unit_x = pk_x[iwarp_nx] / pk_norm[iwarp_nx]
-        pk_unit_y = pk_y[iwarp_nx] / pk_norm[iwarp_nx]
-        pk_unit_z = pk_z[iwarp_nx] / pk_norm[iwarp_nx]
-        ab = v21[iwarp_nx]
-        hh = ab[:, 0]*pk_unit_x + ab[:, 1]*pk_unit_y + ab[:, 2]*pk_unit_z
-        nastran_warp[iwarp_nx] = np.abs(hh) / denom_warp[iwarp_nx]
-
-    out = (area, taper_ratio, area_ratio, np.degrees(max_skew), aspect_ratio,
-           np.degrees(min_theta), np.degrees(max_theta), np.degrees(dideal_theta),
-           min_edge_length, np.degrees(max_warp),
-           np.degrees(nastran_skew), nastran_taper, nastran_warp)
+    out = (area, taper_ratio, area_ratio, max_skew * RAD_TO_DEG, aspect_ratio,
+           min_theta * RAD_TO_DEG, max_theta * RAD_TO_DEG, dideal_theta * RAD_TO_DEG,
+           min_edge_length, max_warp * RAD_TO_DEG,
+           nastran_skew * RAD_TO_DEG, nastran_taper, nastran_warp)
     return out
