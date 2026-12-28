@@ -88,7 +88,7 @@ class FLD_IO:
                        node_ids: np.ndarray, pressure: np.ndarray) -> None:
         """adds the sidebar results"""
         self.gui.isubcase_name_map[ID] = ('FLD', '')
-        colormap = 'jet'
+        colormap = ''
         icase = 0
         itime = 0
         nid_res = GuiResult(ID, header='NodeID', title='NodeID',

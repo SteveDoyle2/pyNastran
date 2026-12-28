@@ -10,7 +10,7 @@ defines:
 | Name   | Path                       | Class    | Ext      |
 | cart3d | .../cart3d/cart3d_io.py    | Cart3dIO | .tri     |
 |                                                           |
-|  Add  Browse...  Remove                                   |
+|  Add  Browse...  Browse Folder...  Remove                 |
 |                                                           |
 |                         Apply  OK  Cancel                 |
 +-----------------------------------------------------------+
@@ -25,7 +25,7 @@ from qtpy.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QMessageBox, QAbstractItemView)
 
 from pyNastran.gui.utils.qt.pydialog import PyDialog
-from pyNastran.gui.utils.qt.dialogs import open_file_dialog
+from pyNastran.gui.utils.qt.dialogs import open_file_dialog, open_directory_dialog
 from pyNastran.gui.user_formats import write_user_formats, UserFormats
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.main_window import MainWindow
@@ -54,9 +54,11 @@ class UserFormatsWindow(PyDialog):
     browse_title = 'Select a format module'
     table_tooltip = (
         'Name: format name (e.g., "pyNastranGUI -f cart3d model.tri")\n'
-        'Path: a *.py file or a dotted module (pyNastran.converters.cart3d.cart3d_io)\n'
-        'Class: the format class (e.g., Cart3dIO)\n'
-        'Extensions: optional; comma separated (e.g., .tri, .triq)\n'
+        'Path: a *.py file, a dotted module (pyNastran.converters.cart3d.cart3d_io),\n'
+        '      or a directory (every *.py file; the format names come from the\n'
+        '      get_<name>_wildcard_geometry_results_functions methods)\n'
+        'Class: the format class (e.g., Cart3dIO); optional for a directory\n'
+        'Extensions: optional; comma separated (e.g., .tri, .triq); not used for a directory\n'
         'A user format overwrites a built-in format with the same name.')
 
     def __init__(self, data: dict[str, Any], win_parent: MainWindow=None):
@@ -77,6 +79,8 @@ class UserFormatsWindow(PyDialog):
 
         self.add_button = QPushButton('Add')
         self.browse_button = QPushButton('Browse...')
+        self.browse_dir_button = QPushButton('Browse Folder...')
+        self.browse_dir_button.setToolTip('Load every *.py file in a directory')
         self.remove_button = QPushButton('Remove')
         self.apply_button = QPushButton('Apply')
         self.ok_button = QPushButton('OK')
@@ -91,8 +95,11 @@ class UserFormatsWindow(PyDialog):
         edit_box = QHBoxLayout()
         edit_box.addWidget(self.add_button)
         edit_box.addWidget(self.browse_button)
+        edit_box.addWidget(self.browse_dir_button)
         edit_box.addWidget(self.remove_button)
         edit_box.addStretch()
+        # subclasses add buttons to this
+        self.edit_box = edit_box
 
         ok_cancel_box = QHBoxLayout()
         ok_cancel_box.addStretch()
@@ -110,6 +117,7 @@ class UserFormatsWindow(PyDialog):
     def set_connections(self) -> None:
         self.add_button.clicked.connect(self.on_add)
         self.browse_button.clicked.connect(lambda: self.on_browse())
+        self.browse_dir_button.clicked.connect(lambda: self.on_browse_dir())
         self.remove_button.clicked.connect(self.on_remove)
         self.apply_button.clicked.connect(self.on_apply)
         self.ok_button.clicked.connect(self.on_ok)
@@ -164,6 +172,26 @@ class UserFormatsWindow(PyDialog):
         if not self._text(irow, INAME):
             self.table.item(irow, INAME).setText(self._default_name(path))
 
+    def on_browse_dir(self, path: str='') -> None:
+        """
+        Picks a directory for the selected row (or a new row); every
+        ``*.py`` file in it is loaded.  The name defaults to the directory name.
+        """
+        if not path:
+            irow = self.table.currentRow()
+            default_dirname = ''
+            if irow >= 0:
+                default_dirname = self._text(irow, IPATH)
+            path = open_directory_dialog(self, self.browse_title, default_dirname)
+            if not path:
+                return
+        irow = self.table.currentRow()
+        if irow < 0:
+            irow = self._add_row()
+        self.table.item(irow, IPATH).setText(path)
+        if not self._text(irow, INAME):
+            self.table.item(irow, INAME).setText(os.path.basename(os.path.normpath(path)))
+
     def on_remove(self) -> None:
         """removes the selected rows"""
         irows = sorted({index.row() for index in self.table.selectedIndexes()},
@@ -199,8 +227,9 @@ class UserFormatsWindow(PyDialog):
                           if ext.strip()]
             if not (name or path or class_name):
                 continue
-            if not name or not path or not class_name:
-                errors.append(f'row {irow+1}: Name, Path, and Class are required')
+            if not name or not path or not (class_name or os.path.isdir(path)):
+                errors.append(f'row {irow+1}: Name, Path, and Class are required '
+                              '(Class is optional for a directory)')
                 continue
             if name in user_formats:
                 errors.append(f'row {irow+1}: duplicate name {name!r}')

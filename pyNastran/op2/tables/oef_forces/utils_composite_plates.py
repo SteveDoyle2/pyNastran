@@ -77,7 +77,36 @@ def oef_shells_composite(op2: OP2,
             ##op2.binary_debug.write('  #                                fd2, sx2, sy2, txy2, angle2, major2, minor2, vm2,)]\n')
             ##op2.binary_debug.write('  #nodeji = [eid, ilayer, o1, o2, t12, t1z, t2z, angle, major, minor, ovm)]\n')
             #op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
-        n = oef_shells_composite_real_9(op2, data, obj, nelements, ntotal, dt)
+        if op2.use_vector and is_vectorized and op2.sort_method == 1 and op2.size == 4:
+            n = nelements * ntotal
+            ielement = obj.ielement
+            ielement2 = ielement + nelements
+            obj._times[obj.itime] = dt
+            ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
+            if obj.itime == 0:
+                eids = ints[:, 0].copy()
+                if ielement > 0 and eids[0] == -1:
+                    eids[0] = obj.element_layer[ielement - 1, 0]
+                mask = eids != -1
+                idx = np.maximum.accumulate(np.where(mask, np.arange(nelements), 0))
+                eids = eids[idx]
+                assert eids.min() > 0, eids.min()
+                obj.element_layer[ielement:ielement2, 0] = eids
+                obj.element_layer[ielement:ielement2, 1] = ints[:, 3]
+                raw = np.frombuffer(
+                    data,
+                    dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S24')]),
+                )
+                obj.failure_theory[ielement:ielement2] = np.char.rstrip(raw['ft'].astype('U8'))
+            max_val = floats[:, 7].copy()
+            max_val[ints[:, 7] == -1] = np.nan
+            obj.data[obj.itime, ielement:ielement2, 0] = floats[:, 4]
+            obj.data[obj.itime, ielement:ielement2, 1] = floats[:, 6]
+            obj.data[obj.itime, ielement:ielement2, 2] = max_val
+            obj.ielement = ielement2
+        else:
+            n = oef_shells_composite_real_9(op2, data, obj, nelements, ntotal, dt)
     elif op2.format_code in {2, 3} and op2.num_wide == 9:  # complex
         #  device_code   = 1   Print
         #  analysis_code = 5   Frequency

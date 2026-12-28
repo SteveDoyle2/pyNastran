@@ -12,6 +12,19 @@ class CampbellData:
         self.cddata_list: list[dict[int, np.ndarray]] = cddata_list
 
     def __eq__(self, obj) -> bool:
+        if not isinstance(obj, CampbellData):
+            return False
+        if int(self.solution) != int(obj.solution):
+            return False
+        if len(self.cddata_list) != len(obj.cddata_list):
+            return False
+        for d1, d2 in zip(self.cddata_list, obj.cddata_list):
+            if set(d1.keys()) != set(d2.keys()):
+                return False
+            for key, v1 in d1.items():
+                v2 = d2[key]
+                if not np.allclose(v1, v2, equal_nan=True):
+                    return False
         return True
 
     def is_sort1(self) -> bool:
@@ -27,7 +40,12 @@ class CampbellData:
         return True
 
     def export_to_hdf5(self, result_group, log: SimpleLogger):
-        pass
+        result_group.create_dataset('solution', data=int(self.solution))
+        result_group.create_dataset('ncurves', data=len(self.cddata_list))
+        for icurve, curve_dict in enumerate(self.cddata_list):
+            curve_group = result_group.create_group(f'curve_{icurve}')
+            for key, values in curve_dict.items():
+                curve_group.create_dataset(str(key), data=values)
 
     def write_f06(self, f06_file: TextIO):
         msg = ''

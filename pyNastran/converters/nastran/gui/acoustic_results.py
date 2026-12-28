@@ -19,6 +19,7 @@ from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
 
+from pyNastran.femutils.utils import hypot_norm
 from pyNastran.gui.gui_objects.gui_result import GuiResult
 from pyNastran.utils.convert import convert_pressure
 from pyNastran.op2.result_objects.stress_object import _get_nastran_header
@@ -123,6 +124,8 @@ def _get_acoustic_case(table: dict, key: NastranKey) -> Optional[Any]:
     a SORT2 table (e.g., ACVELOCITY(SORT2)) is plotted on the SORT1 key.
     SORT2 keys return None, so a table isn't plotted twice.
     """
+    if isinstance(key, int):
+        return table.get(key, None)
     if key[2] != 1:
         return None
     if key in table:
@@ -176,7 +179,7 @@ def get_panel_element_ids(bdf_model: Optional[BDF]) -> dict[bytes, np.ndarray]:
     SET3 ELEMENT and PROP sets are supported; GRID/POINT sets are skipped.
     """
     panel_eids: dict[bytes, np.ndarray] = {}
-    if bdf_model is None:
+    if bdf_model is None or not isinstance(getattr(bdf_model, 'panels', None), dict):
         return panel_eids
     pid_to_eids = None
     for panel in bdf_model.panels.values():
@@ -407,7 +410,8 @@ def _fill_vector(filler: _AcousticFiller, table_name: str, title: str) -> None:
     for ifreq, itime in filler.get_itimes(case.freqs):
         header = filler.set_header(case, itime, case.freqs[ifreq])
         data = case.data[ifreq, :, :]
-        magnitude = np.sqrt((np.abs(data) ** 2).sum(axis=1))
+        # hypot_norm: no |v|**2, so complex64 doesn't underflow
+        magnitude = hypot_norm(data, axis=1)
         children = []
         filler.add(children, case.isubcase, header, f'{title} Magnitude', 'node',
                    filler.scatter(case.ids, magnitude, 'node'), form_name='Magnitude')

@@ -1,4 +1,7 @@
+import sys
+import argparse
 from typing import Optional
+
 from pyNastran.converters.tecplot.tecplot import Tecplot
 
 
@@ -32,49 +35,25 @@ def merge_tecplot_files(tecplot_filenames: list[str],
     return model
 
 def merge_tecplot(argv: Optional[list[str]] = None, log=None) -> Tecplot:
-    import sys
+    """Interface for merge_tecplot; argv excludes the program name"""
     if argv is None:  # pragma: no cover
         argv = sys.argv[1:]
 
-    msg = (
-        'Usage:\n'
-        '  merge_tecplot <TECPLOT_FILE>... [--output <OUT>] [-b]\n'
-        '  merge_tecplot -h | --help\n'
-        '  merge_tecplot -v | --version\n'
-        '\n'
-
-        "Positional Arguments:\n"
-        "  TECPLOT_FILE   path to input Tecplot file\n"
-        '\n'
-
-        'Options:\n'
-        '  -o OUT, --out OUT, --output OUT  path to output Tecplot file (default=out.plt)\n'
-        '  -b, --binary                     write to a binary file\n\n'
-
-        'Info:\n'
-        '  -h, --help      show this help message and exit\n'
-        "  -v, --version   show program's version number and exit\n"
-    )
     import pyNastran
     ver = str(pyNastran.__version__)
-    if '-v' in argv or '--version' in argv:
-        sys.exit(ver)
-    #if len(argv) < 2:
-        #sys.exit(msg)
-
-    import docopt
-    args = docopt.docopt(docstring=msg, argv=argv, default_help=True, version=ver,
-                         options_first=False)
-
+    parser = argparse.ArgumentParser(prog='merge_tecplot',
+                                     description='Merges one or more Tecplot files')
+    parser.add_argument('TECPLOT_FILE', nargs='+', help='path to input Tecplot file')
+    parser.add_argument('-o', '--out', '--output', dest='output', default='out.plt',
+                        help='path to output Tecplot file (default=out.plt)')
+    parser.add_argument('-b', '--binary', action='store_true', help='write to a binary file')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv)
     print('args =', args)
-    if args['--output'] is None:
-        args['--output'] = 'out.plt'
 
-    is_binary = args['--binary']
-    tecplot_filename_out = args['--output']
-    tecplot_filenames = args['<TECPLOT_FILE>']
-    if len(tecplot_filenames) == 0:
-        sys.exit(msg)
+    is_binary = args.binary
+    tecplot_filename_out = args.output
+    tecplot_filenames = args.TECPLOT_FILE
 
     print(f'tecplot_filenames={tecplot_filenames} '
           f'tecplot_filename_out={tecplot_filename_out}')

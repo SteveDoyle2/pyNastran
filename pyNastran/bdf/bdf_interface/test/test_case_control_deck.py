@@ -9,7 +9,7 @@ from pyNastran.bdf.bdf import BDF, read_bdf
 from pyNastran.bdf.case_control_deck import CaseControlDeck
 from pyNastran.bdf.bdf_interface.subcase.utils import write_set, collapse_thru_packs
 from pyNastran.bdf.bdf_interface.encoding import decode_lines
-from pyNastran.bdf.cards.test.utils import IS_H5PY
+from pyNastran.bdf.cards.test.utils import IS_TABLES
 
 PKG_PATH = pyNastran.__path__[0]
 TEST_PATH = os.path.join(PKG_PATH, 'bdf', 'test')
@@ -601,7 +601,7 @@ class CaseControlTest(unittest.TestCase):
          - get() returns the NX defaults for keywords not on the card
          - write -> read round trip keeps the keywords
          - an unknown keyword or an invalid value raises
-         - the hdf5 round trip keeps the keywords (if h5py is installed)
+         - the hdf5 round trip keeps the keywords (if tables is installed)
         """
         cases = [
             (['FLSTCNT PREFDB=2.0E-5'], {'PREFDB': 2e-5}),
@@ -631,7 +631,7 @@ class CaseControlTest(unittest.TestCase):
             with self.assertRaises(error):
                 CaseControlDeck([line, 'BEGIN BULK'])
 
-        if not IS_H5PY:  # pragma: no cover
+        if not IS_TABLES:  # pragma: no cover
             return
         model = BDF(debug=None)
         model.case_control_deck = CaseControlDeck(
@@ -692,6 +692,21 @@ class CaseControlTest(unittest.TestCase):
         #print('%s' % deck_msg)
         deck_lines = deck_msg.split('\n')
         compare_lines(self, deck_lines, lines_expected, has_endline=False)
+
+    def test_a2gg_complex_scale(self):
+        """
+        A2GG takes complex in-line scale factors (NX 2412 applies (1.5,0.3) as
+        1.5 + 0.3i); other real matrix cards reject them. Exact round trip.
+        """
+        deck = CaseControlDeck(['A2GG = (1.5,0.3)*AGG1, 2.0*AGG2', 'DISPLACEMENT = ALL'])
+        value = deck.subcases[0].get_parameter('A2GG')[0]
+        assert value == [(1.5 + 0.3j, 'AGG1'), (2.0, 'AGG2')], value
+        deck_lines = str(deck).split('\n')
+        assert 'A2GG = (1.5,0.3)*AGG1,2.0*AGG2' in deck_lines, deck_lines
+        deck2 = CaseControlDeck(deck_lines)
+        assert deck2.subcases[0].get_parameter('A2GG')[0] == value
+        with self.assertRaises(SyntaxError):
+            CaseControlDeck(['K2GG = (1.5,0.3)*KDMIG'])
 
     def test_imag_matrices_1(self):
         """tests imaginary matrices without a Subcase"""

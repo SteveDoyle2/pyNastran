@@ -7,6 +7,8 @@ As such, ``test_abaqus`` is very useful for debugging models.
 """
 import os
 import sys
+import argparse
+from typing import Optional
 import numpy as np
 #warnings.simplefilter('always')
 
@@ -35,50 +37,31 @@ def run_abaqus(abaqus_filename, write_abaqus=True, debug=False):
 
 
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
     """
     The main function for the command line ``test_abaqus`` script.
     """
-    #encoding = sys.getdefaultencoding()
-    from docopt import docopt
-    msg = "Usage:\n"
-    msg += "  test_abaqus ABAQUS_FILENAME [-d] [-w]\n"
-    msg += '  test_abaqus -h | --help\n'
-    msg += '  test_abaqus -v | --version\n'
-    msg += '\n'
-
-    msg += 'Positional Arguments:\n'
-    msg += '  ABAQUS_FILENAME   path to Abaqus INP file\n'
-    msg += '\n'
-    msg += 'Options:\n'
-    msg += '  -d, --debug  debug mode\n'
-    msg += '  -w, --write  write test.test_abaqus.inp\n'
-    msg += '\n'
-
-    #msg += 'Options:\n'
-    #msg += "\n"
-    msg += 'Info:\n'
-    msg += '  -h, --help     show this help message and exit\n'
-    msg += "  -v, --version  show program's version number and exit\n"
-
-    if len(sys.argv) == 1:
-        sys.exit(msg)
-
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
-    #type_defaults = {
-        #'--nerrors' : [int, 100],
-    #}
-    data = docopt(msg, version=ver)
+    parser = argparse.ArgumentParser(
+        prog='test_abaqus',
+        description=f'Tests to see if an Abaqus INP will work with pyNastran {ver}.')
+    parser.add_argument('ABAQUS_FILENAME', help='path to Abaqus INP file')
+    parser.add_argument('-d', '--debug', action='store_true', help='debug mode')
+    parser.add_argument('-w', '--write', action='store_true',
+                        help='write test.test_abaqus.inp')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv[1:])
 
-    #print(data)
     import time
     time0 = time.time()
     run_abaqus(
-        data['ABAQUS_FILENAME'],
-        data['--write'],
-        debug=data['--debug'],
+        args.ABAQUS_FILENAME,
+        args.write,
+        debug=args.debug,
     )
-    print("total time:  %.2f sec" % (time.time() - time0))
+    print(f'total time:  {time.time() - time0:.2f} sec')
 
 
 if __name__ == '__main__':  # pragma: no cover

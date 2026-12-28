@@ -13,11 +13,15 @@ All superelements are defined in this file.  This includes:
 
 """
 from __future__ import annotations
+import cmath
 import copy
+import math
 from typing import TYPE_CHECKING
 
 from pyNastran.bdf.cards.base_card import BaseCard, Element, Property
 from pyNastran.bdf.field_writer_8 import print_card_8
+from pyNastran.bdf.field_writer_16 import print_card_16
+from pyNastran.bdf.field_writer_double import print_card_double
 from pyNastran.bdf.bdf_interface.assign_type import (
     double,
     integer, integer_or_blank, # integer_or_string,
@@ -755,7 +759,9 @@ class AMLREG(BaseCard):
         self.sid = sid
         self.rid = rid
         self.name = name
-        self.infid = infid
+        # up to 3 infinite planes; blank = 0 (write_card writes all three fields)
+        assert len(infid) <= 3, f'AMLREG: at most 3 INFIDs; infid={infid}'
+        self.infid = list(infid) + [0] * (3 - len(infid))
         self.nlayers = nlayers
         self.radsurf = radsurf
 
@@ -889,7 +895,7 @@ class MICPNT(BaseCard):
         pass
 
     def raw_fields(self):
-        list_fields = ['MICPNT', self.eid, self.nid]
+        list_fields = ['MICPNT', self.eid, self.nid, self.name]
         return list_fields
 
     def write_card(self, size=8, is_double=False) -> str:
@@ -1579,12 +1585,31 @@ class MAT10C(BaseCard):
     def uncross_reference(self) -> None:
         pass
 
+    @property
+    def rho(self) -> complex:
+        """Complex density (handles FORM='REAL' and FORM='PHASE')."""
+        if self.form == 'PHASE':
+            return cmath.rect(self.rho_real, math.radians(self.rho_imag))
+        return complex(self.rho_real, self.rho_imag)
+
+    @property
+    def c(self) -> complex:
+        """Complex speed of sound (handles FORM='REAL' and FORM='PHASE')."""
+        if self.form == 'PHASE':
+            return cmath.rect(self.c_real, math.radians(self.c_imag))
+        return complex(self.c_real, self.c_imag)
+
     def raw_fields(self) -> list:
         return ['MAT10C', self.mid, self.form, self.rho_real, self.rho_imag,
                 self.c_real, self.c_imag]
 
     def write_card(self, size: int=8, is_double: bool=False) -> str:
-        return self.comment + print_card_8(self.raw_fields())
+        card = self.raw_fields()
+        if size == 8:
+            return self.comment + print_card_8(card)
+        if is_double:
+            return self.comment + print_card_double(card)
+        return self.comment + print_card_16(card)
 
 
 class MATF10C(BaseCard):

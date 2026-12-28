@@ -4,7 +4,7 @@ from typing import Optional, Any
 from numpy import zeros
 import numpy as np
 from pyNastran.gui.gui_objects.gui_result import GuiResultCommon
-from pyNastran.femutils.utils import safe_norm
+from pyNastran.femutils.utils import hypot_norm
 
 
 class VectorTable(GuiResultCommon):
@@ -17,7 +17,7 @@ class VectorTable(GuiResultCommon):
                  nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None,
                  ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='Geometry'):
         """
@@ -85,6 +85,10 @@ class VectorTable(GuiResultCommon):
         self.labelsize = labelsize
         self.ncolors = ncolors
         self.colormap = colormap
+        self.nlabels_default = nlabels
+        self.labelsize_default = labelsize
+        self.ncolors_default = ncolors
+        self.colormap_default = colormap
 
         self.data_formats = data_formats
         self.titles_default = deepcopy(self.titles)
@@ -95,7 +99,7 @@ class VectorTable(GuiResultCommon):
             ntimes = 1
             self.default_mins = zeros(1, dtype=self.dxyz.dtype)
             self.default_maxs = zeros(1, dtype=self.dxyz.dtype)
-            normi = safe_norm(self.dxyz, axis=1)
+            normi = hypot_norm(self.dxyz, axis=1)
             self.default_mins[0] = normi.min().real
             self.default_maxs[0] = normi.max().real
         elif self.dim == 3:
@@ -103,7 +107,7 @@ class VectorTable(GuiResultCommon):
             self.default_mins = zeros(ntimes)
             self.default_maxs = zeros(ntimes)
             for itime in range(ntimes):
-                normi = safe_norm(self.dxyz[itime, :, :], axis=1)
+                normi = hypot_norm(self.dxyz[itime, :, :], axis=1)
                 self.default_mins[itime] = normi.min().real
                 self.default_maxs[itime] = normi.max().real
 
@@ -282,8 +286,8 @@ class VectorTable(GuiResultCommon):
         return 0.0
 
     def get_default_nlabels_labelsize_ncolors_colormap(self, i: int, name: str):
-        # TODO: do this right
-        return self.get_nlabels_labelsize_ncolors_colormap(i, name)
+        return (self.nlabels_default, self.labelsize_default,
+                self.ncolors_default, self.colormap_default)
 
     def get_default_legend_title(self, i: int, resname: str) -> str:
         return self.titles_default[i]
@@ -352,7 +356,7 @@ class VectorTable(GuiResultCommon):
             dxyz = self._get_complex_displacements(i, name)
 
         assert len(dxyz.shape) == 2, dxyz.shape
-        normi = safe_norm(dxyz, axis=1)
+        normi = hypot_norm(dxyz, axis=1)
         return normi, dxyz
 
     def get_force_vector_result(self, i: int, name: str,
@@ -421,7 +425,7 @@ class VectorTable(GuiResultCommon):
 class ElementalTableResults(VectorTable):
     def __init__(self, subcase_id, titles, headers, dxyz, unused_scalar,
                  scales, data_formats=None,
-                 nlabels=None, labelsize=None, ncolors=None, colormap='jet',
+                 nlabels=None, labelsize=None, ncolors=None, colormap='',
                  set_max_min=False, uname='Geometry'):
         """this is a centroidal result"""
         linked_scale_factor = False
@@ -472,7 +476,7 @@ class ForceTableResults(VectorTable):
                  nlabels: Optional[int]=None,
                  labelsize: Optional[int]=None,
                  ncolors: Optional[int]=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='ForceTableResults'):
         """this is a nodal force result"""
@@ -562,7 +566,7 @@ class DisplacementResults(VectorTable):
                  scales: np.ndarray,
                  data_formats=None,
                  nlabels=None, labelsize=None, ncolors=None,
-                 colormap: str='jet',
+                 colormap: str='',
                  set_max_min: bool=False,
                  uname: str='DisplacementResults'):
         """

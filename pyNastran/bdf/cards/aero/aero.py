@@ -6453,6 +6453,9 @@ class SPLINE1(Spline):
             # print(f'xform:\n{xform}')
             local_spline_points = []
             for ipoint, node in enumerate(nodes_ref):
+                if isinstance(node, integer_types):
+                    # safe_cross_reference leaves missing nodes as ints
+                    continue
                 xyz = node.get_position()
 
                 # Vector from the panel point to the point
@@ -6473,11 +6476,11 @@ class SPLINE1(Spline):
 
             del xform
             local_spline_points_array = np.array(local_spline_points)
-            import scipy
+            import scipy.spatial
             try:
                 hull = scipy.spatial.ConvexHull(local_spline_points_array[:, :2])
                 area_hull = hull.area
-            except scipy.spatial._qhull.QhullError:
+            except scipy.spatial.QhullError:
                 area_hull = np.nan
 
             # The points are now projected (with no z value)
@@ -6689,6 +6692,9 @@ class SPLINE2(Spline):
             nodes_ref: list[GRID] = setg.ids_ref
             local_spline_points = []
             for ipoint, node in enumerate(nodes_ref):
+                if isinstance(node, integer_types):
+                    # safe_cross_reference leaves missing nodes as ints
+                    continue
                 xyz = node.get_position()
                 local_spline_points.append(xyz)
             local_spline_points_array = np.array(local_spline_points)

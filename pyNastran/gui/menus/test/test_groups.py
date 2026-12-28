@@ -136,7 +136,7 @@ class TestGUI(UsesQApplication):
 
 def _check_unsorted_element_ids(gui: MainWindow) -> None:
     """
-    show_eids/hide_eids/highlight with unsorted element_ids (nastran3 orders by card type)
+    show_eids/hide_eids/highlight with unsorted element_ids (nastranv orders by card type)
 
     Tests (exact; integer indices):
      - shown/hidden/highlighted cells match the element positions, not searchsorted

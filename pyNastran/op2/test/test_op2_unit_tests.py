@@ -32,10 +32,10 @@ except ModuleNotFoundError:
     IS_PANDAS = False
 
 try:
-    import h5py  # pylint: disable=unused-import
-    IS_H5PY = True
+    from pyNastran.utils import h5_tables  # pylint: disable=unused-import
+    IS_TABLES = True
 except ModuleNotFoundError:  # pragma: no cover
-    IS_H5PY = False
+    IS_TABLES = False
 
 
 try:
@@ -56,6 +56,7 @@ from pyNastran.op2.test.test_op2 import run_op2, main as test_op2
 from pyNastran.op2.result_objects.contact_traction_and_pressure import (
     RealContactTractionAndPressureArray)
 from pyNastran.op2.result_objects.glue_force import GlueForceArray
+from pyNastran.op4.op4 import read_op4
 
 from pyNastran.bdf.test.test_bdf_unit_tests import Tester
 from pyNastran.bdf.cards.test.utils import save_load_deck
@@ -580,7 +581,7 @@ class TestOP2Unit(Tester):
 
 class TestOP2LoadAsH5(unittest.TestCase):
     """load_as_h5: results kept on disk in an h5 scratch file"""
-    @unittest.skipIf(not IS_H5PY, "No h5py")
+    @unittest.skipIf(not IS_TABLES, "No tables")
     def test_load_as_h5_filename(self):
         """load_as_h5_filename puts the scratch file where asked (not next to the op2)
         and the eigenvectors match the in-memory read exactly
@@ -1216,7 +1217,7 @@ class TestNX(Tester):
         bdf_filename = folder / 'z402cdamp1_04.bdf'
         op2_model, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1231,7 +1232,7 @@ class TestNX(Tester):
 
         op2_model, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1245,6 +1246,147 @@ class TestNX(Tester):
         if IS_MATPLOTLIB:
             campbell_data.plot()
 
+    def test_cddata_method1_eq_hdf5(self):
+        import struct
+        import tempfile
+        from pyNastran.op2.result_objects.campbell import CampbellData
+
+        # 1) CampbellData.__eq__
+        c1 = CampbellData(2, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c2 = CampbellData(2, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_sol = CampbellData(3, [{'RPM': np.array([0.0, 100.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_val = CampbellData(2, [{'RPM': np.array([0.0, 200.0]), 'eigenfreq': np.array([10.0, 12.0])}])
+        c_diff_len = CampbellData(2, [])
+        self.assertEqual(c1, c2)
+        self.assertNotEqual(c1, c_diff_sol)
+        self.assertNotEqual(c1, c_diff_val)
+        self.assertNotEqual(c1, c_diff_len)
+        self.assertNotEqual(c1, 'not_campbell')
+
+        # 2) HDF5 export/reload round-trip on rotor049.op2
+        op2_filename = MODEL_PATH / 'nx' / 'rotor' / 'rotor049.op2'
+        op2_model = read_op2(op2_filename, debug=False)
+        cd_orig = op2_model.op2_results.cddata[2]
+        if IS_TABLES:
+            from pyNastran.op2.op2_interface.hdf5_interface import (
+                export_op2_to_hdf5_filename, load_op2_from_hdf5_filename,
+            )
+            with tempfile.TemporaryDirectory() as tmpdir:
+                h5_path = os.path.join(tmpdir, 'rotor049_cddata.h5')
+                export_op2_to_hdf5_filename(h5_path, op2_model)
+                reloaded = load_op2_from_hdf5_filename(h5_path, log=op2_model.log)
+                self.assertIn(2, reloaded.op2_results.cddata)
+                self.assertEqual(reloaded.op2_results.cddata[2], cd_orig)
+
+        # 3) Synthetic binary OP2 with CDDATA method=1 (must not raise UnboundLocalError)
+        def _rec(payload: bytes) -> bytes:
+            return struct.pack('<i', len(payload)) + payload + struct.pack('<i', len(payload))
+
+        def _marker(val: int) -> bytes:
+            return _rec(struct.pack('<i', val))
+
+        def _data_rec(payload: bytes) -> bytes:
+            return _marker(len(payload) // 4) + _rec(payload)
+
+        op2_bytes = b''.join([
+            _marker(2),
+            _rec(b'CDDATA  '),
+            _marker(-1),
+            _data_rec(struct.pack('<7i', 101, 2, 1, 7, 0, 1, 0)),
+            _marker(-2), _marker(1), _marker(0),
+            _data_rec(struct.pack('<8si', b'CDDATA  ', 1)),
+            _marker(-3), _marker(1), _marker(0),
+            _data_rec(struct.pack('<4i', 1, 1, 10011, 0)),
+            _marker(-4), _marker(1), _marker(0),
+            _marker(0),  # end of CDDATA records
+            _marker(0),  # end of OP2 file
+        ])
+        with tempfile.TemporaryDirectory() as tmpdir:
+            m1_path = os.path.join(tmpdir, 'cddata_method1.op2')
+            with open(m1_path, 'wb') as f:
+                f.write(op2_bytes)
+            op2_m1 = read_op2(m1_path, debug=False)
+            self.assertEqual(op2_m1.op2_results.cddata, {})
+
+    def test_nx_response_spectrum_1(self):
+        """NX SOL 103 RSAPPLY (response spectrum) of a 3-bar cantilever, 8 methods.
+
+        One subcase per RSPOPT method: 1 ABS, 2 SRSS, 3 NRL, 4 CQC, 5 DSUM, 6 ROSE,
+        7 GRP, 8 TEN. RSAPPLY writes DISP/VELO/ACCE as OUPV1 tables with thermal=0
+        and SPCF as OQP1, all at TIME=0.
+
+        Two modes respond to the Z input: mode 1 (3741.902 Hz) and mode 4
+        (21122.52 Hz); mode 2 bends in Y, mode 3 is axial. Per value, with modal peaks a, b:
+        ABS = |a| + |b| and SRSS = sqrt(a^2 + b^2) give |a b|; then
+
+        - NRL = ABS (two modes), GRP = TEN = SRSS (modes 5.6x apart); rtol=1e-6
+        - CQC^2 = SRSS^2 + 2 rho a b (Der Kiureghian 1981, zeta=0.02)
+        - DSUM^2 = SRSS^2 + 2 eps |a b|, ROSE^2 = SRSS^2 + 2 eps a b
+          (RG 1.92 eps, duration = FACTOR = 1 s)
+          cross-term coefficients to rtol=0.02 (a 1e-5 difference of float32 data)
+
+        Also: no warnings reading the bdf/op2, and the f06/op2 round trip (run_op2).
+        """
+        folder = MODEL_PATH / 'nx' / 'response_spectrum'
+        op2_filename = folder / 'rsa_cantilever.op2'
+        bdf_filename = folder / 'rsa_cantilever.bdf'
+        log, messages = capture_log(level='warning')
+        read_bdf(bdf_filename, xref=False, log=log)
+        op2 = read_op2(op2_filename, log=log)
+        assert not messages, messages
+
+        isubcases = list(range(1, 9))
+        for results in (op2.displacements, op2.velocities, op2.accelerations, op2.spc_forces):
+            assert sorted(results) == isubcases, sorted(results)
+        methods = ['ABS', 'SRSS', 'NRL', 'CQC', 'DSUM', 'ROSE', 'GRP', 'TEN']
+        for isubcase, method in zip(isubcases, methods):
+            # NX tags RSA results as a transient (analysis_code=6) at TIME=0,
+            # like its f06; the subcase LABEL names the method
+            for res in (op2.displacements[isubcase], op2.velocities[isubcase],
+                        op2.accelerations[isubcase], op2.spc_forces[isubcase],
+                        op2.op2_results.force.cbar_force[isubcase]):
+                assert res.label.split() == [method, 'SUBCASE', str(isubcase)], res.label
+                assert res.analysis_code == 6, res.analysis_code
+                assert np.array_equal(res._times, [0.0]), res._times
+            assert op2.velocities[isubcase].table_name == 'OUPV1'
+            assert op2.spc_forces[isubcase].table_name == 'OQP1'
+            disp = op2.displacements[isubcase]
+            assert disp.data.shape == (1, 4, 6), disp.data.shape
+            assert np.all(disp.data[0, 0, :] == 0.0)    # the clamped root
+
+        # free-grid T3 displacement of each method
+        tz = {isubcase: op2.displacements[isubcase].data[0, 1:, 2].astype('float64')
+              for isubcase in isubcases}
+        abs_, srss, nrl, cqc, dsum, rose, grp, ten = (tz[i] for i in isubcases)
+        assert np.all(srss > 0.0) and np.all(abs_ > srss)
+        assert np.allclose(nrl, abs_, rtol=1e-6)
+        assert np.allclose(grp, srss, rtol=1e-6)
+        assert np.allclose(ten, srss, rtol=1e-6)
+
+        zeta, duration = 0.02, 1.0
+        w1, w4 = 2 * np.pi * 3741.902, 2 * np.pi * 21122.52
+        r = w4 / w1
+        rho = (8 * zeta ** 2 * (1 + r) * r ** 1.5
+               / ((1 - r ** 2) ** 2 + 4 * zeta ** 2 * r * (1 + r ** 2)
+                  + 8 * zeta ** 2 * r ** 2))
+        wd1, wd4 = w1 * np.sqrt(1 - zeta ** 2), w4 * np.sqrt(1 - zeta ** 2)
+        z1, z4 = zeta + 2 / (duration * w1), zeta + 2 / (duration * w4)
+        eps = 1 / (1 + ((wd1 - wd4) / (z1 * w1 + z4 * w4)) ** 2)
+
+        ab = (abs_ ** 2 - srss ** 2) / 2                 # |a b|
+        assert np.allclose(np.abs(cqc ** 2 - srss ** 2) / (2 * ab), rho, rtol=0.02)
+        assert np.allclose((dsum ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+        assert np.allclose(np.abs(rose ** 2 - srss ** 2) / (2 * ab), eps, rtol=0.02)
+
+        log = get_logger(level=LOG_LEVEL)
+        run_op2(
+            op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
+            is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
+            exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
+            binary_debug=True, quiet=True, stop_on_failure=True,
+            dev=False, xref_safe=False, post=None, load_as_h5=False)
+
     def test_nx_normalized_mass_density_1(self):
         log = get_logger(level=LOG_LEVEL)
         folder = MODEL_PATH / 'nx' / 'normalized_mass_density'
@@ -1254,7 +1396,7 @@ class TestNX(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1269,7 +1411,7 @@ class TestNX(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1320,7 +1462,7 @@ class TestNX(Tester):
         op2_filename = MODEL_PATH / 'aero' / 'flutter_bug' / 'wing_b1.op2'
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1395,22 +1537,42 @@ class TestNX(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
+    def test_nx_gpforce_mass_names(self):
+        """
+        NX 2412 SOL 109 GPFORCE source names of mass elements (exact set):
+        CONM1/CONM2 keep the C, CMASS1/2/3 are written as MASS1/2/3
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'time_mass_gpforce_nx.op2'
+        model = read_op2(op2_filename, log=log)
+        gpforce = next(iter(model.grid_point_forces.values()))
+        names = {name.strip() for name in np.asarray(gpforce.element_names).ravel()}
+        assert {'CONM1', 'CONM2', 'MASS1', 'MASS2', 'MASS3'} <= names, names
+
     def test_nx_bolt(self):
-        """test NX 2020 version"""
+        """test NX 2020 version
+
+        SOL 402 writes a 64-bit OP2 (OP2FMT=0): grid tables keep float64 on read
+        (exact dtype check), and the 32-bit writer round trip still reads back.
+        """
         log = get_logger(level=LOG_LEVEL)
         bdf_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.bdf'
         op2_filename = MODEL_PATH / 'nx' / 'bolt' / 's402bolt304.op2'
         #unused_op2 = read_op2_geom(op2_filename, xref=False, log=log)
+        model = read_op2(op2_filename, log=log)
+        for disp in model.displacements.values():
+            assert disp.size == 8, disp.size
+            assert disp.data.dtype == np.float64, disp.data.dtype
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1561,7 +1723,7 @@ class TestNX(Tester):
         log = get_logger(level=LOG_LEVEL)
         exclude_results = None  # ['*cplstn3*']
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
-                write_f06=True, write_op2=False, write_hdf5=False,  # IS_H5PY
+                write_f06=True, write_op2=False, write_hdf5=False,  # IS_TABLES
                 is_mag_phase=False,
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=exclude_results,
@@ -1617,7 +1779,7 @@ class TestNX(Tester):
         log = get_logger(level=LOG_LEVEL)
         exclude_results = None  # ['*cplstn3*']
         run_op2(op2_filename, make_geom=True, write_bdf=False, read_bdf=True,
-                write_f06=True, write_op2=False, write_hdf5=False,  # IS_H5PY
+                write_f06=True, write_op2=False, write_hdf5=False,  # IS_TABLES
                 is_mag_phase=False,
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=exclude_results,
@@ -1627,6 +1789,40 @@ class TestNX(Tester):
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
 
+    @unittest.skipUnless(
+        (MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2').exists(),
+        'missing punch_contact_sol401.op2 (not git-added)')
+    def test_nx_sol401_contact_solid_stress(self):
+        """
+        NX 2412 SOL 401 frictional punch on an elastic-plastic slab (CHEXA,
+        BSURFS/BCTSET, 2 subcases, SEQDEP=YES).
+
+        Tests
+        -----
+        - read_op2 slices the NX solid stress (RealSolidStressArrayNx) by
+          element id (it used to fail with AttributeError get_neid)
+        - 210 CHEXA x 8 corner nodes in both subcases; punch-top grids
+          moved by the SPCD (uz = -0.04, then ux = 0.2) to 1e-6
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'nx' / 'contact_sol401' / 'punch_contact_sol401.op2'
+        model = read_op2(op2_filename, debug=None, log=log, mode='nx')
+        stress = model.op2_results.stress.chexa_stress
+        assert sorted(stress) == [1, 2], list(stress)
+        for subcase in (1, 2):
+            res = stress[subcase]
+            assert res.data.shape[1] == 210 * 8, res.data.shape
+            sliced = res.slice_by_element_id(np.array([1, 2, 1001]))
+            assert sliced.nelements == 3, sliced.nelements
+            assert sliced.data.shape[1] == 3 * 8, sliced.data.shape
+        disp = model.displacements[2]
+        inid = np.searchsorted(disp.node_gridtype[:, 0], 1033)  # a punch-top grid
+        assert np.allclose(disp.data[-1, inid, :3], [0.2, 0., -0.04], atol=1e-6), disp.data[-1, inid, :3]
+        run_op2(op2_filename, make_geom=False, write_bdf=False, read_bdf=False,
+                write_f06=True, write_op2=False, write_hdf5=False,
+                is_nx=True, delete_f06=True, compare=False, quiet=True,
+                stop_on_failure=True, build_pandas=False, log=log)
+
 
 class TestMSC(Tester):
     def test_cantilever_plate_nonlinear_msc_2021(self):
@@ -1635,7 +1831,7 @@ class TestMSC(Tester):
         op2_filename1 = folder / '3Delements' / 'non_linear' / 'cantilevered_plate_3d.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1647,7 +1843,7 @@ class TestMSC(Tester):
         op2_filename = MODEL_PATH / 'msc' / 'sol103_test_pcompg_2021.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1662,7 +1858,7 @@ class TestMSC(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1677,7 +1873,7 @@ class TestMSC(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1692,7 +1888,7 @@ class TestMSC(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1710,7 +1906,7 @@ class TestMSC(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=False,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1728,7 +1924,7 @@ class TestMSC(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=True, read_bdf=True, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1919,7 +2115,7 @@ class TestOP2Random(Tester):
         bdf_filename = folder / 'cbush_example.bdf'
         op2_model, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1932,7 +2128,7 @@ class TestOP2Random(Tester):
         bdf_filename = folder / 'cbeam_example.bdf'
         op2_model, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -1965,7 +2161,7 @@ class TestOP2Random(Tester):
         assert model.elements[61].type == 'CTRIA6', model.elements[61]
         op2, unused_is_passed = run_op2(
             op2_filename, make_geom=False, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=True, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=False, quiet=True, stop_on_failure=True,
@@ -2033,7 +2229,7 @@ class TestOP2Random(Tester):
             include_results=include_results,
             short_stats=False,
             compare=True, debug=False, binary_debug=True,
-            quiet=True, stop_on_skip=False,
+            quiet=True, stop_on_skip=True,
             stop_on_failure=True, dev=False,
             build_pandas=False, log=log)  # TODO: enable pandas...
         if IS_PANDAS:
@@ -3096,7 +3292,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=True, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=False, log=log)
 
@@ -3205,7 +3401,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=True, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
 
@@ -3265,9 +3461,200 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=None, short_stats=False,
                 compare=False, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=True, log=log)
+
+    def test_op2_missed_tables_f06_cross_validation(self):
+        """Cross-validates newly enabled OP2 tables against NX 2412 .f06 values
+        with stop_on_op2_missed_table=True (vectorized and scalar, 32- and 64-bit).
+        """
+        import tempfile
+        from pyNastran.op2.op2_interface.sort_bits import SortBits
+        from pyNastran.op2.tables.oef_forces.oef_thermal_objects import (
+            RealChbdyHeatFluxArray, RealHeatFlux_2D_3DArray)
+        from pyNastran.op2.tables.oes_stressStrain.random.oes_solids_vm import (
+            RandomSolidVMStressArray)
+
+        log = get_logger(level=LOG_LEVEL)
+
+        def _get_sc(d, sc):
+            for k, v in d.items():
+                if k == sc or (isinstance(k, tuple) and k[0] == sc):
+                    return v
+            raise KeyError((sc, list(d.keys())))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir_path = Path(tmpdir)
+
+            # 1) OESXRMS1 / OESXNO1 CPENTA-68 (random solid von Mises, 32- and 64-bit)
+            rms_row0 = [1.365e-1, 6.553e-1, 1.289e1, 1.366e-1, 8.777, 8.572, 2.466e1]
+            rms_row1 = [6.536e1, 3.865, 7.345, 2.953e1, 8.557, 3.779e1, 1.061e2]
+            no_row0 = [193.5, 194.4, 193.5, 193.6, 193.5, 194.2, 193.7]
+            for size in (4, 8):
+                idtype = np.int64 if size == 8 else np.int32
+                fdtype = np.float64 if size == 8 else np.float32
+                op2_w = OP2(mode='nx', debug=False, log=log)
+                for tname, tc, attr, row0, row1 in (
+                    ('OESXRMS1', 805, 'rms', rms_row0, rms_row1),
+                    ('OESXNO1', 905, 'no', no_row0, no_row0),
+                ):
+                    dc = {
+                        '_encoding': 'utf8', 'size': size, 'is_msc': False,
+                        'table_name': tname, 'approach_code': 51, 'isubcase': 1,
+                        'table_code': tc, 'tCode': 4000 + tc,
+                        'sort_code': 4, 'sort_method': 1,
+                        'device_code': 1, 'analysis_code': 5,
+                        'sort_bits': SortBits.add_from_sort_code(4, True),
+                        'element_type': 68, 'element_name': 'CPENTA',
+                        'load_set': 0, 'format_code': 2, 'num_wide': 60, 's_code': 1,
+                        'stress_bits': [0, 0, 0, 0, 1],
+                        'thermal': 0, 'thermal_bits': [0, 0, 0, 0, 0],
+                        'nonlinear_factor': fdtype(0.0), 'name': 'freq', 'freq': 0.0,
+                        'data_names': ['freq'],
+                        '_times_dtype': 'float64' if size == 8 else 'float32',
+                        'title': 'RANDOM SOLID VON MISES', 'subtitle': '', 'label': 'RANDOM  10',
+                    }
+                    obj = RandomSolidVMStressArray(dc, True, 1, 0.0)
+                    obj.apply_data_code()
+                    obj._times = np.array([0.0], dtype=fdtype)
+                    obj.ntimes = 1
+                    obj.nelements = 2
+                    obj.ntotal = 14
+                    obj.element_cid = np.array([[3, 0], [4, 0]], dtype=idtype)
+                    obj.element_node = np.array(
+                        [[3, 0], [3, 3], [3, 4], [3, 8], [3, 11], [3, 12], [3, 16],
+                         [4, 0], [4, 3], [4, 8], [4, 9], [4, 12], [4, 15], [4, 16]],
+                        dtype=idtype)
+                    obj.data = np.zeros((1, 14, 7), dtype=fdtype)
+                    obj.data[0, 0, :] = row0
+                    obj.data[0, 12, :] = row1
+                    obj.is_built = True
+                    getattr(op2_w.op2_results, attr).cpenta_stress[(1, 5, 1, 0, 0, '', '')] = obj
+                op2_filename = tmpdir_path / f'random_solid_vm_{size}.op2'
+                op2_w.write_op2(op2_filename, size=size)
+                for vec in (True, False):
+                    op2 = OP2(debug=False, log=log)
+                    op2.use_vector = vec
+                    op2.stop_on_op2_missed_table = True
+                    op2.read_op2(op2_filename)
+                    rms = next(iter(op2.op2_results.rms.cpenta_stress.values()))
+                    no = next(iter(op2.op2_results.no.cpenta_stress.values()))
+                    en = [tuple(x) for x in rms.element_node]
+                    np.testing.assert_allclose(rms.data[0, en.index((3, 0)), :], rms_row0, rtol=1e-3)
+                    np.testing.assert_allclose(rms.data[0, en.index((4, 15)), :], rms_row1, rtol=1e-3)
+                    np.testing.assert_allclose(no.data[0, en.index((3, 0)), :], no_row0, rtol=1e-3)
+
+            # 2) OEF2 thermal CHBDYE-107 and CHEXA-67 (SORT2, 32- and 64-bit)
+            for size in (4, 8):
+                idtype = np.int64 if size == 8 else np.int32
+                fdtype = np.float64 if size == 8 else np.float32
+                times = np.array([0.0, 10.0, 100.0], dtype=fdtype)
+                op2_w = OP2(mode='nx', debug=False, log=log)
+                dc_chb = {
+                    '_encoding': 'utf8', 'size': size, 'is_msc': False,
+                    'table_name': 'OEF2', 'approach_code': 63, 'isubcase': 1,
+                    'table_code': 4, 'tCode': 2004, 'sort_code': 2, 'sort_method': 2,
+                    'device_code': 3, 'analysis_code': 6,
+                    'sort_bits': SortBits([0, 0, 0]),
+                    'element_type': 107, 'element_name': 'CHBDYE',
+                    'format_code': 1, 'num_wide': 8, 'o_code': 0, 'thermal': 1,
+                    'thermal_bits': [0, 0, 0, 0, 1],
+                    'nonlinear_factor': idtype(10), 'name': 'time', 'element_id': 10,
+                    'data_names': ['time'], 'analysis_method': 'time',
+                    '_times_dtype': 'float64' if size == 8 else 'float32',
+                    'title': 'THERMAL SORT2', 'subtitle': '', 'label': 'SUBCASE 1',
+                }
+                chb = RealChbdyHeatFluxArray(dc_chb, True, 1, 10)
+                chb.apply_data_code()
+                chb.sort_code = 0
+                chb.sort_method = 1
+                chb._times = times
+                chb.ntimes = len(times)
+                chb.nelements = 6
+                chb.ntotal = 6
+                chb.element = np.array([10, 20, 30, 40, 50, 60], dtype=idtype)
+                chb.element_type = np.array(['AREA4'] * 6)
+                chb.data = np.zeros((3, 6, 5), dtype=fdtype)
+                chb.data[1, 0, :] = [0., 499.3761, 0., 0., 499.3761]
+                chb.data[2, 0, :] = [0., 4938.562, 0., 0., 4938.562]
+                chb.is_built = True
+                op2_w.op2_results.thermal_load.chbdye_thermal_load[(1, 6, 2, 0, 0, '', '')] = chb
+
+                dc_hex = dict(dc_chb, element_type=67, element_name='CHEXA', num_wide=10,
+                              nonlinear_factor=idtype(1), element_id=1)
+                hx = RealHeatFlux_2D_3DArray(dc_hex, True, 1, 1)
+                hx.apply_data_code()
+                hx.sort_code = 0
+                hx.sort_method = 1
+                hx._times = times
+                hx.ntimes = len(times)
+                hx.nelements = 1
+                hx.ntotal = 1
+                hx.element = np.array([1], dtype=idtype)
+                hx.element_data_type = np.array(['HEXA'])
+                hx.data = np.zeros((3, 1, 6), dtype=fdtype)
+                hx.is_built = True
+                op2_w.op2_results.thermal_load.chexa_thermal_load[(1, 6, 2, 0, 0, '', '')] = hx
+
+                op2_filename = tmpdir_path / f'thermal_sort2_{size}.op2'
+                op2_w.write_op2(op2_filename, size=size)
+                for vec in (True, False):
+                    op2 = OP2(debug=False, log=log)
+                    op2.use_vector = vec
+                    op2.stop_on_op2_missed_table = True
+                    op2.read_op2(op2_filename)
+                    chbdy = next(iter(op2.op2_results.thermal_load.chbdye_thermal_load.values()))
+                    chexa = next(iter(op2.op2_results.thermal_load.chexa_thermal_load.values()))
+                    self.assertEqual(chbdy.data_code['sort_method'], 2)
+                    self.assertEqual(chexa.data_code['sort_method'], 2)
+                    self.assertEqual(list(chbdy.element), [10, 20, 30, 40, 50, 60])
+                    it10 = int(np.where(np.isclose(chbdy._times, 10.0))[0][0])
+                    it100 = int(np.where(np.isclose(chbdy._times, 100.0))[0][0])
+                    np.testing.assert_allclose(chbdy.data[it10, 0, :], [0., 499.3761, 0., 0., 499.3761], rtol=1e-4)
+                    np.testing.assert_allclose(chbdy.data[it100, 0, :], [0., 4938.562, 0., 0., 4938.562], rtol=1e-4)
+                    self.assertEqual(list(chexa.element), [1])
+                    np.testing.assert_allclose(chexa.data[0, 0, :], np.zeros(6), atol=1e-12)
+
+        # 3) OSTR2 CTRIAR-227 (SORT2 strain)
+        for vec in (True, False):
+            op2 = OP2(debug=False, log=log)
+            op2.use_vector = vec
+            op2.stop_on_op2_missed_table = True
+            op2.read_op2(MODEL_PATH / 'other' / 'cqrcc128a.op2')
+            res = next(iter(op2.op2_results.strain.ctriar_strain.values()))
+            en = [tuple(x) for x in res.element_node]
+            idx7451 = [i for i, (e, _) in enumerate(en) if e == 7451]
+            np.testing.assert_allclose(res.data[0, idx7451[0], :], np.zeros(8), atol=1e-7)
+            np.testing.assert_allclose(
+                res.data[0, idx7451[1], :],
+                [-1.0, 0., 1.188e-3, 0., 90.0, 1.188e-3, 0., 7.92e-4], rtol=1e-4, atol=1e-7)
+
+        # 4) ehbus69 hyperelastic OES1X1 2D/3D and OESNLXR 2D
+        for vec in (True, False):
+            op2 = OP2(debug=False, log=log)
+            op2.use_vector = vec
+            op2.stop_on_op2_missed_table = True
+            op2.read_op2(MODEL_PATH / 'other' / 'ehbus69.op2')
+            tria3 = _get_sc(op2.op2_results.stress.hyperelastic_ctria3_stress, 20)
+            np.testing.assert_allclose(
+                tria3.data[0, 0, :],
+                [149.9404, 97.64967, 99.41133, 37.6324, 226.5870, 21.00303], rtol=1e-4)
+            tet4 = _get_sc(op2.op2_results.stress.hyperelastic_ctetra4_stress, 20)
+            np.testing.assert_allclose(
+                tet4.data[0, 0, :],
+                [148.4721, 97.36478, 107.0874, 98.24176, -0.08655052, 0.8744769,
+                 224.4327, 21.40346, 107.0882, -117.6414], rtol=1e-4)
+            qnl = _get_sc(op2.op2_results.nonlinear.hyperelastic_cquad_stress, 10)
+            np.testing.assert_allclose(
+                qnl.data[0, 0, :],
+                [99.99423, 98.03422, 98.03422, 0.0, 98.68755,
+                 4.934378e-3, 4.919315e-3, 0.0, 0.0, 0.0], rtol=1e-4, atol=1e-7)
+            t3nl = _get_sc(op2.op2_results.nonlinear.hyperelastic_ctria3_stress, 20)
+            np.testing.assert_allclose(
+                t3nl.data[0, 0, :],
+                [149.9404, 97.64967, 107.6064, 99.41133, 118.3988,
+                 5.919941e-3, -5.443834e-2, 6.034082e-2, 0.0, 4.823568e-1], rtol=1e-4, atol=1e-7)
 
     def test_bdf_op2_other_24(self):
         """checks tst1d3.bdf, which tests RealBar10NodesStrainArray"""
@@ -3363,7 +3750,7 @@ class TestOP2Main(Tester):
                 is_sort2=False, is_nx=None, delete_f06=True,
                 subcases=None, exclude_results=exclude_results, short_stats=False,
                 compare=False, debug=False, binary_debug=True,
-                quiet=True, stop_on_skip=False,
+                quiet=True, stop_on_skip=True,
                 stop_on_failure=True, dev=False,
                 build_pandas=False, log=log)
 
@@ -3916,6 +4303,51 @@ class TestOP2Main(Tester):
         op2.write_f06(f06_filename)
         os.remove(f06_filename)
 
+    def test_set_results_prefixed(self):
+        """A prefixed result (psd.cquad4_stress) also saves its container, so only that
+        table is read (the OES reader skips a 'psd.' table unless 'psd' is saved)."""
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'elements' / 'modal_random_elements_nx.op2'
+        op2 = OP2(debug=False, log=log)
+        op2.set_results(['psd.cquad4_stress'])
+        self.assertIn('psd', op2._results.saved)
+        op2.read_op2(op2_filename, build_dataframe=False)
+        self.assertEqual(len(op2.op2_results.psd.cquad4_stress), 1)
+        self.assertEqual(len(op2.op2_results.psd.ctria3_stress), 0)
+        self.assertEqual(len(op2.op2_results.rms.cquad4_stress), 0)
+        self.assertEqual(len(op2.op2_results.psd.displacements), 0)
+
+    def test_complex_plate_vm_vectorized(self):
+        """The vectorized OESVM1/OSTRVM1 CQUAD4-33 (numwide 17) SORT1 reader equals the
+        scalar reader exactly (data, element_node, fiber_distance, times) for 32- and
+        64-bit OP2s."""
+        log = get_logger(level=LOG_LEVEL)
+        filenames = [
+            MODEL_PATH / 'elements' / 'freq_elements2.op2',
+            MODEL_PATH / 'op2fmt64' / 'freq_elements.op2',
+        ]
+        for op2_filename in filenames:
+            if not op2_filename.exists():
+                continue
+            models = []
+            for use_vector in (True, False):
+                op2 = OP2(debug=False, log=log)
+                op2.use_vector = use_vector
+                op2.set_results(['modal_contribution.cquad4_stress',
+                                 'modal_contribution.cquad4_strain'])
+                op2.read_op2(op2_filename, build_dataframe=False)
+                models.append(op2.op2_results.modal_contribution)
+            for name in ('cquad4_stress', 'cquad4_strain'):
+                vec, scalar = getattr(models[0], name), getattr(models[1], name)
+                self.assertEqual(list(vec), list(scalar), msg=name)
+                self.assertGreater(len(vec), 0, msg=name)
+                for key, obj in vec.items():
+                    obj2 = scalar[key]
+                    for attr in ('data', 'element_node', 'fiber_distance', '_times'):
+                        np.testing.assert_array_equal(
+                            getattr(obj, attr), getattr(obj2, attr),
+                            err_msg=f'{op2_filename.name} {name} {attr}')
+
     def test_op2_solid_bending_skip(self):
         log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
@@ -3980,7 +4412,7 @@ class TestOP2Main(Tester):
         op2.write_f06(f06_filename)
         os.remove(f06_filename)
 
-    @unittest.skipIf(not IS_H5PY, "No h5py")
+    @unittest.skipIf(not IS_TABLES, "No tables")
     def test_op2_solid_bending_02(self):
         log = get_logger(level=LOG_LEVEL)
         op2_filename = MODEL_PATH / 'solid_bending' / 'solid_bending.op2'
@@ -4012,7 +4444,7 @@ class TestOP2Main(Tester):
 
         op2.print_subcase_key()
 
-        if IS_H5PY:  # TODO: broken on old packages test only...
+        if IS_TABLES:  # TODO: broken on old packages test only...
             op2.export_hdf5_filename(hdf5_filename)  # fails...
             op2b = OP2(debug=False, log=log)
             op2b.load_hdf5_filename(hdf5_filename, combine=True)
@@ -5136,6 +5568,31 @@ class TestOP2Main(Tester):
         model = read_bdf(bdf_filename, debug=False, log=log)
         save_load_deck(model, run_op2_reader=False)
 
+    def test_op2_sort2_transient_solid(self):
+        """
+        checks tr1091x.op2, which has the same transient CHEXA/CPENTA stress
+        in SORT1 (OES1) and SORT2 (OES2)
+
+        Tests:
+         - the SORT2 element_node, element_cid, times, and data
+           exactly match the SORT1 result (no tolerance)
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filename = MODEL_PATH / 'other' / 'tr1091x.op2'
+        model = read_op2(op2_filename, log=log)
+        stress = model.op2_results.stress
+        for res_dict in [stress.chexa_stress, stress.cpenta_stress]:
+            sort1 = {key[1:]: res for key, res in res_dict.items() if key[2] == 1}
+            sort2 = {key[1:]: res for key, res in res_dict.items() if key[2] == 2}
+            assert len(sort1) == 1 and len(sort2) == 1, list(res_dict)
+            res1 = list(sort1.values())[0]
+            res2 = list(sort2.values())[0]
+            assert res2.data_code['sort_method'] == 2
+            assert np.array_equal(res1._times, res2._times)
+            assert np.array_equal(res1.element_cid, res2.element_cid)
+            assert np.array_equal(res1.element_node, res2.element_node)
+            assert np.array_equal(res1.data, res2.data)
+
     def test_bdf_op2_cbush_nonlinear(self):
         """checks tr1091x.bdf, which tests RealBendForceArray"""
         log = get_logger(level=LOG_LEVEL)
@@ -5263,6 +5720,67 @@ class TestOP2Main(Tester):
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
+    def test_ogs_volume_principal(self):
+        """
+        Tests OGS1/OGSTR1 tCode=27 (volume direct) and tCode=28 (volume principal)
+
+        For every (OP2, use_vector) the principal record is checked against the
+        direct record at each grid:
+         - sorted(sa, sb, sc) == sorted(eig(T)); rtol=1e-5 of max|T|
+         - T @ L[:, j] == s_j * L[:, j], with L = [lxa..lzc].reshape(3, 3);
+           atol=1e-5 of max|T|
+         - mean pressure/von Mises equal the direct values; rtol=1e-4
+         - vectorized and non-vectorized reads are identical
+         - slice_by_node_id keeps the shape
+        T uses tensor shear (engineering shear / 2 for strains).
+        """
+        log = get_logger(level=LOG_LEVEL)
+        op2_filenames = [
+            MODEL_PATH / 'ogs' / 'nx_ogstr.op2',
+            MODEL_PATH / 'other' / 'gpst17.op2',
+            MODEL_PATH / 'solid_bending' / 'solid_bending_ogs.op2',
+        ]
+        for op2_filename in op2_filenames:
+            datas = []
+            for use_vector in (True, False):
+                model = OP2(debug=False, log=log)
+                model.use_vector = use_vector
+                model.read_op2(op2_filename, build_dataframe=False)
+                nprincipal = 0
+                for word in ('grid_point_stress', 'grid_point_strain'):
+                    gp = getattr(model.op2_results, word)
+                    for key, principal in gp.volume_principal.items():
+                        nprincipal += 1
+                        direct = gp.volume_direct[key]
+                        assert np.array_equal(principal.node, direct.node)
+                        datas.append(principal.data)
+                        oxx, oyy, ozz, txy, tyz, txz = direct.data[0, :, :6].T
+                        if word == 'grid_point_strain':
+                            txy, tyz, txz = txy / 2, tyz / 2, txz / 2
+                        tensor = np.array([
+                            [oxx, txy, txz],
+                            [txy, oyy, tyz],
+                            [txz, tyz, ozz]]).transpose(2, 0, 1)
+                        scale = np.abs(tensor).max()
+                        sabc = principal.data[0, :, :3].astype('float64')
+                        eig = np.sort(np.linalg.eigvalsh(tensor), axis=1)
+                        assert np.allclose(np.sort(sabc, axis=1), eig, atol=1e-5 * scale)
+
+                        cosines = principal.data[0, :, 3:12].reshape(-1, 3, 3)
+                        for j in range(3):
+                            vec = cosines[:, :, j]
+                            lhs = np.einsum('nij,nj->ni', tensor, vec)
+                            assert np.allclose(lhs, sabc[:, [j]] * vec, atol=1e-5 * scale)
+                        assert np.allclose(principal.data[0, :, 12:], direct.data[0, :, 6:],
+                                           rtol=1e-4, atol=1e-6 * scale)
+                        principal.get_stats()
+                        obj = principal.slice_by_node_id(principal.node)
+                        assert obj.data.shape == principal.data.shape
+                assert nprincipal > 0, op2_filename
+            nhalf = len(datas) // 2
+            for data_vector, data_loop in zip(datas[:nhalf], datas[nhalf:]):
+                assert np.array_equal(data_vector, data_loop)
+
     def test_ogstr(self):
         """test grid_point_strains"""
         log = get_logger(level=LOG_LEVEL)
@@ -5307,7 +5825,7 @@ class TestOP2Main(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -5315,25 +5833,87 @@ class TestOP2Main(Tester):
 
         unused_op2, unused_is_passed = run_op2(
             op2_filename2, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=True, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=True, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
             dev=False, xref_safe=False, post=None, load_as_h5=False)
 
     def test_xsop2dir(self):
-        """test NX 2019 XSOP2DIR"""
-        log = get_logger(level=LOG_LEVEL)
-        #bdf_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
-        #model = read_bdf(bdf_filename, encoding='ascii', debug=False, log=log)
-        #bdf_filename_out = MODEL_PATH / 'other' / 'extse04c_cnv2_0.bdf'
-        #model.write_bdf(bdf_filename_out)
-        #os.remove(bdf_filename_out)
+        """
+        Tests EXTSEOUT(DMIGOP2) OP2s (XSOP2DIR + EXTDB tables) against the
+        MATOP4 (.op4 + .pch) output of the same superelement (extse04c).
 
+        OP2s:
+         - other/extse04c_cnv2_0.op2: NX 2019, 32-bit, SPOINT columns
+           written with component 1
+         - superelements/extse04c_xsop2dir.op2: NX 2412, 64-bit
+
+        Tests:
+         - MUG1/MES1 OTMs, MATK/MATM/MATV vs the .op4 (KXX/MXX/VX are in
+           the same sorted a-set order); rel tol 1e-12
+         - MATK/MATM labels are the a-set (4 grids x 6 + 4 SPOINTs)
+         - TUG1/TES1 DTIs == the .pch DTIs (abs tol 1e-6 on reals)
+         - geometry: 169 GRIDs, 500 SPOINTs
+         - read_op2 (no geometry) still reads the matrices
+         - NX 2412 PVT0 string params (SLOSHXY, WTMASALL, ...) are read
+        """
+        log = get_logger(level=LOG_LEVEL)
+        se_path = MODEL_PATH / 'superelements'
+        op4 = read_op4(se_path / 'extse04c_matop4.op4', log=log)
+        # pyNastran rejects the BEGIN SUPER line in a .pch
+        with open(se_path / 'extse04c_matop4.pch', 'r') as pch_file:
+            lines = [line for line in pch_file if not line.startswith('BEGIN SUPER')]
+        pch = read_bdf(StringIO(''.join(lines)), punch=True, xref=False, log=log)
+
+        aset = [(nid, comp) for nid in (1, 2, 3, 4) for comp in range(1, 7)]
+        aset += [(nid, 0) for nid in (100001, 100002, 100003, 100004)]
+        op2_filenames = [
+            MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2',
+            se_path / 'extse04c_xsop2dir.op2',
+        ]
+        for op2_filename in op2_filenames:
+            model = read_op2_geom(op2_filename, xref=False, log=log)
+            assert len(model.nodes) == 169, len(model.nodes)
+            assert len(model.spoints) == 500, len(model.spoints)
+            for name, op4_name in [('MUG1', 'MUG1'), ('MES1', 'MES1'),
+                                   ('MATK', 'KXX'), ('MATM', 'MXX'), ('MATV', 'VX')]:
+                actual = model.matrices[name].data.toarray()
+                expected = op4[op4_name].data
+                expected = expected.toarray() if hasattr(expected, 'toarray') else expected
+                assert actual.shape == expected.shape, (name, actual.shape, expected.shape)
+                assert np.allclose(actual, expected, rtol=1e-12,
+                                   atol=1e-12 * np.abs(expected).max()), name
+
+            for name in ['MATK', 'MATM']:
+                matrix = model.matrices[name]
+                labels = sorted(set(zip(matrix.row_nid.tolist(), matrix.row_dof.tolist())) |
+                                set(zip(matrix.col_nid.tolist(), matrix.col_dof.tolist())))
+                assert labels == aset, (name, labels)
+
+            for name in ['TUG1', 'TES1']:
+                expected_fields = pch.dti[name].fields
+                actual_fields = model.dti[name].fields
+                assert sorted(actual_fields) == sorted(expected_fields), name
+                for irecord, expected in expected_fields.items():
+                    actual = actual_fields[irecord]
+                    assert len(actual) == len(expected), (name, irecord)
+                    for value, expected_value in zip(actual, expected):
+                        if isinstance(expected_value, float):
+                            assert abs(value - expected_value) < 1e-6, (name, irecord)
+                        else:
+                            assert value == expected_value, (name, irecord, value, expected_value)
+
+            model2 = read_op2(op2_filename, log=log)
+            assert sorted(model2.matrices) == ['MATK', 'MATM', 'MATV', 'MES1', 'MUG1'], list(model2.matrices)
+        # NX 2412 PVT0 string parameters
+        assert model2.params['SLOSHXY'].values == ['RBM'], model2.params['SLOSHXY']
+        assert model2.params['WTMASALL'].values == ['YES'], model2.params['WTMASALL']
+
+        op2_filename = MODEL_PATH / 'other' / 'extse04c_cnv2_0.op2'
         unused_op2, unused_is_passed = run_op2(
             op2_filename, make_geom=True, write_bdf=False, read_bdf=False, write_f06=True,
-            write_op2=False, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=False, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,
@@ -5349,7 +5929,7 @@ class TestOP2Main(Tester):
         WRITE_OP2 = False
         unused_op2, unused_is_passed = run_op2(
             op2_filename1, make_geom=True, write_bdf=False, read_bdf=None, write_f06=True,
-            write_op2=WRITE_OP2, write_hdf5=IS_H5PY, is_mag_phase=False, is_sort2=False,
+            write_op2=WRITE_OP2, write_hdf5=IS_TABLES, is_mag_phase=False, is_sort2=False,
             is_nx=None, delete_f06=True, build_pandas=True, subcases=None,
             exclude_results=None, short_stats=False, compare=True, debug=False, log=log,
             binary_debug=True, quiet=True, stop_on_failure=True,

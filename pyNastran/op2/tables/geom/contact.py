@@ -6,7 +6,8 @@ from struct import Struct
 from typing import TYPE_CHECKING
 
 import numpy as np
-#from pyNastran.op2.op2_interface.op2_reader import mapfmt, reshape_bytes_block
+from pyNastran.op2.op2_interface.op2_reader import mapfmt
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block
 
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.op2.op2_geom import OP2Geom
@@ -54,16 +55,16 @@ class CONTACT:
         self.contact_map = {
             # C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\femao8rand.op2
             (7110, 71, 588) : ['BSURFS', self.read_bsurfs],
-            (724, 7, 441) : ['BSURF', self.read_fake],
-            (224, 2, 436) : ['BLSEG', self.read_fake],
-            (1224, 12, 446) : ['BGSET', self.read_fake],
+            (724, 7, 441) : ['BSURF', self.read_bsurf],
+            (224, 2, 436) : ['BLSEG', self.read_blseg],
+            (1224, 12, 446) : ['BGSET', self.read_bgset],
             (7210, 72, 589) : ['BCPROP', self.read_fake],
-            (7410, 74, 591) : ['BCTSET', self.read_fake],
+            (7410, 74, 591) : ['BCTSET', self.read_bctset],
             (7510, 75, 592) : ['BCTADD', self.read_fake],
-            (8810, 88, 603) : ['BGADD', self.read_fake],
+            (8810, 88, 603) : ['BGADD', self.read_bgadd],
             (8920, 89, 614) : ['BEDGE', self.read_fake],
             (124, 1, 435) : ['BCONP', self.read_fake],
-            (7710, 77, 594) : ['BCRPARA', self.read_fake],
+            (7710, 77, 594) : ['BCRPARA', self.read_bcrpara],
             (8110, 81, 598) : ['BCTPARM', self.read_bctparm],
             (8301, 83, 605) : ['BCPROPS', self.read_fake],
 
@@ -123,7 +124,28 @@ class CONTACT:
             (5224, 52, 894) : ['BCBZIER', self.read_fake],
             (5324, 53, 895) : ['BCNURB2', self.read_fake],
             (5124, 51, 893) : ['BCPATCH', self.read_fake],
+            (911, 9, 629) : ['IPLANE', self.read_iplane],
         }
+
+    def read_iplane(self, data: bytes, n: int) -> int:
+        """
+        IPLANE(911,9,629) - NX acoustic infinite plane
+        15 words: [iplane_id, plane_type, sid, cid, csp, undef(10)]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 15 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'IPLANE ndata={len(data)-n} ntotal={ntotal}'
+        structi = Struct(mapfmt(op2._endian + b'15i', size))
+        for unused_i in range(nentries):
+            out = structi.unpack(data[n:n + ntotal])
+            iplane_id, plane_type, sid, cid, csp = out[:5]
+            op2.add_iplane(iplane_id, plane_type=plane_type, sid=sid, cid=cid,
+                           csp=(csp if csp != 0 else None))
+            n += ntotal
+        op2.card_count['IPLANE'] = op2.card_count.get('IPLANE', 0) + nentries
+        return n
 
     def read_amlreg(self, data: bytes, n: int) -> int:
         """
@@ -155,7 +177,7 @@ class CONTACT:
         if size == 4:
             struc = Struct(op2._endian + b'2i 48s 5i 3i')
         else:
-            raise RuntimeError('size=8 AMLREG')
+            struc = Struct(op2._endian + b'2q 96s 5q 3q')
         for unused_i in range(nentries):
             edata = data[n:n+ntotal]
             out = struc.unpack(edata)
@@ -174,7 +196,10 @@ class CONTACT:
             else:
                 raise NotImplementedError(radtype)
 
-            name = name_bytes.decode('utf8').rstrip()
+            if size == 4:
+                name = name_bytes.decode('utf8').rstrip()
+            else:
+                name = reshape_bytes_block(name_bytes).decode('utf8').rstrip()
             assert (dummy1, dummy2, dummy3) == (0, 0, 0), (dummy1, dummy2, dummy3)
 
             infid = [infid1, infid2, infid3]
@@ -190,6 +215,145 @@ class CONTACT:
 
     #def read_bcrpara(self, data: bytes, n: int) -> int:
         #return self._read_bc_param(data, n, 'BCRPARA')
+
+    def read_bsurf(self, data: bytes, n: int) -> int:
+        """
+        BSURF(724,7,441) - NX contact/glue surface element set
+        [sid, eid1, eid2, ..., -1]
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        iminus1 = np.where(ints == -1)[0]
+        i0 = 0
+        ncards = 0
+        for i1 in iminus1:
+            sid = int(ints[i0])
+            eids = ints[i0 + 1:i1].tolist()
+            op2.add_bsurf(sid, eids)
+            ncards += 1
+            i0 = int(i1) + 1
+        op2.card_count['BSURF'] = op2.card_count.get('BSURF', 0) + ncards
+        return len(data)
+
+    def read_blseg(self, data: bytes, n: int) -> int:
+        """
+        BLSEG(224,2,436) - NX 2D contact line segment
+        [line_id, g1, g2, ..., -1]
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        iminus1 = np.where(ints == -1)[0]
+        i0 = 0
+        ncards = 0
+        for i1 in iminus1:
+            line_id = int(ints[i0])
+            nodes = ints[i0 + 1:i1].tolist()
+            op2.add_blseg(line_id, nodes)
+            ncards += 1
+            i0 = int(i1) + 1
+        op2.card_count['BLSEG'] = op2.card_count.get('BLSEG', 0) + ncards
+        return len(data)
+
+    def read_bgadd(self, data: bytes, n: int) -> int:
+        """
+        BGADD(8810,88,603) - NX glue set combination
+        [glue_id, s1, s2, ..., -1]
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        iminus1 = np.where(ints == -1)[0]
+        i0 = 0
+        ncards = 0
+        for i1 in iminus1:
+            glue_id = int(ints[i0])
+            glue_ids = ints[i0 + 1:i1].tolist()
+            op2.add_bgadd(glue_id, glue_ids)
+            ncards += 1
+            i0 = int(i1) + 1
+        op2.card_count['BGADD'] = op2.card_count.get('BGADD', 0) + ncards
+        return len(data)
+
+    def read_bgset(self, data: bytes, n: int) -> int:
+        """
+        BGSET(1224,12,446) - NX glue pairs
+        [glue_id, s1, t1, sdist1, undef, ext1, ..., -1]
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8)
+        iminus1 = np.where(ints == -1)[0]
+        i0 = 0
+        ncards = 0
+        for i1 in iminus1:
+            glue_id = int(ints[i0])
+            nrem = int(i1) - (i0 + 1)
+            assert nrem % 5 == 0, f'BGSET glue_id={glue_id} nrem={nrem}'
+            sids, tids, sdists, exts = [], [], [], []
+            for j in range(i0 + 1, int(i1), 5):
+                sids.append(int(ints[j]))
+                tids.append(int(ints[j + 1]))
+                sdists.append(float(floats[j + 2]))
+                exts.append(float(floats[j + 4]))
+            op2.add_bgset(glue_id, sids, tids, sdists, exts)
+            ncards += 1
+            i0 = int(i1) + 1
+        op2.card_count['BGSET'] = op2.card_count.get('BGSET', 0) + ncards
+        return len(data)
+
+    def read_bctset(self, data: bytes, n: int) -> int:
+        """
+        BCTSET(7410,74,591) - NX contact pairs
+        [csid, s1, t1, fric1, min_d1, max_d1, (extra_sol401), ..., -1]
+        """
+        op2: OP2Geom = self.op2
+        ints = np.frombuffer(data[n:], dtype=op2.idtype8)
+        floats = np.frombuffer(data[n:], dtype=op2.fdtype8)
+        iminus1 = np.where(ints == -1)[0]
+        i0 = 0
+        ncards = 0
+        for i1 in iminus1:
+            csid = int(ints[i0])
+            nrem = int(i1) - (i0 + 1)
+            if nrem % 5 == 0:
+                step = 5
+            elif nrem % 6 == 0:
+                step = 6
+            else:
+                raise NotImplementedError(f'BCTSET csid={csid} nrem={nrem}')
+            sids, tids, frictions, min_ds, max_ds = [], [], [], [], []
+            for j in range(i0 + 1, int(i1), step):
+                sids.append(int(ints[j]))
+                tids.append(int(ints[j + 1]))
+                frictions.append(float(floats[j + 2]))
+                min_ds.append(float(floats[j + 3]))
+                max_ds.append(float(floats[j + 4]))
+            op2.add_bctset(csid, sids, tids, frictions, min_ds, max_ds)
+            ncards += 1
+            i0 = int(i1) + 1
+        op2.card_count['BCTSET'] = op2.card_count.get('BCTSET', 0) + ncards
+        return len(data)
+
+    def read_bcrpara(self, data: bytes, n: int) -> int:
+        """
+        BCRPARA(7710,77,594) - NX contact region parameters
+        5 words per entry: [crid, surf_int, offset, type_int, grid_point]
+        """
+        op2: OP2Geom = self.op2
+        size = self.size
+        ntotal = 5 * size
+        nentries = (len(data) - n) // ntotal
+        assert (len(data) - n) % ntotal == 0, f'BCRPARA ndata={len(data)-n} ntotal={ntotal}'
+        struct_i = Struct(mapfmt(op2._endian + b'2i f 2i', size))
+        surf_map = {0: 'TOP', 1: 'TOP', -1: 'BOT', 2: 'BOT'}
+        type_map = {0: 'FLEX', 1: 'FLEX', 2: 'RIGID'}
+        for unused_i in range(nentries):
+            crid, surf_int, offset, type_int, grid_point = struct_i.unpack(data[n:n + ntotal])
+            surf = surf_map.get(surf_int, 'TOP')
+            ctype = type_map.get(type_int, 'FLEX')
+            op2.add_bcrpara(crid, surf=surf, offset=offset, Type=ctype, grid_point=grid_point)
+            n += ntotal
+        op2.card_count['BCRPARA'] = op2.card_count.get('BCRPARA', 0) + nentries
+        return n
 
     def read_bgpara(self, data: bytes, n: int) -> int:
         """BGPARA"""

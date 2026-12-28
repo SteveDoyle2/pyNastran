@@ -3322,8 +3322,19 @@ class TestAero(unittest.TestCase):
         card = ['CSSCHD', sid, aesid, lalpha, lmach, lschd]
         bdf_card = BDFCard(card, has_none=True)
         csshcd1 = CSSCHD.add_card(bdf_card, comment='csschd card')
+        assert csshcd1.lalpha == lalpha
+        assert csshcd1.lmach == lmach
+        assert csshcd1.lschd == lschd
         csshcd1.validate()
         csshcd1.write_card()
+
+        # Blank LMACH / LALPHA round-trip via add_card
+        csshcd_alpha_only = CSSCHD.add_card(
+            BDFCard(['CSSCHD', sid, aesid, lalpha, None, lschd], has_none=True))
+        assert csshcd_alpha_only.lalpha == lalpha
+        assert csshcd_alpha_only.lmach is None
+        assert csshcd_alpha_only.lschd == lschd
+        csshcd_alpha_only.validate()
 
         sid = 6
         csshcd2 = model.add_csschd(

@@ -294,6 +294,12 @@ class F06Writer(OP2_F06_Common):
             elif 'force' in result.lower():  # could use more validation...
                 self._results.add('force')
             # thermalLoad_VU_3D, thermalLoad_1D, conv_thermal_load, thermalLoad_2D_3D
+            # prefixed results (psd.cquad4_stress, modal_contribution.cquad4_stress) are
+            # also gated on their container (e.g., the OES reader skips a 'psd.' table
+            # unless 'psd' is saved)
+            base = result.split('.', 1)[0]
+            if base != result and base in all_results:
+                self._results.add(base)
             self._results.add(result)
             #assert 'displacements' not in self._results.saved, result
 

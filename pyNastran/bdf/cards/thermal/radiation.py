@@ -666,7 +666,8 @@ class RADLST(ThermalBC):
         icavity = integer(card, 1, 'icavity')
         matrix_type = integer_or_blank(card, 2, 'matrix_type', 1)
 
-        eids = fields(integer, card, 'eid', i=3, j=card.nfields)
+        thru_eids = fields(integer_or_string, card, 'eid', i=3, j=card.nfields)
+        eids = expand_thru_by(thru_eids)
         return RADLST(icavity, eids, matrix_type=matrix_type, comment=comment)
 
     def raw_fields(self):
@@ -747,7 +748,10 @@ class RADMTX(ThermalBC):
         """
         icavity = integer(card, 1, 'icavity')
         index = integer(card, 2, 'index')
-        exchange_factors = fields(double, card, 'eid', i=3, j=card.nfields)
+        exchange_factors = [
+            double_or_blank(card, i, 'exchange_factor', 0.0)
+            for i in range(3, card.nfields)
+        ]
         return RADMTX(icavity, index, exchange_factors, comment=comment)
 
     def raw_fields(self):

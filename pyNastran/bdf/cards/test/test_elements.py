@@ -527,6 +527,26 @@ class TestElements(unittest.TestCase):
         model.add_grid(33, [2., 0., 0.])
         save_load_deck(model)
 
+    def test_cweld_align(self):
+        log = get_logger(level='warning')
+        model = BDF(log=log)
+        eid = 63200001
+        pid = 6321000
+        mid = 201
+        model.add_pweld(pid, mid, 5.0, comment='pweld')
+        model.add_mat1(mid, 7.0e4, None, 0.3)
+        model.add_grid(1, [0., 0., 0.])
+        model.add_grid(2, [0., 0., 2.])
+        card_lines = ['CWELD   63200001 6321000        ALIGN          1       2']
+        model.add_card(card_lines, 'CWELD', is_list=False)
+        elem = model.elements[eid]
+        assert elem.connectype == 'ALIGN'
+        assert elem.Ga() == 1
+        assert elem.Gb() == 2
+        assert 'ALIGN' in elem.write_card()
+        elem.validate()
+        save_load_deck(model)
+
     def test_cfast(self):
         """tests a CFAST/PFAST"""
         log = get_logger(level=LOG_LEVEL)

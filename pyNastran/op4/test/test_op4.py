@@ -2,6 +2,8 @@
 import os
 import sys
 import time
+import argparse
+from typing import Optional
 from traceback import print_exc
 
 import numpy as np
@@ -150,46 +152,33 @@ def run_op4(op4_filename, write_op4=True, debug=True,
     return is_passed
 
 
-def main():
+def main(argv: Optional[list[str]]=None) -> None:
     """defines the command line argument ``test_op4``"""
-    from docopt import docopt
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
 
-    msg = "Usage:\n"
-    # all
-    # release
-    # current
-    msg += "  test_op4 [-o] [-d] OP4_FILENAME\n"
-    msg += "  test_op4 -h | --help\n"
-    msg += "  test_op4 -v | --version\n"
-    msg += "\n"
-    msg += "Tests to see if an OP4 will work with pyNastran %s.\n" % ver
-    msg += "\n"
-    msg += "Positional Arguments:\n"
-    msg += "  OP4_FILENAME         Path to OP4 file\n"
-    msg += "\n"
-    msg += "Options:\n"
-    msg += "  -d, --debug          Developer Debug (default=False)\n"
-    msg += "  -o, --write_op4      Writes the op2 to fem.test_op4.op4 (default=True)\n"
-    msg += "  -h, --help           Show this help message and exit\n"
-    msg += "  -v, --version        Show program's version number and exit\n"
+    parser = argparse.ArgumentParser(
+        prog='test_op4',
+        description=f'Tests to see if an OP4 will work with pyNastran {ver}.')
+    parser.add_argument('OP4_FILENAME', help='Path to OP4 file')
+    parser.add_argument('-d', '--debug', action='store_true',
+                        help='Developer Debug (default=False)')
+    parser.add_argument('-o', '--write_op4', action='store_true',
+                        help='Writes the op4 to fem.test_op4.op4 (default=False)')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv[1:])
 
-    if len(sys.argv) == 1:
-        sys.exit(msg)
-
-    data = docopt(msg, version=ver)
-    #print("data", data)
-
-    for key, value in sorted(data.items()):
-        print("%-12s = %r" % (key.strip('--'), value))
+    for key, value in sorted(vars(args).items()):
+        print(f'{key:<12s} = {value!r}')
 
     time0 = time.time()
     run_op4(
-        data['OP4_FILENAME'],
-        write_op4=data['--write_op4'],
-        debug=data['--debug'],
+        args.OP4_FILENAME,
+        write_op4=args.write_op4,
+        debug=args.debug,
     )
-    print("dt = %f" % (time.time() - time0))
+    print(f'dt = {time.time() - time0:f}')
 
 
 if __name__ == '__main__':   # pragma: no cover

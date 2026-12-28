@@ -6,7 +6,7 @@ import warnings
 from typing import Callable, Optional, Any, TYPE_CHECKING
 
 import numpy as np
-from pyNastran.utils.scipy_sparse_utils import coo_matrix
+from pyNastran.utils.scipy_sparse_utils import coo_matrix, get_coo_type
 
 from pyNastran.utils import PathLike
 from pyNastran.utils.numpy_utils import integer_types
@@ -149,7 +149,8 @@ class DTI_UNITS(BaseCard):
         force = self.fields['force']
         length = self.fields['length']
         time = self.fields['time']
-        temp_stress = self.fields['temp_stress']
+        # the OP2 UNITS table may only have MASS, FORCE, LENGTH, TIME
+        temp_stress = self.fields.get('temp_stress')
         list_fields = ['DTI', 'UNITS', '1', mass, force, length, time, temp_stress]
         return list_fields
 
@@ -375,6 +376,7 @@ class NastranMatrix(BaseCard):
     """
     Base class for the DMIG, DMIJ, DMIJI, DMIK matrices
     """
+    use_sparray: Optional[bool] = None
     def _finalize_hdf5(self, encoding):
         """hdf5 helper function"""
         self.finalize()
@@ -716,6 +718,288 @@ class NastranMatrix(BaseCard):
         #if self.is_complex:
             #self.Complex(double(card, v, 'complex')
 
+    def _add_columns_raw(self, raw_cards: list[tuple[list[str], str]],
+                         fallback_fn: Callable[[list[str], str], None]) -> None:
+        """Fast fixed-field parser for DMIG/DMIJ/DMIJI/DMIK column cards.
+
+        Parses standard 8-char and 16-char fixed-field lines directly into
+        NumPy arrays without constructing intermediate BDFCard objects.
+        Falls back to ``fallback_fn(card_lines, comment)`` for free-field
+        (comma/tab), mixed-width, or malformed cards so exact pyNastran
+        semantics and error messages are preserved.
+        """
+        is_complex = self.is_complex
+        is_polar = self.is_polar
+        expect_d = self.tin in {2, 4}
+
+        gj_list: list[int] = []
+        cj_list: list[int] = []
+        gi_list: list[int] = []
+        ci_list: list[int] = []
+        real_list: list[float] = []
+        imag_list: list[float] = []
+
+        gj_append = gj_list.append
+        cj_append = cj_list.append
+        gi_append = gi_list.append
+        ci_append = ci_list.append
+        real_append = real_list.append
+        imag_append = imag_list.append
+
+        def _flush() -> None:
+            if not gi_list:
+                return
+            m = len(gi_list)
+            new_gci = np.empty((m, 2), dtype=np.int64)
+            new_gci[:, 0] = gi_list
+            new_gci[:, 1] = ci_list
+            new_gcj = np.empty((m, 2), dtype=np.int64)
+            new_gcj[:, 0] = gj_list
+            new_gcj[:, 1] = cj_list
+            new_real = np.array(real_list, dtype=np.float64)
+            if is_complex:
+                new_imag = np.array(imag_list, dtype=np.float64)
+                if is_polar:
+                    rad = np.deg2rad(new_imag)
+                    re = new_real * np.cos(rad)
+                    im = new_real * np.sin(rad)
+                    new_real = re
+                    new_imag = im
+                if len(self.GCi) == 0:
+                    self.GCi = new_gci
+                    self.GCj = new_gcj
+                    self.Real = new_real
+                    self.Complex = new_imag
+                else:
+                    self.GCi = np.vstack((np.asarray(self.GCi), new_gci))
+                    self.GCj = np.vstack((np.asarray(self.GCj), new_gcj))
+                    self.Real = np.concatenate((np.asarray(self.Real), new_real))
+                    self.Complex = np.concatenate((np.asarray(self.Complex), new_imag))
+            else:
+                if len(self.GCi) == 0:
+                    self.GCi = new_gci
+                    self.GCj = new_gcj
+                    self.Real = new_real
+                else:
+                    self.GCi = np.vstack((np.asarray(self.GCi), new_gci))
+                    self.GCj = np.vstack((np.asarray(self.GCj), new_gcj))
+                    self.Real = np.concatenate((np.asarray(self.Real), new_real))
+            gj_list.clear()
+            cj_list.clear()
+            gi_list.clear()
+            ci_list.clear()
+            real_list.clear()
+            imag_list.clear()
+
+        def _parse_f(s: str) -> float:
+            if expect_d:
+                try:
+                    return float(s.replace('D', 'E'))
+                except ValueError:
+                    return nastran_str_to_float(s)
+            try:
+                return float(s)
+            except ValueError:
+                return nastran_str_to_float(s)
+
+        for card_lines, comment in raw_cards:
+            prev_len = len(gi_list)
+            use_fallback = False
+            try:
+                line0 = card_lines[0]
+                if ',' in line0 or '\t' in line0:
+                    use_fallback = True
+                elif '*' in line0[:8]:
+                    # Large-field (16-char) DMIG* card
+                    Gj = int(line0[24:40])
+                    cj_s = line0[40:56].strip()
+                    Cj = int(cj_s) if cj_s else 0
+                    if Cj < 0 or Cj > 6:
+                        use_fallback = True
+                    else:
+                        if is_complex:
+                            for line in card_lines[1:]:
+                                if ',' in line or '\t' in line or '*' not in line[:8]:
+                                    use_fallback = True
+                                    break
+                                gi_s = line[8:24].strip()
+                                if not gi_s:
+                                    continue
+                                Gi = int(gi_s)
+                                ci_s = line[24:40].strip()
+                                Ci = int(ci_s) if ci_s else 0
+                                if Ci < 0 or Ci > 6:
+                                    use_fallback = True
+                                    break
+                                a_s = line[40:56]
+                                b_s = line[56:72]
+                                reali = _parse_f(a_s)
+                                imagi = _parse_f(b_s)
+                                gj_append(Gj)
+                                cj_append(Cj)
+                                gi_append(Gi)
+                                ci_append(Ci)
+                                real_append(reali)
+                                imag_append(imagi)
+                        else:
+                            for line in card_lines[1:]:
+                                if ',' in line or '\t' in line or '*' not in line[:8]:
+                                    use_fallback = True
+                                    break
+                                gi_s = line[8:24].strip()
+                                if not gi_s:
+                                    continue
+                                Gi = int(gi_s)
+                                ci_s = line[24:40].strip()
+                                Ci = int(ci_s) if ci_s else 0
+                                if Ci < 0 or Ci > 6:
+                                    use_fallback = True
+                                    break
+                                reali = _parse_f(line[40:56])
+                                gj_append(Gj)
+                                cj_append(Cj)
+                                gi_append(Gi)
+                                ci_append(Ci)
+                                real_append(reali)
+                else:
+                    # Small-field (8-char) DMIG card
+                    Gj = int(line0[16:24])
+                    cj_s = line0[24:32].strip()
+                    Cj = int(cj_s) if cj_s else 0
+                    if Cj < 0 or Cj > 6:
+                        use_fallback = True
+                    else:
+                        if is_complex:
+                            gi_s = line0[40:48].strip()
+                            if gi_s:
+                                Gi = int(gi_s)
+                                ci_s = line0[48:56].strip()
+                                Ci = int(ci_s) if ci_s else 0
+                                if Ci < 0 or Ci > 6:
+                                    use_fallback = True
+                                else:
+                                    reali = _parse_f(line0[56:64])
+                                    imagi = _parse_f(line0[64:72])
+                                    gj_append(Gj)
+                                    cj_append(Cj)
+                                    gi_append(Gi)
+                                    ci_append(Ci)
+                                    real_append(reali)
+                                    imag_append(imagi)
+                            if not use_fallback:
+                                for line in card_lines[1:]:
+                                    if ',' in line or '\t' in line or '*' in line[:8]:
+                                        use_fallback = True
+                                        break
+                                    gi_s = line[8:16].strip()
+                                    if gi_s:
+                                        Gi = int(gi_s)
+                                        ci_s = line[16:24].strip()
+                                        Ci = int(ci_s) if ci_s else 0
+                                        if Ci < 0 or Ci > 6:
+                                            use_fallback = True
+                                            break
+                                        reali = _parse_f(line[24:32])
+                                        imagi = _parse_f(line[32:40])
+                                        gj_append(Gj)
+                                        cj_append(Cj)
+                                        gi_append(Gi)
+                                        ci_append(Ci)
+                                        real_append(reali)
+                                        imag_append(imagi)
+                                    gi_s = line[40:48].strip()
+                                    if gi_s:
+                                        Gi = int(gi_s)
+                                        ci_s = line[48:56].strip()
+                                        Ci = int(ci_s) if ci_s else 0
+                                        if Ci < 0 or Ci > 6:
+                                            use_fallback = True
+                                            break
+                                        reali = _parse_f(line[56:64])
+                                        imagi = _parse_f(line[64:72])
+                                        gj_append(Gj)
+                                        cj_append(Cj)
+                                        gi_append(Gi)
+                                        ci_append(Ci)
+                                        real_append(reali)
+                                        imag_append(imagi)
+                        else:
+                            gi_s = line0[40:48].strip()
+                            if gi_s:
+                                Gi = int(gi_s)
+                                ci_s = line0[48:56].strip()
+                                Ci = int(ci_s) if ci_s else 0
+                                if Ci < 0 or Ci > 6:
+                                    use_fallback = True
+                                else:
+                                    reali = _parse_f(line0[56:64])
+                                    gj_append(Gj)
+                                    cj_append(Cj)
+                                    gi_append(Gi)
+                                    ci_append(Ci)
+                                    real_append(reali)
+                            if not use_fallback:
+                                for line in card_lines[1:]:
+                                    if ',' in line or '\t' in line or '*' in line[:8]:
+                                        use_fallback = True
+                                        break
+                                    gi_s = line[8:16].strip()
+                                    if gi_s:
+                                        Gi = int(gi_s)
+                                        ci_s = line[16:24].strip()
+                                        Ci = int(ci_s) if ci_s else 0
+                                        if Ci < 0 or Ci > 6:
+                                            use_fallback = True
+                                            break
+                                        reali = _parse_f(line[24:32])
+                                        gj_append(Gj)
+                                        cj_append(Cj)
+                                        gi_append(Gi)
+                                        ci_append(Ci)
+                                        real_append(reali)
+                                    gi_s = line[40:48].strip()
+                                    if gi_s:
+                                        Gi = int(gi_s)
+                                        ci_s = line[48:56].strip()
+                                        Ci = int(ci_s) if ci_s else 0
+                                        if Ci < 0 or Ci > 6:
+                                            use_fallback = True
+                                            break
+                                        reali = _parse_f(line[56:64])
+                                        gj_append(Gj)
+                                        cj_append(Cj)
+                                        gi_append(Gi)
+                                        ci_append(Ci)
+                                        real_append(reali)
+            except (ValueError, IndexError):
+                use_fallback = True
+
+            if use_fallback or len(gi_list) == prev_len:
+                # Roll back partial entries for this card and use standard BDFCard parser
+                del gj_list[prev_len:]
+                del cj_list[prev_len:]
+                del gi_list[prev_len:]
+                del ci_list[prev_len:]
+                del real_list[prev_len:]
+                if is_complex:
+                    del imag_list[prev_len:]
+                _flush()
+                # Ensure self.GCi/GCj/Real/Complex are lists before _add_column appends
+                if isinstance(self.GCi, np.ndarray):
+                    self.GCi = self.GCi.tolist()
+                    self.GCj = self.GCj.tolist()
+                    self.Real = self.Real.tolist()
+                    if is_complex:
+                        self.Complex = self.Complex.tolist()
+                fallback_fn(card_lines, comment)
+            elif comment:
+                if hasattr(self, '_comment'):
+                    self.comment += comment
+                else:
+                    self.comment = comment
+
+        _flush()
+
     def write_csv(self, csv_filename: PathLike) -> npt.NDArray:
         mat = self.get_matrix(is_sparse=False, apply_symmetry=True)[0]
         #self.plot_matrix(mat[:20,:20])
@@ -777,7 +1061,8 @@ class NastranMatrix(BaseCard):
         plt.show()
 
     def get_matrix(self, is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[npt.NDArray | scipy.coomatrix,
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[npt.NDArray | scipy.coomatrix,
                                                        dict[int, tuple[int, int]],
                                                        dict[int, tuple[int, int]],
                                                        ]:
@@ -805,7 +1090,10 @@ class NastranMatrix(BaseCard):
         .. warning:: is_sparse=True WILL fail
 
         """
-        return get_matrix(self, is_sparse=is_sparse, apply_symmetry=apply_symmetry)
+        if use_sparray is None:
+            use_sparray = self.use_sparray
+        return get_matrix(self, is_sparse=is_sparse, apply_symmetry=apply_symmetry,
+                          use_sparray=use_sparray)
 
     @property
     def is_real(self) -> bool:
@@ -902,8 +1190,6 @@ class NastranMatrix(BaseCard):
         assert isinstance(self.GCi, (list, np.ndarray)), 'type(GCi)=%s' % type(self.GCi)
         assert isinstance(self.GCj, (list, np.ndarray)), 'type(GCj)=%s' % type(self.GCj)
         assert isinstance(self.Real, (list, np.ndarray)), 'type(Real)=%s' % type(self.Real)
-        #assert isinstance(self.GCi[0], (list, np.ndarray)), 'type(GCi[0])=%s' % type(self.GCi[0])
-        #assert isinstance(self.GCj[0], (list, np.ndarray)), 'type(GCj[0])=%s' % type(self.GCj[0])
 
         msg_list = [
             '\n$' + '-' * 80,
@@ -917,82 +1203,160 @@ class NastranMatrix(BaseCard):
         else:
             msg_list.append(print_card_16(list_fields))
 
-        if size == 8 and len(self.GCi):
-            Gi = np.array(self.GCi)[:, 0]
-            Gj = np.array(self.GCj)[:, 0]
-            if max(Gi.max(), Gj.max()) >= 100000000:
+        n = len(self.GCi)
+        if n == 0:
+            return ''.join(msg_list)
+
+        GCi_arr = np.asarray(self.GCi)
+        GCj_arr = np.asarray(self.GCj)
+        is_int_gc = (GCi_arr.dtype != object and GCj_arr.dtype != object)
+
+        if size == 8 and is_int_gc:
+            if max(int(GCi_arr[:, 0].max()), int(GCj_arr[:, 0].max())) >= 100000000:
                 size = 16
-            del Gi, Gj
 
-        # Pre-format floats in bulk to avoid per-element print_float_8/16 overhead
-        Real_arr = np.asarray(self.Real, dtype=float)
-        if size == 8:
-            Real_str = array_float_8(Real_arr).tolist()
-        elif is_double:
-            Real_str = [print_scientific_double(v) for v in self.Real]
-        else:
-            Real_str = array_float_16(Real_arr).tolist()
-
+        # Pre-format floats in bulk to avoid per-element print_float_8/16/double overhead
+        Real_arr = np.asarray(self.Real, dtype=np.float64)
         if self.is_complex:
-            Complex_arr = np.asarray(self.Complex, dtype=float)
+            Complex_arr = np.asarray(self.Complex, dtype=np.float64)
             if self.is_polar:
-                _fmt = print_float_8 if size == 8 else (
-                    print_scientific_double if is_double else print_float_16)
-                Real_str = []
-                Complex_str = []
-                for reali, complexi in zip(self.Real, self.Complex):
-                    magi = sqrt(reali**2 + complexi**2)
-                    phasei = 0.0 if reali == 0.0 else degrees(atan2(complexi, reali))
-                    Real_str.append(_fmt(magi))
-                    Complex_str.append(_fmt(phasei))
+                mag_arr = np.hypot(Real_arr, Complex_arr)
+                phase_arr = np.where(
+                    Real_arr == 0.0, 0.0,
+                    np.degrees(np.arctan2(Complex_arr, Real_arr)),
+                )
+                Real_str = _format_dmig_floats(mag_arr, size, is_double)
+                Complex_str = _format_dmig_floats(phase_arr, size, is_double)
             else:
-                if size == 8:
-                    Complex_str = array_float_8(Complex_arr).tolist()
-                elif is_double:
-                    Complex_str = [print_scientific_double(v) for v in self.Complex]
-                else:
-                    Complex_str = array_float_16(Complex_arr).tolist()
+                Real_str = _format_dmig_floats(Real_arr, size, is_double)
+                Complex_str = _format_dmig_floats(Complex_arr, size, is_double)
+        else:
+            Real_str = _format_dmig_floats(Real_arr, size, is_double)
+            Complex_str = None
 
-            if size == 8:
-                # Direct string building — bypasses print_card_8 dispatch
-                type8 = '%-8s' % self.type
-                name8 = '%8s' % self.name
-                for idx, (GCi, GCj) in enumerate(zip(self.GCi, self.GCj)):
-                    msg_list.append(
-                        '%s%s%8d%8d        %8d%8d%s%s\n' % (
-                            type8, name8, GCj[0], GCj[1],
-                            GCi[0], GCi[1], Real_str[idx], Complex_str[idx]))
-            else:
-                _print_card = print_card_double if is_double else print_card_16
+        if not is_int_gc:
+            _print_card = print_card_8 if size == 8 else (
+                print_card_double if is_double else print_card_16)
+            if self.is_complex:
                 for idx, (GCi, GCj) in enumerate(zip(self.GCi, self.GCj)):
                     list_fields = [self.type, self.name, GCj[0], GCj[1],
                                    None, GCi[0], GCi[1], Real_str[idx], Complex_str[idx]]
                     msg_list.append(_print_card(list_fields))
-        else:
-            if size == 8:
-                # Direct string building — bypasses print_card_8 dispatch
-                type8 = '%-8s' % self.type
-                name8 = '%8s' % self.name
-                for idx, (GCi, GCj) in enumerate(zip(self.GCi, self.GCj)):
-                    msg_list.append(
-                        '%s%s%8d%8d        %8d%8d%s\n' % (
-                            type8, name8, GCj[0], GCj[1],
-                            GCi[0], GCi[1], Real_str[idx]))
             else:
-                _print_card = print_card_double if is_double else print_card_16
                 for idx, (GCi, GCj) in enumerate(zip(self.GCi, self.GCj)):
                     list_fields = [self.type, self.name, GCj[0], GCj[1],
                                    None, GCi[0], GCi[1], Real_str[idx], None]
                     msg_list.append(_print_card(list_fields))
+            return ''.join(msg_list)
 
-        #msg += '\n\nGCi[0]=%s\n' % self.GCi[0]
-        #msg += 'GCj[0]=%s\n' % self.GCj[0]
-        #msg += 'Real[0]=%s\n' % self.Real[0]
-        #assert isinstance(self.GCi[0], (list, np.ndarray)), msg
-        #assert isinstance(self.GCj[0], (list, np.ndarray)), msg
-        #assert isinstance(self.Real[0], (list, np.ndarray)), msg
-        msg = ''.join(msg_list)
-        return msg
+        Gi = GCi_arr[:, 0].tolist()
+        Ci = GCi_arr[:, 1].tolist()
+        Gj = GCj_arr[:, 0].tolist()
+        Cj = GCj_arr[:, 1].tolist()
+
+        # Group consecutive entries sharing the same (Gj, Cj) column into
+        # continuation lines of a single DMIG/DMIG* card (preserving exact order).
+        if n > 1:
+            changes = (np.flatnonzero(
+                (GCj_arr[1:, 0] != GCj_arr[:-1, 0]) |
+                (GCj_arr[1:, 1] != GCj_arr[:-1, 1])
+            ) + 1).tolist()
+            run_starts = [0] + changes
+            run_ends = changes + [n]
+        else:
+            run_starts = [0]
+            run_ends = [1]
+
+        append = msg_list.append
+        extend = msg_list.extend
+        if size == 8:
+            type8 = '%-8s' % self.type
+            name8 = '%8s' % self.name
+            if self.is_complex:
+                for start, end in zip(run_starts, run_ends):
+                    append(
+                        f'{type8}{name8}{Gj[start]:8d}{Cj[start]:8d}'
+                        f'        {Gi[start]:8d}{Ci[start]:8d}'
+                        f'{Real_str[start]}{Complex_str[start]}\n'
+                    )
+                    k = start + 1
+                    end_pair = end - 1
+                    while k < end_pair:
+                        k1 = k + 1
+                        append(
+                            f'        {Gi[k]:8d}{Ci[k]:8d}{Real_str[k]}{Complex_str[k]}'
+                            f'{Gi[k1]:8d}{Ci[k1]:8d}{Real_str[k1]}{Complex_str[k1]}\n'
+                        )
+                        k += 2
+                    if k < end:
+                        append(
+                            f'        {Gi[k]:8d}{Ci[k]:8d}{Real_str[k]}{Complex_str[k]}\n'
+                        )
+            else:
+                for start, end in zip(run_starts, run_ends):
+                    append(
+                        f'{type8}{name8}{Gj[start]:8d}{Cj[start]:8d}'
+                        f'        {Gi[start]:8d}{Ci[start]:8d}{Real_str[start]}\n'
+                    )
+                    k = start + 1
+                    end_pair = end - 1
+                    while k < end_pair:
+                        k1 = k + 1
+                        append(
+                            f'        {Gi[k]:8d}{Ci[k]:8d}{Real_str[k]}'
+                            f'        {Gi[k1]:8d}{Ci[k1]:8d}{Real_str[k1]}\n'
+                        )
+                        k += 2
+                    if k < end:
+                        append(f'        {Gi[k]:8d}{Ci[k]:8d}{Real_str[k]}\n')
+        else:
+            type16 = '%-8s' % (self.type + '*')
+            name16 = '%16s' % self.name
+            if self.is_complex:
+                for start, end in zip(run_starts, run_ends):
+                    append(f'{type16}{name16}{Gj[start]:16d}{Cj[start]:16d}\n')
+                    for k in range(start, end):
+                        append(f'*       {Gi[k]:16d}{Ci[k]:16d}{Real_str[k]}{Complex_str[k]}\n')
+                    if ((end - start) & 1) == 0:
+                        append('*\n')
+            else:
+                for start, end in zip(run_starts, run_ends):
+                    append(f'{type16}{name16}{Gj[start]:16d}{Cj[start]:16d}\n')
+                    for k in range(start, end):
+                        append(f'*       {Gi[k]:16d}{Ci[k]:16d}{Real_str[k]}\n')
+                    if ((end - start) & 1) == 0:
+                        append('*\n')
+
+        return ''.join(msg_list)
+
+
+def _format_dmig_floats(arr: npt.NDArray[np.float64],
+                        size: int, is_double: bool) -> list[str]:
+    """Formats a 1D float64 array into fixed-width Nastran field strings."""
+    if size == 8:
+        return array_float_8(arr).tolist()
+    if not is_double:
+        return array_float_16(arr).tolist()
+
+    # Fast double-precision scientific formatting (matches print_scientific_double)
+    if np.isinf(arr).any():
+        bad = arr[np.isinf(arr)][0]
+        raise ValueError(f'Cannot format infinite float {bad!r} in 16-character double field')
+
+    abs_arr = np.abs(arr)
+    has_special = bool(
+        np.isnan(arr).any() or
+        ((arr != 0.0) & ((abs_arr < 1e-99) | (abs_arr >= 1e100))).any()
+    )
+    if has_special:
+        return [print_scientific_double(v) for v in arr.tolist()]
+
+    return [
+        '          0.0D+0' if v == 0.0 else (
+            (f'{v:16.9e}' if v < 0.0 else f'{v:16.10e}').replace('e', 'D')
+        )
+        for v in arr.tolist()
+    ]
 
 
 def _determine_size_double_from_tin(tin: int,
@@ -2431,7 +2795,8 @@ class DMI(NastranMatrix):
 
     def get_matrix(self,
                    is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[npt.NDArray, None, None]:
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[npt.NDArray, None, None]:
         """
         Builds the Matrix
 
@@ -2456,8 +2821,11 @@ class DMI(NastranMatrix):
         .. warning:: is_sparse=True WILL fail
 
         """
+        if use_sparray is None:
+            use_sparray = self.use_sparray
         mat, rows, cols = get_dmi_matrix(
-            self, is_sparse=is_sparse, apply_symmetry=apply_symmetry)
+            self, is_sparse=is_sparse, apply_symmetry=apply_symmetry,
+            use_sparray=use_sparray)
         return mat, rows, cols
 
     def write_card_16(self) -> str:
@@ -2812,58 +3180,66 @@ def _get_row_col_map_1d(matrix, GCi, GCj, ifo: int):
     return rows, cols, rows_reversed, cols_reversed
 
 
+def _gc_unique_in_order(GC: npt.NDArray) -> tuple[npt.NDArray, npt.NDArray]:
+    """Returns ``(unique_gc, inverse_idx)`` preserving first-appearance order."""
+    GC_arr = np.asarray(GC)
+    n = GC_arr.shape[0]
+    if n == 0:
+        return GC_arr.reshape(0, 2), np.empty(0, dtype=np.int32)
+    g = GC_arr[:, 0].astype(np.int64, copy=False)
+    c = GC_arr[:, 1].astype(np.int64, copy=False)
+    if int(c.min()) >= 0 and int(c.max()) < 16:
+        keys = (g << 4) | c
+        _, first_idx, inv = np.unique(keys, return_index=True, return_inverse=True)
+    else:
+        gc64 = np.ascontiguousarray(GC_arr, dtype=np.int64)
+        keys = gc64.view(np.dtype((np.void, 16))).ravel()
+        _, first_idx, inv = np.unique(keys, return_index=True, return_inverse=True)
+    order = np.argsort(first_idx)
+    rank = np.empty(len(order), dtype=np.int32)
+    rank[order] = np.arange(len(order), dtype=np.int32)
+    return GC_arr[first_idx[order]], rank[inv]
+
+
+def _map_gc_to_indices(GC: npt.NDArray, gc_map: dict[tuple[int, int], int]) -> npt.NDArray:
+    """Maps an (N, 2) GC array to integer indices via ``gc_map`` in O(N_unique) Python lookups."""
+    u_gc, inv = _gc_unique_in_order(GC)
+    if u_gc.shape[0] == 0:
+        return np.empty(0, dtype=np.int32)
+    mapped = np.array(
+        [gc_map[(g, c)] for g, c in zip(u_gc[:, 0].tolist(), u_gc[:, 1].tolist())],
+        dtype=np.int32,
+    )
+    return mapped[inv]
+
+
 def _get_row_col_map_2d(matrix, GCi, GCj, ifo):
     """helper for ``get_row_col_map``"""
-    rows = {}
-    rows_reversed = {}
-
-    cols = {}
-    cols_reversed = {}
-    #print('i0=%s j0=%s' % (i, j))
-    #nrows = len(GCi)
-    #ncols = len(GCj)
-    #rows_array = np.zeros((nrows, 2), dtype='int32')
-    #cols_array = np.zeros((ncols, 2), dtype='int32')
-    #for i, (nid, comp) in enumerate(GCi):
-        ##print('i=%s nid=%s comp=%s nrows=%s rows_array.shape=%s' % (
-            ##i, nid, comp, nrows, str(rows_array.shape)))
-        #rows_array[i, :] = [nid, comp]
-    #print('rows_array = \n%s' % rows_array)
-
-    #for j, (nid, comp) in enumerate(GCj):
-        #cols_array[j, :] = [nid, comp]
-
-    i = 0
-    for gc in GCi:
-        tgc = tuple(gc)
-        if tgc not in rows:
-            rows[tgc] = i
-            rows_reversed[i] = tgc
-            i += 1
-
     if ifo == 6:
         # symmetric
-        for gc in GCj:
-            tgc = tuple(gc)
-            if tgc not in rows:
-                rows[tgc] = i
-                rows_reversed[i] = tgc
-                i += 1
+        GCij = np.vstack((np.asarray(GCi), np.asarray(GCj)))
+        u_ij, _ = _gc_unique_in_order(GCij)
+        pairs = list(zip(u_ij[:, 0].tolist(), u_ij[:, 1].tolist()))
+        rows = {tgc: i for i, tgc in enumerate(pairs)}
+        rows_reversed = dict(enumerate(pairs))
         cols = rows
         cols_reversed = rows_reversed
     else:
-        j = 0
-        for gc in GCj:
-            tgc = tuple(gc)
-            if tgc not in cols:
-                cols[tgc] = j
-                cols_reversed[j] = tgc
-                j += 1
+        u_rows, _ = _gc_unique_in_order(GCi)
+        row_pairs = list(zip(u_rows[:, 0].tolist(), u_rows[:, 1].tolist()))
+        rows = {tgc: i for i, tgc in enumerate(row_pairs)}
+        rows_reversed = dict(enumerate(row_pairs))
+
+        u_cols, _ = _gc_unique_in_order(GCj)
+        col_pairs = list(zip(u_cols[:, 0].tolist(), u_cols[:, 1].tolist()))
+        cols = {tgc: j for j, tgc in enumerate(col_pairs)}
+        cols_reversed = dict(enumerate(col_pairs))
     return rows, cols, rows_reversed, cols_reversed
 
 
 def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
-                        apply_symmetry: bool) -> coo_matrix:
+                        apply_symmetry: bool,
+                        use_sparray: Optional[bool]=None) -> coo_matrix:
     """helper method for ``get_matrix``"""
     if matrix.GCi.ndim == 1:
         assert matrix.GCj.ndim == 1, matrix.GCj.ndim
@@ -2880,15 +3256,9 @@ def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
         GCi = matrix.GCi
         GCj = matrix.GCj
 
-        # TODO: matrix size:  is this correct?
-        #Gi = GCi[:, 0]
-        #Gj = GCj[:, 0]
-        #GCij = np.vstack([GCi, GCj])
-        #uGCij, idx = unique2d(GCi, return_index=True)
         if matrix.matrix_form == 6:  # symmetric
             ngc = GCi.shape[0]
             GCij = np.vstack([GCi, GCj])
-            uGCij, idx = unique2d(GCij, return_index=True)
             rows_cols, nrows = gc_to_index(GCij)
             ncols = nrows
 
@@ -2898,10 +3268,6 @@ def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
             # symmetric matrices will be wrong if the values are unordered...
             rows, nrows = gc_to_index(GCi)
             cols, ncols = gc_to_index(GCj)
-        #rows = unique2d(GCi)
-        #cols = unique2d(GCj)
-        #nrows = unique2d(rows).shape[0]
-        #ncols = unique2d(cols).shape[0]
 
     float_dtype = _get_real_dtype(matrix.tin)
     reals = np.array(matrix.Real, dtype=float_dtype)
@@ -2931,7 +3297,7 @@ def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
             rows = rows2
             cols = cols2
 
-    sparse_matrix = coo_matrix(
+    sparse_matrix = get_coo_type(use_sparray)(
         (data, (rows, cols)),
         shape=(nrows, ncols), dtype=dtype)
     return sparse_matrix
@@ -2939,28 +3305,14 @@ def _fill_sparse_matrix(matrix: DMIG, nrows: int, ncols: int,
 
 def _build_gc_map(GC: npt.NDArray) -> dict[tuple[int, int], int]:
     """helper method for ``gc_to_index``"""
-    i = 0
-    gc_map = {}
-    for gc in GC:
-        tgc = tuple(gc)
-        if tgc in gc_map:
-            continue
-        gc_map[tgc] = i
-        i += 1
-    return gc_map
+    u_gc, _ = _gc_unique_in_order(GC)
+    return {tgc: i for i, tgc in enumerate(zip(u_gc[:, 0].tolist(), u_gc[:, 1].tolist()))}
 
 
 def gc_to_index(GC: npt.NDArray) -> tuple[npt.NDArray, int]:
     """helper method for ``_fill_sparse_matrix``"""
-    gc_map = _build_gc_map(GC)
-    ngrid_map = len(gc_map)
-    ngrid = GC.shape[0]
-    index = np.zeros(ngrid, dtype='int32')
-    for i, gc in enumerate(GC):
-        tgc = tuple(gc)
-        j = gc_map[tgc]
-        index[i] = j
-    return index, ngrid_map
+    u_gc, index = _gc_unique_in_order(GC)
+    return index, u_gc.shape[0]
 
 
 def _fill_dense_rectangular_matrix(matrix: DMIG,
@@ -2985,23 +3337,21 @@ def _fill_dense_rectangular_matrix_complex(matrix: DMIG,
     """helper method for ``_fill_dense_rectangular_matrix``"""
     dense_mat = np.zeros((nrows, ncols), dtype=matrix.tin_dtype)
     real_imag = matrix.Real + 1j * matrix.Complex
+    row_idx = _map_gc_to_indices(matrix.GCi, rows)
+    col_idx = _map_gc_to_indices(matrix.GCj, cols)
     if matrix.matrix_form == 6 and apply_symmetry:  # symmetric
         is_diagonal, not_diagonal = _get_diagonal_symmetric(matrix)
-        for (gcj, real_imagi) in zip(matrix.GCj[is_diagonal], real_imag[is_diagonal]):
-            j = cols[(gcj[0], gcj[1])]
-            dense_mat[j, j] += real_imagi
-
-        for (gcj, gci, real_imagi) in zip(matrix.GCj[not_diagonal], matrix.GCi[not_diagonal],
-                                          real_imag[not_diagonal]):
-            i = rows[(gci[0], gci[1])]
-            j = cols[(gcj[0], gcj[1])]
-            dense_mat[i, j] += real_imagi
-            dense_mat[j, i] += real_imagi
+        if np.any(is_diagonal):
+            j_diag = col_idx[is_diagonal]
+            np.add.at(dense_mat, (j_diag, j_diag), real_imag[is_diagonal])
+        if np.any(not_diagonal):
+            r_nd = row_idx[not_diagonal]
+            c_nd = col_idx[not_diagonal]
+            v_nd = real_imag[not_diagonal]
+            np.add.at(dense_mat, (r_nd, c_nd), v_nd)
+            np.add.at(dense_mat, (c_nd, r_nd), v_nd)
     else:
-        for (gcj, gci, real_imagi) in zip(matrix.GCj, matrix.GCi, real_imag):
-            i = rows[(gci[0], gci[1])]
-            j = cols[(gcj[0], gcj[1])]
-            dense_mat[i, j] += real_imagi
+        np.add.at(dense_mat, (row_idx, col_idx), real_imag)
     return dense_mat
 
 
@@ -3022,26 +3372,56 @@ def _fill_dense_rectangular_matrix_real(matrix: DMIG,
                                         apply_symmetry: bool) -> npt.NDArray:
     """helper method for ``_fill_dense_rectangular_matrix``"""
     dense_mat = np.zeros((nrows, ncols), dtype=matrix.tin_dtype)
-    i = -1
-    j = -1
+    try:
+        row_idx = _map_gc_to_indices(matrix.GCi, rows)
+        col_idx = _map_gc_to_indices(matrix.GCj, cols)
+    except KeyError:
+        for (gcj, gci) in zip(matrix.GCj, matrix.GCi):
+            tgci = tuple(gci)
+            tgcj = tuple(gcj)
+            if tgci not in rows or tgcj not in cols:
+                msg = ('name=%s ndim=%s gci=%s gcj=%s matrix_type=%s '
+                       'is_polar=%s ncols=%s M.shape=%s\n\n' % (
+                           matrix.name, ndim, str(gci), str(gcj), matrix.matrix_type,
+                           matrix.is_polar, matrix.ncols, dense_mat.shape))
+                gci2 = (gci[0], gci[1])
+                gcj2 = (gcj[0], gcj[1])
+                if gci2 in rows:
+                    msg += 'gci/row_key=%s found\n' % str(gci2)
+                else:
+                    msg += 'gci/row_key=%s not found\n' % str(gci2)
+                    msg += 'Rows:\n'
+                    for i, row in enumerate(rows):
+                        msg += '  i=%s row=%s\n' % (i, row)
+                if gcj2 in cols:
+                    msg += '\ngcj/col_key=%s found\n' % str(gcj2)
+                else:
+                    msg += '\ngcj/col_key=%s not found\n' % str(gcj2)
+                    msg += 'Cols:\n'
+                    for j, col in enumerate(cols):
+                        msg += '  j=%s row=%s\n' % (j, col)
+                msg += '\n'
+                print(msg)
+                raise KeyError(msg)
+        raise
+
+    vals = np.asarray(matrix.Real)
     if matrix.matrix_form == 6 and apply_symmetry:  # symmetric
         is_diagonal, not_diagonal = _get_diagonal_symmetric(matrix)
         try:
-            for (gcj, reali) in zip(matrix.GCj[is_diagonal], matrix.Real[is_diagonal]):
-                i = rows[tuple(gcj)]
-                dense_mat[i, i] += reali
-
-            for (gcj, gci, reali) in zip(matrix.GCj[not_diagonal],
-                                         matrix.GCi[not_diagonal],
-                                         matrix.Real[not_diagonal]):
-                i = rows[tuple(gci)]
-                j = cols[tuple(gcj)]
-                dense_mat[i, j] += reali
-                dense_mat[j, i] += reali
+            if np.any(is_diagonal):
+                i_diag = row_idx[is_diagonal]
+                np.add.at(dense_mat, (i_diag, i_diag), vals[is_diagonal])
+            if np.any(not_diagonal):
+                r_nd = row_idx[not_diagonal]
+                c_nd = col_idx[not_diagonal]
+                v_nd = vals[not_diagonal]
+                np.add.at(dense_mat, (r_nd, c_nd), v_nd)
+                np.add.at(dense_mat, (c_nd, r_nd), v_nd)
         except IndexError:
-            msg = ('name=%s ndim=%s i=%s j=%s matrix_type=%s '
+            msg = ('name=%s ndim=%s matrix_type=%s '
                    'is_polar=%s ncols=%s M.shape=%s\n' % (
-                       matrix.name, ndim, i, j, matrix.matrix_type,
+                       matrix.name, ndim, matrix.matrix_type,
                        matrix.is_polar, matrix.ncols, dense_mat.shape))
             msg += 'Rows:\n'
             for i, row in enumerate(rows):
@@ -3049,48 +3429,15 @@ def _fill_dense_rectangular_matrix_real(matrix: DMIG,
             raise RuntimeError(msg)
     else:
         try:
-            for (gcj, gci, reali) in zip(matrix.GCj, matrix.GCi, matrix.Real):
-                tgci = tuple(gci)
-                tgcj = tuple(gcj)
-                i = rows[tgci]
-                j = cols[tgcj]
-                dense_mat[i, j] += reali
-        except KeyError:
-            msg = ('name=%s ndim=%s gci=%s gcj=%s matrix_type=%s '
-                   'is_polar=%s ncols=%s M.shape=%s\n\n' % (
-                       matrix.name, ndim, str(gci), str(gcj), matrix.matrix_type,
-                       matrix.is_polar, matrix.ncols, dense_mat.shape))
-
-            gci2 = (gci[0], gci[1])
-            gcj2 = (gcj[0], gcj[1])
-            if gci2 in rows:
-                msg += 'gci/row_key=%s found\n' % str(gci2)
-            else:
-                msg += 'gci/row_key=%s not found\n' % str(gci2)
-                msg += 'Rows:\n'
-                for i, row in enumerate(rows):
-                    msg += '  i=%s row=%s\n' % (i, row)
-
-            if gcj2 in cols:
-                msg += '\ngcj/col_key=%s found\n' % str(gcj2)
-            else:
-                msg += '\ngcj/col_key=%s not found\n' % str(gcj2)
-                msg += 'Cols:\n'
-                for j, col in enumerate(cols):
-                    msg += '  j=%s row=%s\n' % (j, col)
-            msg += '\n'
-            print(msg)
-            raise KeyError(msg)
-
+            np.add.at(dense_mat, (row_idx, col_idx), vals)
         except IndexError:
-            msg = ('name=%s ndim=%s i=%s j=%s matrix_type=%s '
+            msg = ('name=%s ndim=%s matrix_type=%s '
                    'is_polar=%s ncols=%s M.shape=%s\n' % (
-                       matrix.name, ndim, i, j, matrix.matrix_type,
+                       matrix.name, ndim, matrix.matrix_type,
                        matrix.is_polar, matrix.ncols, dense_mat.shape))
             msg += 'Rows:\n'
             for i, row in enumerate(rows):
                 msg += '  i=%s row=%s\n' % (i, row)
-
             msg += '\nCols:\n'
             for j, row in enumerate(cols):
                 msg += '  j=%s row=%s\n' % (j, row)
@@ -3185,7 +3532,8 @@ def _fill_dense_column_matrix_complex(matrix: DMIG,
 
 def get_dmi_matrix(matrix: DMI,
                    is_sparse: bool=False,
-                   apply_symmetry: bool=True) -> tuple[np.array, None, None]:
+                   apply_symmetry: bool=True,
+                   use_sparray: Optional[bool]=None) -> tuple[np.array, None, None]:
     """
     Builds the Matrix
 
@@ -3238,7 +3586,7 @@ def get_dmi_matrix(matrix: DMI,
         ncols = matrix.ncols
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     elif matrix_form_str == 'diagonal':
         nrows = max(matrix.nrows, matrix.ncols)
         assert matrix.ncols == 1, (matrix.nrows, matrix.ncols)
@@ -3246,14 +3594,14 @@ def get_dmi_matrix(matrix: DMI,
         ncols = 1
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     elif matrix_form_str == 'square':
         nrows = matrix.nrows
         ncols = matrix.ncols
         assert nrows == ncols, (nrows, ncols)
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
     else:  # pragma: no cover
         raise RuntimeError(matrix_form_str)
         nrows = matrix.nrows
@@ -3264,7 +3612,7 @@ def get_dmi_matrix(matrix: DMI,
             #matrix_form_str = 'square'
         M = _set_matrix(nrows, ncols,
                         data, GCi, GCj,
-                        dtype)
+                        dtype, use_sparray=use_sparray)
 
     if not is_sparse:
         M = M.toarray()
@@ -3281,7 +3629,8 @@ def get_dmi_matrix(matrix: DMI,
 
 def get_matrix(self: DMIG,
                is_sparse: bool=False,
-               apply_symmetry: bool=False) -> tuple[npt.NDArray,
+               apply_symmetry: bool=False,
+               use_sparray: Optional[bool]=None) -> tuple[npt.NDArray,
                                                     dict[int, Any],
                                                     dict[int, Any]]:
     """
@@ -3319,7 +3668,8 @@ def get_matrix(self: DMIG,
     #is_sparse = False
     if is_sparse:
         #assert isinstance(self, (DMIG, DMIK, DMIJI)), type(self)
-        matrix = _fill_sparse_matrix(self, nrows, ncols, apply_symmetry)
+        matrix = _fill_sparse_matrix(self, nrows, ncols, apply_symmetry,
+                                     use_sparray=use_sparray)
     else:
         if ndim == 1:
             #assert isinstance(self, int), type(self)
@@ -3336,10 +3686,11 @@ def get_matrix(self: DMIG,
 def _set_matrix(nrows: int, ncols: int,
                 data: npt.NDArray,
                 GCi: npt.NDArray, GCj: npt.NDArray,
-                dtype: str) -> coo_matrix:
+                dtype: str,
+                use_sparray: Optional[bool]=None) -> coo_matrix:
     try:
-        matrixi = coo_matrix((data, (GCi, GCj)),
-                             shape=(nrows, ncols), dtype=dtype)
+        matrixi = get_coo_type(use_sparray)((data, (GCi, GCj)),
+                                            shape=(nrows, ncols), dtype=dtype)
     except ValueError:
         print(f'nrows, cols = ({nrows}, {ncols})')
         print('data = ', data)

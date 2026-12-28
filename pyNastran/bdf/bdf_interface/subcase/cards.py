@@ -833,7 +833,7 @@ class EXTSEOUT(CaseControlCard):
 
     @classmethod
     def load_hdf5(self, subgroup, encoding):
-        """loads EXTSEOUT from an h5py HDF5 file"""
+        """loads EXTSEOUT from an HDF5 file"""
         from pyNastran.utils.dict_to_h5py import _cast
         for key in subgroup.keys():
             subgroupi = subgroup[key]
@@ -1021,7 +1021,7 @@ class FLSTCNT(CaseControlCard):
 
     @classmethod
     def load_hdf5(cls, subgroup, encoding: str):
-        """loads FLSTCNT from an h5py HDF5 file"""
+        """loads FLSTCNT from an HDF5 file"""
         from pyNastran.utils.dict_to_h5py import _cast
         data = {}
         if 'keys' in subgroup:

@@ -436,7 +436,7 @@ class ONR:
             auto_return, is_vectorized = op2._create_oes_object4(
                 nelements, result_name, slot, real_cls)
             if auto_return:
-                return nelements * op2.num_wide * 4
+                return nelements * op2.num_wide * 4 * op2.factor
 
             obj = op2.obj
             if op2.use_vector:
@@ -445,12 +445,12 @@ class ONR:
                 ielement2 = obj.itotal + nelements
                 itotal2 = ielement2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 5).copy()
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 5).copy()
                 obj._times[obj.itime] = dt
 
                 strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 5)
                 if obj.itime == 0:
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 5)
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 5)
                     if obj.element_name == 'DMIG':
                         s = np.array([(s1+s2).decode('latin1').strip()
                                       for s1, s2 in zip(strings[:, 0], strings[:, 1])], dtype='|U8')
@@ -487,16 +487,16 @@ class ONR:
 
             obj = op2.obj
             if op2.use_vector:
-                n = nelements * 4 * op2.num_wide
+                n = nelements * 4 * op2.num_wide * op2.factor
                 itotal = obj.ielement
                 ielement2 = obj.itotal + nelements
                 itotal2 = ielement2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 5)
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 5)
                 obj._times[obj.itime] = dt
 
                 #if obj.itime == 0:
-                ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 5)
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 5)
                 eids = ints[:, 0] // 10
                 assert eids.min() > 0, eids.min()
                 obj.element[itotal:itotal2] = eids
@@ -528,14 +528,14 @@ class ONR:
                 ielement2 = obj.itotal + nelements
                 itotal2 = ielement2
 
-                floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 5)
+                floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 5)
                 obj._times[obj.itime] = dt
 
                 if obj.itime == 0:
                     strings = np.frombuffer(data, dtype=op2._uendian + 'S4').reshape(nelements, 6)
                     s = np.array([s1+s2 for s1, s2 in zip(strings[:, 1], strings[:, 2])])
 
-                    ints = np.frombuffer(data, dtype=op2.idtype).reshape(nelements, 6)
+                    ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 6)
                     eids = ints[:, 0] // 10
                     assert eids.min() > 0, eids.min()
                     obj.element[itotal:itotal2] = eids

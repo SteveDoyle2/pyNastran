@@ -35,11 +35,11 @@ def oef_cconeax(op2: OP2, data, ndata, dt, unused_is_magnitude_phase,
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, RealConeAxForceArray)
         if auto_return:
-            return nelements * op2.num_wide * 4, None, None
+            return nelements * op2.num_wide * 4 * op2.factor, None, None
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nelements * 4 * op2.num_wide
+            n = nelements * 4 * op2.num_wide * op2.factor
             itotal = obj.ielement
             ielement2 = obj.itotal + nelements
             itotal2 = ielement2

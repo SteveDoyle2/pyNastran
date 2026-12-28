@@ -17,6 +17,7 @@ class QSettingsLike2:
         'highlight_color', 'shear_moment_torque_color', 'nan_color',
         'corner_text_color', 'annotation_color',
         'above_range_color', 'below_range_color',
+        'legend_text_color', 'legend_background_color',
         'screen_shape', 'screen_position',
         'nastran_caero_color', 'nastran_rbe_line_color',
         'nastran_plotel_color',
@@ -115,6 +116,9 @@ class QSettingsLike2:
                 value_out = totuple(key, value)
                 assert isinstance(value_out, tuple), (key, value_out)
             elif key == 'recent_files':
+                value_out = value
+            elif key == 'camera_views':
+                # {name: camera_data}; tuples are already lists
                 value_out = value
             elif key == 'format_enabled':
                 # {format: is_enabled}

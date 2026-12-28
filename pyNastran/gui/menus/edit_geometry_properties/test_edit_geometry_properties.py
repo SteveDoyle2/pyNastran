@@ -79,6 +79,132 @@ class TestEditGeometryProperties(UsesQApplication):
         self.assertTrue(all(data[name].is_visible for name in SPLINE_NAMES))
         win.close()
 
+    def test_merged_rows_and_point_scale(self):
+        """
+        merged spline rows + the Scale/Value widgets
+
+        Tests (exact; strings/booleans only):
+         - a spline's boxes + structure points are one row ('spline1_1');
+           'all_spline_points' + 'all_spline_boxes' are one row ('all_splines')
+         - the Splines group counts rows (2), not actors (4)
+         - selecting either actor selects the merged row -> both actors
+         - Scale/Value only show for an actor with a point_value ('conm2')
+         - picking a scale writes point_scale; 'points' writes ''
+         - Point Size stays visible while scaled (representation='surface')
+        """
+        data = {'main': AltGeometry(None, 'main', color=(1., 0., 0.), representation='main')}
+        for name, merge_name in [('all_spline_points', 'all_splines'),
+                                 ('all_spline_boxes', 'all_splines'),
+                                 ('spline1_1_structure_points', 'spline1_1'),
+                                 ('spline1_1_boxes', 'spline1_1')]:
+            data[name] = AltGeometry(None, name, color=(0., 0., 1.), representation='point',
+                                     is_visible=False, merge_name=merge_name)
+        data['conm2'] = AltGeometry(None, 'conm2', color=(1., 0.5, 0.), representation='point',
+                                    point_value='mass')
+        data['font_size'] = 8
+        rules = [('Splines', r'(?i)^(spline\d*_\d+_|all_spline_(points|boxes)$)')]
+        win = EditGeometryProperties(data, None, is_gui=False, win_parent=None,
+                                     group_rules=rules)
+
+        model = win.table.model()
+        labels = []
+        for irow in range(model.rowCount()):
+            item = model.item(irow)
+            labels.append(item.text())
+            if item.text().startswith('Splines'):
+                children = [item.child(i).text() for i in range(item.rowCount())]
+        self.assertEqual(labels, ['main', 'Splines  (2)', 'conm2'])
+        self.assertEqual(children, ['all_splines', 'spline1_1'])
+
+        win.table.select_name('spline1_1_boxes')
+        self.assertEqual(sorted(win.active_names),
+                         ['spline1_1_boxes', 'spline1_1_structure_points'])
+        self.assertTrue(win.is_group_mode)
+        self.assertTrue(win.point_scale_edit.isHidden())
+
+        win.table.select_name('conm2')
+        self.assertFalse(win.point_scale_edit.isHidden())
+        self.assertEqual(win.point_value_edit.text(), 'mass')
+        self.assertEqual(win.point_scale_edit.currentText(), 'points')
+        win.point_scale_edit.setCurrentText('cbrt')
+        win.on_point_scale()
+        self.assertEqual(data['conm2'].point_scale, 'cbrt')
+        # scaled spheres are 'surface', but the point size still sizes them
+        data['conm2'].representation = 'surface'
+        win.table.select_name('main')
+        win.table.select_name('conm2')
+        self.assertFalse(win.point_size_edit.isHidden())
+        self.assertTrue(win.point_size_edit.isEnabled())
+        win.point_scale_edit.setCurrentText('points')
+        win.on_point_scale()
+        self.assertEqual(data['conm2'].point_scale, '')
+        win.close()
+
+    def test_merged_point_size_and_colors(self):
+        """
+        merged rows: spline boxes + points; bar y + z
+
+        Tests (exact; ints/strings/booleans only):
+         - spline row (boxes first, 'toggle'): Point Size is shown, seeded
+           from the points (5), not mixed; editing it only sizes the points
+         - bar row ('CBAR_y' + 'CBAR_z'): one color button per actor ('y',
+           'z'); the single Color button is hidden; line width, opacity and
+           bar scale apply to both; colors stay distinct
+         - selecting a non-merged row restores the single Color button
+        """
+        green, blue = (0, 255, 0), (0, 0, 255)
+        data = {'main': AltGeometry(None, 'main', color=(1., 0., 0.), representation='main')}
+        data['spline1_1_boxes'] = AltGeometry(
+            None, 'spline1_1_boxes', color=blue, line_width=4,
+            representation='toggle', is_visible=False, merge_name='spline1_1')
+        data['spline1_1_structure_points'] = AltGeometry(
+            None, 'spline1_1_structure_points', color=blue, point_size=5,
+            representation='point', is_visible=False, merge_name='spline1_1')
+        for name, color in [('CBAR_y', green), ('CBAR_z', blue)]:
+            data[name] = AltGeometry(None, name, color=color, line_width=5,
+                                     representation='bar', bar_scale=0.15,
+                                     is_visible=False, merge_name='CBAR')
+        data['font_size'] = 8
+        rules = [('Splines', r'(?i)^spline\d*_\d+_'), ('Bar Axes', r'^[A-Z][A-Z0-9_]*_[yz]$')]
+        win = EditGeometryProperties(data, None, is_gui=False, win_parent=None,
+                                     group_rules=rules)
+
+        # spline: point size
+        win.table.select_name('spline1_1_boxes')
+        self.assertFalse(win.point_size_edit.isHidden())
+        self.assertTrue(win.point_size_edit.isEnabled())
+        self.assertEqual(win.point_size_edit.value(), 5)
+        self.assertEqual(win.point_size.text(), 'Point Size:')
+        boxes_size = data['spline1_1_boxes'].point_size
+        win.point_size_edit.setValue(8)
+        self.assertEqual(data['spline1_1_structure_points'].point_size, 8)
+        self.assertEqual(data['spline1_1_boxes'].point_size, boxes_size)
+
+        # bar y/z: per-actor colors, shared everything else
+        win.table.select_name('CBAR_z')
+        self.assertEqual(sorted(win.active_names), ['CBAR_y', 'CBAR_z'])
+        self.assertTrue(win.color_edit.isHidden())
+        self.assertFalse(win.merged_colors.isHidden())
+        self.assertEqual([button.text() for button in win.merged_color_edits.values()],
+                         ['y', 'z'])
+        self.assertEqual(win.color.text(), 'Color:')
+        win.line_width_edit.setValue(7)
+        win.opacity_edit.setValue(0.5)
+        win.bar_scale_edit.setValue(0.3)
+        for name in ['CBAR_y', 'CBAR_z']:
+            self.assertEqual(data[name].line_width, 7)
+            self.assertEqual(data[name].opacity, 0.5)
+            self.assertEqual(data[name].bar_scale, 0.3)
+        self.assertEqual(data['CBAR_y'].color, green)
+        self.assertEqual(data['CBAR_z'].color, blue)
+
+        # back to a plain row
+        win.table.select_name('main')
+        self.assertFalse(win.color_edit.isHidden())
+        self.assertTrue(win.merged_colors.isHidden())
+        win.close()
+
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

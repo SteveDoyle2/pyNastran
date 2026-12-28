@@ -512,9 +512,13 @@ class BDFInputPy:
         ifile = 1
         while i < nlines:
             try:
-                line = lines[i].rstrip('\r\n\t')
+                raw_line = lines[i]
             except IndexError:
                 break
+            if 'U' not in raw_line and 'u' not in raw_line:
+                i += 1
+                continue
+            line = raw_line.rstrip('\r\n\t')
             line_upper = line.upper()
             if 'INCLUDE' in line_upper and is_prefixed_include(line_upper):
                 jfile, jline = ilines[i]

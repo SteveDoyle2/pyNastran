@@ -8,7 +8,7 @@ import pyNastran
 from pyNastran import DEV
 from pyNastran.utils import check_path
 from pyNastran.utils.arg_handling import argparse_to_dict, swap_key, update_message
-from pyNastran.gui.user_formats import read_user_formats
+from pyNastran.gui.user_formats import read_user_formats, get_user_format_names
 
 #from gui.formats import format_string
 if sys.version_info < (3, 10):  # pragma: no cover
@@ -26,9 +26,9 @@ INPUT_FORMAT_TO_EXTENSION = {
     # an extension should not be added to this list if it is
     # shared with another type
     'nastran': ['.bdf', '.ecd', '.nas', '.op2', '.pch', '.blk', '.neu'],  # '.dat'
-    # MSC h5; MainWindow loads h5 with nastran3 (h5nastran isn't in its format list)
+    # MSC h5; MainWindow loads h5 with nastranv (h5nastran isn't in its format list)
     # a pyNastran BDF/OP2 h5 needs '-f nastran'
-    'nastran3': ['.h5'],
+    'nastranv': ['.h5'],
     #'nastran2': ['.bdf', '.ecd', '.nas',],
 
     'stl': ['.stl'],
@@ -80,7 +80,9 @@ def get_input_format_to_extension() -> dict[str, list[str]]:
     user_formats = _get_user_formats()
     for name, user_format in user_formats.items():
         extensions = user_format['extensions']
-        if not extensions:
+        if not extensions or os.path.isdir(user_format['path']):
+            # a directory's format names come from its classes, so its
+            # extensions can't be assigned to a format
             continue
         # an extension belongs to one format
         for exts in format_to_extension.values():
@@ -89,6 +91,68 @@ def get_input_format_to_extension() -> dict[str, list[str]]:
                     exts.remove(ext)
         format_to_extension[name] = list(extensions)
     return format_to_extension
+
+
+# h5 root format attribute -> GUI format (others are the same name, e.g., fluent)
+H5_TAG_TO_FORMAT = {
+    'pynastran': 'nastran',  # pyNastran BDF/OP2 h5
+}
+
+
+def get_h5_format(h5_filename: str) -> Optional[str]:
+    """
+    Gets the GUI format of an .h5 file from its contents.
+
+    Parameters
+    ----------
+    h5_filename : str
+        the path to the .h5 file
+
+    Returns
+    -------
+    h5_format : str / None
+        'nastran'  : pyNastran BDF/OP2 h5 (root attribute format='pynastran',
+                     or an older file with the 'minor_attributes'/'info' groups)
+        'fluent'   : pyNastran fluent h5 cache (root attribute or /format dataset)
+        'nastranv' : MSC Nastran h5 (/NASTRAN group)
+        None       : unknown, missing file, or PyTables isn't installed
+
+    Notes
+    -----
+    The extension can't tell these apart, so the writers tag the root
+    with a ``format`` attribute.  Files written before the tag existed
+    are identified by their groups.  The tag names the file type, not the
+    GUI format ('pynastran' is loaded by the 'nastran' format).
+    """
+    if not os.path.isfile(h5_filename):
+        return None
+    try:
+        import tables
+    except ImportError:
+        return None
+
+    try:
+        h5_file = tables.open_file(h5_filename, 'r')
+    except (OSError, tables.HDF5ExtError):
+        # not an HDF5 file (or unreadable); fall back to the extension
+        return None
+
+    with h5_file:
+        root = h5_file.root
+        attrs = root._v_attrs
+        if 'format' in attrs._v_attrnames:
+            h5_format = str(attrs['format'])
+            return H5_TAG_TO_FORMAT.get(h5_format, h5_format)
+        if '/format' in h5_file:
+            # fluent h5 caches written before the root attribute
+            value = h5_file.get_node('/format').read()[0]
+            return value.decode('latin1') if isinstance(value, bytes) else str(value)
+        if '/NASTRAN' in h5_file:
+            return 'nastranv'
+        if '/minor_attributes' in h5_file or '/info' in h5_file:
+            # pyNastran BDF/OP2 h5 written before the root attribute
+            return 'nastran'
+    return None
 
 
 def determine_input_output_formats(log: SimpleLogger,
@@ -134,6 +198,11 @@ def determine_format(input_filename: str,
     Tries to map the input filename to an extension.
 
     .. note :: this function will not support generic extensions (e.g. .inp, .dat)
+
+    Notes
+    -----
+    .h5 is read to get the format (see ``get_h5_format``); an untagged or
+    unreadable .h5 falls back to nastranv.
     """
     if output_filenames is None:
         output_filenames = []
@@ -149,7 +218,7 @@ def determine_format(input_filename: str,
     if allowed_formats is None:
         # used to include None...
         allowed_formats = [
-            'nastran', 'nastran_aero',
+            'nastran', 'nastran_aero', 'nastranv',
             'stl', 'cart3d', 'fld', 'fluent', 'tecplot', 'ugrid', 'ugrid3d', 'panair',
             #'plot3d',
             'surf', 'lawgs', 'shabp', 'avus', 'fast', 'abaqus',
@@ -157,8 +226,8 @@ def determine_format(input_filename: str,
             'avl', 'vtk',
         ]
         if DEV:
-            allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2', 'nastran3'])
-        allowed_formats.extend(name for name in _get_user_formats()
+            allowed_formats.extend(['degen_geom', 'obj', 'vrml', 'h5nastran', 'nastran2'])
+        allowed_formats.extend(name for name in get_user_format_names(_get_user_formats())
                                if name not in allowed_formats)
     print(f'allowed_formats = {allowed_formats}')
 
@@ -167,7 +236,11 @@ def determine_format(input_filename: str,
                               for val in value}
     out_extension_to_format = {val: key for key, value in OUTPUT_FORMAT_TO_EXTENSION.items()
                                for val in value}
-    if in_ext in in_extension_to_format:
+    h5_format = get_h5_format(input_filename) if in_ext == '.h5' else None
+    if h5_format is not None:
+        # .h5 is shared by nastran/nastranv/fluent; the file says which
+        formati = h5_format
+    elif in_ext in in_extension_to_format:
         formati = in_extension_to_format[in_ext]
     elif out_ext in out_extension_to_format:
         formati = out_extension_to_format[out_ext]
@@ -183,7 +256,7 @@ def determine_format(input_filename: str,
 
 def get_inputs(print_inputs: bool=False,
                argv: Optional[list[str]]=None) -> dict[str, Any]:
-    """Gets the inputs for pyNastranGUI using docopt."""
+    """Gets the inputs for pyNastranGUI using argparse."""
     if argv is None:
         argv = sys.argv[1:]  # same as argparse
         #print('get_inputs; argv was None -> %s' % argv)
@@ -545,7 +618,7 @@ def _update_format(argdict: dict[str, Any],
 def _validate_format(input_formats: list[str]) -> None:
     # None is for custom geometry
     allowed_formats = [
-        'nastran', 'nastran_aero',
+        'nastran', 'nastran_aero', 'nastranv',
         'stl', 'cart3d', 'fld', 'fluent', 'tecplot',
         'ugrid', 'ugrid3d', 'panair',
         #'plot3d',
@@ -556,8 +629,8 @@ def _validate_format(input_formats: list[str]) -> None:
     ]
 
     if DEV:
-        allowed_formats += ['obj', 'h5nastran', 'nastran2', 'nastran3']
-    allowed_formats += [name for name in _get_user_formats()
+        allowed_formats += ['obj', 'h5nastran', 'nastran2']
+    allowed_formats += [name for name in get_user_format_names(_get_user_formats())
                         if name not in allowed_formats]
 
     for input_format in input_formats:

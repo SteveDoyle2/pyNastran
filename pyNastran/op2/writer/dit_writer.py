@@ -1,13 +1,13 @@
 """writes the MPT/MPTS table"""
 from __future__ import annotations
 from collections import defaultdict
-from struct import pack, Struct
+from struct import pack
 from typing import Any, BinaryIO, TYPE_CHECKING
 
 import numpy as np
 
-from .geom1_writer import write_geom_header, close_geom_table
-from .geom4_writer import write_header, write_header_nvalues
+from pyNastran.op2.op2_interface.write_utils import pack_markers, struct_size
+from .geom1_writer import write_geom_header, close_geom_table, write_block
 from .edt_writer import remove_unsupported_cards
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -19,7 +19,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 def write_dit(op2_file: BinaryIO, op2_ascii,
               model: BDF | OP2Geom,
-              endian: bytes=b'<', nastran_format: str='nx') -> None:
+              endian: bytes=b'<', nastran_format: str='nx',
+              size: int=4) -> None:
     """writes the DIT/DITS table"""
     if not hasattr(model, 'loads'):  # OP2
         return
@@ -55,7 +56,7 @@ def write_dit(op2_file: BinaryIO, op2_ascii,
     if len(out) == 0:
         return
 
-    write_geom_header(b'DIT', op2_file, op2_ascii, endian=endian)
+    write_geom_header(b'DIT', op2_file, op2_ascii, endian=endian, size=size)
     itable = -3
 
     for name, ids in sorted(out.items()):
@@ -76,26 +77,26 @@ def write_dit(op2_file: BinaryIO, op2_ascii,
             raise NotImplementedError(name)
 
         nbytes = func(model, name, ids, ncards, op2_file, op2_ascii,
-                      endian, nastran_format)
+                      endian, nastran_format, size=size)
         op2_file.write(pack('i', nbytes))
         itable -= 1
         data = [
             4, itable, 4,
             4, 1, 4,
             4, 0, 4]
-        op2_file.write(pack('9i', *data))
+        op2_file.write(pack_markers([itable, 1, 0], size))
         op2_ascii.write(str(data) + '\n')
 
     #-------------------------------------
     #print('itable', itable)
-    close_geom_table(op2_file, op2_ascii, itable)
+    close_geom_table(op2_file, op2_ascii, itable, size=size)
 
 
 def write_tabdmp1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file: BinaryIO,
                   op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABDMP1(15, 21, 162)
 
@@ -125,8 +126,8 @@ def write_tabdmp1(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
@@ -134,7 +135,7 @@ def write_tabrndg(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file: BinaryIO, op2_ascii,
                   endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABRNDG(56, 26, 303)
     Power spectral density for gust loads in aeroelastic analysis.
@@ -169,105 +170,105 @@ def write_tabrndg(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tabled1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table1(
         model, name, table_ids, ncards,
         model.tables_d, 'TABLED1',
         (1105, 11, 133),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tablem1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table1(
         model, name, table_ids, ncards,
         model.tables_m, 'TABLEM1',
         (105, 1, 93),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tabled2(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table2(
         model, name, table_ids, ncards,
         model.tables_d, 'TABLED2',
         (1205, 12, 134),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tablem2(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table2(
         model, name, table_ids, ncards,
         model.tables_m, 'TABLEM2',
         (205, 2, 94),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tabled3(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table3(
         model, name, table_ids, ncards,
         model.tables_d, 'TABLED3',
         (1305, 13, 140),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tablem3(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table3(
         model, name, table_ids, ncards,
         model.tables_m, 'TABLEM3',
         (305, 3, 95),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tabled4(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table4(
         model, name, table_ids, ncards,
         model.tables_d, 'TABLED4',
         (1405, 14, 141),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_tablem4(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     nbytes = _write_table4(
         model, name, table_ids, ncards,
         model.tables_m, 'TABLEM4',
         (405, 4, 96),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def _write_table1(model: BDF | OP2Geom, name: str,
@@ -275,7 +276,7 @@ def _write_table1(model: BDF | OP2Geom, name: str,
                   table_dict: dict[int, Any], table_name: str,
                   key: tuple[int, int, int],
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABLED1(1105,11,133)
 
@@ -324,15 +325,15 @@ def _write_table1(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tabrnd1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABRND1(55,25,191)
 
@@ -361,8 +362,8 @@ def write_tabrnd1(model: BDF | OP2Geom, name: str,
         datas.extend(data)
         nvalues += len(data)
 
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    op2_file.write(Struct(fmt).pack(*datas))
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    op2_file.write(struct_size(fmt, size).pack(*datas))
     return nbytes
 
 def _write_table2(model: BDF | OP2Geom, name: str,
@@ -370,12 +371,12 @@ def _write_table2(model: BDF | OP2Geom, name: str,
                   table_dict: dict[int, Any], table_name: str,
                   key: tuple[int, int, int],
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     1 ID       I  Table identification number
     2 X1      RS X-axis shift
     3 EXTRAP   I  Extrapolation on/off flag
-    4 UNDEF    I  None
+    4 UNDEF(5) I  None
     9  X RS    X  value
     10 Y RS    Y  value
     Words 9 through 10 repeat until (-1,-1) occurs
@@ -389,13 +390,13 @@ def _write_table2(model: BDF | OP2Geom, name: str,
     for table_id in table_ids:
         table = table_dict[table_id]
         nx = len(table.x)
-        fmt += b'if 2i ' + b'2f' * nx + b' 2i'
+        fmt += b'if 6i ' + b'2f' * nx + b' 2i'
         xys = []
         for x, y in zip(table.x, table.y):
             xys.append(x)
             xys.append(y)
 
-        data = [table_id, table.x1, table.extrap, 0] + xys + [-1, -1]
+        data = [table_id, table.x1, table.extrap, 0, 0, 0, 0, 0] + xys + [-1, -1]
         assert None not in data, data
         #print(data)
         datas.extend(data)
@@ -403,8 +404,8 @@ def _write_table2(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
@@ -413,7 +414,7 @@ def _write_table3(model: BDF | OP2Geom, name: str,
                   table_dict: dict[int, Any], table_name: str,
                   key: tuple[int, int, int],
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     Record – TABLEM3(305,3,95)
 
@@ -450,8 +451,8 @@ def _write_table3(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
@@ -460,7 +461,7 @@ def _write_table4(model: BDF | OP2Geom, name: str,
                   table_dict: dict[int, Any], table_name: str,
                   key: tuple[int, int, int],
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABLED4(1405,14,141)
 
@@ -493,15 +494,15 @@ def _write_table4(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tables1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     TABLES1(3105, 31, 97)
     Word Name Type Description
@@ -538,15 +539,15 @@ def write_tables1(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tablest(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """
     Record – TABLEST(1905,19,178)
     Word Name Type Description
@@ -582,15 +583,15 @@ def write_tablest(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tableh1(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:
+                  nastran_format: str='nx', size: int=4) -> int:
     """MSC-specific card"""
     key = (14605, 146, 617)
     nvalues = 0
@@ -616,35 +617,35 @@ def write_tableh1(model: BDF | OP2Geom, name: str,
         nvalues += len(data)
 
     assert nvalues > 0, nvalues
-    nbytes = write_header_nvalues(name, nvalues, key, op2_file, op2_ascii)
-    data_bytes = Struct(fmt).pack(*datas)
+    nbytes = write_block(op2_file, op2_ascii, nvalues + 3, key, size=size)
+    data_bytes = struct_size(fmt, size).pack(*datas)
     op2_file.write(data_bytes)
     return nbytes
 
 def write_tableht(model: BDF | OP2Geom, name: str,
                   table_ids: list[int], ncards: int,
                   op2_file, op2_ascii, endian: bytes,
-                  nastran_format: str='nx') -> int:  # pragma: no cover
+                  nastran_format: str='nx', size: int=4) -> int:  # pragma: no cover
     """(14705, 147, 618)"""
     nbytes = _write_tablet_sh(
         model, name, table_ids, ncards,
         model.tables, 'TABLEHT',
         (14705, 147, 618),
         op2_file, op2_ascii, endian,
-        nastran_format=nastran_format)
+        nastran_format=nastran_format, size=size)
     return nbytes
 
 def write_gust(model: BDF | OP2Geom, name: str,
                gust_ids: list[GUST], ncards: int,
                op2_file, op2_ascii, endian: bytes,
-               nastran_format: str='nx') -> int:
+               nastran_format: str='nx', size: int=4) -> int:
     """
     GUST(1005,10,174) - the marker for Record 1
     """
     key = (1005, 10, 174)
     nfields = 5
-    structi = Struct(endian + b'ii3f')
-    nbytes = write_header(name, nfields, ncards, key, op2_file, op2_ascii)
+    structi = struct_size(endian + b'ii3f', size)
+    nbytes = write_block(op2_file, op2_ascii, nfields * ncards + 3, key, size=size)
 
     for gust_id in gust_ids:
         gust: GUST = model.gusts[gust_id]

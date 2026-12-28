@@ -8,6 +8,8 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object,
     slice_eids_by_index)
 from pyNastran.f06.f06_formatting import write_float_13e, _eigenvalue_header
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    RandomSort2Mixin, plate_fiber_values, write_random_rows)
 
 #BASIC_TABLES = {
     #'OESATO1', 'OESCRM1', 'OESPSD1', 'OESRMS1', 'OESNO1',
@@ -162,11 +164,11 @@ class RandomPlateVMArray(OES_Object):
                 #self.ntimes, self.nelements, self.nelements * 2, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy]
         #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-        self.data = np.zeros((ntimes, nlayers, 3), 'float32')
+        self.data = np.zeros((ntimes, nlayers, 3), ('float64' if self.size == 8 else 'float32'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -509,7 +511,7 @@ class RandomPlateVMArray(OES_Object):
                     '', sfd, soxx, soyy, stxy))
             ilayer0 = not ilayer0
 
-class RandomPlateArray(OES_Object):
+class RandomPlateArray(RandomSort2Mixin, OES_Object):
     def __init__(self, data_code, is_sort1, isubcase, dt):
         OES_Object.__init__(self, data_code, isubcase, apply_data_code=False)   ## why???
         self.element_node = None
@@ -665,11 +667,11 @@ class RandomPlateArray(OES_Object):
                 #self.ntimes, self.nelements, self.nelements * 2, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy]
         #print(f'ntimes={self.ntimes} nelements={self.nelements} ntotal={self.ntotal}')
-        self.data = np.zeros((ntimes, nlayers, 3), 'float32')
+        self.data = np.zeros((ntimes, nlayers, 3), ('float64' if self.size == 8 else 'float32'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -974,6 +976,15 @@ class RandomPlateArray(OES_Object):
                 f06_file.write('   %-13s  %6s   %-13s  %-13s  %s\n' % (
                     '', sfd, soxx, soyy, stxy))
             ilayer0 = not ilayer0
+
+    def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
+        """writes an OP2 (centroidal CQUAD4 / CTRIA3: [eid_device, fd1, c1..., fd2, c2...])"""
+        eids, values = plate_fiber_values(self, size)
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
+
 
 def _get_plate_msg(self, is_mag_phase=True, is_sort1=True, has_von_mises: bool=False):
     #if self.is_von_mises:

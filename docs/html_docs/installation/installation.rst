@@ -27,10 +27,9 @@ pyNastran is tested against a range of package versions (lowest to highest based
  * **Required**:
 
    * numpy > 1.25, < 3
-   * scipy > 1.8, < 2
+   * scipy >= 1.12, < 3
    * matplotlib > 3.6, < 4
    * cpylog >= 1.6.0
-   * docopt-ng >= 0.9.0   **(required for command line tools)**
    * colorama             **(colored logging)**
    * qtpy
 
@@ -42,7 +41,7 @@ pyNastran is tested against a range of package versions (lowest to highest based
 
  * **GUI**:
 
-   * vtk >= 9.0, < 10
+   * vtk >= 9.4, < 9.8
    * Qt **(pick one)**
 
       * PyQt5

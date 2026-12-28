@@ -7,7 +7,7 @@ from pyNastran.femutils.utils import get_rows, ElementRowMap
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import SolidStressStrainData, get_solid_cases
 from pyNastran.op2.tools.result_transforms import (
-    MATERIAL, SOLID_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    MATERIAL, SOLID_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
     is_transformable_result)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -304,21 +304,21 @@ class SolidStrainStressResults2(VectorResultsCommon):
     def has_methods_table(self, i: int, res_name: str) -> bool:
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
-        """['Material', 'Global', 'Coord 1', ...]; Material is the PSOLID CORDM frame"""
+        """['Material', 'Element', 'Global', 'Coord 1', ...]; Material is the PSOLID CORDM frame"""
         coord_ids = [] if self.geometry is None else self.geometry.coord_ids
         if not coord_ids or not is_transformable_result(res_name, SOLID_TRANSFORM_COLUMNS):
             # principal/von Mises/max shear are invariant
             return True, [MATERIAL]
-        return True, get_transform_names(coord_ids, include_material=True)
+        return True, get_transform_names(
+            coord_ids, include_material=True, include_element=True, native=MATERIAL)
 
     def _get_data(self, case_tuple: tuple) -> SolidStressStrainData:
         """gets the data in the self.transform frame; invariant results use the original"""
         if not is_transformable_result(case_tuple, SOLID_TRANSFORM_COLUMNS):
             return self.data
         if self.transform not in self.transformed_data:
-            cid = transform_name_to_cid(self.transform)
             self.transformed_data[self.transform] = self.data.transform_to_coord(
-                cid, self.geometry)
+                self.transform, self.geometry)
         return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: CaseTuple,
                                  ) -> tuple[bool, dict[str, Any]]:

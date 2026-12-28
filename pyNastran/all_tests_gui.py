@@ -7,11 +7,17 @@ except ModuleNotFoundError:
     IS_MATPLOTLIB = False
 
 try:
-    # missing-imports
-    import h5py  # type: ignore
-    IS_H5PY = True
+    import scipy  # type: ignore
+    IS_SCIPY = True
 except ModuleNotFoundError:
-    IS_H5PY = False
+    IS_SCIPY = False
+
+try:
+    # missing-imports
+    from pyNastran.utils import h5_tables  # type: ignore
+    IS_TABLES = True
+except ModuleNotFoundError:
+    IS_TABLES = False
 
 
 if IS_MATPLOTLIB:
@@ -35,8 +41,13 @@ import pyNastran.gui.gui_common
     #from pyNastran.gui.menus.test_groups import *
 from pyNastran.converters.test_gui_formats import *
 from pyNastran.gui.test.all_tests_gui import *
+if IS_SCIPY:
+    from pyNastran.bdfv.gui_plugins.test_gui_plugins_gui import *
+    from pyNastran.bdfv.cards.test.test_vector_zaero_gui import *
+from pyNastran.bdfv.gui_plugins.test_loads_plugin import *
+from pyNastran.bdfv.gui_plugins.test_mass_plugin import *
 
-if IS_H5PY:
+if IS_TABLES:
     from pyNastran.dev.h5.test.test_h5 import *
 
 

@@ -61,6 +61,7 @@ from pyNastran.utils import PathLike, is_binary_file
 from pyNastran.f06.errors import FatalError
 from pyNastran.op2.errors import EmptyRecordError
 from pyNastran.op2.op2_interface.op2_reader import OP2Reader, reshape_bytes_block
+from pyNastran.op2.op2_interface.utils import mapfmt
 from pyNastran.bdf.cards.params import PARAM
 
 #============================
@@ -70,6 +71,7 @@ from pyNastran.op2.op2_interface.nx_tables import NX_RESULT_TABLES, NX_MATRIX_TA
 
 from pyNastran.op2.op2_interface.op2_common import OP2Common
 from pyNastran.op2.op2_interface.read_matrix import read_matrix
+from pyNastran.op2.op2_interface.op2_dispatch import dispatch_unregistered_block
 from pyNastran.op2.fortran_format import FortranFormat
 
 from pyNastran.op2.result_objects.grid_point_weight import GridPointWeight
@@ -368,6 +370,33 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
     b'POSTEXT', b'PRTMAXIM', b'AUTOSPC', b'OGEOM', b'PRGPST',
     b'RESVEC', b'RESVINER', b'RVMASS', b'RVMTV', b'ALTRED', b'OGPS', b'OIBULK',
     b'OMACHPR',
+    # NX 2412 (superelements/extse04c_xsop2dir.op2); default in ()
+    #  - ADTOQDLD (NO): SOL 401; YES adds the extensional force of PSHEAR /
+    #    PSHLPNL shear panels (F1-F4 effectiveness factors) to the axial force
+    #    output of the CBAR/CBEAM/CROD elements on the panel edges
+    #  - STABAO (NO): FEMAO (adaptive order) acoustics; YES stabilizes the Gauss
+    #    points of order=1 elements (not CPYRAM) to reduce high-frequency
+    #    dispersion error (pollution effect); FEMAO version of STABFEM
+    #  - TIREAPP (NO): SOL 111 of a rotating structure in the rotating frame;
+    #    YES includes Coriolis, spin softening and (if any) preceding-static
+    #    differential stiffness; NO with a ROTORD runs legacy rotor dynamics
+    #  - WTMASALL (YES): incompressible fluid, defined fluid mass method;
+    #    YES scales the fluid mass by WTMASS, NO scales it by WTMASSFL
+    #  The next 3 are not in the QRG; meanings are from the DMAP source
+    #  (param.ddl and the subDMAPs that use them):
+    #  - SLOSHXY (RBM): incompressible fluid slosh surfaces (incmpfl2, incmpfli,
+    #    dmmodes); RBM finds the structure rigid-body modes (AUTOSUPX) and
+    #    drives the slosh-surface X/Y DOFs with that rigid-body motion;
+    #    YES or MPC removes the fluid coupling in the slosh-surface X/Y
+    #    directions
+    #  - VCONSTRS (YES): incompressible fluid volume constraints in statics
+    #    (semodes, semfreq, semtran); NO removes them from KGG/KAA (INCMPNOV)
+    #    when there are fluid surface areas (NSAREA > 0)
+    #  - WMODALFL (NO): fluid version of WMODAL (gma, ccdamp0/1); YES zeroes
+    #    W3FL/W4FL when fluid modes (LAMAF) exist, so fluid structural damping
+    #    is converted to viscous damping per mode instead of with W3FL/W4FL
+    b'ADTOQDLD', b'SLOSHXY', b'STABAO', b'TIREAPP', b'VCONSTRS', b'WMODALFL',
+    b'WTMASALL',
     b'UNITSYS', b'F56', b'OUGCORD', b'OGEM', b'EXTSEOUT',
     b'CDIF', b'SUPAERO', b'RSCON', b'AUTOMPC', b'AUTOQSET', b'DBCCONV',
     b'AUTOSPRT', b'PBRPROP', b'OMID', b'HEATSTAT', b'SECOMB', b'ELEMITER',
@@ -425,6 +454,7 @@ STR_PARAMS_1 = SATK_STR_PARAMS1 | {
 
     # vbaop2_test
     b'STABFEM',
+    b'DORESFLX',
 }
 def _check_unique_sets(*sets: list[set[str]]) -> None:
     """verifies that the sets are unique"""
@@ -737,8 +767,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
             b'OSTRVM1C' : [reader_oes._read_oes1_3, reader_oes._read_ostr1_4, 'NX random strain'],  # isat_random
 
             b'OSTRVM2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
+            b'OSTRVM2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
 
             b'OESVM2' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],    # big random
+            b'OESVM2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OES2C' : [reader_oes._read_oes2_3, reader_oes._read_oes2_4, 'NX random stress'],
             b'OSTR2' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'], # TODO: disable
             b'OSTR2C' : [reader_oes._read_oes2_3, reader_oes._read_ostr2_4, 'NX random strain'],
@@ -1011,6 +1043,9 @@ class OP2_Scalar(OP2Common, FortranFormat):
             #b'OBC1' : [self._read_obc1_3, self._read_obc1_4],
             b'OBC1' : [reader_obc.read_sort1_3, reader_obc.read_4, 'Contact pressures and tractions at grid points'],
             b'OBC2' : [self._nx_table_passer, self._table_passer, 'Contact pressures and tractions at grid points'], # Contact pressures and tractions at grid points.
+            # SOL 402 contact; only in a 64-bit OP2 (PARAM,OP2FMT,64), undocumented:
+            # OUG-like, numwide=5 (grid*10+device, -0.0, 0, 0, 0)
+            b'ODPBC1' : [self._nx_table_passer, self._table_passer, 'SOL 402 contact (undocumented)'],
 
             # Glue normal and tangential tractions at grid point in basic coordinate system
             b'OBG1': (reader_obg.read_sort1_3, reader_obg.read_4, 'Glue normal and tangential tractions at grid point in cid=0 frame'),
@@ -1941,11 +1976,11 @@ class OP2_Scalar(OP2Common, FortranFormat):
         self.op2_reader.load_as_h5 = load_as_h5
         if load_as_h5:
             h5_file = None
-            import h5py
+            from pyNastran.utils import h5_tables
             # load_as_h5_filename: put the scratch file somewhere other than next to
             # the op2 (default: <op2 base>.h5, overwritten)
             h5_filename = getattr(self, 'load_as_h5_filename', None) or self.h5_filename
-            self.h5_file = h5py.File(h5_filename, 'w')
+            self.h5_file = h5_tables.File(h5_filename, 'w')
             self.op2_reader.h5_file = self.h5_file
 
         self._count = 0
@@ -2204,10 +2239,12 @@ class OP2_Scalar(OP2Common, FortranFormat):
                 read_matrix(op2_reader, table_name)
             elif table_name in RESULT_TABLES:
                 op2_reader.read_results_table()
-            elif self.skip_undefined_matrices:
-                read_matrix(op2_reader, table_name)
             elif table_name.strip() in self.additional_matrices:
                 read_matrix(op2_reader, table_name)
+            elif dispatch_unregistered_block(
+                op2_reader, table_name, allow_matrices=self.skip_undefined_matrices
+            ):
+                pass
             else:
                 #self.show(1000, types='ifsq')
                 msg = (
@@ -2455,10 +2492,10 @@ class OP2_Scalar(OP2Common, FortranFormat):
         #self.show_data(data[:40], types='if')
 
         approach_code, tcode, int3, frame_id, int5, dof, float7, rms_value, float9, int10, stress_strain_flag = unpack(
-            self._endian + b'6i 3f 2i', data[:44])
+            self._endian + mapfmt(b'6i 3f 2i', self.size), data[:44 * self.factor])
         self.stress_strain_flag = stress_strain_flag
 
-        ints = np.frombuffer(data[:200], dtype=self.idtype)
+        ints = np.frombuffer(data[:200 * self.factor], dtype=self.idtype8)
         if ints[11:].max() > 0:
             self.log.warning(f'ints11 = {ints[11:].tolist()}')
 
@@ -2511,7 +2548,7 @@ class OP2_Scalar(OP2Common, FortranFormat):
         if self.read_mode == 1:
             return ndata
         #self.show_data(data[:100], types='ifs', endian=None)
-        data2 = np.frombuffer(data, dtype=self.fdtype)
+        data2 = np.frombuffer(data, dtype=self.fdtype8)
         ndata = len(data2)
         nfreqs = ndata // 2
         data2 = data2.reshape(nfreqs, 2)

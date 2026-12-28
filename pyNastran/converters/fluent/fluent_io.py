@@ -211,7 +211,8 @@ class FluentIO:
         gui.element_ids = result_element_id
         #log.debug(f'running _finish_results_io2')
         gui._finish_results_io2(model_name, form, cases)
-        gui.cfd_regions_obj.apply_settings()
+        if gui.cfd_regions_obj is not None:
+            gui.cfd_regions_obj.apply_settings()
         #log.info(f'finished')
 
 
@@ -242,6 +243,9 @@ def _set_cfd_regions(gui: MainWindow,
     for name in ('Pressure', 'Pressure Coefficient'):
         if name in titles_list:
             pressures[name] = results[:, titles_list.index(name)]
+    if gui.cfd_regions_obj is None:
+        # the CFD Regions plugin isn't loaded
+        return
     gui.cfd_regions_obj.set_model(
         region, area * length_factor**2, gui.scale_length(centroid), normal,
         pressures, model_name=model_name,
@@ -326,10 +330,10 @@ def _fill_fluent_case(cases: dict[int, Any],
     result_labels = result_labels or {}
     # reorg the ids
     #element_ids = np.unique(np.hstack([tris[:, 0], quads[:, 0]]))
-    #colormap = 'jet'
+    #colormap = ''
     icase = 0
     itime = 0
-    colormap = 'jet'
+    colormap = ''
 
     nid_res = GuiResult(idi, header='NodeID', title='NodeID',
                         location='node', scalar=node_id)

@@ -12,7 +12,7 @@ defines:
 """
 from typing import Optional, Any
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 
 from cpylog import SimpleLogger
 import pyNastran
@@ -76,7 +76,10 @@ from pyNastran.op2.tables.oes_stressStrain.real.oes_composite_plates_strength_ra
 
 from pyNastran.op2.tables.oes_stressStrain.oes_nonlinear_rod import RealNonlinearRodArray
 from pyNastran.op2.tables.oes_stressStrain.oes_nonlinear import RealNonlinearPlateArray, RealNonlinearSolidArray
-from pyNastran.op2.tables.oes_stressStrain.oes_hyperelastic import HyperelasticQuadStressArray, HyperelasticQuadStrainArray
+from pyNastran.op2.tables.oes_stressStrain.oes_hyperelastic import (
+    HyperelasticQuadStressArray, HyperelasticQuadStrainArray,
+    HyperelasticNonlinear2DStressArray, HyperelasticSolidStressArray,
+)
 
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_bars import ComplexBarStressArray, ComplexBarStrainArray
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_beams import ComplexBeamStressArray, ComplexBeamStrainArray
@@ -1229,7 +1232,34 @@ TABLE_OBJ_MAP = {
     'nonlinear.stress.cpyram_stress_strain': (RealNonlinearSolidArray, ),
 
     'stress.hyperelastic_cquad4_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquad_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquadx4_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_cquadx_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctria3_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctria_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctriax3_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_ctriax_stress': (HyperelasticQuadStressArray, ),
+    'stress.hyperelastic_chexa_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_cpenta6_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_cpenta_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_ctetra4_stress': (HyperelasticSolidStressArray, ),
+    'stress.hyperelastic_ctetra_stress': (HyperelasticSolidStressArray, ),
     'strain.hyperelastic_cquad4_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquad_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquadx4_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_cquadx_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctria3_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctria_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctriax3_strain': (HyperelasticQuadStrainArray, ),
+    'strain.hyperelastic_ctriax_strain': (HyperelasticQuadStrainArray, ),
+    'nonlinear.hyperelastic_cquad4_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquad_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquadx4_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_cquadx_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctria3_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctria_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctriax3_stress': (HyperelasticNonlinear2DStressArray, ),
+    'nonlinear.hyperelastic_ctriax_stress': (HyperelasticNonlinear2DStressArray, ),
 
     'force.ctetra_pressure_force': (RealSolidPressureForceArray, ComplexSolidPressureForceArray,),
     'force.cpenta_pressure_force': (RealSolidPressureForceArray, ComplexSolidPressureForceArray,),
@@ -1358,6 +1388,24 @@ for key, data in list(TABLE_OBJ_MAP.items()):
 del keya
 
 TABLE_OBJ_KEYS = list(TABLE_OBJ_MAP.keys())
+
+
+def _load_cddata(h5_result) -> Optional[CampbellData]:
+    """Loads a CampbellData object"""
+    if h5_result is None or 'solution' not in h5_result:
+        return None
+    solution = int(_cast(h5_result.get('solution')))
+    ncurves = int(_cast(h5_result.get('ncurves')))
+    cddata_list = []
+    for icurve in range(ncurves):
+        curve_group = h5_result.get(f'curve_{icurve}')
+        if curve_group is None:
+            continue
+        curve_dict = {}
+        for key in curve_group.keys():
+            curve_dict[key] = _cast(curve_group.get(key))
+        cddata_list.append(curve_dict)
+    return CampbellData(solution, cddata_list)
 
 
 def _load_grid_point_weight(h5_result):
@@ -1614,7 +1662,7 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file"""
     #no_sort2_classes = ['RealEigenvalues', 'ComplexEigenvalues', 'BucklingEigenvalues']
     try:
-        with h5py.File(hdf5_filename, 'w') as hdf5_file:
+        with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
             op2_model.log.info(f'starting export_op2_to_hdf5_file of {hdf5_filename!r}')
             export_op2_to_hdf5_file(hdf5_file, op2_model)
     except OSError:
@@ -1625,6 +1673,9 @@ def export_op2_to_hdf5_filename(hdf5_filename: str, op2_model: OP2) -> None:
 def export_op2_to_hdf5_file(hdf5_file, op2_model: OP2) -> None:
     """exports an OP2 object to an HDF5 file object"""
     assert not isinstance(hdf5_file, str), hdf5_file
+    # tags the file for pyNastranGUI's .h5 format detection (vs. MSC h5/fluent);
+    # an attribute, so the loaders that walk the root keys don't see it
+    hdf5_file.attrs['format'] = 'pynastran'
     create_info_group(hdf5_file, op2_model)
     export_matrices(hdf5_file, op2_model)
     _export_subcases(hdf5_file, op2_model)
@@ -1709,7 +1760,7 @@ def load_op2_from_hdf5_filename(hdf5_filename: str, combine: bool=True,
 
     log.info(f'hdf5_op2_filename = {hdf5_filename!r}')
     debug = False
-    with h5py.File(hdf5_filename, 'r') as h5_file:
+    with h5_tables.File(hdf5_filename, 'r') as h5_file:
         load_op2_from_hdf5_file(model, h5_file, log, debug=debug)
     model.combine_results(combine=combine)
     return model
@@ -1743,8 +1794,10 @@ def load_op2_from_hdf5_file(model: OP2, h5_file,
                     obj = _load_grid_point_weight(h5_result)
                     model.grid_point_weight[obj.superelement_adaptivity_index] = obj
                 elif result_name == 'cddata':
-                    #h5_result = h5_subcase.get(result_name)
-                    pass
+                    h5_result = h5_subcase.get(result_name)
+                    obj = _load_cddata(h5_result)
+                    if obj is not None:
+                        model.op2_results.cddata[obj.solution] = obj
 
                 elif result_name in TABLE_OBJ_KEYS:
                     if debug:

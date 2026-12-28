@@ -134,6 +134,8 @@ class Fluent:
             "element_ids",
         ]
         h5file.create_array(h5file.root, "format", ["fluent"])
+        # same tag as the BDF/OP2 h5 files (pyNastranGUI .h5 format detection)
+        h5file.root._v_attrs["format"] = "fluent"
         for name in names:
             datai = getattr(self, name)
             h5file.create_array(h5file.root, name, datai)

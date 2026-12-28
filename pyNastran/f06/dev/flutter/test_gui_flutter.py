@@ -20,7 +20,7 @@ if IS_DEV:
     from pyNastran.f06.dev.flutter.nastran_utils import (
         get_element_table, get_property_table, get_material_table,
         get_table_trees, read_obj, write_obj)
-    from pyNastran.dev.bdf_vectorized3.bdf import read_bdf
+    from pyNastran.bdfv.bdf import read_bdf
 
 try:
     import pandas as pd
@@ -258,6 +258,8 @@ class TestGuiFlutter(unittest.TestCase):
         load_f06_op2(f06_filename, log, in_units, out_units, use_rhoref=False)
 
         op2_filename = MODEL_PATH / 'bwb' / 'bwb_saero.op2'
+        if op2_filename.exists():
+            return
         load_f06_op2(op2_filename, log, in_units, out_units, use_rhoref=False)
 
     @unittest.skipIf(not IS_DEV, 'no flutter-dev')

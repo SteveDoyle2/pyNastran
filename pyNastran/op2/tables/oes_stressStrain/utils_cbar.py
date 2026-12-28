@@ -7,7 +7,7 @@ from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list
 from pyNastran.op2.op2_interface.utils import apply_mag_phase
 from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.tables.oes_stressStrain.utils import obj_set_element
 
 from pyNastran.op2.tables.oes_stressStrain.real.oes_bars import RealBarStressArray, RealBarStrainArray
@@ -68,7 +68,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             # self.itotal = 0
             # self.ntimes = 0
             # self.nelements = 0
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
 
             ielement = obj.ielement
             ielement2 = ielement + nelements
@@ -82,6 +82,17 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             obj.data[obj.itime, ielement:ielement2, :] = floats[:, 1:].copy()
             obj.itotal = ielement2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 16, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 16)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 1:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CBAR real SORT%s' % op2.sort_method)
@@ -121,6 +132,20 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
 
             obj.itotal = itotal2
             obj.ielement = ielement2
+        elif op2.use_vector and is_vectorized and op2.sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            ielem = obj.itime
+            set_sort2_times(op2, obj, data, nelements, 19, itime0, itime1)
+            if itime0 == 0:
+                obj.element[ielem] = dt
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 19).copy()
+            isave1 = [1, 2, 3, 4, 5, 11, 12, 13, 14]
+            isave2 = [6, 7, 8, 9, 10, 15, 16, 17, 18]
+            real_imag = apply_mag_phase(floats, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, ielem, :] = real_imag
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug('vectorize CBAR imag SORT%s' % op2.sort_method)
@@ -157,7 +182,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         obj = op2.obj
-        if op2.use_vector and is_vectorized and 0:  # pragma: no cover
+        if op2.use_vector and is_vectorized and op2.sort_method == 1:
             # self.itime = 0
             # self.ielement = 0
             # self.itotal = 0
@@ -170,7 +195,7 @@ def oes_cbar_34(op2: OP2, data: bytes, ndata: int, dt: Any,
             obj._times[obj.itime] = dt
             obj_set_element(op2, obj, ielement, ielement2, data, nelements)
 
-            floats = np.frombuffer(data, dtype=op2.fdtype).reshape(nelements, 10)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 10)
 
             # [s1a, s2a, s3a, s4a, axial,
             # s1b, s2b, s3b, s4b]
@@ -259,7 +284,7 @@ def oes_cbar_random_10(op2: OP2, data: bytes,
     n = 0
     #print(op2.code_information())
     #print('op2._analysis_code_fmt =', op2._analysis_code_fmt)
-    struct1 = Struct(op2._endian + op2._analysis_code_fmt + b'9f')
+    struct1 = Struct(op2._endian + mapfmt(op2._analysis_code_fmt + b'9f', op2.size))
     add_sort_x = getattr(obj, 'add_sort' + str(op2.sort_method))
 
     #self.log.info('op2.nonlinear_factor = %s' % op2.nonlinear_factor)

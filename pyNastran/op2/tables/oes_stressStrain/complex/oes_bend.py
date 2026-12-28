@@ -104,7 +104,7 @@ class ComplexBendArray(OES_Object):
             #raise RuntimeError(msg)
 
         # [angle, sc, sd, se, sf]
-        self.data = np.full((ntimes, ntotal, 5), np.nan, 'complex64')
+        self.data = np.full((ntimes, ntotal, 5), np.nan, ('complex128' if self.size == 8 else 'complex64'))
 
     def build_dataframe(self):
         """creates a pandas dataframe"""

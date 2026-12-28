@@ -830,7 +830,11 @@ class TestDynamic(unittest.TestCase):
 
         model.add_grid(2, [0., 0., 0.])
         model.add_cord2r(cid, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], rid=0, comment='')
+        assert rforce.node_ids == [2], rforce.node_ids
         model.cross_reference()
+        assert rforce.node_ids == [2], rforce.node_ids
+        rforce0 = model.add_rforce(sid, 0, scale, r123)
+        assert rforce0.node_ids == [], rforce0.node_ids
         save_load_deck(model, run_convert=False)
 
     def test_rforce1(self):
@@ -870,7 +874,9 @@ class TestDynamic(unittest.TestCase):
 
         model.add_grid(2, [0., 0., 0.])
         model.add_cord2r(cid, [0., 0., 0.], [0., 0., 1.], [1., 0., 0.], rid=0, comment='')
+        assert rforce1.node_ids == [2], rforce1.node_ids
         model.cross_reference()
+        assert rforce1.node_ids == [2], rforce1.node_ids
         save_load_deck(model, run_convert=False)
 
     def test_dynamic1(self):

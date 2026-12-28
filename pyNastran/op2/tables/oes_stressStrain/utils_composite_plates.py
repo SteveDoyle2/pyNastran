@@ -6,7 +6,7 @@ import numpy as np
 from pyNastran.op2.op2_interface.utils import mapfmt, real_imag_from_list, apply_mag_phase
 # from pyNastran.op2.op2_helper import polar_to_real_imag
 
-from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device
+from pyNastran.op2.tables.utils import get_is_slot_saved, get_eid_dt_from_eid_device, set_sort2_times
 from pyNastran.op2.tables.oes_stressStrain.complex.oes_composite_plates import (
     ComplexLayeredCompositeStrainVMArray, ComplexLayeredCompositeStressVMArray,
     ComplexLayeredCompositeStressArray, ComplexLayeredCompositeStrainArray,
@@ -108,7 +108,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             op2.binary_debug.write(f'  nelements={nelements:d}; nnodes=1 # centroid\n')
 
         if op2.use_vector and is_vectorized and sort_method == 1:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             istart = obj.itotal
             iend = istart + nelements
             obj._times[obj.itime] = dt
@@ -123,6 +123,19 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
             # [o1, o2, t12, t1z, t2z, angle, major, minor, ovm]
             obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+        elif op2.use_vector and is_vectorized and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 11, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 11)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 11)
+            obj.data[itime0:itime1, ielem, :] = floats[:, 2:].copy()
+            obj.itotal = itime1
         else:
             if is_vectorized and op2.use_vector:  # pragma: no cover
                 op2.log.debug(f'vectorize COMP_SHELL real SORT{sort_method}')
@@ -195,7 +208,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             result_type, sort_method, obj_vector_strength,
             data, ndata, dt)
 
-    elif result_type == 1 and num_wide == 13 and table_name_bytes in [b'OESVM1C', b'OSTRVM1C']:  # complex
+    elif result_type == 1 and num_wide == 13 and table_name_bytes in [b'OESVM1C', b'OSTRVM1C', b'OESVM2C', b'OSTRVM2C']:  # complex
         ntotal = 52 * factor
         nelements = ndata // ntotal
         op2.table_name = table_name_bytes
@@ -205,7 +218,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        if is_vectorized and op2.use_vector:
+        if is_vectorized and op2.use_vector and sort_method == 1:
             # op2.log.warning(f'vectorize COMP_SHELL complex SORT{sort_method} (numwide=13)')
             n = len(data)
 
@@ -228,6 +241,24 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             #              o1i, o2i, t12i, o1zi, o2zi, ovm]
             obj.data[obj.itime, istart:iend, :-1] = real_imag
             obj.data[obj.itime, istart:iend, -1] = floats[:, -1]
+            obj.itotal = iend
+        elif is_vectorized and op2.use_vector and sort_method == 2 and obj.is_sort2:
+            n = nelements * ntotal
+            ielem = obj.itime
+            itime0 = obj.itotal
+            itime1 = itime0 + nelements
+            set_sort2_times(op2, obj, data, nelements, 13, itime0, itime1)
+            if itime0 == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 13)
+                obj.element_layer[ielem, 0] = dt
+                obj.element_layer[ielem, 1] = ints[0, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 13)
+            isave1 = [2, 3, 4, 5, 6]
+            isave2 = [7, 8, 9, 10, 11]
+            real_imag = apply_mag_phase(floats, is_magnitude_phase, isave1, isave2)
+            obj.data[itime0:itime1, ielem, :-1] = real_imag
+            obj.data[itime0:itime1, ielem, -1] = floats[:, -1]
+            obj.itotal = itime1
         else:
             n = oes_shell_composite_complex_13(op2, data, obj,
                                                ntotal, nelements, sort_method,
@@ -275,11 +306,27 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
         auto_return, is_vectorized = op2._create_oes_object4(
             nelements, result_name, slot, obj_vector_random)
         if auto_return:
-            assert ntotal == op2.num_wide * 4
+            assert ntotal == op2.num_wide * 4 * op2.factor
             return nelements * ntotal, None, None
 
         obj = op2.obj
-        n = oes_composite_shells_nx_random_7(op2, data, obj, nelements, ntotal)
+        if is_vectorized and op2.use_vector and sort_method == 1:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 7)
+                eids = ints[:, 0] // 10
+                plys = ints[:, 1]
+                obj.element_layer[istart:iend, 0] = eids
+                obj.element_layer[istart:iend, 1] = plys
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 7)
+            obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+            obj.itotal = iend
+            obj.ielement = iend
+        else:
+            n = oes_composite_shells_nx_random_7(op2, data, obj, nelements, ntotal)
 
     elif result_type == 2 and num_wide == 8:  # random VM
         # analysis_code = 5   Frequency
@@ -301,11 +348,30 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             obj_vector_random = RandomCompositePlateStressVMArray
         else:
             obj_vector_random = RandomCompositePlateStrainVMArray
-        msg = op2.code_information()
-        msg = (f'etype={op2.element_name} ({op2.element_type}) '
-               f'{op2.table_name_str}-COMP-random-numwide={op2.num_wide} '
-               f'numwide_real=11 numwide_imag=9 result_type={result_type}')
-        return op2._not_implemented_or_skip(data, ndata, msg), None, None
+        ntotal = 32 * factor
+        nelements = ndata // ntotal
+        auto_return, is_vectorized = op2._create_oes_object4(
+            nelements, result_name, slot, obj_vector_random)
+        if auto_return:
+            assert ntotal == op2.num_wide * 4 * op2.factor
+            return nelements * ntotal, None, None
+
+        obj = op2.obj
+        if is_vectorized and op2.use_vector and sort_method == 1:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            if obj.itime == 0:
+                ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 8)
+                obj.element_layer[istart:iend, 0] = ints[:, 0] // 10
+                obj.element_layer[istart:iend, 1] = ints[:, 1]
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 8)
+            obj.data[obj.itime, istart:iend, :] = floats[:, 2:].copy()
+            obj.itotal = iend
+            obj.ielement = iend
+        else:
+            n = oes_composite_shells_nx_random_8(op2, data, obj, nelements, ntotal)
 
     elif (result_type == 1 and num_wide == 12 and op2.is_msc and
           table_name_bytes in [b'OES1C', b'OSTR1C']):  # complex
@@ -358,6 +424,7 @@ def oes_shells_composite(op2: OP2, data, ndata: int, dt, is_magnitude_phase: boo
             # [eid, layer, o1r, o2r, t12r, o1zr, o2zr,
             #              o1i, o2i, t12i, o1zi, o2zi]
             obj.data[obj.itime, istart:iend, :] = real_imag
+            obj.itotal = iend
         else:
             n = oes_shell_composite_complex_12(
                 op2, data, obj,
@@ -423,8 +490,38 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
             op2.binary_debug.write('  nelements=%i; nnodes=1 # centroid\n' % nelements)
 
         element_type = op2.element_type
-        if op2.use_vector and is_vectorized and sort_method == 1 and 0:
-            n = nelements * op2.num_wide * 4 * factor
+        if op2.use_vector and is_vectorized and sort_method == 1 and op2.size == 4:
+            n = nelements * ntotal
+            istart = obj.itotal
+            iend = istart + nelements
+            obj._times[obj.itime] = dt
+            ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nelements, 9)
+            floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nelements, 9)
+            raw = np.frombuffer(
+                data,
+                dtype=np.dtype([('pad0', 'S4'), ('ft', 'S8'), ('pad1', 'S8'),
+                                ('fi', 'S4'), ('pad2', 'S8'), ('fl', 'S4')]),
+            )
+            if obj.itime == 0:
+                eids = ints[:, 0].copy()
+                if istart > 0 and eids[0] == -1:
+                    eids[0] = obj.element_layer[istart - 1, 0]
+                mask = eids != -1
+                idx = np.maximum.accumulate(np.where(mask, np.arange(nelements), 0))
+                eids = eids[idx]
+                obj.element_layer[istart:iend, 0] = eids
+                obj.element_layer[istart:iend, 1] = ints[:, 3]
+                ft = np.char.rstrip(raw['ft'].astype('U8'))
+                fl = np.char.rstrip(raw['fl'].astype('U4'))
+                obj.failure_theory_flag[istart:iend, 0] = ft
+                obj.failure_theory_flag[istart:iend, 1] = fl
+            fi = floats[:, 5].copy()
+            fi[raw['fi'] == b'    '] = np.nan
+            obj.data[obj.itime, istart:iend, 0] = floats[:, 4]
+            obj.data[obj.itime, istart:iend, 1] = fi
+            obj.data[obj.itime, istart:iend, 2] = floats[:, 6]
+            obj.itotal = iend
+            obj.ielement += int(np.sum(ints[:, 0] != -1))
         else:
             op2.log.warning(f'need to vectorize oes_shell_composite; {op2.element_name}-{op2.element_type} '
                             f'(numwide={op2.num_wide}) {op2.table_name_str}')
@@ -454,7 +551,7 @@ def oes_shells_composite_oesrt(op2: OP2, result_name: str, slot: dict[Any, Any],
         log = op2.log
         log.warning(f'OESRT: faking result; {op2.element_name}-{op2.element_type}')
         if op2.use_vector and is_vectorized and sort_method == 1 and 0:
-            n = nelements * op2.num_wide * 4
+            n = nelements * op2.num_wide * 4 * op2.factor
             asdf
         else:
             log.warning(f'need to vectorize oes_shell_composite; {op2.element_name}-{op2.element_type} '
@@ -618,7 +715,7 @@ def oes_composite_shells_nx_random_7(op2: OP2, data: bytes,
                                      nelements: int, ntotal: int) -> int:
     n = 0
     size = op2.size
-    assert size == 4, size
+    assert size in (4, 8), size  # 64-bit verified on NX 2412 OP2FMT=64 (Dec 2026)
     fmt = mapfmt(op2._analysis_code_fmt + b'i5f', op2.size)
     struct1 = Struct(op2._endian + fmt)
     add_sort_x_7words = getattr(obj, f'add_sort{op2.sort_method}_7words')
@@ -736,7 +833,9 @@ def oes_composite_solid_nx_real_center(op2: OP2, data: bytes,
     n = 0
     size = op2.size
 
-    fmt = mapfmt(op2._analysis_code_fmt + b'i 4s i 7f', size) # 11
+    # LOCATION is CHAR4; in 64-bit it fills an 8-byte word (mapfmt skips strings)
+    location_fmt = b'4s' if size == 4 else b'8s'
+    fmt = mapfmt(op2._analysis_code_fmt + b'i ', size) + location_fmt + mapfmt(b' i 7f', size) # 11
     struct11 = Struct(op2._endian + fmt)
     #sort_method = op2.sort_method
     #add_eid_sort_x = getattr(obj, 'add_eid_sort' + str(op2.sort_method))
@@ -754,5 +853,27 @@ def oes_composite_solid_nx_real_center(op2: OP2, data: bytes,
         assert location == 'MID', out
         #print(f'eid,layer=({eid},{layer}) location={location!r} grid={grid} o11={o11:g} o22={o22:g} o33={o33:g} t12={t12:g} t1z={t13:g} t2z={t23:g} ovm={ovm:g}')
         obj.add_sort1(dt, eid, layer, location, grid, o11, o22, o33, t12, t23, t13, ovm)
+        n += ntotal
+    return n
+
+
+def oes_composite_shells_nx_random_8(
+    op2: OP2, data: bytes,
+    obj: RandomCompositePlateStressVMArray | RandomCompositePlateStrainVMArray,
+    nelements: int, ntotal: int,
+) -> int:
+    """Read 8-word NX random composite plate VM records: (eid_device, ply_id, o11, o22, t12, t1z, t2z, ovm)."""
+    n = 0
+    size = op2.size
+    assert size in (4, 8), size
+    fmt = mapfmt(op2._analysis_code_fmt + b'i6f', size)
+    struct1 = Struct(op2._endian + fmt)
+    add_sort_x_8words = getattr(obj, f'add_sort{op2.sort_method}_8words')
+    for unused_i in range(nelements):
+        edata = data[n:n + ntotal]
+        eid_device, ply_id, o11, o22, t12, t1z, t2z, ovm = struct1.unpack(edata)
+        eid, dt = get_eid_dt_from_eid_device(
+            eid_device, op2.nonlinear_factor, op2.sort_method)
+        add_sort_x_8words(dt, eid, ply_id, o11, o22, t12, t1z, t2z, ovm)
         n += ntotal
     return n

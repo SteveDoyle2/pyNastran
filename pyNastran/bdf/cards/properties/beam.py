@@ -582,9 +582,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0
@@ -868,9 +868,9 @@ class PBEAM(IntegratedLineProperty):
             f2 = [None]
             so = ['NO']
             if field9 not in ['YES', 'YESA', 'NO']:
-                msg = ('field9=%r on the PBEAM pid=%s must be [YES, YESA, NO] '
-                       'because C/D/E/F at A is not specified' % field9)
-                raise ValueError(field9)
+                msg = (f'field9={field9!r} on the PBEAM pid={pid} must be [YES, YESA, NO] '
+                       'because C/D/E/F at A is not specified')
+                raise ValueError(msg)
         xxb = [0.]
 
         irow = 0
@@ -2104,8 +2104,15 @@ class PBEAML(IntegratedLineProperty):
         return i2
 
     def I12(self):
-        #i12 = integrate_unit_line(self.xxb,self.i12)
-        i12 = None
+        i12_list = []
+        for dim in self.dim:
+            i12 = A_I1_I2_I12(self, self.beam_type, dim)[3]
+            i12_list.append(i12)
+        try:
+            i12 = integrate_unit_line(self.xxb, i12_list)
+        except:
+            print(i12_list)
+            raise
         return i12
 
     def raw_fields(self):
@@ -2174,10 +2181,11 @@ def pbeaml_op2_data_to_init(data, valid_types: dict[str, int]):
             continue
         isections.append(i)
 
+        # NX writes SO=1.0 for a default (YES) station (models/aero/aerobeam.op2)
         so_float = section[0]
-        if so_float == 0.:
+        if so_float == 1.:
             so_string = 'YES'
-        elif so_float == 1.:
+        elif so_float == 0.:
             so_string = 'NO'
         else:
             msg = 'so_float=%r; expected 0.0 or 1.0; data=%s' % (so_float, data)

@@ -71,7 +71,7 @@ class RealAppliedLoadsVectorArray(AppliedLoadsVectorArray):
         AppliedLoadsVectorArray.__init__(self, data_code, is_sort1, isubcase, dt)
 
     def data_type(self) -> str:
-        return 'float32'
+        return 'float64' if self.size == 8 else 'float32'
 
     def write_f06(self, f06_file, header=None, page_stamp='PAGE %s',
                   page_num: int=1, is_mag_phase: bool=False, is_sort1: bool=True):

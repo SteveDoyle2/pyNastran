@@ -173,7 +173,7 @@ def read_gpdt(op2_reader: OP2Reader) -> None:
         #markers = op2_reader.get_nmarkers(1, rewind=True)
         #op2_reader.log.debug('GPDT record; markers=%s' % str(markers))
         if read_mode == 1:
-            self._skip_record()
+            op2_reader._skip_record()
         else:
             #log.debug('unexpected GPDT record; markers=%s' % str(markers))
             data = op2_reader._read_record()
@@ -295,6 +295,11 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                 assert nvalues4 % nnodes == 0, nvalues4 % nnodes
                 #print(size, numwide, nvalues4, len(data))
 
+                internal_id = None
+                nid = None
+                dof_type = None
+                ps = None
+                boundary_grid_id = None
                 if numwide == 4:
                     assert numwide == 4, numwide
                     ntotal = 16 # 4*4
@@ -336,15 +341,30 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                     # [cd, x, y, z]
                     #op2_reader.show_data(data, types='if', endian=None, force=False)
                     #[0, num, nid, 61, 0, 0, x, _, y, _, z, _]
+                    # 6 ints (= 3 doubles), then x, y, z
                     ints = np.frombuffer(data, op2.idtype).reshape(nrows, 12).copy()
-                    floats = np.frombuffer(data, 'float64').reshape(nrows, 6).copy()
+                    floats = np.frombuffer(data, op2._uendian + 'f8').reshape(nrows, 6).copy()
                     cd = ints[:, 0]
-                    xyz = floats[:, 1:]
+                    internal_id = ints[:, 1]
+                    nid = ints[:, 2]
+                    dof_type = ints[:, 3]
+                    ps = ints[:, 4]
+                    boundary_grid_id = ints[:, 5]
+                    xyz = floats[:, 3:]
                     #print(ints[:-6])
                     #print(xyz)
                 else:  # pragma: no cover
                     raise NotImplementedError((size, numwide))
-                op2.op2_results.bgpdt = BGPDT(cd, xyz)
+                bgpdt_obj = BGPDT(
+                    cd, xyz,
+                    internal_id=internal_id,
+                    nid=nid,
+                    dof_type=dof_type,
+                    ps=ps,
+                    boundary_grid_id=boundary_grid_id,
+                )
+                op2.op2_results.bgpdt = bgpdt_obj
+                op2.op2_results.se.bgpdt_list.append(bgpdt_obj)
             else:
                 #bad = []
                 #nvalues = len(data) // 4
@@ -362,17 +382,21 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                 #nvalues_4 = nvalues4 % 8
                 #print('nvalues_9', nvalues_9, nvalues_9)
                 #print('nvalues_4', nvalues_4, nvalues_4)
+                internal_id = None
+                nid = None
+                dof_type = None
+                ps = None
+                boundary_grid_id = None
                 if numwide == 18: # nvalues_9 == 0 and nvalues_4 != 0:
-                    #assert nvalues4 % 18 == 0, nvalues4 % 18
-                    #print(nrows)
-                    #i = np.arange(0, nrows)
-                    #i1 = i * 4
-                    #i2 = (i + 1) * 4
-                    #zero_a, sil, nid, sixtyone, ps, zero_c, x, y, z
+                    # (cd, internal_id, nid, dof_type, ps, boundary_grid_id, x, y, z)
                     ints = np.frombuffer(data, op2.idtype8).copy().reshape(nnodes, 9)[:, :-3]
                     floats = np.frombuffer(data, op2.fdtype8).copy().reshape(nnodes, 9)[:, -3:]
+                    cd = ints[:, 0]
+                    internal_id = ints[:, 1]
                     nid = ints[:, 2]
-                    cd = ints[:, [4, 5]]
+                    dof_type = ints[:, 3]
+                    ps = ints[:, 4]
+                    boundary_grid_id = ints[:, 5]
                     xyz = floats
 
                     #GRID           1       0    27.5    20.0     0.0       0
@@ -471,12 +495,13 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                         out = structi.unpack(data[i:i+ntotal])
                         #op2_reader.show_data(data[i:i+ntotal], types='qd')
                         #print(out)
-                        cd, sil, nid, sixtyone, ps, zero_c, x, y, z = out
-                        outs = f'cd={cd} sil={sil} nid={nid} sixtyone={sixtyone} ps={ps} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
+                        cdi, sil, nid, sixtyone, ps, zero_c, x, y, z = out
+                        outs = f'cd={cdi} sil={sil} nid={nid} sixtyone={sixtyone} ps={ps} zero_c={zero_c} xyz=({x:g},{y:g},{z:g})'
                         assert nid > 0, outs
 
                         assert zero_c == 0, outs
-                        assert sixtyone == 61, outs
+                        #11: C:\MSC.Software\simcenter_nastran_2019.2\tpl_post1\gluedg01f.op2
+                        assert sixtyone in [11, 12, 61], outs
                         i += ntotal
 
 
@@ -490,7 +515,7 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                         out = structi.unpack(data[i:i+ntotal])
                         #op2_reader.show_data(data[i:i+ntotal], types='ifqd')
                         #print(out)
-                        cd, x, y, z = out
+                        unused_cd, x, y, z = out
                         i += ntotal
                     # [cd, x, y, z]
                     cd = np.frombuffer(data, op2.idtype8).copy().reshape(nnodes, 4)[:, :-3]
@@ -508,7 +533,16 @@ def read_bgpdt(op2_reader: OP2Reader) -> None:
                 #for inti, floati in zip(ints, floats):
                     #print(inti[:-3], floats[-3:])
                 #print(xyz, xyz.shape)
-                op2.op2_results.bgpdt = BGPDT(cd, xyz)
+                bgpdt_obj = BGPDT(
+                    cd, xyz,
+                    internal_id=internal_id,
+                    nid=nid,
+                    dof_type=dof_type,
+                    ps=ps,
+                    boundary_grid_id=boundary_grid_id,
+                )
+                op2.op2_results.bgpdt = bgpdt_obj
+                op2.op2_results.se.bgpdt_list.append(bgpdt_obj)
             #print('cd = %s' % cd.tolist())
             #print('xyz:\n%s' % xyz)
 
@@ -646,7 +680,7 @@ def _read_gpdt_8_14(op2: OP2, data: bytes, nnodes: int) -> tuple[np.ndarray, np.
     ifloats = [2, 3, 4]
 
     ints = np.frombuffer(data, op2.idtype8).reshape(nnodes, 7).copy()[:, iints]
-    floats = np.frombuffer(data, op2.idtype8).reshape(nnodes, 7).copy()[:, ifloats]
+    floats = np.frombuffer(data, op2.fdtype8).reshape(nnodes, 7).copy()[:, ifloats]
     nid_cp_cd_ps = ints
     xyz = floats
     return nid_cp_cd_ps, xyz
@@ -684,7 +718,7 @@ def _read_gpdt_4_7(op2: OP2, data: bytes,
     ifloats = [2, 3, 4]
 
     ints = np.frombuffer(data, op2.idtype).reshape(nnodes, 7).copy()[:, iints]
-    floats = np.frombuffer(data, op2.idtype).reshape(nnodes, 7).copy()[:, ifloats]
+    floats = np.frombuffer(data, op2.fdtype).reshape(nnodes, 7).copy()[:, ifloats]
     nid_cp_cd_ps = ints
     xyz = floats
     return nid_cp_cd_ps, xyz

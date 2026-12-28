@@ -1,8 +1,11 @@
+from struct import pack
 from typing import BinaryIO, TextIO, Any
 import numpy as np
 from pyNastran.utils.numpy_utils import float_types
-from pyNastran.op2.op2_interface.write_utils import write_caller
-from pyNastran.op2.result_objects.op2_objects import BaseElement, set_as_sort1
+from pyNastran.op2.op2_interface.write_utils import (
+    write_caller, pack_markers, pack_record, pack_table4_header, view_ints_as_fdtype)
+from pyNastran.op2.result_objects.op2_objects import (
+    BaseElement, set_as_sort1, _write_table_header)
 from pyNastran.op2.op2_interface.write_utils import (
     set_table3_field, get_title_subtitle_label)
 from pyNastran.op2.writer.utils import fix_table3_types
@@ -14,11 +17,15 @@ TABLE_NAME_TO_TABLE_CODE = {
     'OES1X': 5,
     'OES1X1': 5,
     'OES2': 5,
+    'OES2C': 5,
+    'OESVM1': 5,  # NX complex with von Mises
 
     # strain
+    'OSTRVM1': 5,
     'OSTR1': 5,
     'OSTR1X': 5,
     'OSTR2': 5,
+    'OSTR2C': 5,
 
     'OSTR1C': 5,
 }
@@ -96,7 +103,18 @@ class OES_Object(BaseElement):
         raise NotImplementedError(f'overwrite this in {self.class_name}')
 
     def _write_table_3(self, op2_file: BinaryIO, op2_ascii: TextIO, new_result,
-                       itable: int, itime: int): #, itable=-3, itime=0):
+                       itable: int, itime: int, size: int=4,
+                       sort2_id: int | None=None): #, itable=-3, itime=0):
+        """
+        Writes the IDENT (table 3) record
+
+        Parameters
+        ----------
+        sort2_id : int; default=None -> SORT1
+            SORT2: element_id * 10 + device_code for IDENT word 5 (the
+            time/frequency is in the data); word 2 gets the original
+            sort code (tCode)
+        """
         from struct import pack
         write_caller(op2_ascii, self, 'write_table_3')
 
@@ -113,7 +131,10 @@ class OES_Object(BaseElement):
                 4, 0, 4,
                 4, 146, 4,
             ]
-        op2_file.write(pack(b'%ii' % len(header), *header))
+        if size == 4:
+            op2_file.write(pack(b'%ii' % len(header), *header))
+        else:
+            op2_file.write(pack_markers(header[1::3], size))
         op2_ascii.write('table_3_header = %s\n' % header)
         #op2_file.write(pack('12i', *header))
         #else:
@@ -152,7 +173,18 @@ class OES_Object(BaseElement):
         ftable3 = b'i' * 50 + b'128s 128s 128s'
         field6 = 0
         field7 = 0
-        if self.analysis_code == 1:
+        if self.analysis_code == 1 and sort2_id is not None:
+            # SORT2 static (e.g., OES2 from STRESS(SORT2)): the load set id is
+            # in the data; field5 is set to sort2_id below
+            field5 = sort2_id
+        elif self.analysis_code == 1:
+            if not hasattr(self, 'lsdvmns'):
+                # a SORT2 static table (e.g., OES1 from STRESS(SORT2)) is read
+                # as element_id-based data without load set ids; only
+                # writers that pass sort2_id support it
+                raise NotImplementedError(
+                    f'{self.class_name}: writing a SORT2 static table ({self.table_name}) '
+                    f'is not supported; data_names={self.data_names}')
             field5 = self.lsdvmns[itime]
             if np.isnan(field5):  # poor sort2 -> sort1
                 raise RuntimeError('field5 in a static case is nan...; do you have SORT2?')
@@ -180,9 +212,9 @@ class OES_Object(BaseElement):
         elif self.analysis_code == 7:  # pre-buckling
             field5 = self.lsdvmns[itime] # load set number
         elif self.analysis_code == 8:  # post-buckling
-            field5 = self.lsdvmns[itime] # load set number
-            if isinstance(field5, float_types):
-                ftable3 = set_table3_field(ftable3, 5, b'f')  # field 5
+            # mode number; an int for the reader (oes.py), but lsdvmns can be
+            # a float array (e.g., after a table with nan padding)
+            field5 = int(self.lsdvmns[itime])
 
             if hasattr(self, 'eigens'):
                 field6 = self.eigns[itime]
@@ -213,6 +245,15 @@ class OES_Object(BaseElement):
         else:  # pragma: no cover
             raise NotImplementedError(self.analysis_code)
 
+        if sort2_id is not None:
+            field5 = sort2_id
+            field6 = 0
+            field7 = 0
+            for ifield in (5, 6, 7):
+                ftable3 = set_table3_field(ftable3, ifield, b'i')
+            table_code = self.data_code['tCode']
+            assert table_code // 1000 in (2, 3, 6), f'tCode={table_code} is not SORT2'
+
         table3 = [
             approach_code, table_code, element_type, isubcase, field5,
             field6, field7, self.load_set, format_code, num_wide,
@@ -237,7 +278,64 @@ class OES_Object(BaseElement):
         fmt = b'i' + ftable3 + b'i'
         #f.write(pack(fascii, '%s header 3c' % self.table_name, fmt, data))
         op2_ascii.write('%s header 3c = %s\n' % (self.table_name, data))
-        op2_file.write(pack(fmt, *data))
+        if size == 4:
+            op2_file.write(pack(fmt, *data))
+        else:
+            op2_file.write(pack_record(ftable3, table3, size))
+
+    def _write_sort2(self, op2_file, op2_ascii, itable: int, new_result: bool, date,
+                     element_ids: np.ndarray, sort2_data: np.ndarray,
+                     size: int=4) -> int:
+        """
+        Writes a SORT2 table: one IDENT/DATA pair per element with a row per
+        load set/time (word 1 is the load set id/time instead of eid_device)
+
+        Parameters
+        ----------
+        element_ids : (nelements,) int np.ndarray
+            the element ids in record order
+        sort2_data : (ntimes, nelements, num_wide) np.ndarray
+            the SORT1 records
+
+        Notes
+        -----
+        The table name is the one that was read (e.g., OES2/OSTR2/OES2C/OSTR2C).
+        """
+        if self.analysis_code not in (1, 5, 6):
+            raise NotImplementedError(f'{self.class_name}: SORT2 analysis_code={self.analysis_code}')
+        ntimes, nelements, ntotali = sort2_data.shape
+        if itable == -1:
+            subtable_name = getattr(self, 'subtable_name', b'OUG1    ')
+            _write_table_header(op2_file, op2_ascii, date, self.data_code['table_name'],
+                                subtable_name, size=size)
+            itable = -3
+        times = self._times
+        if self.analysis_code == 1:
+            # the static load set id is an int
+            sort2_data[:, :, 0] = view_ints_as_fdtype(
+                np.asarray(times).astype('int32' if size == 4 else 'int64'), sort2_data.dtype, size)[:, np.newaxis]
+        else:
+            sort2_data[:, :, 0] = np.asarray(times)[:, np.newaxis]
+        ntotal = ntimes * ntotali
+        for ielement, eid in enumerate(element_ids.tolist()):
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, 0, size=size,
+                                sort2_id=eid * 10 + self.device_code)
+            itable -= 1
+            header = [4, itable, 4,
+                      4, 1, 4,
+                      4, 0, 4,
+                      4, ntotal, 4,
+                      4 * ntotal]
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
+            op2_ascii.write(f'r4 [4, {itable:d}, 4]; SORT2 eid={eid}\n')
+            op2_file.write(np.ascontiguousarray(sort2_data[:, ielement, :]))
+            itable -= 1
+            op2_file.write(pack('i', size * ntotal))
+            new_result = False
+        return itable
 
 
 class StressObject(OES_Object):

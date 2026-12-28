@@ -87,6 +87,9 @@ class ShearMomentTorqueObject(BaseGui):
         settings: Settings = gui.settings
 
         model_name = gui.name
+        if gui.models.get(model_name) is None:
+            gui.log_error('Shear, Moment, Torque: no model is loaded')
+            return
         model = self.setup_model_data(model_name)
         if hasattr(model, 'coords'):
             cids = list(model.coords.keys())

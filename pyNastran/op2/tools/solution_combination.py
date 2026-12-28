@@ -580,6 +580,12 @@ def multi_combine(models: dict[int, OP2],
             # pick a displacement case and 0 it out
             # we only 0 out linear combinable data
             # so not fiber_distance
+            if subcase0 not in slot:
+                msg = f'cannot find base result_type={table_type!r} subcase={subcase0} imodel={imodel0}'
+                log.error(msg)
+                if stop_on_failure:
+                    raise RuntimeError(msg)
+                continue
             case0 = slot[subcase0]
             case_new = copy.deepcopy(case0)
             case_new.subtitle = subtitle
@@ -589,6 +595,7 @@ def multi_combine(models: dict[int, OP2],
 
             tables = []
             table_factors = []
+            is_missing = False
             for ires, (imodel, subcases_in, factors_in) in enumerate(imodel_subcases_factors):
                 assert len(subcases_in) == len(factors_in), f'subcases_in={subcases_in} factors_in={factors_in}'
                 subcases, factors = get_local_factors(
@@ -598,13 +605,17 @@ def multi_combine(models: dict[int, OP2],
                     log.debug(f'skipping ires={ires} subtitle={subtitle!r} imodel={imodel} subcases={subcases_in} factors={factors_in} '
                               'because there are no factors not equal to 0')
                     continue
-                subcase0 = subcases[0]
-
+                # don't reuse subcase0; it's model0's base subcase for the next table
                 model = models[imodel]
                 slot = model.get_result(table_type)
                 if len(slot) == 0:
-                    raise RuntimeError(f'missing {table_type!r} for op2={model.op2_filename} (subcases={subcases_in})')
-                    # continue
+                    msg = f'missing {table_type!r} for op2={model.op2_filename} (subcases={subcases_in})'
+                    if stop_on_failure:
+                        raise RuntimeError(msg)
+                    # a partial sum would be wrong, so the table is skipped
+                    log.error(msg)
+                    is_missing = True
+                    break
 
                 # add data
                 for subcase, factor in zip(subcases, factors):
@@ -615,11 +626,17 @@ def multi_combine(models: dict[int, OP2],
                         log.error(msg)
                         if stop_on_failure:
                             raise RuntimeError(msg)
-                        continue
+                        is_missing = True
+                        break
                     tables.append(casei)
                     table_factors.append(factor)
+                if is_missing:
+                    break
                 ires0 += 1
 
+            if is_missing:
+                # a partial sum would be wrong, so the table is skipped
+                continue
             _combine_tables(case_new, tables, table_factors)
             if hasattr(case_new, 'update_data_components'):
                 case_new.update_data_components()

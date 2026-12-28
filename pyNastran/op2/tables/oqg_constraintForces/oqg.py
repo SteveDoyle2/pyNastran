@@ -90,7 +90,7 @@ class OQG:
 
         obj = op2.obj
         if op2.use_vector and is_vectorized and op2.sort_method == 1:
-            n = nnodes * 4 * op2.num_wide
+            n = nnodes * 4 * op2.num_wide * op2.factor
             itotal = obj.itotal
             itotal2 = obj.itotal + nnodes
             ints = np.frombuffer(data, op2.idtype8)[::2]

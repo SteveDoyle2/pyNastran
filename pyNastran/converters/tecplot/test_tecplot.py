@@ -118,35 +118,62 @@ class TestTecplot(unittest.TestCase):
             read_tecplot(StringIO(bad_lines), filetype='ascii', log=log)
 
     def test_tecplot_binary_models(self):
+        """
+        Reads a Tecplot 10 (#!TDV102) binary FEBRICK model and round trips
+        it through the ascii and binary writers.
+
+        Tests (exact; tolerance=0):
+         - the 5x5x5 node / 4x4x4 hexa mesh has zero based connectivity
+         - the xyz and results are unchanged after the binary round trip
+         - the connectivity is unchanged after the ascii/binary round trips
+        """
         tecplot_filenames = [
             'binary/point_febrick_3d_02.plt',  # works
         ]
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
-        binary_plt = os.path.join(MODEL_PATH, 'ascii.plt')
-        ascii_plt = os.path.join(MODEL_PATH, 'binary.plt')
+        ascii_plt = os.path.join(MODEL_PATH, 'ascii.plt')
+        binary_plt = os.path.join(MODEL_PATH, 'binary.plt')
         for fname in tecplot_filenames:
             tecplot_filename = os.path.join(MODEL_PATH, fname)
-            #print(fname)
             log.info(f'read {fname!r}')
             model = read_tecplot(tecplot_filename, log=log)
             str(model)
             model.is2d
             model.is3d
             model.result_variables
+
+            zone = model.zones[0]
+            hexas = zone.hexa_elements
+            assert hexas.shape == (64, 8), hexas.shape
+            assert hexas.min() == 0, hexas.min()
+            assert hexas.max() == zone.nnodes - 1, (hexas.max(), zone.nnodes)
+
             model.write_tecplot_ascii(ascii_plt)
             model.write_tecplot_binary(binary_plt)
-            read_tecplot(ascii_plt, log=log)
-            read_tecplot(binary_plt, log=log)
-        #os.remove(junk_plt)
+            model_ascii = read_tecplot(ascii_plt, log=log)
+            model_binary = read_tecplot(binary_plt, log=log)
+            for model2 in [model_ascii, model_binary]:
+                zone2 = model2.zones[0]
+                assert np.array_equal(zone2.hexa_elements, hexas)
+                assert np.array_equal(zone2.xyz, zone.xyz)
+            assert np.array_equal(model_binary.zones[0].xyz, zone.xyz)
+            assert np.array_equal(model_binary.zones[0].nodal_results, zone.nodal_results)
 
     def test_tecplot_ascii_structured(self):
+        """
+        Reads structured (I/J/K) ascii models.
+
+        Tests (exact; tolerance=0):
+         - the zone data is unchanged after an ascii round trip
+         - binary round trip: zone data (exact) and I/J/K are unchanged
+         - binary -> ascii keeps the zone data
+        """
         tecplot_filenames = [
             'ascii/3dgeom.dat', #  good; multi-zone, geometry
             'ascii/channel.dat', # 2d structured point; good
 
-            #    'Zone I=    17, J=    17K=     1, F=POINT'
-            # -> 'Zone I=    17, J=    17,K=     1, F=POINT'
-            #'ascii/cylinder_slice.dat', # 3d structured point; block 2 has poor formatting
+            # zone 2 is 'Zone I=    17, J=    17K=     1, F=POINT' (missing comma)
+            'ascii/cylinder_slice.dat', # 3d structured point
             'ascii/cylindrical.dat',  # 3d structured empty lines at end; good
 
             'ascii/movie.dat',  # csv -> good
@@ -154,6 +181,13 @@ class TestTecplot(unittest.TestCase):
             'ascii/plane_slice.dat',  # 2d structured multi-line; good
             'ascii/simp3dbk.dat',  # 3d structured block - good
             'ascii/simp3dpt.dat', #  3d structured point - good
+            'ascii/simpscat.dat',  # TEXT records are skipped
+            'ascii/simpxy.dat',  # 1d; good
+            'ascii/simpxy2.dat',  # 1d; multi-zone; good
+            'ascii/2d_1x1x1.plt',  # 2d; GIMM comments; good
+            'ascii/2d_2x2x1.plt',  # 2d; multi-zone; good
+            'ascii/3d_1x1x1.plt',  # 3d; good
+            'ascii/3d_2x3x4.plt',  # 3d; 24 zones; good
         ]
         log = SimpleLogger(level=LOG_LEVEL, encoding='utf-8')
         #log = SimpleLogger(level='debug', encoding='utf-8')
@@ -168,11 +202,33 @@ class TestTecplot(unittest.TestCase):
             str(model)
             model.is2d
             model.is3d
-            model.result_variables
+            if model.is2d or model.is3d:
+                # simpscat.dat has 'X(M)', 'Y(M)', 'Z(M)', so no xyz
+                model.result_variables
             assert model.zones[0].is_structured, f'{fname} {model.zones[0]}'
             model.write_tecplot_ascii(ascii_plt)
-            #model.write_tecplot_binary(binary_plt)
-            #read_tecplot(ascii_plt, log=log)
+            model2 = read_tecplot(ascii_plt, log=log)
+            assert len(model2.zones) == len(model.zones), fname
+            for zone, zone2 in zip(model.zones, model2.zones):
+                assert np.array_equal(zone2.zone_data, zone.zone_data), fname
+
+            model.write_tecplot_binary(binary_plt)
+            model3 = read_tecplot(binary_plt, log=log)
+            assert len(model3.zones) == len(model.zones), fname
+            for zone, zone3 in zip(model.zones, model3.zones):
+                assert zone3.is_structured, fname
+                assert np.array_equal(zone3.zone_data, zone.zone_data), fname
+                assert zone3.nnodes == zone.nnodes, fname
+                for key in ['I', 'J', 'K']:
+                    value = zone.headers_dict.get(key, 1)
+                    value3 = zone3.headers_dict.get(key, 1)
+                    assert value3 == value, (fname, key, value, value3)
+
+            # binary -> ascii
+            model3.write_tecplot_ascii(ascii_plt)
+            model4 = read_tecplot(ascii_plt, log=log)
+            for zone, zone4 in zip(model.zones, model4.zones):
+                assert np.array_equal(zone4.zone_data, zone.zone_data), fname
             #read_tecplot(binary_plt, log=log)
             #model.write_tecplot(junk_plt, res_types=None, adjust_nids=True)
         #os.remove(junk_plt)
@@ -195,6 +251,13 @@ class TestTecplot(unittest.TestCase):
             merge_tecplot(argv=args)
 
     def test_tecplot_ascii_unstructured(self):
+        """
+        Reads unstructured ascii models and round trips them through the
+        ascii/binary writers.
+
+        Tests (exact; tolerance=0):
+         - ascii -> binary -> BLOCK ascii keeps the zone data and elements
+        """
         tecplot_filenames = [
             'ascii/block_febrick_3d.dat', # 3d unstructured block; good
             'ascii/block_fetet_3d.dat', # bad; no decimal values
@@ -202,15 +265,13 @@ class TestTecplot(unittest.TestCase):
             'ascii/humanoid_tri.dat', # good
             'ascii/ell.dat', # 2d; good
 
-            #'ascii/point_febrick_3d_02.dat',  # difficult header and funny write bug; bad
+            'ascii/point_febrick_3d_02.dat',  # difficult header; good
             'ascii/point_fetet_3d.dat',  # good
             'ascii/point_fetri_2d_01.dat',  # good
             'ascii/point_fetri_2d_02.dat',  # good
             'ascii/point_fetri_2d_03.dat',  # good
 
-            #'ascii/simpscat.dat', #  bad -> text
-            #'ascii/simpxy.dat',  # no xyz; it's a plot -> bad
-            #'ascii/simpxy2.dat',  # no xyz; it's a plot -> bad
+            # simpscat.dat, simpxy.dat, simpxy2.dat are structured
 
             'ascii/point_fequad_2d.dat',  # 2d; good
             'ascii/tiny.dat',  # good
@@ -231,7 +292,18 @@ class TestTecplot(unittest.TestCase):
             model.write_tecplot_ascii(ascii_plt)
             model.write_tecplot_binary(binary_plt)
             read_tecplot(ascii_plt, log=log)
-            read_tecplot(binary_plt, log=log)
+            model_binary = read_tecplot(binary_plt, log=log)
+
+            # binary zones are BLOCK, so this checks BLOCK ascii zones
+            model_binary.write_tecplot_ascii(ascii_plt)
+            model_block = read_tecplot(ascii_plt, log=log)
+            for zone, zone2 in zip(model.zones, model_block.zones):
+                assert np.array_equal(zone2.zone_data, zone.zone_data), fname
+                for elements, elements2 in [(zone.tri_elements, zone2.tri_elements),
+                                            (zone.quad_elements, zone2.quad_elements),
+                                            (zone.tet_elements, zone2.tet_elements),
+                                            (zone.hexa_elements, zone2.hexa_elements)]:
+                    assert np.array_equal(elements2, elements), fname
             #model.write_tecplot(junk_plt, res_types=None, adjust_nids=True)
         #os.remove(junk_plt)
 

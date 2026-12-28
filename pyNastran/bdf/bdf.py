@@ -36,7 +36,8 @@ from .bdf_interface.add_methods import _get_add_tag
 from .bdf_interface.utils import (
     _parse_pynastran_header, to_fields, to_fields_line0, wrap_free_field_lines,
     parse_executive_control_deck,
-    fill_dmigs, _get_card_name, _parse_dynamic_syntax,
+    fill_dmigs, DMIG_FAST_CARDS, try_defer_dmig_raw,
+    _get_card_name, _parse_dynamic_syntax,
     _prep_comment,
 )
 from pyNastran.bdf.bdf_interface.attributes import map_version, map_update
@@ -58,6 +59,7 @@ from .bdf_interface.assign_type import (
     integer, double, integer_or_string, string)
 
 from pyNastran.bdf.cards.deqatn import split_deqatn_line0
+from pyNastran.utils.scipy_sparse_utils import USE_SPARRAY_DEFAULT
 from pyNastran.bdf.bdf_interface.model_group import ModelGroup
 from .cards.elements.elements import (
     CFAST, CWELD, CGAP, CRAC2D, CRAC3D, GENEL)
@@ -580,7 +582,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
     def __init__(self, debug: str | bool | None=True,
                  log: SimpleLogger | None=None,
-                 mode: str='msc') -> None:
+                 mode: str='msc',
+                 use_sparray: Optional[bool]=None) -> None:
         """
         Initializes the BDF object
 
@@ -600,6 +603,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
 
         """
         assert debug in [True, False, None], f'debug={debug!r}'
+        self._use_sparray: bool = (
+            USE_SPARRAY_DEFAULT if use_sparray is None else bool(use_sparray)
+        )
         self.echo = False
         self.read_includes = True
         #self.skip_includes = []
@@ -1043,6 +1049,23 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         self._nastran_format = mode
         map_version(self, mode)
 
+    @property
+    def use_sparray(self) -> bool:
+        """
+        Sparse matrix format: False -> scipy.sparse.*_matrix, True -> scipy.sparse.*_array.
+        Automatically switches to sparray on scipy >= 2.2.
+        """
+        return self._use_sparray
+
+    @use_sparray.setter
+    def use_sparray(self, value: bool) -> None:
+        self._use_sparray = bool(value)
+        for name in ('dmi', 'dmig', 'dmiax', 'dmij', 'dmiji', 'dmik'):
+            matrix_dict = getattr(self, name, None)
+            if matrix_dict:
+                for matrix in matrix_dict.values():
+                    matrix.use_sparray = self._use_sparray
+
     def set_allow_duplicates(self, duplicate_cards: set[str]):
         self.log.warning('allowing card overwrites')
         self.allow_overwrites_set = duplicate_cards
@@ -1078,10 +1101,10 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             the path to the hdf5 file
 
         """
-        import h5py
+        from pyNastran.utils import h5_tables
         self.log.debug('starting export_hdf5_file of %r' % hdf5_filename)
         try:
-            with h5py.File(hdf5_filename, 'w') as hdf5_file:
+            with h5_tables.File(hdf5_filename, 'w') as hdf5_file:
                 self.export_hdf5_file(hdf5_file)
         except OSError:
             self.log.error(f'failed to export {hdf5_filename!r}')
@@ -1094,7 +1117,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 
@@ -1112,9 +1135,9 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             the path to the hdf5 file
 
         """
-        import h5py
+        from pyNastran.utils import h5_tables
         self.log.debug('starting load_hdf5_file of %r' % hdf5_filename)
-        with h5py.File(hdf5_filename, 'r') as hdf5_file:
+        with h5_tables.File(hdf5_filename, 'r') as hdf5_file:
             self.load_hdf5_file(hdf5_file)
 
     def load_hdf5_file(self, h5_file) -> None:
@@ -1124,7 +1147,7 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         Parameters
         ----------
         hdf5_file : H5File()
-            an h5py object
+            an h5_tables.File/Group object
         exporter : HDF5Exporter; default=None
             unused
 
@@ -1929,6 +1952,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
         # self.echo = True
         # self.force_echo_off = False
 
+        allow_tabs = self.allow_tabs
+        has_tab = False
         for iline_bulk, line in enumerate(bulk_data_lines):
             ifile_iline = bulk_data_ilines_list[iline_bulk]
             # print(iline_bulk, ifile_iline)
@@ -1946,12 +1971,30 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 #raise RuntimeError(f'There are tabs in:\n{line}')
                 #self.log.warning(f'There are tabs in:\n{line}')
 
-            card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
-            if card_name and card_name[0] not in ['+', '*']:
+            # Fast continuation check avoids two .split() calls on every line
+            is_new_card = False
+            card_name = ''
+            if line:
+                c0 = line[0]
+                if c0 == '*' or c0 == '+':
+                    pass
+                elif c0 == ' ' and ',' not in line[:8] and '\t' not in line[:8] and not line[:8].strip():
+                    pass
+                else:
+                    head = line[:8]
+                    if ',' not in head and '\t' not in head:
+                        card_name = head.rstrip().upper()
+                    else:
+                        card_name = line.split(',', 1)[0].split('\t', 1)[0][:8].rstrip().upper()
+                    if card_name and card_name[0] not in ('+', '*'):
+                        is_new_card = True
+
+            if is_new_card:
                 if old_card_name:
                     # multiline card is finished
 
-                    if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+                    if has_tab:
+                        joined_lines_n = '\n'.join(card_lines)
                         tag = get_file_tag(self, ifile_iline)
                         raise RuntimeError(f'There are tabs in:\n{joined_lines_n}{tag}')
 
@@ -1965,17 +2008,19 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                     # new list version
                     #if full_comment:
                         #print('full_comment = ', full_comment)
+                    prepped_comment = _prep_comment(full_comment) if full_comment else ''
                     if old_card_name in dict_cards and use_dict:
-                        cards_dict[old_card_name].append([_prep_comment(full_comment),
+                        cards_dict[old_card_name].append([prepped_comment,
                                                           card_lines, ifile_iline])
                     else:
-                        cards_list.append([old_card_name, _prep_comment(full_comment),
+                        cards_list.append([old_card_name, prepped_comment,
                                            card_lines, card_ilines[-1]])
 
                     card_count[old_card_name] += 1
                     card_lines = []
                     card_ilines = []
                     full_comment = ''
+                    has_tab = False
 
                     if old_card_name == 'ECHOON':
                         self.echo = True
@@ -1993,11 +2038,14 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                     return cards_list, cards_dict, card_count
                 #print("card_name = %s" % card_name)
 
-            comment = _clean_comment(comment)
+            if comment:
+                comment = _clean_comment(comment)
 
             #TODO: these additional \n need to be there for rejected cards
             #      but not parsed cards
             if line.rstrip():
+                if not allow_tabs and '\t' in line:
+                    has_tab = True
                 card_lines.append(line)
                 card_ilines.append(ifile_iline)
                 if backup_comment:
@@ -2016,7 +2064,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 #backup_comment += '$' + comment + '\n'
 
         if card_lines:
-            if not self.allow_tabs and '\t' in (joined_lines_n := '\n'.join(card_lines)):
+            if has_tab:
+                joined_lines_n = '\n'.join(card_lines)
                 raise RuntimeError(f'There are tabs in:\n{joined_lines_n}')
 
             if self.echo and not self.force_echo_off:
@@ -2973,8 +3022,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             'BCPROP': (BCPROP, add_methods.add_bcprop_object),
 
             'RADCAV': (RADCAV, add_methods.add_radcav_object),
-            #'RADLST': (RADLST, add_methods.add_radcav_object), # TestOP2.test_bdf_op2_thermal_02
-            #'RADMTX': (RADMTX, add_methods.add_radmtx_object), # TestOP2.test_bdf_op2_thermal_02
+            'RADLST': (RADLST, add_methods.add_radlst_object),
+            'RADMTX': (RADMTX, add_methods.add_radmtx_object),
             #'RADMT': (Crash, None),
 
             'ASET': (ASET, add_methods.add_aset_object),
@@ -3899,11 +3948,14 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
             else:
 
                 class_instance = card_class.add_card(card_obj, comment=comment)
+            # same as _add_card_helper; the GUI's Include File groups use it
+            class_instance.ifile = ifile
             add_card_function(class_instance)
 
         elif card_name in self._card_parser_prepare:
             add_card_function = self._card_parser_prepare[card_name]
-            add_card_function(card, card_obj, comment=comment)
+            obj = add_card_function(card, card_obj, comment=comment)
+            _set_ifile(obj, ifile)
         else:
             #raise RuntimeError(card_obj)
             self.reject_cards.append(card_obj)
@@ -4529,6 +4581,12 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 for comment, card_lines, unused_ifile_iline in cards:
                     self.increase_card_count(card_name)
                     self.reject_lines.append([_format_comment(comment)] + card_lines)
+            elif (card_name in DMIG_FAST_CARDS and
+                  not self.echo and not self._is_dynamic_syntax):
+                for comment, card_lines, (ifile, unused_iline) in cards:
+                    if not try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        add_card(card_lines, card_name, comment=comment, ifile=ifile,
+                                 is_list=False, has_none=False)
             else:
                 for comment, card_lines, (ifile, unused_iline) in cards:
                     add_card(card_lines, card_name, comment=comment, ifile=ifile,
@@ -4580,6 +4638,10 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                                         is_list=False, has_none=False)
 
         else:
+            dmig_fast = (
+                frozenset(c for c in DMIG_FAST_CARDS if not self.is_reject(c))
+                if not self._is_dynamic_syntax else frozenset()
+            )
             for icard, card in enumerate(cards_list):
                 card_name, comment, card_lines, (ifile, iline) = card
                 # print(iline, card_lines[0])
@@ -4587,6 +4649,10 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                     msg = f'card_name = {card_name!r}\n'
                     msg += f'card_lines = {card_lines}'
                     raise RuntimeError(msg)
+
+                if card_name in dmig_fast and not self.echo:
+                    if try_defer_dmig_raw(self, card_name, card_lines, comment):
+                        continue
 
                 if '=' in card_name:
                     # print(card)
@@ -4767,7 +4833,8 @@ class BDF(BDFMethods, GetCard, AddCards, WriteMesh, UnXrefMesh):
                 raise NotImplementedError(key)
 
         if hasattr(self, 'code_block'):
-            exec(self.code_block, sys._getframe().f_locals)
+            # Python 3.13 (PEP 667): f_locals is a proxy and exec needs a dict
+            exec(self.code_block, dict(sys._getframe().f_locals))
 
 #---------------------------------------------------------------------------------------------------
     # HDF5

@@ -230,7 +230,6 @@ def run_modal_combination(op2_filename: PathLike | OP2,
         model_out = OP2(mode=mode, log=log)
         assert model_out._nastran_format is not None, mode
 
-    log.level = 'debug'
     if subcase0 == 0:
         subcases = list(model.eigenvectors)
         assert len(subcases) == 1, subcases
@@ -254,10 +253,10 @@ def run_modal_combination(op2_filename: PathLike | OP2,
     assert obj0.analysis_code == 2, obj0.get_stats()
 
     phi = obj0.get_phi()  # (ndof, nmodes)
-    assert phi.shape[1] == nmodes_source
+    assert phi.shape[1] == nmodes_source, f'nmodes: op2={phi.shape[1]}; combination_factors={nmodes_source}'
 
     # nmodes
-    modes_out = np.arange(nmodes_out, dtype='int32')
+    modes_out = np.arange(1, nmodes_out + 1, dtype='int32')
     modal_disp = phi @ mpfs
     data = obj0.phi_to_data(modal_disp)
     assert isinstance(data[0, 0, 0], np.complex128), data.dtype

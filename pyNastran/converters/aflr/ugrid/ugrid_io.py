@@ -311,7 +311,7 @@ class UGRID_IO:
                             location='node', scalar=nids, colormap=colormap)
         nxyz_res = NormalResult(0, 'Normals', 'Normals',
                                 nlabels=2, labelsize=5, ncolors=2,
-                                colormap=colormap, data_format='%.1f',
+                                data_format='%.1f',
                                 uname='NormalResult')
 
         icase = 0

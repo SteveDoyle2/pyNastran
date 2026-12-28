@@ -34,6 +34,13 @@ x-axis is projected onto the element plane and defines the new x-axis; if it
 is (nearly) normal to the element, the projection is singular and the
 transformed components are NaN (the invariants are unchanged).
 
+For a cylindrical/spherical system, plates project the system's z-axis
+(the cylinder axis) instead of its x-axis, and y is the hoop (+theta/+phi)
+direction, so a cylindrical skin gives xx=axial, yy=hoop regardless of the
+element normal direction (see get_plate_transform).  Where z is normal to
+the plate (end caps), the local R axis is projected instead (xx=radial,
+yy=hoop).
+
 Principal values, von Mises, and max shear are invariant, so they aren't
 transformed (the GUI only offers 'Material' for them).
 
@@ -54,9 +61,10 @@ if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
     from pyNastran.bdf.cards.coordinate_systems import Coord
 
-# the as-output frame of element results
+# element/ply/material/global frame names for the GUI 'Transform' pulldown
+PLY = 'Ply'
 MATERIAL = 'Material'
-# cid=0
+ELEMENT = 'Element'
 GLOBAL = 'Global'
 
 # if |projected target x| < this (0.06 degrees from the normal), the
@@ -551,28 +559,74 @@ def is_transformable_result(case_tuple: Any, columns: tuple[int, ...]) -> bool:
     return isinstance(iresult, (int, np.integer)) and int(iresult) in columns
 
 
-def get_transform_names(coord_ids: list[int], include_material: bool) -> list[str]:
+def get_transform_names(coord_ids: list[int],
+                        include_material: bool=False,
+                        include_element: bool=False,
+                        include_ply: bool=False,
+                        native: Optional[str]=None) -> list[str]:
     """
-    Gets the GUI transform names.
+    Gets the GUI transform names, with the native (as-output) frame first.
 
     Nodal results: ['Global', 'Coord 1', 'Coord 2', ...]
-    Element results: ['Material', 'Global', 'Coord 1', ...]
+    Plate stress/strain/force: ['Element', 'Material', 'Global', 'Coord 1', ...]
+    Solid stress/strain: ['Material', 'Element', 'Global', 'Coord 1', ...]
+    Composite stress/strain: ['Ply', 'Material', 'Element', 'Global', 'Coord 1', ...]
     """
-    names = [MATERIAL] if include_material else []
+    names: list[str] = []
+    if include_ply:
+        names.append(PLY)
+    if include_material:
+        names.append(MATERIAL)
+    if include_element:
+        names.append(ELEMENT)
+    if native is not None and native in names:
+        names.remove(native)
+        names.insert(0, native)
     names.append(GLOBAL)
     names.extend(f'Coord {cid}' for cid in sorted(coord_ids) if cid != 0)
     return names
 
 
 def transform_name_to_cid(name: str) -> Optional[int]:
-    """'Material' -> None (no transform); 'Global' -> 0; 'Coord 5' -> 5"""
-    if name in {MATERIAL, ''}:
+    """'Ply'/'Material'/'Element'/'' -> None (not a cid); 'Global' -> 0; 'Coord 5' -> 5"""
+    if name in {PLY, MATERIAL, ELEMENT, ''}:
         return None
     if name == GLOBAL:
         return 0
     word, cid = name.split()
     assert word == 'Coord', name
     return int(cid)
+
+
+def normalize_transform_target(target: int | str) -> int | str:
+    """
+    Normalizes a transform target to an int cid or one of PLY/MATERIAL/ELEMENT.
+
+    Accepts:
+     - int (0, 1, ...) -> int
+     - 'Global' -> 0
+     - 'Coord 5' -> 5
+     - 'Ply', 'Material', 'Element' (case-insensitive) -> canonical str
+    """
+    if isinstance(target, (int, np.integer)):
+        return int(target)
+    if not isinstance(target, str):
+        raise TypeError(f'target={target!r} must be an int or str')
+    text = target.strip()
+    lower = text.lower()
+    if lower == 'global':
+        return 0
+    if lower == 'material':
+        return MATERIAL
+    if lower == 'element':
+        return ELEMENT
+    if lower == 'ply':
+        return PLY
+    parts = text.split()
+    if len(parts) == 2 and parts[0].lower() == 'coord':
+        return int(parts[1])
+    raise ValueError(f'unsupported transform target={target!r}; expected an int cid, '
+                     f"'Global', 'Coord N', 'Element', 'Material', or 'Ply'")
 
 
 def create_coord(cid: int, coord_type: str,
@@ -853,8 +907,88 @@ def get_plate_material_axes(geometry: ResultGeometry,
     return material_axes, centroid
 
 
+def get_plate_transform(element_axes: np.ndarray, coord: Coord, xyz_cid0: np.ndarray,
+                        ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Gets the in-plane transform from the element (or material) frame to
+    coordinate system coord.
+
+    Parameters
+    ----------
+    element_axes : (n, 3, 3) float np.ndarray
+        rows are the element x, y, z axes (see get_plate_element_axes)
+    coord : Coord
+        the target coordinate system
+    xyz_cid0 : (n, 3) float np.ndarray
+        the points (element centroids or nodes) in the basic frame
+
+    Returns
+    -------
+    cos, sin : (n,) float np.ndarray
+        the angle from the element x-axis to the target x-axis
+        (see get_plate_rotation)
+    flip : (n,) float np.ndarray
+        +1: target y = normal x target x; -1: target y = -(normal x target x)
+
+    Notes
+    -----
+    - rectangular: the x-axis is projected; y = normal x x (flip=+1)
+    - cylindrical: the z-axis (cylinder axis) is projected; y is the
+      direction of +theta (hoop).  A cylinder skin gives xx=axial,
+      yy=hoop, xy=axial-hoop shear, independent of the element normal
+      direction.  Where z is normal to the plate (end caps), R is projected
+      instead: xx=radial, yy=hoop.
+    - spherical: same as cylindrical with phi (azimuth) as the hoop
+      direction; xx is meridional (pointing toward the +z pole), yy=hoop.
+      At the poles, R and z are both normal -> NaN.
+    """
+    xyz_cid0 = np.asarray(xyz_cid0, dtype='float64').reshape(-1, 3)
+    npoint = len(xyz_cid0)
+    beta = coord.beta()
+    coord_type = coord.type[-1]
+    if coord_type == 'R':
+        cos, sin = get_plate_rotation(element_axes, np.repeat(beta[np.newaxis, 0, :], npoint, axis=0))
+        return cos, sin, np.ones(npoint, dtype='float64')
+
+    coord_axes = get_coord_axes(coord, xyz_cid0)
+    target_x = np.repeat(beta[np.newaxis, 2, :], npoint, axis=0)
+    cos, sin = get_plate_rotation(element_axes, target_x, fallback_x=coord_axes[:, 0, :])
+
+    # hoop direction: cylindrical theta / spherical phi
+    hoop = coord_axes[:, 1, :] if coord_type == 'C' else coord_axes[:, 2, :]
+    # y = normal x x = -sin*ex + cos*ey
+    y = -sin[:, np.newaxis] * element_axes[:, 0, :] + cos[:, np.newaxis] * element_axes[:, 1, :]
+    flip = np.where(np.einsum('ni,ni->n', y, hoop) < 0., -1., 1.)
+    return cos, sin, flip
+
+
+def get_plate_axes_rotation(from_axes: np.ndarray,
+                            to_axes: np.ndarray,
+                            ) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the in-plane rotation from ``from_axes`` to ``to_axes`` when both
+    share the element normal (e.g., element <-> material axes).
+
+    Parameters
+    ----------
+    from_axes, to_axes : (n, 3, 3) float np.ndarray
+        rows are the x, y, and normal (z) axes in the basic frame
+
+    Returns
+    -------
+    cos, sin : (n,) float np.ndarray
+        the angle from ``from_axes`` x to ``to_axes`` x (positive about the
+        element normal); NaN where either frame is NaN
+    """
+    cos = np.einsum('ni,ni->n', to_axes[:, 0, :], from_axes[:, 0, :])
+    sin = np.einsum('ni,ni->n', to_axes[:, 0, :], from_axes[:, 1, :])
+    return cos, sin
+
+
 def get_plate_rotation(element_axes: np.ndarray,
-                       coord_axes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+                       target_x: np.ndarray,
+                       fallback_x: Optional[np.ndarray]=None,
+                       ) -> tuple[np.ndarray, np.ndarray]:
     """
     Gets the in-plane rotation from the element frame to the projected
     target frame.
@@ -863,24 +997,36 @@ def get_plate_rotation(element_axes: np.ndarray,
     ----------
     element_axes : (n, 3, 3) float np.ndarray
         rows are the element x, y, z axes (see get_plate_element_axes)
-    coord_axes : (n, 3, 3) float np.ndarray
-        rows are the target x, y, z axes (see get_coord_axes)
+    target_x : (n, 3) float np.ndarray
+        the vector projected onto the element as the new x-axis
+        (see get_plate_transform)
+    fallback_x : (n, 3) float np.ndarray; default=None
+        projected where target_x is singular
 
     Returns
     -------
     cos, sin : (n,) float np.ndarray
         the angle from the element x-axis to the projected target x-axis
-        (positive about the element normal); NaN where the target x-axis
-        is within 0.06 degrees of the normal (singular projection)
+        (positive about the element normal); NaN where the projection is
+        singular (within 0.06 degrees of the normal) and there's no
+        (non-singular) fallback
+
+    Notes
+    -----
+    The new y-axis is normal x new x, so it follows the element normal.
     """
     normal = element_axes[:, 2, :]
-    target_x = _project(coord_axes[:, 0, :], normal)
-    norm_x = np.linalg.norm(target_x, axis=1)
+    xproj = _project(target_x, normal)
+    norm_x = np.linalg.norm(xproj, axis=1)
+    is_singular = norm_x < _PROJECTION_TOL
+    if fallback_x is not None and is_singular.any():
+        xproj[is_singular] = _project(fallback_x[is_singular], normal[is_singular])
+        norm_x[is_singular] = np.linalg.norm(xproj[is_singular], axis=1)
     # the target x-axis is (nearly) normal to the plate -> singular -> NaN
     norm_x[norm_x < _PROJECTION_TOL] = np.nan
-    target_x /= norm_x[:, np.newaxis]
-    cos = np.einsum('ni,ni->n', target_x, element_axes[:, 0, :])
-    sin = np.einsum('ni,ni->n', target_x, element_axes[:, 1, :])
+    xproj /= norm_x[:, np.newaxis]
+    cos = np.einsum('ni,ni->n', xproj, element_axes[:, 0, :])
+    sin = np.einsum('ni,ni->n', xproj, element_axes[:, 1, :])
     return cos, sin
 
 
@@ -902,7 +1048,8 @@ def rotate_tensor_2d(sxx: np.ndarray, syy: np.ndarray, sxy: np.ndarray,
 
 def transform_plate_stress_data(data: np.ndarray,
                                 cos: np.ndarray, sin: np.ndarray,
-                                is_stress: bool) -> np.ndarray:
+                                is_stress: bool,
+                                flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates plate stress/strain data.
 
@@ -914,6 +1061,8 @@ def transform_plate_stress_data(data: np.ndarray,
         see get_plate_rotation
     is_stress : bool
         strains use engineering shear (gamma_xy = 2 * eps_xy)
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -932,6 +1081,8 @@ def transform_plate_stress_data(data: np.ndarray,
     data2 = data.copy()
     sxx, syy, sxy = rotate_tensor_2d(
         data[..., 1], data[..., 2], data[..., 3] * shear_factor, cosi, sini)
+    if flip is not None:
+        sxy = sxy * flip[np.newaxis, :, np.newaxis]
     data2[..., 1] = sxx
     data2[..., 2] = syy
     data2[..., 3] = sxy / shear_factor
@@ -940,7 +1091,8 @@ def transform_plate_stress_data(data: np.ndarray,
 
 
 def transform_plate_force_data(data: np.ndarray,
-                               cos: np.ndarray, sin: np.ndarray) -> np.ndarray:
+                               cos: np.ndarray, sin: np.ndarray,
+                               flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates plate forces.
 
@@ -951,6 +1103,8 @@ def transform_plate_force_data(data: np.ndarray,
         bending moments/length, and transverse shears/length
     cos, sin : (n,) float np.ndarray
         see get_plate_rotation
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -967,13 +1121,19 @@ def transform_plate_force_data(data: np.ndarray,
     ty = data[..., 7]
     data2[..., 6] = cosi * tx + sini * ty
     data2[..., 7] = -sini * tx + cosi * ty
+    if flip is not None:
+        # mxy, bmxy, ty
+        flipi = flip[np.newaxis, :]
+        for icol in (2, 5, 7):
+            data2[..., icol] *= flipi
     return data2
 
 
 def transform_composite_data(data: np.ndarray,
                              cos: np.ndarray, sin: np.ndarray,
                              ply_theta: np.ndarray,
-                             is_stress: bool) -> np.ndarray:
+                             is_stress: bool,
+                             flip: Optional[np.ndarray]=None) -> np.ndarray:
     """
     Rotates composite ply stress/strain from the ply frame to the projected
     target frame.
@@ -989,6 +1149,8 @@ def transform_composite_data(data: np.ndarray,
         the ply angles (degrees) from the material x-axis
     is_stress : bool
         strains use engineering shear (e12, e1z, e2z)
+    flip : (n,) float np.ndarray; default=None (+1)
+        -1 where the target y-axis is -(normal x x); see get_plate_transform
 
     Returns
     -------
@@ -1006,19 +1168,126 @@ def transform_composite_data(data: np.ndarray,
     data2 = data.copy()
     s11, s22, s12 = rotate_tensor_2d(
         data[..., 0], data[..., 1], data[..., 2] * shear_factor, cosi, sini)
+    flipi = 1. if flip is None else flip[np.newaxis, :, np.newaxis]
+    s12 = s12 * flipi
     data2[..., 0] = s11
     data2[..., 1] = s22
     data2[..., 2] = s12 / shear_factor
     t1z = data[..., 3]
     t2z = data[..., 4]
     data2[..., 3] = cosi * t1z + sini * t2z
-    data2[..., 4] = -sini * t1z + cosi * t2z
+    data2[..., 4] = (-sini * t1z + cosi * t2z) * flipi
     data2[..., 5] = np.degrees(0.5 * np.arctan2(2 * s12, s11 - s22))
     return data2
 
 
 #------------------------------------------------------------------------------
 # solids
+def _polar_ortho(j_mat: np.ndarray) -> np.ndarray:
+    """
+    Closest proper rotation to the columns of each 3x3 matrix in ``j_mat``.
+
+    Parameters
+    ----------
+    j_mat : (n, 3, 3) float np.ndarray
+        columns are the three reference-frame tangent vectors [r, s, t]
+
+    Returns
+    -------
+    axes : (n, 3, 3) float np.ndarray
+        rows are the orthogonalized unit axes (xe, ye, ze) in the basic frame
+    """
+    u, _s, vt = np.linalg.svd(j_mat)
+    q = np.einsum('nij,njk->nik', u, vt)
+    neg = np.linalg.det(q) < 0.0
+    if np.any(neg):
+        u[neg, :, -1] *= -1.0
+        q[neg] = np.einsum('nij,njk->nik', u[neg], vt[neg])
+    return np.swapaxes(q, 1, 2)
+
+
+def get_solid_element_axes(geometry: ResultGeometry,
+                           element_id: np.ndarray,
+                           ) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Gets the Nastran solid element coordinate system (PSOLID CORDM=-1).
+
+    Parameters
+    ----------
+    geometry : ResultGeometry
+        the nodes, connectivity, and element types
+    element_id : (n,) int np.ndarray
+        the solid element ids (may contain duplicates, e.g. corner rows)
+
+    Returns
+    -------
+    axes : (n, 3, 3) float np.ndarray
+        rows are the element x, y, z axes in the basic frame
+    is_valid : (n,) bool np.ndarray
+        True for CHEXA/CPENTA/CTETRA/CPYRAM present in geometry
+
+    Notes
+    -----
+    Validated against NX Nastran 2412 (PSOLID CORDM=-1 on rotated/skewed
+    solids):
+     - CHEXA: polar orthogonalization of the three mid-face vectors
+       (r = face2367 - face1458, s = face3478 - face1256,
+        t = face5678 - face1234)
+     - CTETRA: polar orthogonalization of the three mid-edge vectors
+       (r = (n3+n4)-(n1+n2), s = (n2+n4)-(n1+n3), t = (n2+n3)-(n1+n4))
+     - CPENTA: polar orthogonalization of the equilateral mid-triangle
+       and prism-axis vectors
+     - CPYRAM: basic coordinate system (CORDM=-1 matches basic in NX 2412)
+    """
+    element_id = np.asarray(element_id)
+    nrow = len(element_id)
+    axes = np.zeros((nrow, 3, 3), dtype='float64')
+    is_valid = np.zeros(nrow, dtype='bool')
+    if nrow == 0:
+        return axes, is_valid
+
+    ueids, inv = np.unique(element_id, return_inverse=True)
+    etypes = geometry.get_element_type(ueids)
+    uaxes = np.zeros((len(ueids), 3, 3), dtype='float64')
+    uvalid = np.zeros(len(ueids), dtype='bool')
+
+    for etype, ncorner in (('CHEXA', 8), ('CPENTA', 6), ('CTETRA', 4), ('CPYRAM', 5)):
+        idx = np.where(etypes == etype)[0]
+        if len(idx) == 0:
+            continue
+        if etype == 'CPYRAM':
+            uaxes[idx] = np.eye(3)[np.newaxis, :, :]
+            uvalid[idx] = True
+            continue
+        nids = geometry.element_nodes(ueids[idx], np.full(len(idx), ncorner))
+        xyz = geometry.node_xyz(nids.ravel()).reshape(len(idx), ncorner, 3)
+        if etype == 'CHEXA':
+            n1, n2, n3, n4, n5, n6, n7, n8 = (xyz[:, k, :] for k in range(8))
+            r = (n2 + n3 + n6 + n7) - (n1 + n4 + n5 + n8)
+            s = (n3 + n4 + n7 + n8) - (n1 + n2 + n5 + n6)
+            t = (n5 + n6 + n7 + n8) - (n1 + n2 + n3 + n4)
+        elif etype == 'CTETRA':
+            n1, n2, n3, n4 = (xyz[:, k, :] for k in range(4))
+            r = (n3 + n4) - (n1 + n2)
+            s = (n2 + n4) - (n1 + n3)
+            t = (n2 + n3) - (n1 + n4)
+        else:  # CPENTA
+            n1, n2, n3, n4, n5, n6 = (xyz[:, k, :] for k in range(6))
+            m1 = 0.5 * (n1 + n4)
+            m2 = 0.5 * (n2 + n5)
+            m3 = 0.5 * (n3 + n6)
+            r = m2 - m1
+            s = (2.0 * (m3 - m1) - r) / np.sqrt(3.0)
+            t = ((n4 + n5 + n6) - (n1 + n2 + n3)) * (np.sqrt(1.5) / 3.0)
+        j_mat = np.stack([r, s, t], axis=2)  # (n, 3, 3) columns=[r, s, t]
+        uaxes[idx] = _polar_ortho(j_mat)
+        uvalid[idx] = True
+
+    axes[:] = uaxes[inv]
+    is_valid[:] = uvalid[inv]
+    return axes, is_valid
+
+
 def get_solid_material_axes(geometry: ResultGeometry,
                             row_eids: np.ndarray,
                             row_xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -1030,16 +1299,22 @@ def get_solid_material_axes(geometry: ResultGeometry,
     axes : (n, 3, 3) float np.ndarray
         see get_coord_axes
     is_valid : (n,) bool np.ndarray
-        False for CORDM=-1 (element frame); TODO: not supported
+        False if CORDM=-1 and the element isn't a known solid in geometry
     """
     nrow = len(row_eids)
     ielement = geometry.element_index(row_eids, allow_missing=True)
     cordm = np.where(ielement >= 0, geometry.element_cordm[ielement], 0)
     axes = np.zeros((nrow, 3, 3), dtype='float64')
-    is_valid = cordm >= 0
-    for cid in np.unique(cordm[is_valid]).tolist():
+    is_valid = np.zeros(nrow, dtype='bool')
+    is_cid = cordm >= 0
+    is_valid[is_cid] = True
+    for cid in np.unique(cordm[is_cid]).tolist():
         irow = np.where(cordm == cid)[0]
         axes[irow] = get_coord_axes(geometry.coords[cid], row_xyz[irow])
+    is_elem = cordm == -1
+    if np.any(is_elem):
+        irow = np.where(is_elem)[0]
+        axes[irow], is_valid[irow] = get_solid_element_axes(geometry, row_eids[irow])
     return axes, is_valid
 
 

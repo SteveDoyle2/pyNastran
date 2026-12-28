@@ -155,7 +155,7 @@ class SafeXrefMesh(XrefMesh):
             except KeyError:
                 error_nodes.append(str(nid))
                 node = nid
-            nodes.append(nid)
+            nodes.append(node)
         if error_nodes:
             msgi += 'Could not find nodes %s%s\n' % (', '.join(error_nodes), msg)
         return nodes, msgi

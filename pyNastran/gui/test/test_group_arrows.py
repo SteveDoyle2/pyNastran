@@ -1,12 +1,14 @@
 """tests that the nodal arrows (e.g., SPC forces) follow the shown group"""
 import os
+import getpass
 import unittest
 
 import numpy as np
 from vtkmodules.util.numpy_support import vtk_to_numpy
 
 import pyNastran
-from pyNastran.gui.headless import create_headless_gui, load_model, find_case
+from pyNastran.gui.headless import create_headless_gui, load_model
+from pyNastran.gui.headless_cases import find_case
 
 PKG_PATH = pyNastran.__path__[0]
 BWB_PATH = os.path.join(PKG_PATH, '..', 'models', 'bwb')
@@ -36,6 +38,7 @@ def _group_point_ids(gui, eids: np.ndarray) -> np.ndarray:
 
 
 class TestGroupArrows(unittest.TestCase):
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_group_arrows_bwb(self):
         """
         Tests the SPC force arrows of bwb_saero with groups (exact checks)
@@ -48,9 +51,10 @@ class TestGroupArrows(unittest.TestCase):
          - hide_eids (the other mask path) also limits the arrows
          - posting 'main' brings all the arrows back
         """
+        op2_filename = os.path.join(BWB_PATH, 'bwb_saero.op2')
         gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
-                   os.path.join(BWB_PATH, 'bwb_saero.op2'))
+                   op2_filename)
         nnodes = gui.grid.GetNumberOfPoints()
         point_data = gui.grid.GetPointData()
 
@@ -102,9 +106,12 @@ class TestGroupArrows(unittest.TestCase):
          - the result colored edges use the shown cells
          - 'main' bypasses the extraction (the mapper reads self.grid)
         """
+        op2_filename = os.path.join(BWB_PATH, 'bwb_saero.op2')
+        if not os.path.exists(op2_filename):  # the op2 isn't checked in
+            return
         gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
-                   os.path.join(BWB_PATH, 'bwb_saero.op2'))
+                   op2_filename)
         eids = gui.element_ids[:len(gui.element_ids) // 4]
         icells = np.searchsorted(gui.element_ids, eids)
         gui.create_group_with_name('quarter', eids)
@@ -145,6 +152,7 @@ class TestGroupArrows(unittest.TestCase):
         self.assertIs(gui.grid_mapper.GetInput(), gui.grid)
         self.assertIs(gui.grid_selected, gui.grid)
 
+    @unittest.skipIf(getpass.getuser() != 'sdoyle', 'local test')
     def test_group_picking_bwb(self):
         """
         Tests picking with a group shown on bwb_saero
@@ -159,9 +167,10 @@ class TestGroupArrows(unittest.TestCase):
         from vtkmodules.vtkRenderingCore import vtkAreaPicker
         from pyNastran.gui.styles.area_pick_utils import get_depth_ids
 
+        op2_filename = os.path.join(BWB_PATH, 'bwb_saero.op2')
         gui = create_headless_gui(400, 300, default_settings=True)
         load_model(gui, os.path.join(BWB_PATH, 'bwb_saero.bdf'),
-                   os.path.join(BWB_PATH, 'bwb_saero.op2'))
+                   op2_filename)
         icase = find_case(
             gui, 'Subcase 1 / Static / Stress / Absolute Max Corner Stress / Stress XX')
         gui.on_fringe(icase)
@@ -193,7 +202,7 @@ class TestGroupArrows(unittest.TestCase):
 
         unused_name, value, unused_xyz = gui.mark_actions.get_result_by_cell_id(
             cell_id, xyz, icase=icase)
-        obj, (i, res_name) = gui.result_cases[gui.case_keys[icase]]
+        obj, (i, res_name) = gui.result_cases[icase]
         full = obj.get_fringe_result(i, res_name)
         self.assertEqual(float(value), float(full[cell_id]))
 

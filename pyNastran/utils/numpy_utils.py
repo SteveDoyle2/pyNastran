@@ -50,7 +50,7 @@ def index_of(ids: np.ndarray, values: np.ndarray, name: str='id') -> np.ndarray:
     -----
     Use this instead of ``np.searchsorted(ids, values)``, which silently
     gives the wrong index when ids is unsorted (e.g., the GUI's
-    element_ids for nastran3, which are ordered by card type).
+    element_ids for nastranv, which are ordered by card type).
     """
     ids = np.asarray(ids)
     values = np.asarray(values)

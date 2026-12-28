@@ -37,7 +37,8 @@ class TestCfdRegions(UsesQApplication):
         groups off (the default) and on
 
         Tests:
-         - the View menu has CFD Regions...
+         - CFD Regions... is a plugin in the Tools menu, only shown while
+           a Fluent/Cart3D model is loaded
          - the element mask is built on demand without groups
          - unchecking Show hides the region; the main grid isn't overwritten
          - switching between every result case keeps the region hidden
@@ -54,11 +55,17 @@ class TestCfdRegions(UsesQApplication):
         with tempfile.TemporaryDirectory() as tmp_dir:
             for is_groups in [False, True]:
                 gui = _make_gui(tmp_dir, is_groups)
-                view_actions = [action.text() for action in gui.menu_view.actions()]
-                assert 'CFD Regions...' in view_actions, view_actions
+                tools_actions = [action.text() for action in gui.menu_tools.actions()]
+                assert 'CFD Regions...' not in tools_actions, tools_actions
 
                 FluentIO(gui).load_fluent_geometry(_two_element_cp_model())
+                # on_load_geometry sets the format and rebuilds the Tools menu
+                gui.format = 'fluent'
+                gui.update_tools_menu()
+                tools_actions = [action.text() for action in gui.menu_tools.actions()]
+                assert 'CFD Regions...' in tools_actions, tools_actions
                 cfd = gui.cfd_regions_obj
+                assert cfd is gui.modules['cfd_regions']
                 assert _ncells_shown(gui) == 2
 
                 gui.actions['cfd_regions'].trigger()

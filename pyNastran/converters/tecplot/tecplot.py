@@ -548,7 +548,7 @@ class Tecplot(TecplotBinary):
         iy = np.where((y0 - tol <= y) & (y <= y0 + tol))[0]
 
         self.log.debug(y[iy])
-        self.log.debug(nodes[iy, 1].min(), nodes[iy, 1].max())
+        self.log.debug(f'{nodes[iy, 1].min()}, {nodes[iy, 1].max()}')
         #iy = np.where(y <= y0 + tol)[0]
         assert len(iy) > 0, iy
         #inode = iy + 1
@@ -749,7 +749,7 @@ def read_tecplot(tecplot_filename: PathLike,
     if use_cols:
         tecplot.use_cols = use_cols
         tecplot.dtype = dtype
-    print('tecplot_filename =', tecplot_filename)
+    tecplot.log.debug(f'tecplot_filename = {tecplot_filename}')
     tecplot.read_tecplot(tecplot_filename,
                          filetype=filetype,
                          zones_to_exclude=zones_to_exclude,

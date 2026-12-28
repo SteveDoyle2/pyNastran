@@ -3,6 +3,7 @@ import numpy as np
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import pack_table4_header, view_ints_as_fdtype, FDTYPE8
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_elements
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
@@ -29,10 +30,7 @@ class ComplexShearArray(OES_Object):
         #self.itime = 0
         self.nelements = 0  # result specific
 
-        if is_sort1:
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -70,24 +68,23 @@ class ComplexShearArray(OES_Object):
             #self.ntimes, self.nelements, self.ntotal, self.subtitle))
         nnodes = 1
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        self.ntotal = self.nelements * nnodes# * 2
-        #self.ntotal
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements * nnodes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        #self.ntotal = self.nelements * nnodes
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
+        self.element = np.zeros(nelements, dtype=idtype)
 
-        self.element = np.zeros(self.nelements, dtype=idtype)
-
-        # the number is messed up because of the offset for the element's properties
         if self.nelements != self.ntotal:
             msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (
                 self.ntimes, self.nelements, nnodes, self.nelements * nnodes,
@@ -95,7 +92,7 @@ class ComplexShearArray(OES_Object):
             raise RuntimeError(msg)
 
         # [max_shear, avg_shear]
-        self.data = np.zeros((self.ntimes, self.ntotal, 2), dtype=cfdtype)
+        self.data = np.zeros((ntimes, self.ntotal, 2), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -239,6 +236,16 @@ class ComplexShearArray(OES_Object):
         #self.ielement += 1
         self.itotal += 1
 
+    def add_sort2(self, dt, eid, max_shear, avg_shear):
+        """unvectorized method for adding SORT2 transient data"""
+        assert self.is_sort2, self
+        assert isinstance(eid, integer_types) and eid > 0, 'dt=%s eid=%s' % (dt, eid)
+        itime = self.itotal
+        self._times[itime] = dt
+        self.element[self.itime] = eid
+        self.data[itime, self.itime, :] = [max_shear, avg_shear]
+        self.itotal += 1
+
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
             return [
@@ -335,7 +342,8 @@ class ComplexShearArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian: bytes=b'>'):
+                  is_mag_phase=False, endian: bytes=b'>',
+                  size: int=4):
         """
         writes an OP2
 
@@ -343,14 +351,13 @@ class ComplexShearArray(OES_Object):
         (interleaved; see oes_cshear_complex_5)
         """
         from struct import Struct
-        from pyNastran.op2.op2_interface.write_utils import view_idtype_as_fdtype
         from pyNastran.op2.writer.utils import fdtype_from_data
         write_caller(op2_ascii, self, 'write_op2')
         if not self.is_sort1:  # pragma: no cover
             raise NotImplementedError('SORT2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         nelements = self.data.shape[1]
@@ -361,13 +368,13 @@ class ComplexShearArray(OES_Object):
         op2_ascii.write(f'nelements={nelements:d}\n')
 
         eids_device = self.element * 10 + self.device_code
-        fdtype = fdtype_from_data(self.data.real, self.size)
-        eid_device_floats = view_idtype_as_fdtype(eids_device, fdtype)
+        fdtype = fdtype_from_data(self.data.real, self.size) if size == 4 else FDTYPE8
+        eid_device_floats = view_ints_as_fdtype(eids_device, fdtype, size)
 
         struct_13i = Struct(endian + b'13i')
         struct_i = Struct(endian + b'i')
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -376,7 +383,10 @@ class ComplexShearArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(struct_13i.pack(*header))
+            if size == 4:
+                op2_file.write(struct_13i.pack(*header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -391,8 +401,8 @@ class ComplexShearArray(OES_Object):
             op2_file.write(np.ascontiguousarray(datai).tobytes())
 
             itable -= 1
-            op2_file.write(struct_i.pack(4 * ntotal))
-            op2_ascii.write('footer = %s\n' % [4 * ntotal])
+            op2_file.write(struct_i.pack(size * ntotal))
+            op2_ascii.write('footer = %s\n' % [size * ntotal])
             new_result = False
         return itable
 

@@ -9,7 +9,7 @@ from pyNastran.bdf.utils import write_patran_syntax_dict
 from pyNastran.gui.gui_objects.vector_results import VectorResultsCommon
 from pyNastran.op2.tools.nodal_averaging import CompositeStressStrainData
 from pyNastran.op2.tools.result_transforms import (
-    MATERIAL, COMPOSITE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names, transform_name_to_cid,
+    PLY, COMPOSITE_TRANSFORM_COLUMNS, ResultGeometry, get_transform_names,
     is_transformable_result)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
@@ -72,7 +72,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
             some unique name for ...
         geometry : ResultGeometry; default=None
             the coords/THETA/MCID/ply angles for the 'Transform' pulldown;
-            None -> 'Material' only ('Material' is the ply frame)
+            None -> 'Ply' only ('Ply' is the native OP2 ply frame)
         element_rows : ElementRowMap; default=None
             maps element ids to rows when element_id isn't sorted
             (e.g., the GUI cells are grouped by element type);
@@ -80,7 +80,8 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         """
         self.geometry = geometry
         title = ''
-        ntitles = 9
+        # 9 OES columns + 'abs_principal' (see get_legend_tuple)
+        ntitles = 10
         iresult_map = _get_iresult_map(case.is_stress)
 
         VectorResultsCommon.__init__(
@@ -100,7 +101,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         # the GUI-independent (element, ply) data and ply derivation object
         self.data = CompositeStressStrainData([case], element_id)
         # transform name -> data in that frame; filled as needed
-        self.transformed_data: dict[str, CompositeStressStrainData] = {MATERIAL: self.data}
+        self.transformed_data: dict[str, CompositeStressStrainData] = {PLY: self.data}
         self.ielement = get_rows(element_id, self.data.element_id, element_rows)
 
         # slice off the methods (from the boolean) and then pull the 0th one
@@ -249,24 +250,25 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         return True
     def has_coord_transform(self, i: int, res_name: str) -> tuple[bool, list[str]]:
         """
-        ['Material', 'Global', 'Coord 1', ...]; Material is the ply frame.
-        For the others, the projected x-axis replaces the ply 1-axis
-        (11/22/12 -> xx/yy/xy, 1z/2z -> xz/yz).
+        ['Ply', 'Material', 'Element', 'Global', 'Coord 1', ...].
+        'Ply' is the native ply frame; 'Material' is the laminate 0-deg frame;
+        'Element' is the shell element frame.
         """
         coord_ids = [] if self.geometry is None else self.geometry.coord_ids
         if not coord_ids or not is_transformable_result(res_name, COMPOSITE_TRANSFORM_COLUMNS):
             # principal/von Mises/max shear are invariant
-            return True, [MATERIAL]
-        return True, get_transform_names(coord_ids, include_material=True)
+            return True, [PLY]
+        return True, get_transform_names(
+            coord_ids, include_ply=True, include_material=True,
+            include_element=True, native=PLY)
 
     def _get_data(self, case_tuple: tuple) -> CompositeStressStrainData:
         """gets the data in the self.transform frame; invariant results use the original"""
         if not is_transformable_result(case_tuple, COMPOSITE_TRANSFORM_COLUMNS):
             return self.data
         if self.transform not in self.transformed_data:
-            cid = transform_name_to_cid(self.transform)
             self.transformed_data[self.transform] = self.data.transform_to_coord(
-                cid, self.geometry)
+                self.transform, self.geometry)
         return self.transformed_data[self.transform]
     def has_derivation_transform(self, i: int, case_tuple: CaseTuple) -> tuple[bool, list[str]]:
         """min/max/avg"""
@@ -330,7 +332,7 @@ class CompositeStrainStressResults2(VectorResultsCommon):
 
         #'Compostite Plate Stress 11 (Layers 2:10 12, Absolute Max; Static)'
         title = self.get_legend_title(itime, case_tuple)
-        transform = '' if self.transform == MATERIAL else f'{self.transform}, '
+        transform = '' if self.transform == PLY else f'{self.transform}, '
         annotation_label = f'Composite Plate {title} ({layer_str}, {self.min_max_method}, {transform}{header})'
         #return self.uname
         return annotation_label
@@ -417,7 +419,10 @@ class CompositeStrainStressResults2(VectorResultsCommon):
                          #title: str) -> None:
         #self.title = title
     def get_legend_tuple(self, itime: int, case_tuple: CaseTuple) -> int:
+        """the self.title index: the OES column, or 9 for 'abs_principal'"""
         (itime, iresult, header) = case_tuple
+        if iresult == 'abs_principal':
+            return 9
         return iresult
     def get_default_legend_title(self, itime: int, case_tuple: CaseTuple) -> str:  # type: ignore
         """Composite Stress Layers: 1, 2, 3, 4"""
@@ -427,6 +432,9 @@ class CompositeStrainStressResults2(VectorResultsCommon):
         #self.result
         #method = method_ + ', '.join(str(idx) for idx in (self.layer_indices+1))
         #title = f'{self.title} {method}'
+        if isinstance(iresult, str):
+            # derived results (e.g., 'abs_principal')
+            return self.result[iresult]
         results = list(self.result.values())
         try:
             result = results[iresult]
@@ -632,6 +640,8 @@ def _composite_method_map(is_stress: bool,
             'minor' : 'Min Principal',
             'max_shear' : 'Max Shear',
             'von_mises' : 'von Mises',
+            # derived (not an OES column; last, so the positions are unchanged)
+            'abs_principal' : 'Abs Principal',
         }
     else:
         word = 'Strain'
@@ -647,6 +657,8 @@ def _composite_method_map(is_stress: bool,
             'minor' : 'Min Principal',
             'max_shear' : 'Max Shear',
             'von_mises' : 'von Mises',
+            # derived (not an OES column; last, so the positions are unchanged)
+            'abs_principal' : 'Abs Principal',
         }
     #methods = ['fiber_distance'] + [method_map[headeri] for headeri in case_headers]
     #methods = case_headers

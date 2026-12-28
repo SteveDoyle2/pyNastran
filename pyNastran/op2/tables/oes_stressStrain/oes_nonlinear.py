@@ -16,6 +16,9 @@ from pyNastran.op2.result_objects.utils_pandas import (
     build_pandas_transient_elements, build_pandas_transient_element_node)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import OES_Object, slice_eids_by_index
 from pyNastran.f06.f06_formatting import _eigenvalue_header, write_float_11e, write_float_13e
+from pyNastran.op2.op2_interface.write_utils import write_caller, view_ints_as_fdtype
+from pyNastran.op2.tables.oes_stressStrain.random.random_writer import (
+    write_random_rows, bytes_word, words_dtype)
 
 
 class RealNonlinearPlateArray(OES_Object):
@@ -349,6 +352,31 @@ class RealNonlinearPlateArray(OES_Object):
         obj.data = obj.data[:, irow, :]
         obj.nelements = neid2
         return obj
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (OESNLXR CTRIA3/CQUAD4 nonlinear)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record per element (num_wide=13: 1 fiber; num_wide=25: 2 fibers):
+          [eid_device, (fd, sx, sy, sz, txy, es, eps, ecs, ex, ey, ez, exy) * nfiber]
+        (see oes_cshellnl_real_13/25)
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        ntimes, nrows, ncols = self.data.shape
+        nelements = len(self.element)
+        assert nrows % nelements == 0, (nrows, nelements)
+        values = self.data.reshape(ntimes, nelements, ncols * (nrows // nelements))
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 self.element, values, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:
@@ -746,6 +774,45 @@ class RealNonlinearSolidArray(OES_Object):
                 if i > 0:
                     raise ValueError(msg)
         return True
+
+    def write_op2(self, op2_file, op2_ascii, itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        writes an OP2 (OESNLXR CTETRA/CPENTA/CHEXA/CPYRAM nonlinear)
+
+        Parameters
+        ----------
+        size : int
+            4: 32-bit words; 8: 64-bit words (NX PARAM,OP2FMT,64)
+
+        Notes
+        -----
+        record (num_wide=2+16*nnodes) per element:
+          [eid_device, ctype,
+           (grid, sx, sy, sz, sxy, syz, sxz, se, eps, ecs,
+                  ex, ey, ez, exy, eyz, exz) * nnodes]
+        (see oes_csolidnl_real); the reader skips ctype, which is written
+        as 'GRID'.  The MSC CHEXA layout (num_wide=148) isn't supported.
+        """
+        write_caller(op2_ascii, self, 'write_op2')
+        nnodes = self.nnodes_per_element
+        if self.num_wide != 2 + 16 * nnodes:
+            raise NotImplementedError(f'{self.class_name}: num_wide={self.num_wide}; '
+                                      f'expected {2 + 16 * nnodes}')
+        fdtype = words_dtype(size)
+        ntimes, nrows = self.data.shape[:2]
+        assert nrows % nnodes == 0, (nrows, nnodes)
+        nelements = nrows // nnodes
+        values = np.empty((ntimes, nelements, nnodes, 16), dtype=fdtype)
+        values[:, :, :, 0] = view_ints_as_fdtype(
+            self.element_node[:, 1], fdtype, size).reshape(nelements, nnodes)
+        values[:, :, :, 1:] = self.data.reshape(ntimes, nelements, nnodes, 15)
+        ctype = np.full((ntimes, nelements, 1), bytes_word(b'GRID', size), dtype=fdtype)
+        values = np.concatenate([ctype, values.reshape(ntimes, nelements, 16 * nnodes)], axis=2)
+        eids = self.element_node[::nnodes, 0]
+        return write_random_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                                 eids, values, size=size)
 
     def get_stats(self, short: bool=False) -> list[str]:
         if not self.is_built:

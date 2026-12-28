@@ -1,12 +1,12 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 import numpy as np
-import h5py
+from pyNastran.utils import h5_tables
 from ..h5_utils import read_basic_element
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.bdf.bdf import BDF
 
-def read_conm2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_conm2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'G', 'CID', 'M', 'X1', 'X2', 'X3', 'I1', 'I2', 'I3', 'DOMAIN_ID')
     EID = group['EID']
     NID = group['G']
@@ -31,7 +31,7 @@ def read_conm2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> N
         obj = geom_model.add_conm2(eid, nid, mass, cid=cid, X=x, I=i, comment='')
         obj.validate()
 
-def read_celas1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_celas1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     EID = group['EID']
     PID = group['PID']
@@ -46,7 +46,7 @@ def read_celas1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_celas1(eid, pid, nids, c1=c1, c2=c2, comment='')
         obj.validate()
 
-def read_celas2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_celas2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'K', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     EID = group['EID']
     K = group['K']
@@ -61,7 +61,7 @@ def read_celas2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_celas2(eid, k, nids, c1=c1, c2=c2, comment='')
         obj.validate()
 
-def read_celas3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_celas3(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     PID = group['PID']
     G1 = group['S1']
@@ -73,7 +73,7 @@ def read_celas3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_celas3(eid, pid, nids, comment='')
         obj.validate()
 
-def read_celas4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_celas4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     K = group['K']
     G1 = group['S1']
@@ -85,7 +85,7 @@ def read_celas4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_celas4(eid, k, nids)
         obj.validate()
 
-def read_cdamp1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cdamp1(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     EID = group['EID']
     PID = group['PID']
@@ -100,7 +100,7 @@ def read_cdamp1(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_cdamp1(eid, pid, nids, c1=c1, c2=c2, comment='')
         obj.validate()
 
-def read_cdamp2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cdamp2(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'B', 'G1', 'G2', 'C1', 'C2', 'DOMAIN_ID')
     EID = group['EID']
     B = group['B']
@@ -115,7 +115,7 @@ def read_cdamp2(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_cdamp2(eid, b, nids, c1=c1, c2=c2, comment='')
         obj.validate()
 
-def read_cdamp3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cdamp3(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     PID = group['PID']
     G1 = group['S1']
@@ -127,7 +127,7 @@ def read_cdamp3(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_cdamp3(eid, pid, nids, comment='')
         obj.validate()
 
-def read_cdamp4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cdamp4(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     EID = group['EID']
     B = group['B']
     G1 = group['S1']
@@ -139,13 +139,13 @@ def read_cdamp4(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> 
         obj = geom_model.add_cdamp4(eid, b, nids)
         obj.validate()
 
-def read_cvisc(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cvisc(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     #('EID', 'PID', 'G', 'DOMAIN_ID')
     read_basic_element(group, geom_model, geom_model.add_cvisc)
 
-def read_cbush(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbush(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     asdf
-def read_cbush1d(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbush1d(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     asdf
-def read_cbush2d(name: str, group: h5py._hl.dataset.Dataset, geom_model: BDF) -> None:
+def read_cbush2d(name: str, group: h5_tables.Dataset, geom_model: BDF) -> None:
     asdf

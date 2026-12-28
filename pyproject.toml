@@ -102,7 +102,6 @@ classifiers = [
 
 # Requirements: This is done differently by poetry!
 #colorama          0.4.6
-#docopt-ng         0.9.0
 #imageio           2.31.1
 #matplotlib        3.8.2
 #numpy             1.26.2
@@ -118,10 +117,9 @@ dependencies = [
     #"numpy==1.23.2; python_version=='3.11' and platform_python_implementation != 'PyPy'",
     #"numpy>=1.26.0,<1.27; python_version=='3.12'",
     'numpy>1.25,<3',
-    'scipy>=1.9.2,<2',  # first with Python 3.11 wheels; see constraints_oldest.txt
+    'scipy>=1.12.0,<3',  # first with diags_array / sparray parity; see constraints_oldest.txt
     'matplotlib>3.6,<4',
     'cpylog>=1.6.0',
-    'docopt-ng>=0.9.0',
     'colorama',
     'qtpy',
 ]
@@ -133,17 +131,17 @@ dependencies = [
 
 nogui = [
     'pandas>=1.5,<4.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
-    'h5py; python_version < "3.15"',     # no Python 3.15 wheels yet
+    'tables; python_version < "3.15"',   # hdf5 (PyTables); no Python 3.15 wheels yet
 ]
 gui_pyqt5 = [
     'pyNastran[gui]',
-    'PyQt5',    # gui library
+    'PyQt5<5.15.12',    # 5.15.12 breaks xcb on Linux and requires PyQt5-Qt5>=5.15.19 (no Windows wheels)
 ]
 gui = [
     'pyNastran[nogui]',
-    'vtk>=9.0,<9.7', # rendering library
+    'vtk>=9.4,<9.8', # rendering library; 9.4 is the oldest the GUI supports (base_utils.py)
     'imageio < 3.0',
-    'pillow >= 8.4.0',
+    'pillow>=9.2.0',  # first with Python 3.11 wheels; see constraints_oldest.txt
     'natsort',
     'python-docx',
     'openpyxl',
@@ -163,7 +161,6 @@ ci = [
 
 # pip install -e .[gui_pyside6,dev]
 dev = [
-    'tables; python_version < "3.15"',   # hdf5
     #"tox",
     #"pre-commit",
     #"bump2version",
@@ -184,7 +181,8 @@ test_op2  = 'pyNastran.op2.test.test_op2:main'
 test_op4  = 'pyNastran.op4.test.test_op4:main'
 
 #pynastrangui = 'pyNastran.gui.gui:cmd_line'
-pyNastranGUI = 'pyNastran.gui.gui:cmd_line'
+pynastrangui = 'pyNastran.gui.gui:cmd_line'
+pynastrangui_headless = 'pyNastran.gui.headless:cmd_line'
 bdf = 'pyNastran.bdf.mesh_utils.utils:cmd_line'
 op2 = 'pyNastran.op2.tools.utils:cmd_line'
 f06 = 'pyNastran.f06.utils:cmd_line'
@@ -195,7 +193,7 @@ test_pynastrangui = 'pyNastran.gui.test.test_gui:main'
 # dev scripts
 #run_nastran_double_precision = 'pyNastran.bdf.test.run_nastran_double_precision:cmd_line'
 #test_abaqus = 'pyNastran.converters.abaqus.test_abaqus:main'
-test_bdfv = 'pyNastran.dev.bdf_vectorized3.test.test_bdf:main'
+test_bdfv = 'pyNastran.bdfv.test.test_bdf:main'
 #pyNastranv = 'pyNastran.dev.bdf_vectorized.solver.solver:main'
 #nastran_to_code_aster = 'pyNastran.converters.dev.code_aster.nastran_to_code_aster:main'
 

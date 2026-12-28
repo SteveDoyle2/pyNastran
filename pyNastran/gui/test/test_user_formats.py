@@ -11,7 +11,7 @@ from pyNastran.converters.cart3d.cart3d_io import Cart3dIO
 from pyNastran.gui import user_formats as user_formats_module
 from pyNastran.gui.user_formats import (
     strip_json_comments, read_user_formats, write_user_formats,
-    load_user_format_classes)
+    load_user_format_classes, get_user_format_names)
 from pyNastran.gui.arg_handling import (
     determine_format, get_input_format_to_extension, _validate_format)
 
@@ -112,6 +112,76 @@ class TestUserFormats(unittest.TestCase):
         }
         class_map = load_user_format_classes(user_formats, self.log)
         self.assertIs(class_map['cart3d'], Cart3dIO)
+
+    def test_load_directory(self) -> None:
+        """
+        Tests a directory user format (exact):
+         - class='' -> every class defined in each file with a
+           get_<fmt>_wildcard_geometry_results_functions method; the format
+           name comes from the method (one class can define two formats)
+         - an imported format class (Cart3dIO) is not picked up
+         - _*.py/test_*.py files are skipped; a broken file is skipped
+         - class='FooIO' -> only that class
+         - get_user_format_names finds the names without importing
+           (a broken file's names are still listed)
+         - the directory's extensions aren't used for format detection
+         - a directory entry with a blank class is read; a file entry isn't
+        """
+        format_dir = os.path.join(self.tmp_dir.name, 'formats')
+        os.makedirs(format_dir)
+        files = {
+            'foo_io.py': (
+                'from pyNastran.converters.cart3d.cart3d_io import Cart3dIO\n'
+                'class FooIO:\n'
+                '    def __init__(self, gui):\n'
+                '        self.gui = gui\n'
+                '    def get_foo_wildcard_geometry_results_functions(self):\n'
+                '        return []\n'
+                'class Helper:\n'
+                '    pass\n'),
+            'bar_io.py': (
+                'class BarIO:\n'
+                '    def get_bar_wildcard_geometry_results_functions(self):\n'
+                '        return []\n'
+                '    def get_bar2_wildcard_geometry_results_functions(self):\n'
+                '        return []\n'),
+            'broken_io.py': (
+                'raise RuntimeError("broken")\n'
+                'class BrokenIO:\n'
+                '    def get_broken_wildcard_geometry_results_functions(self):\n'
+                '        return []\n'),
+            '_helper.py': 'raise RuntimeError("should not be imported")\n',
+            'test_foo_io.py': 'raise RuntimeError("should not be imported")\n',
+        }
+        for filename, text in files.items():
+            with open(os.path.join(format_dir, filename), 'w') as py_file:
+                py_file.write(text)
+
+        try:
+            user_formats = {'mine': {'path': format_dir, 'class': '', 'extensions': ['.foo']}}
+            class_map = load_user_format_classes(user_formats, self.log)
+            self.assertEqual(sorted(class_map), ['bar', 'bar2', 'foo'])
+            self.assertEqual(class_map['foo'].__name__, 'FooIO')
+            self.assertIs(class_map['bar'], class_map['bar2'])
+
+            user_formats['mine']['class'] = 'FooIO'
+            class_map = load_user_format_classes(user_formats, self.log)
+            self.assertEqual(list(class_map), ['foo'])
+
+            self.assertEqual(sorted(get_user_format_names(user_formats)),
+                             ['bar', 'bar2', 'broken', 'foo'])
+
+            user_formats['mine']['class'] = ''
+            user_formats['cart3d'] = {'path': CART3D_IO_PATH, 'class': '', 'extensions': []}
+            write_user_formats(user_formats, self.json_filename)
+            self.assertEqual(list(read_user_formats(self.json_filename, log=self.log)), ['mine'])
+            with mock.patch.object(user_formats_module, 'USER_FORMATS_FILENAME', self.json_filename):
+                _validate_format(['foo', 'bar2'])
+                self.assertNotIn('mine', get_input_format_to_extension())
+        finally:
+            for name in list(sys.modules):
+                if name.startswith('pynastrangui_user_format_mine_'):
+                    sys.modules.pop(name)
 
     def test_arg_handling(self) -> None:
         """

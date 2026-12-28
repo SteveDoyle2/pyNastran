@@ -1,6 +1,6 @@
 import copy
 from itertools import cycle
-from typing import Optional
+from typing import BinaryIO, Optional, TextIO
 
 import numpy as np
 
@@ -9,6 +9,8 @@ from pyNastran.op2.result_objects.op2_objects import (
     get_times_dtype, combination_inplace)
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
     StressObject, StrainObject, OES_Object, slice_eids_by_index)
+from pyNastran.op2.op2_interface.write_utils import view_ints_as_fdtype
+from pyNastran.op2.tables.oef_forces.oef_force_objects import write_op2_rows
 from pyNastran.f06.f06_formatting import write_floats_13e, write_floats_8p1e
 
 
@@ -49,11 +51,11 @@ class RealBendArray(OES_Object):
 
     @property
     def is_real(self) -> bool:
-        return False
+        return True
 
     @property
     def is_complex(self) -> bool:
-        return True
+        return False
 
     def _reset_indices(self) -> None:
         self.itotal = 0
@@ -295,6 +297,38 @@ class RealBendArray(OES_Object):
         else:
             raise NotImplementedError('RealBendArray-sort2')
         return page_num - 1
+
+    def write_op2(self, op2_file: BinaryIO, op2_ascii: TextIO,
+                  itable: int, new_result: bool,
+                  date, is_mag_phase: bool=False, endian: bytes=b'>',
+                  size: int=4) -> int:
+        """
+        Writes an OP2 (num_wide=21)
+
+        [eid_device,
+         grid_a, angle_a, sc_a, sd_a, se_a, sf_a, omax_a, omin_a, mst_a, msc_a,
+         grid_b, angle_b, sc_b, sd_b, se_b, sf_b, omax_b, omin_b, mst_b, msc_b]
+
+        Notes
+        -----
+        element_node/data have 2 rows (end A, end B) per element.
+        TODO: SORT1 only (the reader skips real SORT2 CBEND stress/strain)
+        """
+        assert self.num_wide == 21, self.num_wide
+        eids = self.element_node[0::2, 0]
+        assert np.array_equal(eids, self.element_node[1::2, 0]), 'expected 2 rows per CBEND'
+        nids_a = self.element_node[0::2, 1]
+        nids_b = self.element_node[1::2, 1]
+
+        def get_rows(itime: int, fdtype: np.dtype, eid_device_words: np.ndarray) -> np.ndarray:
+            data = self.data[itime, :, :].astype(fdtype, copy=False)
+            return np.column_stack([
+                eid_device_words,
+                view_ints_as_fdtype(nids_a, fdtype, size), data[0::2, :],
+                view_ints_as_fdtype(nids_b, fdtype, size), data[1::2, :]])
+        return write_op2_rows(self, op2_file, op2_ascii, itable, new_result, date,
+                              get_rows, endian=endian, size=size, eids=eids)
+
 
 def _get_cbend_msg(is_stress, is_mag_phase, is_sort1):
     """get the header for the CBEND result"""

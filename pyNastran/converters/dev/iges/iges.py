@@ -1,5 +1,8 @@
+import sys
+import argparse
 from collections import defaultdict
-from docopt import docopt
+from typing import Optional
+
 import pyNastran
 
 class IGES:
@@ -111,14 +114,16 @@ class IGES:
     def write_iges(self, fname):
         pass
 
-def run_arg_parse():
-    msg = "Usage:\n"
-    msg += "  iges (IGS_FILENAME)"
+def run_arg_parse(argv: Optional[list[str]]=None) -> str:
+    """parses the iges command line arguments and returns the IGES filename"""
+    if argv is None:  # pragma: no cover
+        argv = sys.argv
     ver = str(pyNastran.__version__)
-    data = docopt(msg, version=ver)
-
-    igs_filename = data['IGS_FILENAME']
-    return igs_filename
+    parser = argparse.ArgumentParser(prog='iges', description='Reads an IGES file')
+    parser.add_argument('IGS_FILENAME', help='path to IGES file')
+    parser.add_argument('-v', '--version', action='version', version=ver)
+    args = parser.parse_args(argv[1:])
+    return args.IGS_FILENAME
 
 def main():
     igs_name = run_arg_parse()

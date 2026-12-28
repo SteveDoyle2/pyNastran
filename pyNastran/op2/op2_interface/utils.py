@@ -139,11 +139,26 @@ def real_imag_from_list(my_floats: list[float],
 def apply_mag_phase(floats: np.ndarray,
                     is_magnitude_phase: bool,
                     isave_real: list[int], isave_imag: list[int]) -> Any:
-    """converts mag/phase data to real/imag"""
+    """
+    converts mag/phase data to real/imag
+
+    Notes
+    -----
+    mag/phase is computed in float64 and cast back to the input precision,
+    which is what the scalar readers do (real_imag_from_list uses Python
+    floats).  float32 trig differs by ~1 ulp, so the vectorized and scalar
+    readers wouldn't match exactly, and it can raise an underflow when
+    np.seterr(all='raise') is set.  Values that underflow the cast are
+    flushed to 0/denormals like the scalar readers.
+
+    """
     if is_magnitude_phase:
-        mag = floats[:, isave_real]
-        phase = floats[:, isave_imag]
+        mag = floats[:, isave_real].astype('float64')
+        phase = floats[:, isave_imag].astype('float64')
         real_imag = polar_to_real_imag(mag, phase)
+        if floats.dtype.itemsize == 4:
+            with np.errstate(under='ignore'):
+                real_imag = real_imag.astype('complex64')
     else:
         real = floats[:, isave_real]
         imag = floats[:, isave_imag]

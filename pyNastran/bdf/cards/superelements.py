@@ -570,6 +570,9 @@ class SELABEL(BaseCard):
     def repr_fields(self):
         return self.raw_fields()
 
+    def __repr__(self) -> str:
+        return self.write_card()
+
     def write_card(self, size: int=8, is_double: bool=False) -> str:
         card = 'SELABEL %-8s%s\n' % (self.seid, self.label)
         return self.comment + card

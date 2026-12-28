@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from pyNastran.op2.op2_interface.utils import reshape_bytes_block
 from pyNastran.op2.tables.acoustic.acoustic_objects import (
     AcousticResultArray, ContributionArray,
     AcousticCouplingQuality, FemaoMaxFrequency, FemaoPerformance)
@@ -75,6 +76,26 @@ def _panel_name(name: bytes) -> bytes:
     """NX writes '0       ' for the TOTAL row"""
     name = name.strip()
     return b'TOTAL' if name in (b'0', b'') else name
+
+
+def _panel_name_from_words(words: np.ndarray, size: int) -> bytes:
+    """
+    Gets a CHAR4 x 2 panel name from 2 words of an int array.
+
+    Notes
+    -----
+    In a 64-bit OP2 (PARAM,OP2FMT,64) each CHAR4 sits in the first 4 bytes
+    of an 8-byte word ('PAN     EL1     ').
+    """
+    name = words.tobytes()
+    if size == 8:
+        name = reshape_bytes_block(name, is_interlaced_block=True)
+    return _panel_name(name)
+
+
+def _float_dtypes(size: int) -> tuple[str, str]:
+    """real and complex dtypes of the file precision"""
+    return ('float32', 'complex64') if size == 4 else ('float64', 'complex128')
 
 
 class OAC:
@@ -176,26 +197,27 @@ class OAC:
         is_sort1 = op2.sort_method == 1
         word5_int = int(self.ident_ints[4])
         word5_float = float(self.ident_floats[4])
+        fdtype, cdtype = _float_dtypes(size)
 
         if op2.table_code == 69:  # OERP
             if is_sort1:
-                assert size == 4, '64-bit panel names are not supported'
-                ids = np.array([_panel_name(ints[i, :2].tobytes()) for i in range(nrows)],
+                assert size in (4, 8), size
+                ids = np.array([_panel_name_from_words(ints[i, :2], size) for i in range(nrows)],
                                dtype='|S8')
-                values = floats[:, 2:6].astype('float32')
+                values = floats[:, 2:6].astype(fdtype)
             else:
-                name = _panel_name(self.ident_ints[4:6].tobytes())
+                name = _panel_name_from_words(self.ident_ints[4:6], size)
                 area = self.ident_floats[22]
                 values = np.column_stack([floats[:, 1], floats[:, 2],
-                                          np.full(nrows, area), floats[:, 3]]).astype('float32')
+                                          np.full(nrows, area), floats[:, 3]]).astype(fdtype)
         elif op2.table_code in (53, 54):  # OACVELO, OACINT
-            values = (floats[:, 1:4] + 1j * floats[:, 4:7]).astype('complex64')
+            values = (floats[:, 1:4] + 1j * floats[:, 4:7]).astype(cdtype)
         elif op2.table_code == 70:  # OERPEL: id, erp, density (real)
-            values = floats[:, 1:3].astype('float32')
+            values = floats[:, 1:3].astype(fdtype)
         elif nwide == 3:  # complex power (OACPWR/OACPWRI/OACPWRT/OAPPSD)
-            values = (floats[:, 1] + 1j * floats[:, 2]).astype('complex64').reshape(nrows, 1)
+            values = (floats[:, 1] + 1j * floats[:, 2]).astype(cdtype).reshape(nrows, 1)
         else:  # real; OACTRLS, OERPEL, real power
-            values = floats[:, 1:].astype('float32')
+            values = floats[:, 1:].astype(fdtype)
 
         obj = self._get_object(result_name, AcousticResultArray)
         if op2.table_code == 70:
@@ -256,15 +278,16 @@ class OAC:
         assert ndata == nrows * nwide * size, f'ndata={ndata}\n{op2.code_information()}'
         ints = np.frombuffer(data, dtype=op2.idtype8).reshape(nrows, nwide)
         floats = np.frombuffer(data, dtype=op2.fdtype8).reshape(nrows, nwide)
-        values = (floats[:, 2] + 1j * floats[:, 3]).astype('complex64')
+        unused_fdtype, cdtype = _float_dtypes(size)
+        values = (floats[:, 2] + 1j * floats[:, 3]).astype(cdtype)
         response = (int(self.ident_ints[4]), int(self.ident_ints[2]))
 
         obj = self._get_object(result_name, ContributionArray)
         if is_sort1:
             freq = float(self.ident_floats[5])
             if op2.table_code in (49, 51):  # panel names
-                assert size == 4, '64-bit panel names are not supported'
-                ids = np.array([_panel_name(ints[i, :2].tobytes()) for i in range(nrows)],
+                assert size in (4, 8), size
+                ids = np.array([_panel_name_from_words(ints[i, :2], size) for i in range(nrows)],
                                dtype='|S8')
             else:
                 ids = ints[:, 0].astype('int32')
@@ -274,7 +297,7 @@ class OAC:
             obj.add_sort1(response, freq, ids, values)
         else:
             if op2.table_code in (49, 51):
-                idi = _panel_name(self.ident_ints[5:7].tobytes())
+                idi = _panel_name_from_words(self.ident_ints[5:7], size)
             else:
                 idi = int(self.ident_ints[5])
             obj.add_sort2(response, idi, floats[:, 0], values)
@@ -291,8 +314,9 @@ class OAC:
         acoustic = op2.op2_results.acoustic
         if acoustic.coupling_quality is None:
             acoustic.coupling_quality = AcousticCouplingQuality()
+        fdtype = _float_dtypes(op2.size)[0]
         acoustic.coupling_quality.add(int(self.ident_ints[2]), ints[:, :4].astype('int32'),
-                                      floats[:, 4].astype('float32'))
+                                      floats[:, 4].astype(fdtype))
         return ndata
 
     def _read_oefmxord_4(self, data: bytes, ndata: int) -> int:
@@ -313,14 +337,15 @@ class OAC:
         if acoustic.femao_max_frequency is None:
             acoustic.femao_max_frequency = FemaoMaxFrequency()
         obj = acoustic.femao_max_frequency
+        fdtype = _float_dtypes(op2.size)[0]
         qual_type = ints[0]
         if qual_type == 1:
             nelement = ints[1]
             obj.element = ints[2:2+2*nelement:2].astype('int32')
-            obj.max_frequency = floats[3:3+2*nelement:2].astype('float32')
+            obj.max_frequency = floats[3:3+2*nelement:2].astype(fdtype)
         elif qual_type == 2:
             norder, nfreq = ints[1], ints[2]
-            obj.freqs = floats[3:3+nfreq].astype('float32')
+            obj.freqs = floats[3:3+nfreq].astype(fdtype)
             i = 3 + nfreq + 1
             orders = []
             percent = []
@@ -329,7 +354,7 @@ class OAC:
                 percent.append(floats[i+1:i+1+nfreq])
                 i += nfreq + 2
             obj.orders = np.array(orders, dtype='int32')
-            obj.order_percent = np.array(percent, dtype='float32')
+            obj.order_percent = np.array(percent, dtype=fdtype)
         elif qual_type == 3:
             nfreq, nelement = ints[1], ints[2]
             i = 3
@@ -340,7 +365,7 @@ class OAC:
                 pairs = ints[i+1:i+1+2*nelement].reshape(nelement, 2)
                 element_order.append(pairs)
                 i += 2 * nelement + 2
-            obj.freqs = np.array(freqs, dtype='float32')
+            obj.freqs = np.array(freqs, dtype=fdtype)
             # NX pads NELEM with (0, 0) pairs (FEMAO + AML: NELEM=1226 for
             # 266 elements; acoustic_box_aml_femao108), so drop eid=0
             element_order = [pairs[pairs[:, 0] > 0] for pairs in element_order]
@@ -372,7 +397,8 @@ class OAC:
         nfreq = ints[0]
         ints = ints[1:1+3*nfreq].reshape(nfreq, 3)
         floats = floats[1:1+3*nfreq].reshape(nfreq, 3)
+        fdtype = _float_dtypes(op2.size)[0]
         op2.op2_results.acoustic.femao_performance = FemaoPerformance(
-            floats[:, 0].astype('float32'), ints[:, 1].astype('int32'),
-            floats[:, 2].astype('float32'))
+            floats[:, 0].astype(fdtype), ints[:, 1].astype('int32'),
+            floats[:, 2].astype(fdtype))
         return ndata

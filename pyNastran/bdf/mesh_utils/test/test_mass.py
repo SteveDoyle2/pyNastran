@@ -350,6 +350,56 @@ class TestMass(unittest.TestCase):
         mass = mass_properties(model)[0]
         self.assertAlmostEqual(mass / (n * mpl * chord), 1.0, delta=1e-12)
 
+    def test_mass_symmetry_inertia_cg(self):
+        """
+        Inertia about the cg of a mirrored half model (sym_axis 'xz', 'xy',
+        'yz', and 'xz'+'xy') equals the inertia of the explicitly mirrored
+        point masses about their cg.  The half model sits off every plane, so
+        the parallel-axis shift to the plane is tested (it used to be missing:
+        Ixx/Izz lost 2 m_half y_cg^2 for 'xz').
+
+        Tested for mass_properties and mass_properties_nsm.
+        Tolerances: rtol=1e-12 on mass/cg/inertia (same arithmetic, different
+        order); atol=1e-9 for terms that are exactly 0.
+        """
+        xyzs = np.array([
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 0.5],
+            [2.0, 8.0, 1.5],
+        ])
+        masses = np.array([1.0, 2.5, 0.7])
+        model = BDF(debug=None)
+        for i, (xyz, mass) in enumerate(zip(xyzs, masses)):
+            model.add_grid(i + 1, xyz)
+            model.add_conm2(i + 1, i + 1, mass)
+        model.cross_reference()
+
+        mirrors = {'xz': [1., -1., 1.], 'xy': [1., 1., -1.], 'yz': [-1., 1., 1.]}
+        for sym_axis in ['xz', 'xy', 'yz', ['xz', 'xy']]:
+            planes = [sym_axis] if isinstance(sym_axis, str) else sym_axis
+            mass_all = masses.copy()
+            xyz_all = xyzs.copy()
+            for plane in planes:
+                mass_all = np.hstack([mass_all, mass_all])
+                xyz_all = np.vstack([xyz_all, xyz_all * mirrors[plane]])
+            cg_expected = (mass_all[:, np.newaxis] * xyz_all).sum(axis=0) / mass_all.sum()
+            d = xyz_all - cg_expected
+            inertia_expected = np.array([
+                (mass_all * (d[:, 1]**2 + d[:, 2]**2)).sum(),
+                (mass_all * (d[:, 0]**2 + d[:, 2]**2)).sum(),
+                (mass_all * (d[:, 0]**2 + d[:, 1]**2)).sum(),
+                (mass_all * d[:, 0] * d[:, 1]).sum(),
+                (mass_all * d[:, 0] * d[:, 2]).sum(),
+                (mass_all * d[:, 1] * d[:, 2]).sum(),
+            ])
+            for func in [mass_properties, mass_properties_nsm]:
+                mass, cg, inertia = func(model, sym_axis=sym_axis)
+                msg = f'{func.__name__} sym_axis={sym_axis}'
+                np.testing.assert_allclose(mass, mass_all.sum(), rtol=1e-12, err_msg=msg)
+                np.testing.assert_allclose(cg, cg_expected, rtol=1e-12, atol=1e-9, err_msg=msg)
+                np.testing.assert_allclose(inertia, inertia_expected,
+                                           rtol=1e-12, atol=1e-9, err_msg=msg)
+
 
 if __name__ == '__main__':  # pragma: no cover
     unittest.main()

@@ -5,7 +5,7 @@ The highlight menu handles:
 
 """
 from __future__ import annotations
-from typing import Any, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 import numpy as np
 
 from qtpy import QtGui
@@ -37,6 +37,7 @@ from pyNastran.gui.menus.highlight.vtk_utils import (
     get_ids_filter)
 if TYPE_CHECKING:  # pragma: no cover
     from pyNastran.gui.menus.groups_modify.groups import Group
+    from pyNastran.gui.main_window import MainWindow
 
 USE_LINEEDIT = True
 
@@ -378,7 +379,8 @@ class HighlightWindow(PyDialog):
             rend = gui.rend
             actors = create_mark_actors(
                 rend, make_node_labels, make_element_labels,
-                nnodes, nelements, actors, label_size=self._annotation_size)
+                nnodes, nelements, actors, label_size=self._annotation_size,
+                gui=gui)
 
         if actors:
             add_actors_to_gui(gui, actors, render=True)
@@ -415,24 +417,27 @@ def create_mark_actors(rend: vtkRenderer,
                        make_node_labels: bool, make_element_labels: bool,
                        nnodes: int, nelements: int,
                        actors: list[vtkLODActor],
-                       label_size: float=10.0) -> list[vtkActor2D]:
+                       label_size: float=10.0,
+                       gui: Optional[MainWindow]=None) -> list[vtkActor2D]:
     """Replace the actors with labels
 
     For one actor (e.g., the main model), you may want to show many node/element ids.
-    Thus, you'll make 1 label_actor per actor.
+    Thus, you'll make 1 label_actor per actor.  The labels are decluttered;
+    with ``gui``, the overlapping labels are prioritized by the active fringe
+    result (see ``vtk_utils.get_label_priority``).
     """
     iactor = 0
     actors2 = []
     if make_node_labels and nnodes:
         actor = actors[iactor]
-        label_actor = create_node_label_actor(actor, rend, label_size=label_size)
+        label_actor = create_node_label_actor(actor, rend, label_size=label_size, gui=gui)
         #actors.append(label_actor)
         actors2.append(label_actor)
         iactor += 1
 
     if make_element_labels and nelements:
         actor = actors[iactor]
-        label_actor = create_cell_label_actor(actor, rend, label_size=label_size)
+        label_actor = create_cell_label_actor(actor, rend, label_size=label_size, gui=gui)
         #actors.append(label_actor)
         actors2.append(label_actor)
         iactor += 1

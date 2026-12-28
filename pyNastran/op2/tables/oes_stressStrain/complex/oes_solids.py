@@ -5,6 +5,8 @@ from numpy import zeros, concatenate
 
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import (
+    pack_table4_header, ints_as_float64, strings_as_float64, FDTYPE8)
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
 from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
 from pyNastran.op2.op2_interface.write_utils import to_column_bytes, get_complex_fdtype
@@ -22,11 +24,7 @@ class ComplexSolidArray(OES_Object):
         self.nelements = 0  # result specific
         #self.cid = {}  # gridGauss
 
-        if is_sort1:
-            #sort1
-            pass
-        else:
-            raise NotImplementedError('SORT2')
+        # SORT1 and SORT2 supported
 
     def slice_by_element_id(self, eids: np.ndarray,
                             assume_exists: bool=False, inplace: bool=False):
@@ -159,39 +157,26 @@ class ComplexSolidArray(OES_Object):
             #self.ntimes, self.nelements, self.ntotal, self.subtitle))
         nnodes = self.nnodes_per_element
 
-        #self.names = []
-        #self.nelements //= nnodes
-        self.nelements //= self.ntimes
-        #self.ntotal //= self.ntimes
+        if self.is_sort1:
+            ntimes = self.ntimes
+            nelements = self.nelements // self.ntimes
+        else:
+            nelements = self.ntimes
+            ntimes = self.nelements // self.ntimes
+        self.ntimes = ntimes
+        self.nelements = nelements
+        self.ntotal = nelements * nnodes
         self.itime = 0
         self.ielement = 0
         self.itotal = 0
-        #print('ntotal=%s ntimes=%s nelements=%s' % (self.ntotal, self.ntimes, self.nelements))
 
-        #print("ntimes=%s nelements=%s ntotal=%s" % (self.ntimes, self.nelements, self.ntotal))
         idtype, cfdtype = get_complex_times_dtype(self.size)
-        self._times = np.zeros(self.ntimes, dtype=self.analysis_fmt)
-        #self.element_types2 = np.array(self.nelements, dtype='|S8')
-        #self.element_types3 = np.zeros((self.nelements, 2), dtype='int32')
-
-
-        #self.ntotal = self.nelements * nnodes
-
-        # TODO: could be more efficient by using nelements for cid
+        self._times = np.zeros(ntimes, dtype=self.analysis_fmt)
         self.element_node = np.zeros((self.ntotal, 2), dtype=idtype)
-        self.element_cid = np.zeros((self.nelements, 2), dtype=idtype)
-
-        # the number is messed up because of the offset for the element's properties
-
-        #if not self.nelements * nnodes == self.ntotal:
-            #msg = 'ntimes=%s nelements=%s nnodes=%s ne*nn=%s ntotal=%s' % (self.ntimes,
-                                                                           #self.nelements, nnodes,
-                                                                           #self.nelements * nnodes,
-                                                                           #self.ntotal)
-            #raise RuntimeError(msg)
+        self.element_cid = np.zeros((nelements, 2), dtype=idtype)
 
         # [oxx, oyy, ozz, txy, tyz, txz]
-        self.data = np.zeros((self.ntimes, self.ntotal, 6), dtype=cfdtype)
+        self.data = np.zeros((ntimes, self.ntotal, 6), dtype=cfdtype)
 
     def build_dataframe(self):
         """creates a pandas dataframe"""
@@ -370,13 +355,14 @@ class ComplexSolidArray(OES_Object):
         return page_num - 1
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result, date,
-                  is_mag_phase=False, endian='>'):
+                  is_mag_phase=False, endian='>',
+                  size: int=4):
         """writes an OP2"""
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         #eids = self.element
@@ -408,8 +394,8 @@ class ComplexSolidArray(OES_Object):
 
         if not self.is_sort1:
             raise NotImplementedError('SORT2')
-        # struct1 = Struct(endian + b'2i 4s 2i 12f')
-        # struct2 = Struct(endian + b'i 12f')
+        # struct1 = struct_size(endian + b'2i 4s 2i 12f', size)
+        # struct2 = struct_size(endian + b'i 12f', size)
 
         op2_ascii.write(f'nelements={nelements:d}\n')
 
@@ -418,17 +404,26 @@ class ComplexSolidArray(OES_Object):
         nelements_nodes = len(nodes)
 
         cfdtype = self.data.dtype
-        idtype = self.element_cid.dtype
-        fdtype = get_complex_fdtype(cfdtype)
+        # 32-bit output: float32 words and int32 ids (also for a 64-bit OP2 read)
+        idtype = np.dtype('int32') if size == 4 else self.element_cid.dtype
+        fdtype = get_complex_fdtype(np.dtype('complex64')) if size == 4 else FDTYPE8
         cen_array = np.full(nelements, b'GRID', dtype='|S4')
         nnodes_no_centroid_array = np.full(nelements, nnodes_no_centroid, dtype=idtype)
 
-        element_wise_data = to_column_bytes([
-            eids_device_nelements, # ints
-            cids, # ints
-            cen_array, # bytes
-            nnodes_no_centroid_array, # ints
-        ], fdtype, debug=False)
+        if size == 4:
+            element_wise_data = to_column_bytes([
+                eids_device_nelements.astype(idtype, copy=False), # ints
+                cids.astype(idtype, copy=False), # ints
+                cen_array, # bytes
+                nnodes_no_centroid_array, # ints
+            ], fdtype, debug=False)
+        else:
+            element_wise_data = np.column_stack([
+                ints_as_float64(eids_device_nelements),
+                ints_as_float64(cids),
+                strings_as_float64(cen_array, 4)[:, 0],
+                ints_as_float64(nnodes_no_centroid_array),
+            ])
 
         # speed up transient cases, but slightly slows down static cases
         # [eid_device, cid, b'GRID', nnodes]
@@ -447,12 +442,13 @@ class ComplexSolidArray(OES_Object):
         # we could tack the nodes on, so we don't have to keep stacking it
         # but we run into issues with datai
         #print(nodes.dtype, fdtype)
-        nodes_view = nodes.view(fdtype).reshape(nelements_nodes, 1)
+        nodes_view = (nodes.astype(idtype, copy=False).view(fdtype) if size == 4 else
+                      ints_as_float64(nodes)).reshape(nelements_nodes, 1)
         #data_out[:, 4] = nodes_view.reshape(nelements_nodes, 1)
 
         # unused_msg_temp, nnodes = get_f06_header(self, is_mag_phase, is_sort1=True)
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -461,7 +457,10 @@ class ComplexSolidArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -487,7 +486,7 @@ class ComplexSolidArray(OES_Object):
             op2_file.write(data_out)
 
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

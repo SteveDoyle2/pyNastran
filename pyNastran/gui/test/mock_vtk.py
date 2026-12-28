@@ -180,6 +180,8 @@ class GridMapper:
         pass
     def InterpolateScalarsBeforeMappingOn(self):
         pass
+    def SetInterpolateScalarsBeforeMapping(self, is_on):
+        pass
 
 
 class vtkRenderer:
@@ -203,6 +205,8 @@ class vtkRenderer:
         pass
     def SetGradientBackground(self, a):
         pass
+    def AddObserver(self, event, callback):
+        return 0
 
 class vtkLODActor:
     def __init__(self):

@@ -133,14 +133,14 @@ class AbaqusIO:
         #cart3d_geo = Cart3dGeometry(subcase_id, labels,
                                     #nids, eids, regions, cnormals,
                                     #uname='Cart3dGeometry')
-        colormap = 'jet'
+        colormap = ''
         nid_res = GuiResult(idi, header='NodeID', title='NodeID',
                             location='node', scalar=node_ids)
         eid_res = GuiResult(idi, header='ElementID', title='ElementID',
                             location='centroid', scalar=element_ids)
         nxyz_res = NormalResult(0, 'Normals', 'Normals',
                                 nlabels=2, labelsize=5, ncolors=2,
-                                colormap=colormap, data_format='%.1f',
+                                data_format='%.1f',
                                 uname='NormalResult')
 
         cases[0] = (nid_res, (0, 'NodeID'))

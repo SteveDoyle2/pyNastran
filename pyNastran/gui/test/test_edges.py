@@ -4,11 +4,10 @@ import tempfile
 import unittest
 
 import numpy as np
-from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkIOImage import vtkPNGReader
 
 from pyNastran.bdf.bdf import BDF
 from pyNastran.gui.headless import load_model, save_views
+from pyNastran.gui.test.pixel_utils import PIXEL_VIEW_KWARGS, pixel_allclose, read_pixel_png
 from pyNastran.gui.test.test_headless import _create_gui
 
 
@@ -38,11 +37,8 @@ def _hexa_block(n: int) -> BDF:
 
 def _ndark(png_filename: str) -> int:
     """counts the dark (edge) pixels of a picture on a white background"""
-    reader = vtkPNGReader()
-    reader.SetFileName(png_filename)
-    reader.Update()
-    rgb = vtk_to_numpy(reader.GetOutput().GetPointData().GetScalars())[:, :3]
-    return int((rgb.astype('int32').sum(axis=1) < 150).sum())
+    rgb = read_pixel_png(png_filename)
+    return int((rgb.sum(axis=2) < 150).sum())
 
 
 class TestEdges(unittest.TestCase):
@@ -55,7 +51,7 @@ class TestEdges(unittest.TestCase):
          - 'e' (on_flip_edge_visibility) turns them off/on
          - colored edges: the vtkExtractEdges actor is shown instead
          - a new model (get_edges) keeps the settings
-         - the picture: edges on draws dark lines (>200 pixels); edges off
+         - the picture: edges on draws dark lines (pixel_allclose); edges off
            draws <5% as many (the overlay text/axes are dark too)
         """
         white = (1., 1., 1.)
@@ -74,14 +70,16 @@ class TestEdges(unittest.TestCase):
 
             check(True, False)
             png_on = os.path.join(tmp, 'on.png')
-            save_views(gui, png_on, views=['iso'], icase=None, background=white)
-            self.assertGreater(_ndark(png_on), 200)
+            save_views(gui, png_on, views=['iso'], icase=None, background=white,
+                       **PIXEL_VIEW_KWARGS)
+            pixel_allclose(_ndark(png_on), 1384, label='dark edge pixels')
 
             gui.on_flip_edge_visibility()
             self.assertFalse(settings.is_edges_visible)
             check(False, False)
             png_off = os.path.join(tmp, 'off.png')
-            save_views(gui, png_off, views=['iso'], icase=None, background=white)
+            save_views(gui, png_off, views=['iso'], icase=None, background=white,
+                       **PIXEL_VIEW_KWARGS)
             self.assertLess(_ndark(png_off), _ndark(png_on) // 20)
 
             gui.on_flip_edge_visibility()

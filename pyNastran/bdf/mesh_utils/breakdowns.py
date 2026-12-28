@@ -303,9 +303,6 @@ def get_length_breakdown(model: BDF, property_ids=None,
         'PCOMPS', 'PCOMPLS', 'PVISC',
         'PSHELL', 'PCOMP', 'PCOMPG', 'PSHEAR',
 
-        # lines - should be included
-        'PBEND',  # 'PBEAM3',
-
         # acoustic
         'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
 
@@ -314,9 +311,10 @@ def get_length_breakdown(model: BDF, property_ids=None,
         # sometimes included here
         'CONM1', 'CONM2', 'CMASS1', 'CMASS2', 'CMASS3', 'CMASS4',
     }
+    # CBEND Length() is the arc length of the line of centroids
     bar_properties = {'PBAR', 'PBARL', 'PBEAM', 'PBEAML',
                       'PROD', 'PTUBE', 'PBRSECT', 'PBMSECT', 'PBCOMP',
-                      'PBEAM3'}
+                      'PBEAM3', 'PBEND'}
     pid_eids = model.get_element_ids_dict_with_pids(
         property_ids, stop_if_no_eids=stop_if_no_length,
         msg=' which is required by get_length_breakdown')
@@ -377,7 +375,7 @@ def get_area_breakdown(model: BDF,
         the pid to area dictionary
 
     TODO: What about CONRODs?
-        #'PBRSECT', 'PBCOMP', 'PBMSECT', 'PBEAM3', 'PBEND', 'PCOMPS',
+        #'PBRSECT', 'PBCOMP', 'PBMSECT', 'PBEAM3', 'PCOMPS',
 
     """
     skip_props = {
@@ -385,10 +383,7 @@ def get_area_breakdown(model: BDF,
         'PDAMP', 'PBUSH', 'PBUSH1D', 'PBUSH2D',
         'PELAST', 'PDAMPT', 'PBUSHT', 'PDAMP5',
         'PFAST', 'PGAP', 'PRAC2D', 'PRAC3D', 'PCONEAX', 'PLSOLID',
-        'PCOMPS', 'PCOMPLS', 'PVISC', 'PBCOMP', 'PBEND',
-
-        # lines - should be included
-        'PBEND',  # 'PBEAM3',
+        'PCOMPS', 'PCOMPLS', 'PVISC', 'PBCOMP',
 
         # acoustic
         'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
@@ -399,7 +394,7 @@ def get_area_breakdown(model: BDF,
         'PMASS',
     }
     bar_properties = {
-        'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE', 'PBEAM3'}
+        'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE', 'PBEAM3', 'PBEND'}
 
     pid_eids = model.get_element_ids_dict_with_pids(
         property_ids, stop_if_no_eids=stop_if_no_area,
@@ -530,7 +525,6 @@ def get_volume_breakdown(model: BDF, property_ids=None,
     #'PBCOMP',
     #'PBMSECT',
     #'PBEAM3',
-    #'PBEND',
 
     """
     pid_eids = model.get_element_ids_dict_with_pids(
@@ -542,10 +536,10 @@ def get_volume_breakdown(model: BDF, property_ids=None,
         'PDAMP', 'PBUSH', 'PBUSH1D', 'PBUSH2D',
         'PELAST', 'PDAMPT', 'PBUSHT', 'PDAMP5',
         'PFAST', 'PGAP', 'PRAC2D', 'PRAC3D', 'PCONEAX',
-        'PVISC', 'PBCOMP', 'PBEND',
+        'PVISC', 'PBCOMP',
 
         # lines - should be included
-        'PBEND', 'PBEAM3',
+        'PBEAM3',
 
         # acoustic
         'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
@@ -556,7 +550,7 @@ def get_volume_breakdown(model: BDF, property_ids=None,
         'PMASS',
     }
     bar_properties = {
-        'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE',  # 'PBEAM3'
+        'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE', 'PBEND',  # 'PBEAM3'
     }
 
     nid_to_pos = _build_nid_to_position(model)
@@ -693,7 +687,7 @@ def get_mass_breakdown(model: BDF,
         Map from mass id to mass for mass elements.
         Used for CONM2s
 
-    TODO: What about PBCOMP, PBMSECT, PBEAM3, PBEND, PCOMPS
+    TODO: What about PBCOMP, PBMSECT, PCOMPS
 
     ..note:: WTMASS is not considered
     """
@@ -724,12 +718,13 @@ def get_mass_breakdown(model: BDF,
         'PVISC',
 
         # lines - should be included
-        'PBCOMP', 'PBEND', 'PBEAM3',
+        'PBCOMP', 'PBEAM3',
 
         # acoustic
         'PACABS', 'PAABSF', 'PAABSF1', 'PACBAR', 'PMIC',
     }
-    bar_properties = {'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE'}
+    # PBEND: Area() handles the pipe form; CBEND Length() is the arc length
+    bar_properties = {'PBAR', 'PBARL', 'PBEAM', 'PBEAML', 'PROD', 'PTUBE', 'PBEND'}
 
     used_eids_list = []
     all_eids_list = list(model.elements)

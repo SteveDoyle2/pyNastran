@@ -52,7 +52,6 @@ MOCK_MODULES = [
     'matplotlib',
     'wx',
     #'vtk', 'PyQt4', 'PySide',
-    'docopt',
     #'numpydoc',
     #'openmdao',
     #'openmdao.main.api',

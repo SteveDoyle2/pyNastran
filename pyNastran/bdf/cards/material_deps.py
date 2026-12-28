@@ -816,7 +816,7 @@ class MATT1(MaterialDependenceThermal):
     def raw_fields(self) -> list:
         list_fields = [
             'MATT1', self.Mid(), self.E_table(), self.G_table(),
-            self.Nu_table(), self.Rho_table(), self.A_table(), self.Ge_table(),
+            self.Nu_table(), self.Rho_table(), self.A_table(), None, self.Ge_table(),
             self.St_table(), self.Sc_table(), self.Ss_table(),
         ]
         return list_fields
@@ -1137,9 +1137,15 @@ class MATT3(MaterialDependenceThermal):
                  ex_table: int=0, eth_table: int=0, ez_table: int=0,
                  nuth_table: int=0, nuxz_table: int=0, rho_table: int=0,
                  gzx_table: int=0, ax_table: int=0, ath_table: int=0, az_table: int=0,
-                 ge_table: int=0, comment: str=''):
+                 ge_table: int=0, nuxth_table: int=0,
+                 comment: str=''):
         """
         Creates a MATT3 card
+
+        The names follow the fields of the card, except for two:
+         - nuth_table is T(NUTHZ)
+         - nuxz_table is T(NUZX)
+
         """
         MaterialDependenceThermal.__init__(self)
         if comment:
@@ -1148,6 +1154,7 @@ class MATT3(MaterialDependenceThermal):
         # ex_table = None if ex_table == 0 else ex_table
         # eth_table = None if eth_table == 0 else eth_table
         # ez_table = None if ez_table == 0 else ez_table
+        # nuxth_table = None if nuxth_table == 0 else nuxth_table
         # nuth_table = None if nuth_table == 0 else nuth_table
         # nuxz_table = None if nuxz_table == 0 else nuxz_table
         # rho_table = None if rho_table == 0 else rho_table
@@ -1161,6 +1168,7 @@ class MATT3(MaterialDependenceThermal):
         self.ex_table = ex_table
         self.eth_table = eth_table
         self.ez_table = ez_table
+        self.nuxth_table = nuxth_table
         self.nuth_table = nuth_table
         self.nuxz_table = nuxz_table
         self.rho_table = rho_table
@@ -1173,6 +1181,7 @@ class MATT3(MaterialDependenceThermal):
         self.ex_table_ref = None
         self.eth_table_ref = None
         self.ez_table_ref = None
+        self.nuxth_table_ref = None
         self.nuth_table_ref = None
         self.nuxz_table_ref = None
         self.rho_table_ref = None
@@ -1187,6 +1196,7 @@ class MATT3(MaterialDependenceThermal):
         assert self.ex_table >= 0, self.ex_table
         assert self.eth_table >= 0, self.eth_table
         assert self.ez_table >= 0, self.ez_table
+        assert self.nuxth_table >= 0, self.nuxth_table
         assert self.nuth_table >= 0, self.nuth_table
         assert self.nuxz_table >= 0, self.nuxz_table
         assert self.rho_table >= 0, self.rho_table
@@ -1204,6 +1214,7 @@ class MATT3(MaterialDependenceThermal):
         _xref_table(self, model, 'ex_table', msg=msg)
         _xref_table(self, model, 'eth_table', msg=msg)
         _xref_table(self, model, 'ez_table', msg=msg)
+        _xref_table(self, model, 'nuxth_table', msg=msg)
         _xref_table(self, model, 'nuth_table', msg=msg)
         _xref_table(self, model, 'nuxz_table', msg=msg)
         _xref_table(self, model, 'rho_table', msg=msg)
@@ -1222,6 +1233,7 @@ class MATT3(MaterialDependenceThermal):
         _safe_xref_table(self, model, 'ex_table', xref_errors, msg=msg)
         _safe_xref_table(self, model, 'eth_table', xref_errors, msg=msg)
         _safe_xref_table(self, model, 'ez_table', xref_errors, msg=msg)
+        _safe_xref_table(self, model, 'nuxth_table', xref_errors, msg=msg)
         _safe_xref_table(self, model, 'nuth_table', xref_errors, msg=msg)
         _safe_xref_table(self, model, 'nuxz_table', xref_errors, msg=msg)
         _safe_xref_table(self, model, 'rho_table', xref_errors, msg=msg)
@@ -1240,6 +1252,7 @@ class MATT3(MaterialDependenceThermal):
         self.ex_table = self.Ex_table()
         self.eth_table = self.Eth_table()
         self.ez_table = self.Ez_table()
+        self.nuxth_table = self.Nuxth_table()
         self.nuth_table = self.Nuth_table()
         self.nuxz_table = self.Nuxz_table()
         self.rho_table = self.Rho_table()
@@ -1252,6 +1265,7 @@ class MATT3(MaterialDependenceThermal):
         self.ex_table_ref = None
         self.eth_table_ref = None
         self.ez_table_ref = None
+        self.nuxth_table_ref = None
         self.nuth_table_ref = None
         self.nuxz_table_ref = None
         self.rho_table_ref = None
@@ -1277,9 +1291,10 @@ class MATT3(MaterialDependenceThermal):
         mid = integer(card, 1, 'mid')
         ex_table = integer_or_blank(card, 2, 'T(EX)', default=0)
         eth_table = integer_or_blank(card, 3, 'T(ETH)', default=0)
-        ez_table = integer_or_blank(card, 5, 'T(EZ)', default=0)
-        nuth_table = integer_or_blank(card, 6, 'T(NUTH)', default=0)
-        nuxz_table = integer_or_blank(card, 7, 'T(NUXZ)', default=0)
+        ez_table = integer_or_blank(card, 4, 'T(EZ)', default=0)
+        nuxth_table = integer_or_blank(card, 5, 'T(NUXTH)', default=0)
+        nuth_table = integer_or_blank(card, 6, 'T(NUTHZ)', default=0)
+        nuxz_table = integer_or_blank(card, 7, 'T(NUZX)', default=0)
         rho_table = integer_or_blank(card, 8, 'T(RHO)', default=0)
 
         gzx_table = integer_or_blank(card, 11, 'T(GZX)', default=0)
@@ -1288,10 +1303,11 @@ class MATT3(MaterialDependenceThermal):
         az_table = integer_or_blank(card, 14, 'T(AZ)', default=0)
         ge_table = integer_or_blank(card, 16, 'T(GE)', default=0)
 
-        assert len(card) <= 16, f'len(MATT3 card) = {len(card):d}\ncard={card}'
+        assert len(card) <= 17, f'len(MATT3 card) = {len(card):d}\ncard={card}'
         return MATT3(mid, ex_table, eth_table, ez_table,
                      nuth_table, nuxz_table, rho_table, gzx_table,
-                     ax_table, ath_table, az_table, ge_table, comment=comment)
+                     ax_table, ath_table, az_table, ge_table,
+                     nuxth_table=nuxth_table, comment=comment)
 
     def Ex_table(self) -> int:
         return table_id(self.ex_table_ref, self.ex_table)
@@ -1301,6 +1317,9 @@ class MATT3(MaterialDependenceThermal):
 
     def Ez_table(self) -> int:
         return table_id(self.ez_table_ref, self.ez_table)
+
+    def Nuxth_table(self) -> int:
+        return table_id(self.nuxth_table_ref, self.nuxth_table)
 
     def Nuth_table(self) -> int:
         return table_id(self.nuth_table_ref, self.nuth_table)
@@ -1329,7 +1348,8 @@ class MATT3(MaterialDependenceThermal):
     def raw_fields(self) -> list:
         list_fields = [
             'MATT3', self.Mid(), self.Ex_table(), self.Eth_table(), self.Ez_table(),
-            self.Nuth_table(), self.Nuxz_table(), self.Rho_table(), None, None,
+            self.Nuxth_table(), self.Nuth_table(), self.Nuxz_table(), self.Rho_table(),
+            None, None,
             self.Gzx_table(), self.Ax_table(), self.Ath_table(), self.Az_table(),
             None, self.Ge_table(),
         ]
@@ -1535,7 +1555,7 @@ class MATT5(MaterialDependenceThermal):
         mid = 1
         return MATT5(mid)
 
-    def __init__(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table=None,
+    def __init__(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
                  kyy_table: int=0, kyz_table: int=0, kzz_table: int=0,
                  cp_table: int=0, hgen_table: int=0, comment: str=''):
         MaterialDependenceThermal.__init__(self)
@@ -1577,12 +1597,12 @@ class MATT5(MaterialDependenceThermal):
         mid = integer(card, 1, 'mid')
         kxx_table = integer_or_blank(card, 2, 'T(Kxx)', default=0)
         kxy_table = integer_or_blank(card, 3, 'T(Kxy)', default=0)
-        kxz_table = integer_or_blank(card, 5, 'T(Kxz)', default=0)
-        kyy_table = integer_or_blank(card, 6, 'T(Kyy)', default=0)
-        kyz_table = integer_or_blank(card, 7, 'T(Kyz)', default=0)
-        kzz_table = integer_or_blank(card, 8, 'T(Kyz)', default=0)
-        cp_table = integer_or_blank(card, 9, 'T(Kyz)', default=0)
-        hgen_table = integer_or_blank(card, 11, 'T(HGEN)', default=0)
+        kxz_table = integer_or_blank(card, 4, 'T(Kxz)', default=0)
+        kyy_table = integer_or_blank(card, 5, 'T(Kyy)', default=0)
+        kyz_table = integer_or_blank(card, 6, 'T(Kyz)', default=0)
+        kzz_table = integer_or_blank(card, 7, 'T(Kzz)', default=0)
+        cp_table = integer_or_blank(card, 8, 'T(CP)', default=0)
+        hgen_table = integer_or_blank(card, 10, 'T(HGEN)', default=0)
 
         assert len(card) <= 12, f'len(MATT5 card) = {len(card):d}\ncard={card}'
         return MATT5(mid, kxx_table, kxy_table, kxz_table, kyy_table,
@@ -1605,22 +1625,6 @@ class MATT5(MaterialDependenceThermal):
         (mid, kxx_table, kxy_table, kxz_table, kyy_table, kyz_table, kzz_table,
          cp_table, null, hgen_table) = data
 
-        if kxx_table == 0:
-            kxx_table = None
-        if kxy_table == 0:
-            kxy_table = None
-        if kxz_table == 0:
-            kxz_table = None
-        if kyy_table == 0:
-            kyy_table = None
-        if kyz_table == 0:
-            kyz_table = None
-        if kzz_table == 0:
-            kzz_table = None
-        if cp_table == 0:
-            cp_table = None
-        if hgen_table == 0:
-            hgen_table = None
         assert null == 0, data
         return MATT5(mid, kxx_table, kxy_table, kxz_table, kyy_table,
                      kyz_table, kzz_table, cp_table, hgen_table,
@@ -2191,7 +2195,7 @@ class MATT9(MaterialDependenceThermal):
             self.rho_table,
             self.a1_table, self.a2_table, self.a3_table,
             self.a4_table, self.a5_table, self.a6_table,
-            self.ge_table,
+            None, self.ge_table,
         ]
         return list_fields
 

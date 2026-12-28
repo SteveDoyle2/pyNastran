@@ -1400,8 +1400,7 @@ class RFORCE(Load):
             a comment for the card
 
         """
-        sid, nid, cid, a, r1, r2, r3, method, racc, mb = data
-        scale = 1.0
+        sid, nid, cid, scale, r1, r2, r3, method, racc, mb = data
         return RFORCE(sid, nid, scale, [r1, r2, r3], cid=cid, method=method, racc=racc, mb=mb,
                       idrf=0, comment=comment)
 
@@ -1439,6 +1438,19 @@ class RFORCE(Load):
 
     def Nid(self) -> int:
         return self.node_id
+
+    @property
+    def node_ids(self) -> list[int]:
+        """
+        Gets the center node; NID=0 is the basic origin, so it returns []
+
+        Notes
+        -----
+        Overrides Load.node_ids, which reads a nonexistent ``nodes``
+        attribute and raises.
+        """
+        nid = self.node_id
+        return [nid] if nid > 0 else []
 
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)
@@ -1620,6 +1632,19 @@ class RFORCE1(Load):
 
     def Nid(self) -> int:
         return self.node_id
+
+    @property
+    def node_ids(self) -> list[int]:
+        """
+        Gets the center node; NID=0 is the basic origin, so it returns []
+
+        Notes
+        -----
+        Overrides Load.node_ids, which reads a nonexistent ``nodes``
+        attribute and raises.
+        """
+        nid = self.node_id
+        return [nid] if nid > 0 else []
 
     def Cid(self) -> int:
         return coord_id(self.cid_ref, self.cid)

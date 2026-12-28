@@ -7,9 +7,13 @@ from numpy import zeros
 
 from pyNastran.utils.numpy_utils import integer_types
 from pyNastran.op2.op2_interface.write_utils import write_caller
+from pyNastran.op2.op2_interface.write_utils import struct_size, pack_table4_header
 from pyNastran.op2.result_objects.op2_objects import get_complex_times_dtype
 from pyNastran.op2.result_objects.utils_pandas import build_dataframe_transient_header, build_pandas_transient_element_node
-from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import StressObject, StrainObject, OES_Object, slice_eids_by_index
+from pyNastran.op2.tables.oes_stressStrain.real.oes_objects import (
+    StressObject, StrainObject, OES_Object, slice_eids_by_index,
+    oes_complex_data_code, get_scode, set_freq_case)
+from pyNastran.op2.tables.oes_stressStrain.real.oes_plates import set_element_node_fiber_case
 from pyNastran.f06.f06_formatting import write_imag_floats_13e, write_float_13e
 
 #BASIC_TABLES = {
@@ -123,7 +127,7 @@ class ComplexPlateVMArray(OES_Object):
                 #self.nelements * nnodes, self.ntotal)
             #raise RuntimeError(msg)
 
-        self.fiber_distance = np.zeros(nlayers, 'float32')
+        self.fiber_distance = np.zeros(nlayers, ('float64' if self.size == 8 else 'float32'))
 
         # [oxx, oyy, txy, ovm]
         self.data = np.zeros((ntimes, nlayers, 4), dtype=cfdtype)
@@ -144,6 +148,66 @@ class ComplexPlateVMArray(OES_Object):
             headers, self.element_node, self.data)
         #print(data_frame)
         self.data_frame = data_frame
+
+    @classmethod
+    def add_freq_case(cls, table_name: str, element_name: str,
+                      element_node: np.ndarray, fiber: np.ndarray,
+                      data: np.ndarray, isubcase: int,
+                      freqs: np.ndarray,
+                      is_sort1: bool=True, is_random: bool=False, is_msc: bool=True,
+                      random_code: int=0, title: str='', subtitle: str='', label: str=''):
+        """
+        Creates a SORT1 frequency response plate stress/strain result
+        with von Mises
+
+        Parameters
+        ----------
+        element_name : str
+            CTRIA3 (centroid) or CQUAD4 (bilinear; centroid + 4 corners),
+            CQUADR, CQUAD8, CTRIAR, CTRIA6
+        element_node : (nlayers, 2) int ndarray
+            [eid, nid]; 2 layers per node, the centroid node is 0
+        fiber : (nlayers, ) float ndarray
+            the fiber distances
+        data : (nfreqs, nlayers, 4) complex ndarray
+            [oxx, oyy, txy, ovm]; ovm is real
+        freqs : (nfreqs, ) float ndarray
+            the frequencies
+
+        """
+        # element_name: (element_type, nnodes)
+        element_map = {
+            'CTRIA3': (74, 1),
+            'CQUAD4': (144, 5),
+            'CQUADR': (82, 5),
+            'CQUAD8': (64, 5),
+            'CTRIAR': (70, 4),
+            'CTRIA6': (75, 4),
+        }
+        uelement_name = element_name.upper()
+        element_type, nnodes = element_map[uelement_name]
+        # CTRIA3: [eid_device, 16 floats]
+        # others: [eid_device, 'CEN/', nnodes * (nid, 16 floats)]
+        num_wide = 17 if nnodes == 1 else 2 + 17 * nnodes
+        data_code = oes_complex_data_code(
+            table_name,
+            uelement_name, num_wide,
+            is_sort1=is_sort1, is_random=is_random,
+            random_code=random_code, title=title, subtitle=subtitle, label=label,
+            is_msc=is_msc)
+
+        is_strain = 'Strain' in cls.__name__
+        # [?, strain, curvature, strain, von_mises]; fiber distance
+        stress_bits = [1, 1, 0, 1, 1] if is_strain else [0, 0, 0, 0, 1]
+        data_code['stress_bits'] = stress_bits
+        data_code['s_code'] = get_scode(stress_bits)
+        data_code['element_name'] = uelement_name
+        data_code['element_type'] = element_type
+
+        obj = set_freq_case(cls, is_sort1, isubcase, data_code,
+                            set_element_node_fiber_case,
+                            (nnodes, element_node, fiber, data), freqs)
+        return obj
 
     def __eq__(self, table):  # pragma: no cover
         assert self.is_sort1 == table.is_sort1
@@ -405,13 +469,14 @@ class ComplexPlateVMArray(OES_Object):
             ilayer0 = not ilayer0
 
     def write_op2(self, op2_file, op2_ascii, itable, new_result,
-                  date, is_mag_phase=False, endian='>') -> int:
+                  date, is_mag_phase=False, endian='>',
+                  size: int=4) -> int:
         """writes an OP2"""
         from struct import Struct, pack
         write_caller(op2_ascii, self, 'write_op2')
 
         if itable == -1:
-            self._write_table_header(op2_file, op2_ascii, date)
+            self._write_table_header(op2_file, op2_ascii, date, size=size)
             itable = -3
 
         nnodes = self.nnodes_per_element
@@ -450,9 +515,9 @@ class ComplexPlateVMArray(OES_Object):
         op2_ascii.write('  #elementi = [eid_device, node, fds, oxx, oyy, txy...\n')
 
         if self.is_sort1:
-            struct1 = Struct(endian + b'i 4s i 8f')
-            struct2 = Struct(endian + b'i 8f')
-            struct3 = Struct(endian + b'8f')
+            struct1 = struct_size(endian + b'i 4s i 8f', size)
+            struct2 = struct_size(endian + b'i 8f', size)
+            struct3 = struct_size(endian + b'8f', size)
         else:
             raise NotImplementedError('SORT2')
 
@@ -460,10 +525,10 @@ class ComplexPlateVMArray(OES_Object):
         if nnodes == 1: # CTRIA3 centroid
             itable = self._write_op2_ctria3(
                 op2_file, op2_ascii, new_result, itable,
-                ntotal, eids_device)
+                ntotal, eids_device, size=size)
             return itable
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
 
             # record 4
             itable -= 1
@@ -472,7 +537,10 @@ class ComplexPlateVMArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -519,18 +587,18 @@ class ComplexPlateVMArray(OES_Object):
 
             assert nwide == ntotal, f'nwide={nwide} ntotal={ntotal}'
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False
         return itable
 
     def _write_op2_ctria3(self, op2_file, op2_ascii, new_result, itable,
-                          ntotal, eids_device) -> int:
-        struct1 = Struct(b'i 8f')
-        struct2 = Struct(b'8f')
+                          ntotal, eids_device, size: int=4) -> int:
+        struct1 = struct_size(b'<i 8f', size)
+        struct2 = struct_size(b'<8f', size)
         for itime in range(self.ntimes):
-            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime)
+            self._write_table_3(op2_file, op2_ascii, new_result, itable, itime, size=size)
             # record 4
             itable -= 1
             header = [4, itable, 4,
@@ -538,7 +606,10 @@ class ComplexPlateVMArray(OES_Object):
                       4, 0, 4,
                       4, ntotal, 4,
                       4 * ntotal]
-            op2_file.write(pack('%ii' % len(header), *header))
+            if size == 4:
+                op2_file.write(pack('%ii' % len(header), *header))
+            else:
+                op2_file.write(pack_table4_header(itable, ntotal, size))
             op2_ascii.write('r4 [4, 0, 4]\n')
             op2_ascii.write(f'r4 [4, {itable:d}, 4]\n')
             op2_ascii.write(f'r4 [4, {4 * ntotal:d}, 4]\n')
@@ -580,7 +651,7 @@ class ComplexPlateVMArray(OES_Object):
                 nwide += len(data)
             assert nwide == ntotal, f"numwide={self.num_wide} ndatai={ndatai} nwide={nwide} ntotal={ntotal} headers={self.get_headers()}"
             itable -= 1
-            header = [4 * ntotal,]
+            header = [size * ntotal,]
             op2_file.write(pack('i', *header))
             op2_ascii.write('footer = %s\n' % header)
             new_result = False

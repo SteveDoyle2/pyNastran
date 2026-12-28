@@ -3348,7 +3348,7 @@ class AddRigidElements:
     def add_rbar(self, eid: int, nids: list[int],
                  cna, cnb, cma, cmb,
                  alpha: float=0.,
-                 tref: float | None=None,
+                 tref: float=0.0,
                  comment='') -> RBAR:
         """
         Creates a RBAR element
@@ -3365,7 +3365,7 @@ class AddRigidElements:
             dependent DOFs in '123456'
         alpha : float; default=0.0
             coefficient of thermal expansion
-        tref : float; default=None
+        tref : float; default=0.0
             reference temperature
         comment : str; default=''
             a comment for the card
@@ -3463,13 +3463,14 @@ class AddAcoustic:
                    real: int | float,
                    imag: int | float,
                    cid1: int, xyz: list[float],
-                   cid2: int, nxyz: list[float], comment: str='') -> None:
+                   cid2: int, nxyz: list[float], comment: str='') -> ACPLNW:
         #acoustic
         acplnw = ACPLNW(sid, form, scale,
                         real, imag,
                         cid1, xyz,
                         cid2, nxyz, comment=comment)
         self._add_methods.add_acplnw_object(acplnw)
+        return acplnw
 
     def add_amlreg(self, rid: int, sid: int, name: str,
                    infid: list[int],
@@ -3766,7 +3767,7 @@ class AddMaterial:
 
     def add_mat1(self, mid: int,
                  E: Optional[float], G: Optional[float], nu: Optional[float],
-                 rho: float=0.0, a: float=0.0, tref: float=0.0, ge: float=0.0,
+                 rho: float=0.0, alpha: float=0.0, tref: float=0.0, ge: float=0.0,
                  St: float=0.0, Sc: float=0.0, Ss: float=0.0,
                  mcsid: int=0, comment: str='') -> MAT1:
         """
@@ -3784,7 +3785,7 @@ class AddMaterial:
             Poisson's ratio
         rho : float; default=0.
             density
-        a : float; default=0.
+        alpha : float; default=0.
             coefficient of thermal expansion
         tref : float; default=0.
             reference temperature
@@ -3801,7 +3802,7 @@ class AddMaterial:
         If E, G, or nu is None (only 1), it will be calculated
 
         """
-        mat = MAT1(mid, E, G, nu, rho=rho, a=a, tref=tref, ge=ge, St=St,
+        mat = MAT1(mid, E, G, nu, rho=rho, a=alpha, tref=tref, ge=ge, St=St,
                    Sc=Sc, Ss=Ss, mcsid=mcsid, comment=comment)
         self._add_methods.add_structural_material_object(mat)
         return mat
@@ -4023,11 +4024,13 @@ class AddMaterial:
                   ex_table: int=0, eth_table: int=0, ez_table: int=0,
                   nuth_table: int=0, nuxz_table: int=0, rho_table: int=0,
                   gzx_table: int=0, ax_table: int=0, ath_table: int=0, az_table: int=0,
-                  ge_table: int=0, comment: str='') -> MATT3:
+                  ge_table: int=0, nuxth_table: int=0,
+                  comment: str='') -> MATT3:
         """Creates a MATT3 card"""
         mat = MATT3(mid, ex_table, eth_table, ez_table,
                     nuth_table, nuxz_table, rho_table, gzx_table,
-                    ax_table, ath_table, az_table, ge_table, comment=comment)
+                    ax_table, ath_table, az_table, ge_table,
+                    nuxth_table=nuxth_table, comment=comment)
         self._add_methods.add_material_dependence_object(mat)
         return mat
 
@@ -4039,7 +4042,7 @@ class AddMaterial:
         self._add_methods.add_material_dependence_object(mat)
         return mat
 
-    def add_matt5(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table=None,
+    def add_matt5(self, mid: int, kxx_table: int=0, kxy_table: int=0, kxz_table: int=0,
                   kyy_table: int=0, kyz_table: int=0, kzz_table: int=0,
                   cp_table: int=0, hgen_table: int=0, comment: str='') -> MATT5:
         """Creates a MATT5 card"""
@@ -5927,9 +5930,9 @@ class AddThermal:
 
     def add_radlst(self, icavity: int, eids: list[int],
                    matrix_type: int=1, comment: str='') -> RADLST:
-        """TODO"""
+        """adds a RADLST card"""
         radlst = RADLST(icavity, eids, matrix_type=matrix_type, comment=comment)
-        # self._add_methods.add_radlst_object(radlst)
+        self._add_methods.add_radlst_object(radlst)
         return radlst
 
     def add_radmtx(self, icavity: int, index: int,
@@ -7723,6 +7726,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
         """
         darea = DAREA(sid, nid, component, scale, comment=comment)
         self._add_methods.add_darea_object(darea)
+        return darea
 
     def add_tload1(self, sid: int, excite_id: int, tid: int | float,
                    delay: int | float=0, Type: str='LOAD',
@@ -8339,7 +8343,7 @@ class AddCards(AddCoords, AddContact, AddBolts,
             the default for x2 is x1
         p1 / p2 : float / float
             the magnitude of the load at x1 and x2
-            the default for p2 is p1
+            the default for p2 is p1 (a blank P2 field on a deck is 0.0)
         comment : str; default=''
             a comment for the card
 

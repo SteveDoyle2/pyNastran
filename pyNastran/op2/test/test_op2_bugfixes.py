@@ -63,6 +63,32 @@ from pyNastran.op2.tables.oef_forces.oef_complex_force_objects import ComplexSpr
 LOG_LEVEL = 'error' if pyNastran.IS_CI else 'warning'
 
 
+class TestShellThicknessGeom(unittest.TestCase):
+    """OP2 geometry shells with a blank thickness (NX writes -1.0)
+
+    Tests: CQUAD4/CTRIA3 T1 is None (the PSHELL T) for TFLAG=0, not an
+    absolute 1.0; each shell Mass() equals the deck's (rtol 1e-6, float32
+    OP2 fields).
+    """
+    def test_blank_thickness_mass(self) -> None:
+        from pyNastran.bdf.bdf import read_bdf
+        from pyNastran.op2.op2_geom import read_op2_geom
+        log = SimpleLogger(level='error')
+        op2_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.op2'
+        bdf_filename = MODEL_PATH / 'sol_101_elements' / 'static_solid_shell_bar.bdf'
+        geom = read_op2_geom(op2_filename, log=log)
+        geom.cross_reference()
+        deck = read_bdf(bdf_filename, log=log)
+        nshells = 0
+        for eid, elem in geom.elements.items():
+            if elem.type not in ('CQUAD4', 'CTRIA3'):
+                continue
+            nshells += 1
+            assert elem.tflag == 0 and elem.T1 is None, (eid, elem.tflag, elem.T1)
+            assert np.isclose(elem.Mass(), deck.elements[eid].Mass(), rtol=1e-6), eid
+        assert nshells > 0
+
+
 class TestComplexBarFixes(unittest.TestCase):
     """Tests for complex bar stress/strain fixes.
 
@@ -413,6 +439,17 @@ class TestWriteOp2Displacements(unittest.TestCase):
         disp = RealDisplacementArray.add_static_case('OUGV1', node_gridtype, data, isubcase=1)
         assert disp.data.shape == (1, 3, 6)
         assert self._write(disp) > 100
+
+    def test_contact_forces_static(self):
+        """RealContactForcesArray.add_static_case('OQGCF1') + write_op2."""
+        from pyNastran.op2.tables.oqg_constraintForces.oqg_contact_forces import RealContactForcesArray
+        node_gridtype = np.array([[1, 1], [2, 1]], dtype='int32')
+        data = np.zeros((1, 2, 6), dtype='float32')
+        data[0, 0, :3] = [10.0, -5.0, 100.0]
+        cf = RealContactForcesArray.add_static_case('OQGCF1', node_gridtype, data, isubcase=1, is_msc=False)
+        assert cf.table_code == 63
+        assert cf.data.shape == (1, 2, 6)
+        assert self._write(cf) > 100
 
     def test_displacement_transient(self):
         """RealDisplacementArray.add_transient_case + write_op2.
@@ -1956,12 +1993,12 @@ class TestOefitStnFailureIndices(unittest.TestCase):
         """failure_indices_strain tables are registered in Results, ResultSet, and HDF5 map."""
         from pyNastran.op2.op2 import OP2
         try:
-            import h5py  # pylint: disable=unused-import
-            IS_H5PY = True
+            from pyNastran.utils import h5_tables  # pylint: disable=unused-import
+            IS_TABLES = True
         except (ImportError, ModuleNotFoundError):
-            IS_H5PY = False
+            IS_TABLES = False
 
-        if IS_H5PY:
+        if IS_TABLES:
             from pyNastran.op2.op2_interface.hdf5_interface import TABLE_OBJ_MAP
             from pyNastran.op2.tables.oef_forces.oef_force_objects import FailureIndicesArray
         else:
@@ -1986,7 +2023,7 @@ class TestOefitStnFailureIndices(unittest.TestCase):
             self.assertIn(table_name, all_table_types)
             self.assertIn(table_name, model._results.allowed)
             self.assertIn(table_name, model._results.saved)
-            if IS_H5PY:
+            if IS_TABLES:
                 self.assertEqual(TABLE_OBJ_MAP[table_name], (FailureIndicesArray, ))
             self.assertIs(model.get_result(table_name),
                           getattr(model.op2_results.failure_indices_strain,

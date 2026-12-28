@@ -68,15 +68,60 @@ class TestGitVersion(unittest.TestCase):
         dev = format_version('v1.5.0a1', 3, '090967c2d', '2026-12-03')
         self.assertTrue(dev.startswith(next_version('v1.5.0a1') + '.dev'))
 
-        if is_git_checkout(PKG_DIR):
-            version, date = get_git_version(PKG_DIR)
-            if version:  # '' in a shallow clone without tags
-                self.assertEqual(pyNastran.__version__, version)
-                self.assertRegex(date, r'^\d{4}-\d{2}-\d{2}$')
-                self.assertTrue(
-                    re.fullmatch(r'\d+(\.\d+)*((a|b|rc)\d+)?'
-                                 r'(\.dev\d{8}\+g[0-9a-f]+(\.dirty)?|\+dirty)?', version),
-                    msg=version)
+        self._check_live_version()
+
+    def _check_live_version(self) -> None:
+        """
+        In a git checkout, pyNastran.__version__ is the git version.
+
+        Notes
+        -----
+        __version__ is computed once, at import, so the checkout can change
+        before this runs; those differences aren't bugs and are ignored:
+         - dirty flips when a tracked file is edited/restored mid-run
+           (e.g., a test rewrites a tracked model, or the user saves a file)
+         - HEAD moves on a commit/checkout/pull mid-run (new hash/distance)
+        Skipped for a frozen version (pyInstaller exe, 'setup.py install'),
+        a non-checkout, and a shallow clone without tags (version='').
+        """
+        if pyNastran.is_pynastrangui_exe or pyNastran.is_installed:
+            return
+        if not is_git_checkout(PKG_DIR):
+            return
+        version, date = get_git_version(PKG_DIR)
+        if not version:  # '' in a shallow clone without tags
+            return
+        self.assertRegex(date, r'^\d{4}-\d{2}-\d{2}$')
+        self.assertTrue(
+            re.fullmatch(r'\d+(\.\d+)*((a|b|rc)\d+)?'
+                         r'(\.dev\d{8}\+g[0-9a-f]+(\.dirty)?|\+dirty)?', version),
+            msg=version)
+
+        import_version = _strip_dirty(pyNastran.__version__)
+        git_version = _strip_dirty(version)
+        if import_version != git_version and _head_moved(import_version, git_version):
+            # a commit/checkout happened after pyNastran was imported
+            return
+        self.assertEqual(import_version, git_version,
+                         msg=f'__version__={pyNastran.__version__!r} git={version!r}')
+
+
+def _strip_dirty(version: str) -> str:
+    """'1.5.0a1+dirty' -> '1.5.0a1'; '1.5.0.dev20261203+g1a2b.dirty' -> '...+g1a2b'"""
+    for suffix in ('+dirty', '.dirty'):
+        if version.endswith(suffix):
+            return version[:-len(suffix)]
+    return version
+
+
+def _head_moved(version1: str, version2: str) -> bool:
+    """
+    True if two clean git versions are from different commits
+    (different '+g<hash>', or one is on a tag and the other isn't).
+    """
+    hash1 = version1.partition('+g')[2]
+    hash2 = version2.partition('+g')[2]
+    return hash1 != hash2
 
 
 if __name__ == '__main__':  # pragma: no cover

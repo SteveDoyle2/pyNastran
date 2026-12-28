@@ -16,6 +16,7 @@ from pyNastran.bdf.patran_utils.test_patran import *
 from pyNastran.bdf.bdf_interface.dev.test_mass import *
 from pyNastran.bdf.bdf_interface.test.test_pybdf import *
 from pyNastran.bdf.bdf_interface.test.test_assign_type import *
+from pyNastran.bdf.bdf_interface.test.test_assign_type_force import *
 from pyNastran.bdf.bdf_interface.test.test_bdf_interface import *
 from pyNastran.bdf.bdf_interface.test.test_dev_utils import *
 from pyNastran.bdf.bdf_interface.test.test_case_control_deck import *

@@ -16,9 +16,12 @@ class AnimationCallback:
     def __init__(self, parent: MainWindow, scales, phases,
                  icases_fringe, icases_disp, icases_vector,
                  animate_fringe, animate_vector,
-                 min_value, max_value):
+                 min_value, max_value, animate_trajectory: bool=False):
         """
         creates AnimationCallback
+
+        animate_trajectory : bool; default=False
+            moves the model along ``parent.trajectory_obj`` (frame i)
         """
         self.parent = parent
         self.timer_count = 0
@@ -37,6 +40,7 @@ class AnimationCallback:
         self.icases_vector = icases_vector
         self.animate_fringe = animate_fringe
         self.animate_vector = animate_vector
+        self.animate_trajectory = animate_trajectory
 
         self.min_value = min_value
         self.max_value = max_value
@@ -64,6 +68,8 @@ class AnimationCallback:
             self.min_value, self.max_value)
         if not is_valid:
             self.parent.stop_animation()
+        elif self.animate_trajectory:
+            self.parent.trajectory_obj.update_frame(i)
 
         self.icase_disp0 = icase_disp
         self.icase_fringe0 = icase_fringe

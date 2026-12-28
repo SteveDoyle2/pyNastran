@@ -418,7 +418,7 @@ class ResultsSidebar(QWidget):
     def set_case_keys(self, case_keys: list[int]):
         """set the available keys for the case spinner"""
         self.case_keys = case_keys
-        if self.icase == -1:
+        if self.icase == -1 and len(case_keys):
             self.icase = case_keys[0]
         self.set_max_case(case_keys)
 

@@ -145,6 +145,10 @@ class TestAcoustic(unittest.TestCase):
         name = 'AMLREG test'
         infid = [3, 4, 5]
         model.add_amlreg(rid, sid, name, infid, nlayers=5, radsurf='AML', comment='amlreg')
+        # fewer than 3 infinite planes: padded with 0 (write_card writes all three)
+        amlreg = model.add_amlreg(rid + 1, sid, 'no planes', [], comment='amlreg')
+        assert amlreg.infid == [0, 0, 0], amlreg.infid
+        assert model.add_amlreg(rid + 2, sid, 'one plane', [7]).infid == [7, 0, 0]
         save_load_deck(model)
 
     def test_micpnt(self):
@@ -571,6 +575,36 @@ class TestAcoustic(unittest.TestCase):
         assert model2.acoustic_loads[7][0].nodes == [1, 2, 3]
         assert model2.matf10c[10].tid_c_real == 61
         assert (model2.acmodpe.infor, model2.acmodpe.peset) == ('SET3', 500)
+
+    def test_mat10c_complex_and_large_field(self):
+        """MAT10C complex rho/c properties (REAL & PHASE) and size=16/is_double write."""
+        import cmath
+        import math
+        log = get_logger(level=LOG_LEVEL)
+        model = BDF(debug=False, log=log, mode='nx')
+        m_real = model.add_mat10c(
+            10, form='REAL', rho_real=1.225, rho_imag=-0.05, c_real=343.0, c_imag=4.5)
+        self.assertAlmostEqual(m_real.rho.real, 1.225)
+        self.assertAlmostEqual(m_real.rho.imag, -0.05)
+        self.assertAlmostEqual(m_real.c.real, 343.0)
+        self.assertAlmostEqual(m_real.c.imag, 4.5)
+
+        rho_mag, rho_deg = abs(m_real.rho), math.degrees(cmath.phase(m_real.rho))
+        c_mag, c_deg = abs(m_real.c), math.degrees(cmath.phase(m_real.c))
+        m_phase = model.add_mat10c(
+            11, form='PHASE', rho_real=rho_mag, rho_imag=rho_deg, c_real=c_mag, c_imag=c_deg)
+        self.assertAlmostEqual(m_phase.rho.real, m_real.rho.real, places=12)
+        self.assertAlmostEqual(m_phase.rho.imag, m_real.rho.imag, places=12)
+        self.assertAlmostEqual(m_phase.c.real, m_real.c.real, places=12)
+        self.assertAlmostEqual(m_phase.c.imag, m_real.c.imag, places=12)
+
+        card8 = m_real.write_card(size=8)
+        card16 = m_real.write_card(size=16)
+        card_dbl = m_real.write_card(size=16, is_double=True)
+        self.assertIn('MAT10C  ', card8)
+        self.assertIn('MAT10C* ', card16)
+        self.assertIn('MAT10C* ', card_dbl)
+        self.assertIn('D', card_dbl)
 
 
 if __name__ == '__main__':  # pragma: no cover
